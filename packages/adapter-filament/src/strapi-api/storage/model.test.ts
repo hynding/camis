@@ -214,6 +214,69 @@ describe("Task model", () => {
 // A hook or an AI field emits an observer class, but Laravel only calls it when the model says
 // so: on the Laravel layout `emitModel` writes the #[ObservedBy] attribute, and the storage model
 // has to do the same or the observer file is dead code.
+describe("defaults", () => {
+  // Strapi made the table and gave its columns no default: Strapi applies a field's default when it
+  // creates an entry, so the model has to, or a row created without the field stores null.
+  const defaulted: ContentType = {
+    name: "Pantry",
+    kind: "collection",
+    names: { singular: "Pantry", plural: "Pantries", collection: "pantries" },
+    fields: [
+      { type: "string", name: "label" },
+      { type: "enumeration", name: "visibility", values: ["private", "public"], default: "public" },
+      { type: "boolean", name: "stocked", default: true },
+      { type: "integer", name: "shelves", default: 3 },
+      { type: "text", name: "notes", default: "none yet" },
+    ],
+  } as ContentType;
+  const php = (): string =>
+    emitStorageModel(defaulted, doc, componentMap(doc, defaulted), undefined);
+
+  it("the model applies every field's default on a row it creates", () => {
+    expect(php()).toContain(
+      "    protected $attributes = [\n" +
+        "        'visibility' => 'public',\n" +
+        "        'stocked' => true,\n" +
+        "        'shelves' => 3,\n" +
+        "        'notes' => 'none yet',\n" +
+        "    ];\n",
+    );
+  });
+
+  it("a model whose fields have no default declares no attributes", () => {
+    expect(emit("Note")).not.toContain("$attributes");
+  });
+
+  it.skipIf(!hasPhp())("a new model holds the defaults", () => {
+    const dir = mkdtempSync(join(tmpdir(), "storage-defaults-"));
+    try {
+      // The emitted class body on a stand-in base, which keeps $attributes as Eloquent's does.
+      const body = php()
+        .replace(/^<\?php\n/, "")
+        .replace("declare(strict_types=1);", "")
+        .replace(/^use .*;\n/gm, "")
+        .replace("namespace App\\Models;", "")
+        .replace("    use StrapiComponentAttributes;\n", "")
+        .replace(/extends Model/, "extends Base");
+      const script = `<?php
+class StrapiDateTime {}
+class Base { protected $attributes = []; public function attrs(): array { return $this->attributes; } }
+${body}
+echo json_encode((new Pantry())->attrs());`;
+      const file = join(dir, "defaults.php");
+      writeFileSync(file, script);
+      expect(JSON.parse(execFileSync("php", [file], { encoding: "utf8" }))).toEqual({
+        visibility: "public",
+        stocked: true,
+        shelves: 3,
+        notes: "none yet",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("observed models", () => {
   const observed = (name: string): string =>
     emitStorageModel(ct(name), doc, componentMap(doc, ct(name)), undefined, true);
