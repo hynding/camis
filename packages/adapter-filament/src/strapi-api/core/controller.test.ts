@@ -476,3 +476,143 @@ describe("php -l — strapi storage layout", () => {
     expect(out).toContain("No syntax errors detected");
   });
 });
+
+// A PUT whose key names its entry looks for the row and creates one when there is none. Two such
+// PUTs of one new key at once would both find none and both create one: Strapi's tables carry no
+// unique index to refuse the second, and a migration's unique index would answer it with a 500.
+describe("a PUT that may create its entry takes its key's lock", () => {
+  const laravelNote = (): string =>
+    emitGeneratedController({
+      shape: wireShape(doc, ct("Note"), ["owner_id"]),
+      ct: ct("Note"),
+      assigns: ["owner"],
+      secured: true,
+      scoped: true,
+    });
+  const method = (php: string, name: string): string => {
+    const start = php.indexOf(`function ${name}(`);
+    return php.slice(start, php.indexOf("\n    }\n", start));
+  };
+
+  it.each([
+    ["the Laravel layout", laravelNote],
+    ["Strapi's storage layout", () => emitGeneratedController(storageSpec("Note", ["owner"]))],
+  ])(
+    "on %s, update() runs the upsert under StrapiUpserts::serialize for its type and key",
+    (_, emit) => {
+      const php = emit();
+      expect(php).toContain("use App\\Support\\StrapiUpserts;");
+      expect(method(php, "update")).toContain(
+        "return StrapiUpserts::serialize(Note::class, $key, fn (): JsonResponse => $this->upsert($request, $key));",
+      );
+      expect(method(php, "update")).not.toContain("->exists()");
+      expect(method(php, "upsert")).toContain("claimed by another scope");
+      expect(php).toMatch(
+        /protected function upsert\(Request \$request, string \$key\): JsonResponse/,
+      );
+    },
+  );
+
+  it("a type without upsertBy takes no lock: its PUT never creates", () => {
+    const tag = emitGeneratedController({
+      shape: wireShape(doc, ct("Tag"), []),
+      ct: ct("Tag"),
+      assigns: [],
+      secured: false,
+      scoped: false,
+    });
+    const task = emitGeneratedController(storageSpec("Task", ["assignee"]));
+    for (const php of [tag, task]) {
+      expect(php).not.toContain("StrapiUpserts");
+      expect(php).not.toContain("function upsert(");
+    }
+  });
+
+  describe("StrapiUpserts", () => {
+    const runtime = fileURLToPath(new URL("./php/app/Support/StrapiUpserts.php", import.meta.url));
+    const error = fileURLToPath(new URL("./php/app/Support/StrapiError.php", import.meta.url));
+    /**
+     * Runs StrapiUpserts::serialize against a stand-in cache whose lock records its name, seconds
+     * and wait, and times out when $argv[1] says so.
+     */
+    const run = (calls: Array<{ type: string; key: string }>, timesOut = false): unknown =>
+      JSON.parse(
+        execFileSync(
+          "php",
+          [
+            "-r",
+            `namespace Illuminate\\Contracts\\Cache { class LockTimeoutException extends \\Exception {} }
+            namespace Illuminate\\Support\\Facades {
+              final class Cache {
+                public static array $log = [];
+                public static bool $timesOut = false;
+                public static function lock(string $name, int $seconds): object {
+                  return new class($name, $seconds) {
+                    public function __construct(private string $name, private int $seconds) {}
+                    public function block(int $wait, \\Closure $write): mixed {
+                      Cache::$log[] = ['lock' => $this->name, 'seconds' => $this->seconds, 'wait' => $wait];
+                      if (Cache::$timesOut) throw new \\Illuminate\\Contracts\\Cache\\LockTimeoutException();
+                      return $write();
+                    }
+                  };
+                }
+              }
+            }
+            namespace {
+              require ${JSON.stringify(error)};
+              require ${JSON.stringify(runtime)};
+              \\Illuminate\\Support\\Facades\\Cache::$timesOut = $argv[2] === '1';
+              $out = [];
+              foreach (json_decode($argv[1], true) as $c) {
+                try {
+                  $out[] = ['result' => App\\Support\\StrapiUpserts::serialize($c['type'], $c['key'], fn () => 'written')];
+                } catch (App\\Support\\StrapiError $e) {
+                  $out[] = ['status' => $e->status, 'name' => $e->name, 'message' => $e->getMessage()];
+                }
+              }
+              echo json_encode(['out' => $out, 'locks' => \\Illuminate\\Support\\Facades\\Cache::$log]);
+            }`,
+            JSON.stringify(calls),
+            timesOut ? "1" : "0",
+          ],
+          { encoding: "utf8" },
+        ),
+      );
+
+    it.skipIf(!hasPhp())(
+      "runs the write under one lock per type and key, and answers what it answers",
+      () => {
+        const { out, locks } = run([
+          { type: "App\\Models\\Note", key: "a" },
+          { type: "App\\Models\\Note", key: "a" },
+          { type: "App\\Models\\Note", key: "b" },
+          { type: "App\\Models\\Plan", key: "a" },
+        ]) as { out: unknown[]; locks: Array<{ lock: string; seconds: number; wait: number }> };
+        expect(out).toEqual(Array(4).fill({ result: "written" }));
+        const [a1, a2, b, planA] = locks.map((l) => l.lock);
+        expect(a1).toBe(a2);
+        expect(new Set([a1, b, planA]).size).toBe(3);
+        for (const l of locks) {
+          expect(l.lock).toMatch(/^camis-upsert:[0-9a-f]{64}$/);
+          expect(l.wait).toBeGreaterThan(0);
+          // A lock outlives the longest wait, so a write that dies holding it frees the key.
+          expect(l.seconds).toBeGreaterThan(l.wait);
+        }
+      },
+    );
+
+    it.skipIf(!hasPhp())(
+      "a write that waits past the lock answers 503 in Strapi's error body, to retry",
+      () => {
+        const { out } = run([{ type: "App\\Models\\Note", key: "a" }], true) as { out: unknown[] };
+        expect(out).toEqual([
+          {
+            status: 503,
+            name: "ServiceUnavailableError",
+            message: "Another write of this entry is in progress; try again",
+          },
+        ]);
+      },
+    );
+  });
+});
