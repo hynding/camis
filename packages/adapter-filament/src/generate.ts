@@ -617,6 +617,9 @@ export const filamentAdapter: GenerateAdapter = {
         cors: apiStyle === "strapi",
         sessions: apiStyle === "strapi" && storage !== "strapi",
         endpoints: endpoints.served,
+        upserts:
+          apiStyle === "strapi" &&
+          doc.contentTypes.some((ct) => ct.options?.upsertBy !== undefined),
       }),
     ];
     return {

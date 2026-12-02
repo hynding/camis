@@ -212,6 +212,7 @@ import { emitMorphTypes, emitStrapiMorphs, type MorphPlan } from "./core/morphs"
 import { emitStrapiZones } from "./core/zones-runtime";
 import { emitStrapiItems, ITEMS_PATH, writesItems } from "./core/items-runtime";
 import { emitStrapiValidator } from "./core/validation-runtime";
+import { emitStrapiUpserts, upserts, UPSERTS_PATH } from "./core/upserts-runtime";
 import { entityRules, VALIDATOR_PATH } from "./core/validation";
 import {
   emitUserResourceFiles,
@@ -477,6 +478,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   });
   files.push({ path: "app/Http/Middleware/StrapiJsonBody.php", content: emitStrapiJsonBody() });
   files.push({ path: "app/Support/StrapiError.php", content: emitStrapiError() });
+  if (emitted.some(upserts)) files.push({ path: UPSERTS_PATH, content: emitStrapiUpserts() });
   // Filters, imports and writes compare and keep a decimal stating its digits exactly.
   const statesDigits = [...shapes.values()].some(statesDecimalDigits);
   files.push({

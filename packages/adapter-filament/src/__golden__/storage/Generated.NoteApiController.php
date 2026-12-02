@@ -10,6 +10,7 @@ use App\Http\Serializers\NoteSerializer;
 use App\Models\Note;
 use App\Support\StrapiComponents;
 use App\Support\StrapiRows;
+use App\Support\StrapiUpserts;
 use App\Support\StrapiValidator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -91,6 +92,13 @@ class NoteApiController extends Controller
     }
 
     public function update(Request $request, string $key): JsonResponse
+    {
+        // A PUT that finds no row creates one: two of one new key at once would both create it.
+        return StrapiUpserts::serialize(Note::class, $key, fn (): JsonResponse => $this->upsert($request, $key));
+    }
+
+    /** The update, or the creation of a missing entry, while this write holds its key. */
+    protected function upsert(Request $request, string $key): JsonResponse
     {
         $wire = NoteSerializer::fromWire((array) $request->input('data', []));
         $m = $this->scoped($request)->where(self::KEY, $key)->first();
