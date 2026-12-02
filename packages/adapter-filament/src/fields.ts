@@ -34,6 +34,8 @@ export interface FieldEmit {
    * no default on one, and the migration serves every database.
    */
   modelDefault?: string;
+  /** The field's default as a PHP literal, wherever it is applied. */
+  defaultValue?: string;
 }
 
 const TEXT_INPUT = "Filament\\Forms\\Components\\TextInput";
@@ -351,5 +353,6 @@ export const emitField = (field: Field, columnOverride?: string): FieldEmit => {
     ...(formUnique === undefined ? {} : { uniqueRule: formUnique }),
     ...(maxLength === undefined ? {} : { maxLength }),
     ...(modelDefault === undefined ? {} : { modelDefault }),
+    ...(defaulted === undefined ? {} : { defaultValue: defaulted }),
   };
 };
