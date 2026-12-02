@@ -25,6 +25,11 @@ describe("filamentAdapter apiStyle strapi", () => {
     );
     expect(result.files.map((f) => f.path)).toContain("app/Support/StrapiUpserts.php");
   });
+  it("DEPLOY.md says the upsert lock needs a cache store shared by every process", () => {
+    const deploy = content("DEPLOY.md");
+    expect(deploy).toContain("## Writes that create their entry");
+    expect(deploy).toMatch(/StrapiUpserts[\s\S]*`CACHE_STORE`[\s\S]*`array`/);
+  });
   it("Note model gains scopeForUser", async () => {
     await expect(content("app/Models/Note.php")).toMatchFileSnapshot(
       "./__golden__/strapi-api/Note.model.php",
