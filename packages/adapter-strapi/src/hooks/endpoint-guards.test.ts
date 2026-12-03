@@ -101,7 +101,7 @@ describe("strapi endpoint guards: the generated project", () => {
     expect(file(plain, MIDDLEWARE)).toBeUndefined();
     expect(file(plain, CORS_MIDDLEWARE)).toBeUndefined();
     expect(file(plain, "config/middlewares.ts")!.content).not.toContain("camis_endpoint");
-    expect(plain.gaps.gaps).toEqual([]);
+    expect(plain.gaps.gaps.filter((g) => !g.feature.startsWith("accountDeletion"))).toEqual([]);
   });
 
   it("writes DEPLOY.md for an operator: each guarded endpoint, its variables, and what the throttle can and cannot do", () => {
@@ -189,8 +189,11 @@ describe("strapi endpoint guards: the generated project", () => {
   });
 
   it("reports a body limit above what strapi::body parses for an accepted media type, located at the endpoint", () => {
+    // Only the body limit's: the project's other gaps (its account deletion's) are not this test's.
+    const gapsOf = (doc: IrDocument) =>
+      generate(doc).gaps.gaps.filter((g) => g.feature === "endpointBodyLimit");
     const large = { ...ingest, maxBodyBytes: 100_000 };
-    expect(generate(guardedDoc(large)).gaps.gaps).toEqual([
+    expect(gapsOf(guardedDoc(large))).toEqual([
       {
         feature: "endpointBodyLimit",
         location: { contentType: "Article", rule: "ArticleIngest" },
@@ -200,14 +203,14 @@ describe("strapi endpoint guards: the generated project", () => {
       },
     ]);
     const json = { ...ingest, accepts: ["application/json"], maxBodyBytes: 2_000_000 };
-    expect(generate(guardedDoc(json)).gaps.gaps.map((g) => g.message)).toEqual([
+    expect(gapsOf(guardedDoc(json)).map((g) => g.message)).toEqual([
       'endpoint "ArticleIngest" allows a body of 2000000 bytes, but strapi::body refuses an application/json body over 1048576 bytes (its jsonLimit, 1mb) with 413 first, as camis generates config/middlewares with strapi::body\'s defaults',
     ]);
     const any = { ...ingest, accepts: undefined, maxBodyBytes: 60_000 };
-    expect(generate(guardedDoc(any)).gaps.gaps.map((g) => g.message)).toEqual([
+    expect(gapsOf(guardedDoc(any)).map((g) => g.message)).toEqual([
       'endpoint "ArticleIngest" allows a body of 60000 bytes, but strapi::body refuses an application/x-www-form-urlencoded body over 57344 bytes (its formLimit, 56kb) and a text/* body over 57344 bytes (its textLimit, 56kb) with 413 first, as camis generates config/middlewares with strapi::body\'s defaults',
     ]);
-    expect(generate(guardedDoc({ ...ingest, maxBodyBytes: 57_344 })).gaps.gaps).toEqual([]);
+    expect(gapsOf(guardedDoc({ ...ingest, maxBodyBytes: 57_344 }))).toEqual([]);
   });
 });
 

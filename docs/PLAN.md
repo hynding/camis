@@ -4423,6 +4423,120 @@ locally.
 
 ---
 
+## Phase 104 — a user deletes their own account (`permissions`, `adapter-filament`, `adapter-strapi`)
+
+Issue #135. A signed-in user of the users-permissions API had no way to delete their own account;
+the only user delete was an administrator's (`DELETE /api/users/:id`), and on the strapi-php target
+it failed on the foreign key of every row the user owned, while on Strapi it left those rows
+without an owner.
+
+- **What a user owns.** A row is the user's when a field some grant `assign`s from `user.id` (in
+  any role) holds the user: `assign` is the IR's one statement that a relation names the account
+  that made the row, and the validator already requires it to be a `manyToOne`/`oneToOne` to the
+  built-in user (`assign_not_user_relation`). No IR field is added: a second marker could disagree
+  with the grants that fill the relation. `ownedRelations(doc, roles)` in `@camis/permissions`
+  gives each owned content type its assigned fields (sorted, types in IR order), and both targets
+  read it; a row is owned when any of its type's assigned fields holds the user. A relation to the
+  user that no grant assigns (a reviewer, say) does not make a row the user's: it keeps the delete
+  behaviour its target already gives it.
+- **The route.** `DELETE /api/users/me` on both targets, beside `GET /api/users/me`; it takes no id,
+  so it acts only on the session's own account. Without a session it answers as `GET /users/me`
+  does on both targets, 403 `ForbiddenError` (Strapi's answer when the public role lacks a route's
+  action, where the issue asked for 401: the targets answer every session route so), for a blocked
+  or unconfirmed account the 401 `Invalid credentials` every session route answers, 401 for a
+  full-access API token (no account), 403 for a token without the action. Success answers 200 with
+  the user as `DELETE /api/users/:id` answers it (users-permissions' sanitised user, read before
+  the delete), as Strapi's users-permissions `destroy` does; on strapi-php a refresh cookie sent
+  with it is cleared.
+- **The password.** The body is `{ "password": "..." }`, the account's current password, required
+  by default so a copied access token alone cannot delete an account. A missing, non-string or
+  wrong password answers 400 `ValidationError` "The provided current password is invalid", the
+  answer change-password gives a wrong current password, after one hash check whatever was sent
+  (strapi-php's `StrapiUsers::passwordMatches`, against its stand-in hash for an account with no
+  password). `CAMIS_ACCOUNT_DELETION_REQUIRES_PASSWORD` turns it off on both targets: `false` or
+  `0` (any case) turns it off; anything else, unset or empty included, leaves it on. An account
+  with no password (signed in through a provider) cannot delete itself while it is on; it can set a
+  password through the recovery mail first.
+- **What it removes, in order:** every owned row of every owned type, then the user's sessions and
+  tokens, then the user, all in one transaction; a failure rolls everything back and answers the
+  error. Rows are deleted one by one through the target's own delete (strapi-php: each model's
+  `delete()`, which removes its components, media links and pivots and fires its webhooks and
+  lifecycle hooks as the content API's delete does; Strapi: the document service's `delete` with
+  `locale: '*'`, every version and locale of each owned document), types ordered so a type holding
+  a key to another owned type goes first (the reverse of strapi-php's migration order). A row the
+  user does not own is never deleted; one that links to a deleted row keeps the behaviour that link
+  already has (set to null where the target keeps several rows per entry, refused otherwise), and a
+  row naming the user through a relation no grant assigns keeps the key it has to the user (refused
+  on strapi-php, as it refuses an administrator's delete): a refusing key fails the whole deletion
+  and leaves everything as it was, answered as the content API answers such a refusal (on strapi-php
+  400 `ValidationError` "Validation failed"). Giving a
+  relation its own delete behaviour is issue #100's.
+- **strapi-php.** `App\Support\StrapiAccounts` (static PHP) deletes in one `DB::transaction` on
+  sqlite, mysql and pgsql alike: the owned rows of `App\Support\StrapiOwnedRows::TYPES` (generated,
+  model class → assigned columns, in delete order), the `strapi_sessions` rows, the Sanctum tokens,
+  then the user (Spatie detaches its roles on delete). `UserController::destroyMe` checks the
+  password (`camis.users_permissions.account_deletion.require_password`), reads the user's wire
+  shape, and calls it. The route takes its body as JSON only (`StrapiJsonBody`: 415 otherwise, an
+  empty body passing) and its turn of a bucket of its own, `account-deletion`, counted per account
+  like `password-change` at the credential rate (`CAMIS_AUTH_THROTTLE_PER_MINUTE`), after the
+  session's credentials and the blocked check.
+- **The administrator's delete.** `DELETE /api/users/:id` on strapi-php now goes through the same
+  `StrapiAccounts::delete`, so a user who owns rows can be deleted, with those rows, in one
+  transaction, where the foreign key refused it (400 `ValidationError` "Validation failed"): the
+  rows were the user's and could not
+  outlive them under a required owner key. No content relation's delete behaviour changes. The
+  Content Manager's MCP `delete` tool, which deletes any type's rows generically, is unchanged and
+  still refused by the key for a user who owns rows (a follow-up).
+- **Strapi.** Served once the IR declares roles (no role could be granted it otherwise). The
+  users-permissions `strapi-server` extension (emitted when the project has roles or inverse
+  relations) sets `user.destroyMe` and puts its route first in the plugin's content API routes,
+  ahead of `DELETE /users/:id`, which would read `me` as an id, behind users-permissions' own
+  `rateLimit` (the throttle its change-password route has: koa2-ratelimit, 5 per 5 minutes by
+  default, keyed per client address and path in the process's memory, as the Strapi target's other
+  throttles count). Its key also holds the body's `email`, since Strapi 5.48's `rateLimit` keys
+  every route outside its own short list by it: koa-body leaves a DELETE body unread, so the key
+  cannot be varied today, but a project that configures body parsing for DELETE would let a caller
+  vary `email` for a fresh bucket on every request. Since the body is unread, the controller reads
+  it itself: JSON
+  only (415 otherwise, an empty body passing), at most 16 KiB (413 beyond). The user is read again
+  with its password and checked through users-permissions' `validatePassword`. One
+  `strapi.db.transaction` holds the document service's deletes of the owned documents,
+  `strapi.sessionManager('users-permissions').invalidateRefreshToken` and users-permissions'
+  `user.remove`, since Strapi 5's queries join the transaction a callback runs in; the answer is
+  the removed user through the content API's output sanitiser. The action is not a content type's,
+  so `api-roles.json` lists it under `session`, which the bootstrap grants to every IR role other
+  than public. The administrator's `DELETE /api/users/:id` is Strapi's own and unchanged.
+- **Capability gaps (Strapi).** `accountDeletion` (downgrade), when the IR declares no role: the
+  route is not served. Otherwise `accountDeletionAdminDelete` (downgrade), when some type is
+  owned: an administrator's delete of a user, in the admin panel or through `DELETE /api/users/:id`,
+  leaves the rows the user owns without an owner; and `accountDeletionRole` (downgrade), when the
+  IR does not declare `authenticated`, the role users-permissions gives a new account: no grant
+  gives it the action, so its users cannot delete their accounts until an administrator grants it.
+  The Strapi storage layout of strapi-php adds account deletion to its users-permissions gap.
+- **Known limit (Strapi), issue #136.** A role that may update rows it does not own and whose own
+  grants do not assign the owner relation writes that relation itself on the Strapi target (the
+  `userRelationWrite` downgrade), so it can name itself the owner of such a row and then delete
+  the document with its account. The Strapi API style of strapi-php drops every assigned field
+  from every API write, so it cannot there. Until the Strapi target does the same, give such a
+  role no update over others' owned rows, or an assign of its own.
+
+**Tests:** `ownedRelations` in `permissions`; on strapi-php, the routes, `UserController`,
+`StrapiOwnedRows`, `StrapiAccounts`, the rate limit group, `config/camis.php` and DEPLOY.md pinned
+and in goldens, regeneration idempotent; `scripts/php/AccountDeletionTest.php` (CI's
+`account-deletion` job on sqlite, mysql and pgsql, over the `account-deletion` fixture) deletes an
+account with its owned rows of a plain, a draft-and-publish and a localized type (both locales),
+its sessions, tokens and roles, leaves another user's rows, sessions and tokens, sets a link to a
+deleted row to null, reads no id from the body or query, and refuses no session, a blocked and an
+unconfirmed user, a missing, wrong or non-string password, a form body, a throttled account (another
+account keeping its turns), and a deletion a restricting key refuses, from a link to an owned row
+or from a row naming the user (everything kept); the refresh cookie cleared; the administrator's
+delete of a user who owns rows; the password setting off. On Strapi, the extension, the
+`api-roles.json` session list and the bootstrap that grants it, and the gaps pinned and in goldens,
+the copied runtime compiling under the generated project's tsconfig, regeneration idempotent; the
+enforcement smoke deletes a member's account with its notes, leaving another member's.
+
+---
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

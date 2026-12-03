@@ -19,6 +19,7 @@ import {
   endpointGuardMiddlewares,
 } from "./hooks/endpoint-guards";
 import { emitScheduleFiles } from "./hooks/schedules";
+import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
 import {
@@ -94,6 +95,7 @@ export const strapiAdapter: GenerateAdapter = {
       (acc, name) => ({ ...acc, ...(inverses.get(name) ?? {}) }),
       {},
     );
+    const accountDeletion = accountDeletionPlan(doc, ir.roles);
     const files: GeneratedFile[] = [
       ...skeletonFiles(options.projectName, {
         cron: (doc.schedules ?? []).length > 0,
@@ -112,9 +114,10 @@ export const strapiAdapter: GenerateAdapter = {
           ),
         ),
       ...doc.components.map((c) => componentFile(c, builtinUsers, uids)),
-      ...(Object.keys(userInverses).length > 0
-        ? [usersPermissionsExtensionFile(userInverses)]
+      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined
+        ? [usersPermissionsExtensionFile(userInverses, accountDeletion.owned)]
         : []),
+      ...accountDeletion.files,
     ];
     const perm = emitPermissions(doc, ir.roles);
     const controllerPaths = new Map<string, string>(
@@ -174,6 +177,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...softDeleteGaps(doc),
           ...endpointGuardGaps(doc),
           ...perm.gaps,
+          ...accountDeletion.gaps,
           ...aiGaps,
         ],
       },

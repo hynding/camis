@@ -73,6 +73,7 @@ Route::middleware([StrapiErrors::class])->group(function (): void {
 
     Route::middleware([])->group(function (): void {
         Route::get('/users/me', [UserController::class, 'me'])->middleware(['auth:sanctum', StrapiActiveUser::class]);
+        Route::delete('/users/me', [UserController::class, 'destroyMe'])->middleware([StrapiJsonBody::class, 'auth:sanctum', StrapiActiveUser::class, StrapiThrottle::class.':account-deletion']);
         Route::post('/auth/change-password', [AuthController::class, 'changePassword'])->middleware([StrapiJsonBody::class, 'auth:sanctum', StrapiActiveUser::class, StrapiThrottle::class.':password-change']);
         Route::post('/auth/logout', [SessionController::class, 'logout'])->middleware([StrapiJsonBody::class, 'auth:sanctum', StrapiActiveUser::class]);
         Route::get('/auth/sessions', [SessionController::class, 'sessions'])->middleware(['auth:sanctum', StrapiActiveUser::class]);

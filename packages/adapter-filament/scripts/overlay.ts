@@ -9,6 +9,7 @@ import { uniqueComponentsBundle } from "../src/strapi-api/__fixtures__/unique-co
 import { textSizesBundle } from "../src/__fixtures__/text-sizes";
 import { stringSizesBundle } from "../src/__fixtures__/string-sizes";
 import { nullClearsBundle } from "../src/strapi-api/__fixtures__/null-clears";
+import { accountDeletionBundle } from "../src/strapi-api/__fixtures__/account-deletion";
 import { morphRelationsBundle } from "../src/strapi-api/__fixtures__/morph-relations";
 import { storageBundle } from "../src/strapi-api/storage/__fixtures__/storage";
 import { decimalsBundle } from "../src/__fixtures__/decimals";
@@ -31,6 +32,7 @@ const BUNDLES = {
   "text-sizes": { bundle: textSizesBundle, projectName: "docs" },
   "string-sizes": { bundle: stringSizesBundle, projectName: "docs" },
   "null-clears": { bundle: nullClearsBundle, projectName: "brand" },
+  "account-deletion": { bundle: accountDeletionBundle, projectName: "diary" },
 } as const;
 const bundle = flag("--bundle");
 const own = bundle === undefined ? undefined : BUNDLES[bundle as keyof typeof BUNDLES];
@@ -40,7 +42,7 @@ if (
   (bundle !== undefined && (own === undefined || style !== "strapi" || storage !== undefined))
 ) {
   console.error(
-    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|null-clears]]",
+    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|null-clears|account-deletion]]",
   );
   process.exit(1);
 }

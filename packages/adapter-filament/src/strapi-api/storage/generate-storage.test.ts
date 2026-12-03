@@ -202,8 +202,8 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
         location: {},
         severity: "downgrade",
         message:
-          "the Strapi storage layout serves register, login and /users/me only; password reset " +
-          "and change, email confirmation, blocked users, refresh-token sessions, sign-in providers and /users are left to the Strapi instance",
+          "the Strapi storage layout serves register, login and GET /users/me only; password reset " +
+          "and change, email confirmation, blocked users, refresh-token sessions, sign-in providers, account deletion (DELETE /users/me) and /users are left to the Strapi instance",
       },
       {
         feature: "apiTokens",

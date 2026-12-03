@@ -65,6 +65,11 @@ export const usersPermissionsConfigKeys = (): string => `
     // Strapi's users-permissions settings as a new project starts with them; the admin's
     // Users & Permissions settings page overrides them at runtime (strapi_settings).
     'users_permissions' => [${sessionsConfigKeys()}
+        // Whether DELETE /users/me asks for the account's current password, so that a copied token
+        // alone cannot delete an account: on unless the variable is false or 0.
+        'account_deletion' => [
+            'require_password' => ! in_array(env('CAMIS_ACCOUNT_DELETION_REQUIRES_PASSWORD'), [false, '0'], true),
+        ],
         // A sign-in or recovery mail counts per client address and the name it gives, at
         // auth_throttle_per_minute; this caps one address's turns across every name it gives
         // (never below that rate), high enough that the address's other users are not locked out.
@@ -274,10 +279,12 @@ namespace App\\Http\\Controllers\\Api;
 
 use App\\Http\\Controllers\\Controller;
 use App\\Http\\Serializers\\UserSerializer;
-use App\\Models\\User;${guests ? "\nuse App\\Support\\PublicRole;" : ""}${secured ? "\nuse App\\Support\\StrapiApiTokens;" : ""}
+use App\\Models\\User;${guests ? "\nuse App\\Support\\PublicRole;" : ""}
+use App\\Support\\StrapiAccounts;${secured ? "\nuse App\\Support\\StrapiApiTokens;" : ""}
 use App\\Support\\StrapiError;
 use App\\Support\\StrapiPopulate;
 use App\\Support\\StrapiQuery;
+use App\\Support\\StrapiSessions;
 use App\\Support\\StrapiUsers;
 use Illuminate\\Database\\Eloquent\\Builder;
 use Illuminate\\Http\\JsonResponse;
@@ -330,6 +337,29 @@ final class UserController extends Controller
         return response()->json(StrapiPopulate::one($user, $request->query(), UserSerializer::class, $user));
     }
 
+    /**
+     * The session's own account, with every row it owns, its sessions and tokens. No id is read, so
+     * a session deletes no account but its own; the current password (unless the project turns it
+     * off) keeps a copied token alone from deleting it. Answered as DELETE /users/:id answers.
+     */
+    public function destroyMe(Request $request): JsonResponse
+    {
+        $user = $request->user() ?? throw new StrapiError(401, 'UnauthorizedError', 'Unauthorized');
+        if (StrapiAccounts::requiresPassword()) {
+            $sent = $request->json('password');
+            $password = is_string($sent) ? $sent : '';
+            // One hash check whatever was sent, and one answer for a missing and a wrong password.
+            if (! StrapiUsers::passwordMatches($user, $password) || ! is_string($sent)) {
+                throw StrapiError::validation('The provided current password is invalid');
+            }
+        }
+        $wire = StrapiUsers::wire($user);
+        StrapiAccounts::delete($user);
+        $response = response()->json($wire);
+
+        return StrapiSessions::cookieMode($request) ? $response->withCookie(StrapiSessions::forget()) : $response;
+    }
+
     public function create(Request $request): JsonResponse
     {${allow("user.create")}
         $body = $request->json()->all();
@@ -379,7 +409,7 @@ ${updateRole}        $changes = array_intersect_key($body, array_flip(['username
             return response()->noContent();
         }
         $wire = StrapiUsers::wire($user);
-        $user->delete();
+        StrapiAccounts::delete($user);
 
         return response()->json($wire);
     }

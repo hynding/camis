@@ -10,14 +10,14 @@ use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * The credential throttle, one bucket per group of routes (sign-in, register, recovery,
- * password-reset, confirmation, provider, refresh, password-change) so a flood of one never locks
- * out another. A sign-in, recovery mail or confirmation mail counts per client address and the
- * name it gives, so a guesser at one name, or everyone behind one address, cannot lock another
- * account out; the address's turns across every name it tries meet a ceiling of their
- * own. A password change counts per account, so a stolen access token gets no more guesses from
- * more addresses. Every other group counts per address. No group may count per caller account but
- * the password change: GraphQL's sign-in, registration and recovery take a caller's session as
- * Strapi's do, and each account whose token a caller sent would buy its address a fresh bucket.
+ * password-reset, confirmation, provider, refresh, password-change, account-deletion) so a flood of
+ * one never locks out another. A sign-in, recovery mail or confirmation mail counts per client
+ * address and the name it gives, so a guesser at one name, or everyone behind one address, cannot
+ * lock another account out; the address's turns across every name it tries meet a ceiling of their
+ * own. A password change and an account's deletion count per account, so a stolen access token gets
+ * no more guesses at the password from more addresses. Every other group counts per address, and
+ * must: GraphQL's sign-in, registration and recovery take a caller's session as Strapi's do, and
+ * each account whose token a caller sent would buy its address a fresh bucket.
  * A named group's turn is taken by its controller, with the very name it then looks the account
  * up by: nothing here reads a request's fields, so the turn and the lookup cannot disagree. The REST
  * routes and the GraphQL mutations take their turns here, so both count the same ones. Rates are
@@ -29,7 +29,7 @@ final class StrapiRateLimits
     private const RATES = ['refresh' => 'camis.users_permissions.sessions.refresh_throttle_per_minute'];
 
     /** Groups counted per caller account, since each needs a session that names its caller. */
-    private const PER_ACCOUNT = ['password-change'];
+    private const PER_ACCOUNT = ['password-change', 'account-deletion'];
 
     /** Groups counted per address and the name they give, by refuseNamed alone. */
     private const NAMED = ['sign-in', 'recovery', 'confirmation'];

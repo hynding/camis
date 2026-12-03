@@ -158,6 +158,55 @@ const member = async (dir: string, name: string, role = "member") => {
   return { jwt: registered.body.jwt, id: registered.body.user!.id };
 };
 
+/**
+ * A member deletes their own account (issue #135): refused without a session or the current
+ * password, then gone with the notes it owns, while another member's note and session stay.
+ */
+const accountDeletion = async (
+  dir: string,
+  alice: { jwt: string; id: number },
+  bob: { jwt: string; id: number },
+  bobNote: string,
+): Promise<void> => {
+  const ownedBy = (id: number): string[] =>
+    select(
+      dir,
+      "SELECT DISTINCT n.document_id FROM notes n JOIN notes_owner_lnk l ON l.note_id = n.id WHERE l.user_id = ?",
+      id,
+    ).map((row) => String(row.document_id));
+  const alices = ownedBy(alice.id);
+  check("alice owns notes before she leaves", alices.length > 0, alices);
+  const errorName = (r: Response): unknown =>
+    (r.body as { error?: { name?: string } } | null)?.error?.name;
+  const wrong = await call("DELETE", "/api/users/me", alice.jwt, { password: "not it" });
+  check(
+    "a wrong password deletes no account (400 ValidationError)",
+    wrong.status === 400 && errorName(wrong) === "ValidationError",
+    wrong,
+  );
+  const guest = await call("DELETE", "/api/users/me", undefined, { password: "Passw0rd!camis" });
+  check("no session deletes no account (403)", guest.status === 403, guest);
+  const gone = await call("DELETE", "/api/users/me", alice.jwt, { password: "Passw0rd!camis" });
+  check(
+    "alice deletes her own account, answered with her user",
+    gone.status === 200 && (gone.body as { username?: string } | null)?.username === "alice",
+    gone,
+  );
+  check(
+    "alice's account and notes are gone",
+    select(dir, "SELECT id FROM up_users WHERE id = ?", alice.id).length === 0 &&
+      alices.every(
+        (documentId) =>
+          select(dir, "SELECT id FROM notes WHERE document_id = ?", documentId).length === 0,
+      ),
+    select(dir, "SELECT id, document_id FROM notes"),
+  );
+  const me = await call("GET", "/api/users/me", alice.jwt);
+  check("alice's token no longer signs in", me.status === 401, me);
+  const kept = await call("GET", `/api/notes/${bobNote}`, bob.jwt);
+  check("bob's note and session stay", kept.status === 200 && idOf(kept) === bobNote, kept);
+};
+
 const scenario = async (dir: string): Promise<void> => {
   const alice = await member(dir, "alice");
   const bob = await member(dir, "bob");
@@ -432,6 +481,8 @@ const scenario = async (dir: string): Promise<void> => {
     after.status === 200 && !rows(after).some((t) => t.label === "a" || t.label === "a2"),
     after,
   );
+
+  await accountDeletion(dir, alice, bob, bobNoteId ?? "");
 };
 
 interface Account {

@@ -222,6 +222,7 @@ taking parallel requests, and \`array\` keeps nothing between requests.
 | confirmation | \`POST /auth/send-email-confirmation\`, per address and name given | the same |
 | provider | \`GET /connect/{provider}\` and its callback, \`GET /auth/{provider}/callback\` for another provider than \`local\` | the same |
 | password-change | \`POST /auth/change-password\`, GraphQL \`changePassword\`, per account | the same |
+| account-deletion | \`DELETE /users/me\`, per account | the same |
 | refresh | \`POST /auth/refresh\`, failures only | \`CAMIS_REFRESH_THROTTLE_PER_MINUTE\` (60) |
 
 A throttled request answers 429 \`RateLimitError\` in Strapi's error envelope, over REST with
@@ -387,6 +388,36 @@ proxy, trust it as above so the request's own origin reads \`https\`.
 - Logout without \`scope\` or \`deviceId\` ends the session of the access token it is sent with,
   where it ended the refresh cookie's; it clears the cookie only when the cookie named a session it
   ended, so another tab's newer sign-in keeps its cookie.`;
+
+/** A user deleting their own account, with the rows they own. */
+const accountDeletionSection = `
+
+## Deleting an account
+
+\`DELETE /api/users/me\` deletes the signed-in user's own account: every row of every content type
+whose grants assign an owner from the session (\`assign: { owner: "user.id" }\`) that the user owns,
+then the user's sessions and tokens, then the user, in one database transaction. It takes no id, so
+a session deletes no account but its own. It answers 200 with the user as \`DELETE /api/users/:id\`
+answers it, and clears the refresh cookie when one is used; 403 without a session, as
+\`GET /api/users/me\` and Strapi answer; 401 for a full-access API token (no account), 403 for a
+token without the action; 401 for a blocked or unconfirmed account; 429 once its bucket is full
+(see the table above). The bucket counts per account, read from the session and never from the
+body, so no body a caller sends gives it a fresh turn.
+
+The body is \`{ "password": "..." }\`, the account's current password: a missing or wrong one answers
+400 \`ValidationError\` "The provided current password is invalid", so a copied access token alone
+cannot delete an account. Set \`CAMIS_ACCOUNT_DELETION_REQUIRES_PASSWORD\` to \`false\` (or \`0\`) to
+stop asking for it; any other value, or none, keeps asking. An account with no password (one signed in through a
+provider) cannot delete itself while it is asked: it can set one through the recovery mail first.
+The body is taken only as JSON (415 otherwise); an empty body is fine when the password is not asked.
+
+Each owned row is deleted as the content API deletes one, with its components, media links, link
+rows, webhooks and lifecycle hooks; a type holding a key to another owned type goes first. Rows the
+user does not own stay. A row of another content type that links to a deleted row keeps the delete
+behaviour that link has: set to null where its target keeps several rows per entry (draft and
+publish, locales), refused otherwise. A refused key, from such a link or from a row naming the user
+through a relation no grant assigns, fails the whole deletion and leaves everything as it was,
+answered 400 \`ValidationError\` "Validation failed" as the content API answers a refused key. An administrator's \`DELETE /api/users/:id\` deletes the same way, the user's rows with it.`;
 
 /** Strapi's GraphQL endpoint: its library, its route outside /api, and its parsed-schema cache. */
 const graphqlSection = `
@@ -645,7 +676,7 @@ DB_PASSWORD=secret
 
 ${firstDeploy(layout)}
 
-${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
+${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
 
 Build locally (scaffold + \`camis build\` + \`composer install\`), upload the whole app
 directory, and point the document root at \`public/\`. Laravel's \`.htaccess\` ships in

@@ -25,6 +25,12 @@ import {
   emitUsernameMigration,
   USERNAME_MIGRATION_PATH,
 } from "./users-permissions/auth";
+import {
+  emitStrapiAccounts,
+  emitStrapiOwnedRows,
+  STRAPI_ACCOUNTS_PATH,
+  STRAPI_OWNED_ROWS_PATH,
+} from "./users-permissions/account-deletion";
 import { emitGeneratedController, emitProtectedController } from "./core/controller";
 import { emitHasDraftAndPublish, emitStrapiDocuments } from "./core/draft-publish-runtime";
 import {
@@ -414,6 +420,8 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   });
   files.push({ path: USERNAME_MIGRATION_PATH, content: emitUsernameMigration() });
   files.push(
+    { path: STRAPI_ACCOUNTS_PATH, content: emitStrapiAccounts() },
+    { path: STRAPI_OWNED_ROWS_PATH, content: emitStrapiOwnedRows(doc, bundle.roles) },
     ...usersPermissionsFiles(secured, guests, bundle.defaultRole, {
       group: "CollectionTypes",
       label: USER_DISPLAY_NAME,

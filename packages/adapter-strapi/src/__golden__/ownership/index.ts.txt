@@ -52,7 +52,8 @@ export default {
     // revokes the other.
     const publicGrants = apiRoles.roles.find((r) => r.type === "public")?.actions ?? [];
     await grant("public", [...apiRoles.public, ...publicGrants]);
-    for (const r of apiRoles.roles) if (r.type !== "public") await grant(r.type, r.actions);
+    // Every session's own actions (deleting its account) beside each signed-in role's grants.
+    for (const r of apiRoles.roles) if (r.type !== "public") await grant(r.type, [...r.actions, ...apiRoles.session]);
     // A role type taken out of the IR: revoke all an earlier boot granted it, then forget it.
     // The role itself stays (users may hold it); one already deleted is not created again.
     const current = new Set<string>(["public", ...apiRoles.roles.map((r) => r.type)]);

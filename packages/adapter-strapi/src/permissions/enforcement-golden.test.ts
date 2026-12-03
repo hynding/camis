@@ -99,6 +99,8 @@ describe("content API enforcement golden", () => {
       "downgrade conditionContext Note.reviewer",
       "downgrade userRelationWrite Note.reviewer",
       "downgrade userRelationWrite Note.manager",
+      "downgrade accountDeletionAdminDelete undefined.undefined",
+      "downgrade accountDeletionRole undefined.undefined",
     ]);
   });
   // Strapi links a stored file through a media field with no upload permission, so the media

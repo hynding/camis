@@ -17,6 +17,7 @@
   "plugin::upload.content-api.destroy": "enforcedUpload.destroy: update on every entry the file is attached to, or an unattached file the caller uploaded, checked before the plugin deletes it",
   "plugin::users-permissions.user.find": "granted by the userRelationWrite downgrade to a role that writes the owner relation itself; it lists every user's username and email, as the gap says",
   "plugin::users-permissions.user.me": "Strapi's default for the authenticated role: the caller's own account only",
+  "plugin::users-permissions.user.destroyMe": "accountDeletion (camis's users-permissions extension): the caller's own account only, no id read, behind its current password and users-permissions' rateLimit, with the rows a grant assigned to it",
   "plugin::users-permissions.auth.callback": "login (and provider callback): issues a session for credentials the caller holds",
   "plugin::users-permissions.auth.connect": "Strapi's default for the public role: starts a provider login, which no provider is enabled for here",
   "plugin::users-permissions.auth.register": "registration into the default role (authenticated) with username, email and password only; it cannot pick a role",
