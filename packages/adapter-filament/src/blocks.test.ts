@@ -175,6 +175,44 @@ describe("blocks fields on the Filament target", () => {
       );
     });
 
+    // Filament casts a field's state on save twice: its rich editor's before-dehydrate hook puts
+    // the cast state back, then dehydration casts that again. The second pass meets the blocks
+    // list the first returned, and must keep it, not read it as an editor document.
+    it("keeps a blocks list when the editor's state is cast again on save", () => {
+      const castFile = join(dir, "BlocksStateCast.php");
+      writeFileSync(
+        castFile,
+        withBlocks.files
+          .find((f) => f.path === "app/Filament/Forms/BlocksStateCast.php")!
+          .content.replace(
+            "use App\\Http\\Serializers\\FileSerializer;\nuse App\\Models\\File;\n",
+            "",
+          ),
+      );
+      const document = vectors.roundTrip[0]!.editor;
+      const script = `namespace Filament\\Schemas\\Components\\StateCasts\\Contracts { interface StateCast { public function get(mixed $state): mixed; public function set(mixed $state): mixed; } }
+        namespace Filament\\Forms\\Components\\RichEditor\\StateCasts {
+          // TipTap's document reader, as far as the cast relies on it: a document's content.
+          class RichEditorStateCast implements \\Filament\\Schemas\\Components\\StateCasts\\Contracts\\StateCast {
+            public function get(mixed $state): mixed { return ['type' => 'doc', 'content' => $state['content']]; }
+            public function set(mixed $state): mixed { return $state; }
+          }
+        }
+        namespace {
+          set_error_handler(function (int $level, string $message): never { throw new ErrorException($message, 0, $level); });
+          require '${dir}/StrapiBlocks.php';
+          require '${castFile}';
+          $cast = new App\\Filament\\Forms\\BlocksStateCast(new Filament\\Forms\\Components\\RichEditor\\StateCasts\\RichEditorStateCast());
+          $once = $cast->get(json_decode('${JSON.stringify(document)}', true));
+          echo json_encode([$once, $cast->get($once)]);
+        }`;
+      const [once, twice] = JSON.parse(
+        execFileSync("php", ["-r", script], { encoding: "utf8" }),
+      ) as unknown[];
+      expect(once).toEqual(vectors.roundTrip[0]!.blocks);
+      expect(twice).toEqual(once);
+    });
+
     it("lists a document's text for the admin's table", () => {
       const script = `require '${dir}/StrapiBlocks.php';
         echo App\\Support\\StrapiBlocks::plainText(json_decode('${JSON.stringify(vectors.roundTrip[0]!.blocks)}', true)), '|', App\\Support\\StrapiBlocks::plainText(null);`;
