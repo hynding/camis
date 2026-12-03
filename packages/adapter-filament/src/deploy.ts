@@ -374,6 +374,10 @@ proxy, trust it as above so the request's own origin reads \`https\`.
   does, 400 \`ValidationError\` "Invalid identifier or password", where it answered 400
   \`ApplicationError\` "Your account email is not confirmed": a client should tell every refused
   sign-in to look for the confirmation mail.
+- On the Strapi API style, a version published before this change holds a json field (and a blocks field) as a JSON string, because publishing encoded the stored text a second time.
+  Such a version answers the field as a string until the document is published again:
+  publish affected documents again after upgrading. This cannot be repaired automatically,
+  since a JSON string is itself a valid json value.
 - An auth write or a GraphQL POST whose body is not JSON answers
   415 \`UnsupportedMediaTypeError\`: a client posting a form or text/plain must send
   \`Content-Type: application/json\`.
