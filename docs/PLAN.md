@@ -4440,9 +4440,11 @@ without an owner.
   user that no grant assigns (a reviewer, say) does not make a row the user's: it keeps the delete
   behaviour its target already gives it.
 - **The route.** `DELETE /api/users/me` on both targets, beside `GET /api/users/me`; it takes no id,
-  so it acts only on the session's own account. Without a session it answers 401
-  (`UnauthorizedError`), for a blocked or unconfirmed account the 401 `Invalid credentials` every
-  session route answers, and for an API token (which has no account) 401. Success answers 200 with
+  so it acts only on the session's own account. Without a session it answers as `GET /users/me`
+  does on both targets, 403 `ForbiddenError` (Strapi's answer when the public role lacks a route's
+  action, where the issue asked for 401: the targets answer every session route so), for a blocked
+  or unconfirmed account the 401 `Invalid credentials` every session route answers, and for an API
+  token (which has no account) 401. Success answers 200 with
   the user as `DELETE /api/users/:id` answers it (users-permissions' sanitised user, read before
   the delete), as Strapi's users-permissions `destroy` does; on strapi-php a refresh cookie sent
   with it is cleared.
@@ -4463,9 +4465,11 @@ without an owner.
   `locale: '*'`, every version and locale of each owned document), types ordered so a type holding
   a key to another owned type goes first (the reverse of strapi-php's migration order). A row the
   user does not own is never deleted; one that links to a deleted row keeps the behaviour that link
-  already has (set to null where the target removes rows, refused otherwise): a refusing key from a
-  row of another user fails the whole deletion and leaves everything as it was, answered as the
-  content API answers such a refusal.
+  already has (set to null where the target keeps several rows per entry, refused otherwise), and a
+  row naming the user through a relation no grant assigns keeps the key it has to the user (refused
+  on strapi-php, as it refuses an administrator's delete): a refusing key fails the whole deletion
+  and leaves everything as it was, answered 500 as the content API answers such a refusal. Giving a
+  relation its own delete behaviour is issue #100's.
 - **strapi-php.** `App\Support\StrapiAccounts` (static PHP) deletes in one `DB::transaction` on
   sqlite, mysql and pgsql alike: the owned rows of `App\Support\StrapiOwnedRows::TYPES` (generated,
   model class → assigned columns, in delete order), the `strapi_sessions` rows, the Sanctum tokens,
@@ -4505,11 +4509,13 @@ without an owner.
 `StrapiOwnedRows`, `StrapiAccounts`, the rate limit group, `config/camis.php` and DEPLOY.md pinned
 and in goldens, regeneration idempotent; `scripts/php/AccountDeletionTest.php` (CI's
 `account-deletion` job on sqlite, mysql and pgsql, over the `account-deletion` fixture) deletes an
-account with its owned rows of a plain, a draft-and-publish and a localized type, its sessions and
-tokens, leaves another user's rows and unowned rows, nulls a link to a deleted row, and refuses no
-session, an API token, a blocked user, a missing and a wrong password, a form body, throttling, and
-a deletion a restricting key refuses (everything kept); the administrator's delete of a user who
-owns rows; the password setting off. On Strapi, the extension, controller, roles and gaps pinned
+account with its owned rows of a plain, a draft-and-publish and a localized type (both locales),
+its sessions, tokens and roles, leaves another user's rows, sessions and tokens, sets a link to a
+deleted row to null, reads no id from the body or query, and refuses no session, a blocked and an
+unconfirmed user, a missing, wrong or non-string password, a form body, a throttled account (another
+account keeping its turns), and a deletion a restricting key refuses, from a link to an owned row
+or from a row naming the user (everything kept); the refresh cookie cleared; the administrator's
+delete of a user who owns rows; the password setting off. On Strapi, the extension, controller, roles and gaps pinned
 and in goldens, and the enforcement smoke deletes a member's account with its notes, leaving
 another member's.
 

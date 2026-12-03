@@ -287,6 +287,11 @@ export const emitStrapiRoutes = (
   const ownThrottled = secured
     ? "->middleware([StrapiJsonBody::class, StrapiThrottle::class.':password-change'])"
     : "->middleware([StrapiJsonBody::class, 'auth:sanctum', StrapiActiveUser::class, StrapiThrottle::class.':password-change'])";
+  // Deleting the session's own account checks its current password too, so it has a bucket of its
+  // own, counted per account like a password change.
+  const ownDeletion = secured
+    ? "->middleware([StrapiJsonBody::class, StrapiThrottle::class.':account-deletion'])"
+    : "->middleware([StrapiJsonBody::class, 'auth:sanctum', StrapiActiveUser::class, StrapiThrottle::class.':account-deletion'])";
   // Strapi grants these to its public role alone, so a session is refused on them.
   const guestOnly = usersPermissions ? ", StrapiCredentials::class.':guest'" : "";
   // Each group of credential routes has a bucket of its own, so one cannot use up another.
@@ -356,6 +361,7 @@ ${services.map((r) => `    ${r}`).join("\n")}`;
         Route::put('/users/{id}', [UserController::class, 'update']);
         Route::delete('/users/{id}', [UserController::class, 'destroy']);`;
   const ownRoutes = `Route::get('/users/me', [UserController::class, 'me'])${own};
+        Route::delete('/users/me', [UserController::class, 'destroyMe'])${ownDeletion};
         Route::post('/auth/change-password', [AuthController::class, 'changePassword'])${ownThrottled};
         Route::post('/auth/logout', [SessionController::class, 'logout'])${ownWrite};
         Route::get('/auth/sessions', [SessionController::class, 'sessions'])${own};

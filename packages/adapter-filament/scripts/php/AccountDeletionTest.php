@@ -141,7 +141,8 @@ class AccountDeletionTest extends TestCase
         $ada = $this->account('ada');
         $this->ownRows($this->token($ada));
 
-        $this->deleteMe(null)->assertUnauthorized()->assertJsonPath('error.name', 'UnauthorizedError');
+        // As GET /users/me answers it, and Strapi: the public role holds no such action.
+        $this->deleteMe(null)->assertForbidden()->assertJsonPath('error.name', 'ForbiddenError');
         $this->assertKept($ada, 5);
     }
 
