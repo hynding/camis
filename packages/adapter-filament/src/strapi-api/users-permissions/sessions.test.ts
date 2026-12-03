@@ -234,6 +234,20 @@ describe("users-permissions sessions", () => {
     expect(deploy).not.toContain("the blocked and unconfirmed errors");
   });
 
+  // A version published before the json fix holds the text encoded twice, and nothing can tell it
+  // from a json string the author meant, so the operator must publish those documents again.
+  it("tells an operator that versions published before the json fix keep a JSON string until published again", () => {
+    const upgrading = content("DEPLOY.md");
+    const section = upgrading.slice(upgrading.indexOf("### Upgrading"));
+    for (const text of [
+      "a version published before this change holds a json field (and a blocks field) as a JSON string",
+      "until the document is published again",
+      "publish affected documents again after upgrading",
+      "a JSON string is itself a valid json value",
+    ])
+      expect(section).toContain(text);
+  });
+
   // The bound's two costs, the store a count needs and the collation a lookup runs through are
   // the operator's choices, so each must be written down.
   it("documents the mail burst's trade-off, the cache store counts need and the collation", () => {
