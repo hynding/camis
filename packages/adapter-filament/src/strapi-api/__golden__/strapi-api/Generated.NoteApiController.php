@@ -8,6 +8,7 @@ namespace App\Http\Controllers\Api\Generated;
 use App\Http\Controllers\Controller;
 use App\Http\Serializers\NoteSerializer;
 use App\Models\Note;
+use App\Support\StrapiJson;
 use App\Support\StrapiPopulate;
 use App\Support\StrapiQuery;
 use App\Support\StrapiRelations;
@@ -70,7 +71,7 @@ class NoteApiController extends Controller
     public function store(Request $request): JsonResponse
     {
         $this->authorize('create', Note::class);
-        $wire = NoteSerializer::fromWire((array) $request->input('data', []));
+        $wire = NoteSerializer::fromWire(StrapiJson::data($request, NoteSerializer::JSON));
         $links = StrapiRelations::read(array_diff_key((array) $request->input('data', []), ['owner' => true]), NoteSerializer::FIELDS, $request->user());
         $m = new Note($wire['columns']);
         $m->owner_id = $request->user()?->id;
@@ -93,7 +94,7 @@ class NoteApiController extends Controller
     /** The update, or the creation of a missing entry, while this write holds its key. */
     protected function upsert(Request $request, string $key): JsonResponse
     {
-        $wire = NoteSerializer::fromWire((array) $request->input('data', []));
+        $wire = NoteSerializer::fromWire(StrapiJson::data($request, NoteSerializer::JSON));
         $links = StrapiRelations::read(array_diff_key((array) $request->input('data', []), ['owner' => true]), NoteSerializer::FIELDS, $request->user());
         $m = $this->scoped($request)->where(self::KEY, $key)->first();
         if ($m !== null && Gate::allows('view', $m)) {

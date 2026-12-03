@@ -174,7 +174,7 @@ describe("emitField", () => {
     const f = emitField({ type: "json", name: "meta" } as Field);
     expect(f.formComponent).toBe("JsonEditor::make('meta')");
     expect(f.formImport).toBe("App\\Filament\\Forms\\JsonEditor");
-    expect(f.cast).toBe("'array'");
+    expect(f.cast).toBe("\\App\\Casts\\JsonCast::class");
   });
   it("checks a pattern in the admin form, as a PCRE whose delimiter cannot clash", () => {
     expect(

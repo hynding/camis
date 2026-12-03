@@ -57,6 +57,12 @@ describe("json fields on the Strapi API style", () => {
     expect(serializer).toContain("use App\\Support\\StrapiJson;");
   });
 
+  it("Layout serializer golden (json fields on the entry, in components, items and a zone)", async () => {
+    await expect(content("app/Http/Serializers/LayoutSerializer.php")).toMatchFileSnapshot(
+      "../__golden__/strapi-api/LayoutSerializer.php",
+    );
+  });
+
   it("writes the json fields as the body sent them, on create and update", () => {
     const controller = content("app/Http/Controllers/Api/Generated/LayoutApiController.php");
     expect(

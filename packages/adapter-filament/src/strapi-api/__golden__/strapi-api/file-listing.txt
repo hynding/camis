@@ -1,5 +1,6 @@
 overwrite DEPLOY.md
 overwrite app/Auth/CamisAdminUserProvider.php
+overwrite app/Casts/JsonCast.php
 overwrite app/Console/Commands/CamisAdmin.php
 overwrite app/Console/Commands/CamisSchemaSync.php
 overwrite app/Console/Commands/StrapiExport.php
@@ -389,6 +390,7 @@ overwrite app/Support/StrapiHashes.php
 overwrite app/Support/StrapiHomepage.php
 overwrite app/Support/StrapiImport.php
 overwrite app/Support/StrapiItems.php
+overwrite app/Support/StrapiJson.php
 overwrite app/Support/StrapiLinkOrder.php
 overwrite app/Support/StrapiLinkPivot.php
 overwrite app/Support/StrapiLocales.php
