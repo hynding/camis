@@ -26,7 +26,11 @@ const bundle = (fields: IrBundle["document"]["contentTypes"][number]["fields"]):
   roles: [],
 });
 
-const RUNTIME = ["app/Support/JsonText.php", "app/Filament/Forms/JsonEditor.php"];
+const RUNTIME = [
+  "app/Support/JsonText.php",
+  "app/Filament/Forms/JsonEditor.php",
+  "app/Casts/JsonCast.php",
+];
 
 describe("json fields on the Filament target", () => {
   const withJson = filamentAdapter.generate(bundle([{ type: "json", name: "meta" }]), {
@@ -42,6 +46,17 @@ describe("json fields on the Filament target", () => {
       projectName: "blog",
     });
     for (const p of RUNTIME) expect(without.files.map((f) => f.path)).not.toContain(p);
+  });
+
+  // Laravel's array cast compares two values by their arrays, where `{}` is `[]`: a change between
+  // them would be taken for none and not saved. JsonCast reads as the array cast does and leaves
+  // the comparison to the stored text.
+  it("stores a json field through JsonCast, so a change between {} and [] is saved", () => {
+    expect(content("app/Models/Article.php")).toContain("'meta' => \\App\\Casts\\JsonCast::class,");
+    const cast = content("app/Casts/JsonCast.php");
+    expect(cast).toContain("final class JsonCast implements CastsAttributes");
+    expect(cast).toContain("Json::decode($value, true)");
+    expect(cast).toContain("Json::encode($value)");
   });
 
   it("shows the stored JSON itself, so an empty object stays an object", () => {

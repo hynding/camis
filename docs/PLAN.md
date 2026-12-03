@@ -4535,6 +4535,152 @@ delete of a user who owns rows; the password setting off. On Strapi, the extensi
 the copied runtime compiling under the generated project's tsconfig, regeneration idempotent; the
 enforcement smoke deletes a member's account with its notes, leaving another member's.
 
+## Phase 105 — a json field keeps `{}` apart from `[]` on the Strapi API style (`adapter-filament`)
+
+Issue #139. On strapi-php a json field holding an empty object was answered as an empty list, at
+any depth: `{}` came back `[]`, and `{"z":1,"modules":{},"a":{"y":{},"b":2}}` came back
+`{"z":1,"modules":[],"a":{"y":[],"b":2}}`, in the create and update answers and every read. PHP
+decodes a JSON object to an array, where an empty object and an empty list are the same empty
+array and an object whose keys run 0, 1, ... is a list, and all three of the field's paths did so:
+the request body (Laravel's `input()`), the model's `array` cast, and so the answer. Strapi keeps
+them apart.
+
+- **Writes.** A controller of a type that writes a json field reads its body through
+  `StrapiJson::data($request, Serializer::JSON)`: the `data` that `input()` gives, with the value of
+  each json field taken back from the body decoded with its objects as objects. `JSON` (generated
+  in the serializer) names each json field's path: on the entry, in an embedded component, in a
+  repeatable's items (`*`), in a repeatable inside those, and in a dynamic zone's items of the
+  member holding it (`['__component' => uid]`). Nothing else in the body changes: a component, an
+  item or a zone sent as `{}` is read as before.
+- **Storage.** A json field is stored through `App\Casts\JsonCast` in place of Laravel's `array`
+  cast, on both API styles: it reads as the array cast does and encodes as it does, but leaves
+  Eloquent to compare the stored text, where the array cast compared two values by their arrays
+  and took a change between `{}` and `[]` for none, which was then not saved.
+- **Answers.** The serializer answers a json field from its stored text (`StrapiJson::read`),
+  decoded with an object PHP would read as a list kept an object; any other object is an array, as
+  the cast reads it.
+- **Draft and publish.** Publishing copied the draft's stored columns through `forceFill`, which
+  ran the json column's text through the cast again and stored it as a JSON string; the copy now
+  takes the stored columns as they are (`setRawAttributes`).
+
+Nothing changes for any other value: key order, numbers, `null`, scalars and lists at the top
+level, and how an answer escapes slashes and unicode are as before. A json column keeps its key
+order on SQLite (text) and PostgreSQL (`json`); MySQL's JSON column orders an object's keys itself,
+as it did before, so the test compares key order on SQLite and PostgreSQL only and the kinds of
+every value on all three. On MySQL the JSON column hands back normalised text, so a json field
+sent in an update is written again even when unchanged, which is harmless.
+
+**Tests:** `json-values.test.ts` (the JSON paths, the reads, the controllers, the cast, and
+StrapiJson's decoding and restoring run by PHP) and goldens (`LayoutSerializer.php` new),
+regeneration idempotent; `scripts/php/JsonObjectsTest.php` (CI's `json-objects` job over the
+`json-objects` fixture, on sqlite, mysql and pgsql) sends bodies as JSON text and checks the create
+and update answers and the single and list reads for a top-level and nested `{}` and `[]`, a mix,
+keys that look like indexes, a list of empty objects, deep nesting, a string, a number and null, a
+change between `{}` and `[]` saved, the json fields of an embedded component, a repeatable's items,
+a repeatable inside each, a dynamic zone's item, an empty component and item read as before, and a
+draft-and-publish type's draft and published version. SQLite and PostgreSQL ran locally; MySQL runs
+only in CI.
+
+Not done (the same loss, on paths this phase does not change):
+
+- **Versions published before this change.** They hold a json field (and a blocks field) as a JSON
+  string, and answer it as a string until the document is published again; there is no automatic
+  repair, since a JSON string is itself a valid json value. DEPLOY.md's Upgrading section tells the
+  operator to publish affected documents again.
+- **Rows that stored `[]` where `{}` was meant** before this change cannot be recovered.
+- **GraphQL.** A query reads an entry through the REST controller and decodes its answer to arrays
+  (`StrapiGraphql::dispatch`), so a json field's `{}` is answered `[]`; a mutation's variables are
+  decoded to arrays and sent on as JSON, so it writes `[]`.
+- **The admin's MCP tools** (`StrapiMcpContentManager::create` and `change`) write through
+  `fromWire` with the tool's arguments decoded to arrays.
+- **Data transfer.** The export decodes a json column to arrays (`StrapiExport::json`) and the
+  import decodes each archived record to arrays, so an archive carries `[]` for `{}` both ways.
+- **The Strapi storage layout** answers a json field through its cast and writes it from the body
+  decoded to arrays.
+- **The Laravel API style** validates and stores a json field from the body decoded to arrays and
+  answers it through the model's cast. Its admin and the Strapi API style's keep `{}` (JsonEditor
+  reads the stored text and saves objects as objects), and an admin save now goes through
+  JsonCast's comparison as well.
+
+
+## Phase 106 — an account still to be confirmed signs in as a wrong password while accounts are hidden (`adapter-filament`, `adapter-strapi`)
+
+Issue #140. With `CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE` on and email confirmation on, strapi-php told
+whether an address had an account by registration and sign-in together: registering address X
+with a password of the caller's own answers `{email, sent: true}` whether or not X has an account,
+and an existing account keeps its password; signing in as X with that password then answered 400
+`ApplicationError` "Your account email is not confirmed" when X was new, and 400 `ValidationError`
+"Invalid identifier or password" when it was not. The emitted `AuthController::login`
+(`users-permissions/auth.ts`) checked `confirmed` after the password whatever the setting.
+
+- **Sign-in.** With accounts hidden an account still to be confirmed answers its right password as
+  a wrong password and an unknown name do: 400 `ValidationError` "Invalid identifier or password",
+  the same body byte for byte and the same headers, by address (in any case) or by username, and
+  over GraphQL's `login`, which runs the same controller. With the setting off it answers Strapi's
+  `ApplicationError` "Your account email is not confirmed", as before.
+- **Throttle and time.** The sign-in turn is taken for the name given before any lookup
+  (`StrapiRateLimits::refuseNamed`), so a refused sign-in to an unconfirmed account takes one turn,
+  as a wrong password and an unknown name do, and the first attempt past the rate answers 429
+  for each alike. Every
+  sign-in already checked exactly one hash (`StrapiHashes::matches`, against the stand-in for no
+  account); the unconfirmed one checks the account's own and hashes nothing again, so it takes the
+  time a wrong password takes (the test compares the hash count and, at cost 11, the medians).
+- **The other answers**, checked for the same oracle with the setting on: recovery
+  (`forgot-password`) answers `{"ok":true}` for a registered, unconfirmed, blocked and unknown
+  address alike; the confirmation resend `{"email": ..., "sent": true}` alike; a used confirmation
+  code answers as an unknown one (400 "Invalid token"), and `reset-password` takes only a code; a
+  registered address registered again in another case is the registered one (stored lowercased)
+  and answers as a new address does, keeping its password, and one with spaces around it is
+  refused as an invalid email whether or not it is known. `change-password` and `GET`/`DELETE
+  /api/users/me` need a session that `StrapiActiveUser` refuses for an account still to be
+  confirmed (one is issued by `reset-password` only to whoever holds the mailbox). None needed a
+  change.
+- **Blocked.** A blocked account still answers "Your account has been blocked by an administrator"
+  after its right password, as Strapi does: a registration cannot set the password of an account
+  that exists, and one that makes a new account blocked (a project allowing `blocked` among the
+  register fields) makes it unconfirmed too, which answers first, so only whoever holds the
+  password learns it, and they could sign in were it not blocked. A blocked account still to be
+  confirmed answers as a wrong password.
+- **Confirming.** A refused sign-in no longer says the account waits on its email. The intended
+  flow: the client tells every refused sign-in to look for the confirmation mail and offers to send
+  it again through `send-email-confirmation`, whose answer is the same for every address and which
+  mails only an account still to be confirmed (within `CAMIS_ACCOUNT_MAIL_PER_HOUR`); following its
+  link confirms the account, which then signs in. DEPLOY.md says so, in the setting's section and
+  under Upgrading.
+- **Strapi.** Strapi's users-permissions answers a taken address ("Email or Username are already
+  taken"), an unconfirmed or blocked account after its right password, and a confirmed or blocked
+  account's resend ("Already confirmed", "User blocked") each in its own words, and the generated
+  project keeps them: equalising sign-in alone in the users-permissions extension would hide
+  nothing while registration names a taken address, and hiding that means replacing registration
+  and the resend and mailing a taken address instead, which the plugin does not do. The gap report
+  says so on every project (`accountExistence`, a downgrade). The Strapi storage layout of
+  strapi-php, whose own register and login answer Strapi's errors and do not read the setting,
+  reports `accountExistence` too.
+
+Unchanged: the setting off, the auth vectors CI records with it off, every answer without email
+confirmation (registration cannot be uniform then, as Phase 96's notes say), the blocked error, and
+what DEPLOY.md lists as still distinguishable apart from the unconfirmed error.
+
+Not done:
+
+- **The blocked error** stays told apart for whoever holds the password; hiding it would leave a
+  blocked owner without a reason, and the operator may prefer that. A decision, not a gap.
+- **Timing left as documented**: a new registration's insert, a stored hash of another cost (an
+  imported account until its first sign-in), the first sign-in for no account after the cache is
+  cleared (it makes the stand-in hash once), and account mail under mod_php or `artisan serve`.
+- **The Strapi target and the storage layout** keep Strapi's answers (reported, above).
+
+**Tests:** `scripts/php/AccountExistenceTest.php`, a new step of CI's `strapi-api` job that runs it
+on the job's database (sqlite, mysql and pgsql), covers the issue's sequence (register a new and a
+registered address with a chosen password, then sign in with it, equal to a wrong password and an
+unknown address byte for byte, and the registered account keeps its password), GraphQL's login, the
+setting off, the resend and a confirmed account signing in, the blocked cases, the throttle turns,
+one hash check on every refused sign-in, the timing, recovery, the resend and used codes, and an
+address in another case or with spaces; `users-permissions.test.ts`, `sessions.test.ts`
+(DEPLOY.md), the auth controller's golden (regenerated, a second run unchanged), the Strapi target's
+`account-existence.test.ts` and gap lists, and the storage layout's gap report. SQLite and
+PostgreSQL 16 ran locally (`AuthSecurityTest.php` on SQLite as well); MySQL runs only in CI.
+
 ---
 
 ## Sequencing rationale (quick reference)

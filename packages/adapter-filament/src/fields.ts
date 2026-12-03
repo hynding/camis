@@ -239,7 +239,7 @@ const base = (field: Field, c: string): Base => {
         tableColumn: `TextColumn::make('${c}')`,
         formImport: "App\\Filament\\Forms\\JsonEditor",
         tableImport: TEXT_COLUMN,
-        cast: "'array'",
+        cast: "\\App\\Casts\\JsonCast::class",
       };
     case "blocks":
       return {

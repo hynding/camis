@@ -43,6 +43,7 @@ import {
 import { apiCustomSeed, emitApiController, emitApiRoutes } from "./api";
 import { emitBlocksFiles, hasBlocksFields } from "./blocks";
 import { emitJsonEditorFiles, hasJsonFields } from "./json-editor";
+import { jsonCastFiles } from "./json-cast";
 import { deployFile } from "./deploy";
 import { emitField, isSupportedField, type FieldEmit } from "./fields";
 import { emitHookFiles } from "./hooks/emit";
@@ -522,6 +523,7 @@ export const filamentAdapter: GenerateAdapter = {
       files.push(...emitBlocksFiles(fileModel !== undefined));
     }
     if (storage !== "strapi" && hasJsonFields(doc)) files.push(...emitJsonEditorFiles());
+    files.push(...jsonCastFiles(doc));
     if (storage !== "strapi") {
       const admin = emitAdminAccessFiles(ir.roles);
       files.push(...admin.files);

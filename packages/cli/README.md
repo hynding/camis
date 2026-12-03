@@ -428,8 +428,11 @@ database made before this keeps its string columns until a migration changes the
   days by default; `CAMIS_ACCESS_TOKEN_LIFESPAN` in refresh mode); Laravel's
   `SANCTUM_TOKEN_EXPIRATION` is not read, and `expiration` in `config/sanctum.php` stays null.
   `CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE` (on by default) keeps registration, the confirmation resend
-  and sign-in from telling whether an account exists (fully with email confirmation on), auth
-  writes take only JSON bodies (415 otherwise), and refresh-mode token answers add `expiresIn`.
+  and sign-in from telling whether an account exists (fully with email confirmation on, where an
+  account still to be confirmed answers its right password as a wrong one, so a client tells every
+  refused sign-in to look for the confirmation mail), auth writes take only JSON bodies (415
+  otherwise), and refresh-mode token answers add `expiresIn`. The Strapi target and the Strapi
+  storage layout answer Strapi's own errors, which tell, and report it (`accountExistence`).
   An IR endpoint's declared guards (`throttle`, `maxBodyBytes`, `accepts`, `crossOrigin`) are
   checked at its route before its handler runs, as `config/camis-endpoints.php` states them (429,
   415, 413; a cross-origin endpoint answers any origin without credentials); each throttle is

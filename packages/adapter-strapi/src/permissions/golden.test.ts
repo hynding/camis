@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import { strapiAdapter } from "../generate";
 import { permissionsBundle } from "../__fixtures__/permissions";
 
+// Named one by one so a gap of some other feature that starts with "account" is not hidden.
+const ACCOUNT_FEATURES = [
+  "accountDeletion",
+  "accountDeletionAdminDelete",
+  "accountDeletionRole",
+  "accountExistence",
+];
+
 describe("permissions golden", () => {
   const result = strapiAdapter.generate(permissionsBundle, { projectName: "blog" });
 
@@ -45,8 +53,8 @@ describe("permissions golden", () => {
     await expect(apiRoles).toMatchFileSnapshot("../__golden__/permissions.api-roles.json");
   });
   // The Editor's condition is enforced by the generated controller, so nothing is reported.
-  it("gap report holds only account deletion's: the content API enforces the Editor's condition", () => {
-    expect(result.gaps.gaps.filter((g) => !g.feature.startsWith("accountDeletion"))).toEqual([]);
+  it("gap report holds only the account routes': the content API enforces the Editor's condition", () => {
+    expect(result.gaps.gaps.filter((g) => !ACCOUNT_FEATURES.includes(g.feature))).toEqual([]);
   });
   it("regeneration is idempotent", () => {
     const again = strapiAdapter.generate(permissionsBundle, { projectName: "blog" });

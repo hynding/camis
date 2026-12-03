@@ -36,7 +36,7 @@ class Note extends Model
     protected function casts(): array
     {
         return [
-            'tags' => 'array',
+            'tags' => \App\Casts\JsonCast::class,
             'occurred_at' => 'datetime',
         ];
     }

@@ -111,7 +111,13 @@ import {
   linkOrderColumns,
   toOneLinkOrders,
 } from "./core/link-order";
-import { emitSerializer, statesDecimalDigits, zoneItemsStateDigits } from "./core/serializer";
+import {
+  emitSerializer,
+  statesDecimalDigits,
+  writesJson,
+  zoneItemsStateDigits,
+} from "./core/serializer";
+import { emitStrapiJson, JSON_PATH } from "./core/json-runtime";
 import {
   emitRoleController,
   emitSessionController,
@@ -487,6 +493,8 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   files.push({ path: "app/Http/Middleware/StrapiJsonBody.php", content: emitStrapiJsonBody() });
   files.push({ path: "app/Support/StrapiError.php", content: emitStrapiError() });
   if (emitted.some(upserts)) files.push({ path: UPSERTS_PATH, content: emitStrapiUpserts() });
+  if ([...shapes.values()].some((shape) => writesJson(shape)))
+    files.push({ path: JSON_PATH, content: emitStrapiJson() });
   // Filters, imports and writes compare and keep a decimal stating its digits exactly.
   const statesDigits = [...shapes.values()].some(statesDecimalDigits);
   files.push({

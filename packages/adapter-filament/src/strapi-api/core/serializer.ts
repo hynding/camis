@@ -43,6 +43,8 @@ const read = (s: WireScalar, src: string, layout: StorageLayout): string => {
   if (DATETIME.has(s.type)) return `${col}${ZULU_MS}`;
   // Strapi sends a timestamp as its epoch in milliseconds, as a string.
   if (s.type === "timestamp") return `${col} === null ? null : (string) ${col}->getTimestampMs()`;
+  // The stored text, not the cast's array, in which an empty object is an empty list.
+  if (s.type === "json" && layout === "laravel") return `StrapiJson::read(${src}, '${s.column}')`;
   return col;
 };
 
@@ -553,6 +555,51 @@ const writesScalar = (
   ].some(which);
 };
 
+/** One step of a json field's path in a write: a key, `*` (each item of a list) or a zone's member. */
+type JsonSegment = string | { component: string };
+
+/**
+ * The path of each json field a write holds, which StrapiJson reads from the body as sent: on the
+ * entry, in an embedded component, in a repeatable's items and the repeatables inside them, and in
+ * a dynamic zone's items of the member holding it.
+ */
+export const jsonPaths = (shape: WireShape, zones: readonly WireZone[]): JsonSegment[][] => {
+  const own = (scalars: readonly WireScalar[]): JsonSegment[][] =>
+    scalars.filter((s) => s.type === "json").map((s) => s.key);
+  const items = (children: readonly WireChild[]): JsonSegment[][] =>
+    children.flatMap((c) =>
+      [...own(c.scalars), ...items(c.children)].map((path) => [...c.key, "*", ...path]),
+    );
+  return [
+    ...own(shape.scalars),
+    ...items(shape.children),
+    ...zones.flatMap((z) =>
+      z.members.flatMap((m) =>
+        [...own(m.scalars), ...items(m.children)].map((path) => [
+          z.key,
+          { component: m.uid },
+          ...path,
+        ]),
+      ),
+    ),
+  ];
+};
+
+/** Whether a write of the shape holds a json field, read from its body by StrapiJson. */
+export const writesJson = (shape: WireShape, layout: StorageLayout = "laravel"): boolean =>
+  layout === "laravel" && jsonPaths(shape, shape.zones).length > 0;
+
+const jsonSegment = (segment: JsonSegment): string =>
+  typeof segment === "string" ? `'${segment}'` : `['__component' => '${segment.component}']`;
+
+const jsonConstant = (shape: WireShape): string =>
+  `\n    /** Each json field's path in a write, which StrapiJson reads from the body as sent: '*' is each item of a list, ['__component' => uid] each item of a dynamic zone that is that component. */\n    public const JSON = [\n${jsonPaths(
+    shape,
+    shape.zones,
+  )
+    .map((path) => `${UNIT}${UNIT}[${path.map(jsonSegment).join(", ")}],`)
+    .join("\n")}\n    ];\n`;
+
 /** Whether a zone's item writes a decimal stating its digits, whose refusal names its place. */
 export const zoneItemsStateDigits = (shape: WireShape): boolean =>
   shape.zones.some((z) => z.members.some(statesDigits));
@@ -655,11 +702,13 @@ export const emitSerializer = (shape: WireShape, layout: StorageLayout = "larave
   const decimalHelperBody = writesScalar(shape, zones, (s) => s.digits !== undefined)
     ? decimalHelper
     : "";
+  const json = writesJson(shape, layout);
   const zoneImport = [
     ...(decimalHelperBody === ""
       ? []
       : ["\nuse App\\Support\\DecimalDigits;", "\nuse App\\Support\\StrapiError;"]),
     ...(shape.children.some(itemsLinkAnything) ? ["\nuse App\\Support\\StrapiItems;"] : []),
+    ...(json ? ["\nuse App\\Support\\StrapiJson;"] : []),
     ...(zones.length === 0 ? [] : ["\nuse App\\Support\\StrapiZones;"]),
   ].join("");
   return `<?php
@@ -672,7 +721,7 @@ namespace App\\Http\\Serializers;
 use App\\Models\\${shape.model};${zoneImport}
 
 final class ${shape.model}Serializer
-{${layout === "laravel" ? fieldsConstant(shape) : ""}
+{${layout === "laravel" ? fieldsConstant(shape) : ""}${json ? jsonConstant(shape) : ""}
     /** Strapi-shaped wire object: camelCase keys, nested components, null where there is no value. */
     public static function toWire(${shape.model} $m): array
     {

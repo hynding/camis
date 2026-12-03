@@ -161,7 +161,11 @@ ${
             throw StrapiError::validation('Invalid identifier or password');
         }
         if ((bool) (StrapiUsers::advanced()['email_confirmation'] ?? false) && ! (bool) $user->confirmed) {
-            throw StrapiUsers::application('Your account email is not confirmed');
+            // A registration sets the password of a new account only, so saying the account waits
+            // on its email would tell whoever registered the address that it was new.
+            throw StrapiUsers::hidesAccounts()
+                ? StrapiError::validation('Invalid identifier or password')
+                : StrapiUsers::application('Your account email is not confirmed');
         }
         if ((bool) $user->blocked) {
             throw StrapiUsers::application('Your account has been blocked by an administrator');

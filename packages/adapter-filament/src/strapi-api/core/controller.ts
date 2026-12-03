@@ -14,6 +14,7 @@ import {
 import { strapiControllerParts } from "../storage/controller-storage";
 import type { ControllerLink } from "../storage/names";
 import { itemsLinkAnything } from "./items-runtime";
+import { writesJson } from "./serializer";
 import type { WireShape } from "./wire-shape";
 
 // The link shape is named by `storage/names.ts` (alongside `ownerLinks`, which builds it);
@@ -108,6 +109,15 @@ ${emptyDelete}            return response()->json(null, 204);
 `;
 };
 
+/**
+ * The request's data as the serializer writes it: a type holding a json field takes each from the
+ * body as sent (StrapiJson), where `input()` reads an empty object as an empty list.
+ */
+const wireData = (shape: WireShape): string =>
+  writesJson(shape)
+    ? `StrapiJson::data($request, ${shape.model}Serializer::JSON)`
+    : "(array) $request->input('data', [])";
+
 /** The request's data as relation input, without the relations a grant assigns: those stay the caller's. */
 const linkData = (assigns: string[]): string =>
   assigns.length === 0
@@ -182,13 +192,13 @@ ${assignBlock}${persist("")}
     showBody: `${auth(`$this->authorize('viewAny', ${M}::class);`)}        $m = $this->find($request, $key);
 
         return response()->json(['data' => $this->wire($request, $m), 'meta' => new \\stdClass()]);`,
-    storeBody: `${createCheck(spec)}${validate(spec, "true")}        $wire = ${S}::fromWire((array) $request->input('data', []));
+    storeBody: `${createCheck(spec)}${validate(spec, "true")}        $wire = ${S}::fromWire(${wireData(shape)});
 ${readLinks}
         $m = new ${M}($wire['columns']);
 ${madeCheck(spec)}${assignBlock}${persist("")}
 
         return response()->json(['data' => $this->wire($request, $m->fresh()), 'meta' => new \\stdClass()], 201);`,
-    updateBody: `        $wire = ${S}::fromWire((array) $request->input('data', []));
+    updateBody: `        $wire = ${S}::fromWire(${wireData(shape)});
 ${readLinks}
         $m = $this->scoped($request)->where(self::KEY, $key)->first();
         if ($m !== null${secured ? ` && Gate::allows('view', $m)` : ""}) {
@@ -298,13 +308,13 @@ ${notFound}${auth(`$this->authorize('delete', $m);`)}        StrapiDocuments::de
     query: versioned
       ? "StrapiDocuments::version($this->documents($request), $request->query())"
       : "$this->documents($request)",
-    storeBody: `${createCheck(spec)}${validate(spec, "true")}        $wire = ${S}::fromWire((array) $request->input('data', []));
+    storeBody: `${createCheck(spec)}${validate(spec, "true")}        $wire = ${S}::fromWire(${wireData(shape)});
 ${readLinks}
         $m = new ${M}($wire['columns']);
 ${localized ? `${STMT}$m->locale = ${forWrite};\n` : ""}${madeCheck(spec)}${assignBlock}${persist("")}
 
         return response()->json(['data' => $this->wire($request, $m->fresh()), 'meta' => new \\stdClass()], 201);`,
-    updateBody: `        $wire = ${S}::fromWire((array) $request->input('data', []));
+    updateBody: `        $wire = ${S}::fromWire(${wireData(shape)});
 ${readLinks}
         $m = ${lookup}${missingLocale};
 ${notFound}${auth(`$this->authorize('update', $m);`)}${validate(spec, localized ? "! $m->exists" : "false", STMT, "", "$key")}${persist(`${STMT}    $m->fill($wire['columns']);\n`)}
@@ -369,6 +379,7 @@ export const emitGeneratedController = (spec: ControllerSpec): string => {
     ...parts.uses,
     ...(single ? ["App\\Support\\StrapiError"] : []),
     ...(shape.upsert ? ["App\\Support\\StrapiUpserts"] : []),
+    ...(spec.layout !== "strapi" && writesJson(shape) ? ["App\\Support\\StrapiJson"] : []),
     ...(validated ? ["App\\Support\\StrapiValidator"] : []),
     ...(secured ? ["Illuminate\\Foundation\\Auth\\Access\\AuthorizesRequests"] : []),
     "Illuminate\\Database\\Eloquent\\Builder",

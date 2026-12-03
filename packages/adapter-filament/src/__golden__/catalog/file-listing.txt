@@ -1,5 +1,6 @@
 overwrite DEPLOY.md
 overwrite app/Auth/CamisAdminUserProvider.php
+overwrite app/Casts/JsonCast.php
 overwrite app/Console/Commands/CamisAdmin.php
 overwrite app/Filament/Forms/JsonEditor.php
 overwrite app/Filament/Pages/AdminProfile.php
