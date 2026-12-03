@@ -4513,6 +4513,12 @@ without an owner.
   IR does not declare `authenticated`, the role users-permissions gives a new account: no grant
   gives it the action, so its users cannot delete their accounts until an administrator grants it.
   The Strapi storage layout of strapi-php adds account deletion to its users-permissions gap.
+- **Known limit (Strapi), issue #136.** A role that may update rows it does not own and whose own
+  grants do not assign the owner relation writes that relation itself on the Strapi target (the
+  `userRelationWrite` downgrade), so it can name itself the owner of such a row and then delete
+  the document with its account. The Strapi API style of strapi-php drops every assigned field
+  from every API write, so it cannot there. Until the Strapi target does the same, give such a
+  role no update over others' owned rows, or an assign of its own.
 
 **Tests:** `ownedRelations` in `permissions`; on strapi-php, the routes, `UserController`,
 `StrapiOwnedRows`, `StrapiAccounts`, the rate limit group, `config/camis.php` and DEPLOY.md pinned
