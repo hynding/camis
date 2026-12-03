@@ -4567,7 +4567,8 @@ Nothing changes for any other value: key order, numbers, `null`, scalars and lis
 level, and how an answer escapes slashes and unicode are as before. A json column keeps its key
 order on SQLite (text) and PostgreSQL (`json`); MySQL's JSON column orders an object's keys itself,
 as it did before, so the test compares key order on SQLite and PostgreSQL only and the kinds of
-every value on all three.
+every value on all three. On MySQL the JSON column hands back normalised text, so a json field
+sent in an update is written again even when unchanged, which is harmless.
 
 **Tests:** `json-values.test.ts` (the JSON paths, the reads, the controllers, the cast, and
 StrapiJson's decoding and restoring run by PHP) and goldens (`LayoutSerializer.php` new),
@@ -4582,6 +4583,11 @@ only in CI.
 
 Not done (the same loss, on paths this phase does not change):
 
+- **Versions published before this change.** They hold a json field (and a blocks field) as a JSON
+  string, and answer it as a string until the document is published again; there is no automatic
+  repair, since a JSON string is itself a valid json value. DEPLOY.md's Upgrading section tells the
+  operator to publish affected documents again.
+- **Rows that stored `[]` where `{}` was meant** before this change cannot be recovered.
 - **GraphQL.** A query reads an entry through the REST controller and decodes its answer to arrays
   (`StrapiGraphql::dispatch`), so a json field's `{}` is answered `[]`; a mutation's variables are
   decoded to arrays and sent on as JSON, so it writes `[]`.
@@ -4626,7 +4632,9 @@ and an existing account keeps its password; signing in as X with that password t
   registered address registered again in another case is the registered one (stored lowercased)
   and answers as a new address does, keeping its password, and one with spaces around it is
   refused as an invalid email whether or not it is known. `change-password` and `GET`/`DELETE
-  /api/users/me` need a session, which an unconfirmed account never gets. None needed a change.
+  /api/users/me` need a session that `StrapiActiveUser` refuses for an account still to be
+  confirmed (one is issued by `reset-password` only to whoever holds the mailbox). None needed a
+  change.
 - **Blocked.** A blocked account still answers "Your account has been blocked by an administrator"
   after its right password, as Strapi does: a registration cannot set the password of an account
   that exists, and one that makes a new account blocked (a project allowing `blocked` among the
