@@ -205,7 +205,9 @@ final class StrapiDocuments
             array_diff_key($from->getAttributes(), array_flip([$from->getKeyName(), ...$fresh])),
             array_flip(self::columns($from)),
         );
-        $to->forceFill($attributes);
+        // Raw, as the other row stores them: filled through the model's casts, a JSON column's
+        // stored text would be encoded a second time.
+        $to->setRawAttributes([...$to->getAttributes(), ...$attributes]);
         if (method_exists($to, 'publishedVersion')) {
             $to->setAttribute('published_at', $published ? now() : null);
         }
