@@ -368,6 +368,7 @@ export const emitGeneratedController = (spec: ControllerSpec): string => {
     `App\\Models\\${M}`,
     ...parts.uses,
     ...(single ? ["App\\Support\\StrapiError"] : []),
+    ...(shape.upsert ? ["App\\Support\\StrapiUpserts"] : []),
     ...(validated ? ["App\\Support\\StrapiValidator"] : []),
     ...(secured ? ["Illuminate\\Foundation\\Auth\\Access\\AuthorizesRequests"] : []),
     "Illuminate\\Database\\Eloquent\\Builder",
@@ -425,11 +426,26 @@ ${parts.showBody}
 ${parts.storeBody}
     }
 
-    public function update(Request $request, string $key): JsonResponse
+${
+  shape.upsert
+    ? `    public function update(Request $request, string $key): JsonResponse
+    {
+        // A PUT that finds no row creates one: two of one new key at once would both create it.
+        return StrapiUpserts::serialize(${M}::class, $key, fn (): JsonResponse => $this->upsert($request, $key));
+    }
+
+    /** The update, or the creation of a missing entry, while this write holds its key. */
+    protected function upsert(Request $request, string $key): JsonResponse
     {
 ${parts.updateBody}
     }
-
+`
+    : `    public function update(Request $request, string $key): JsonResponse
+    {
+${parts.updateBody}
+    }
+`
+}
     public function destroy(Request $request, string $key): JsonResponse
     {
 ${parts.destroyBody}

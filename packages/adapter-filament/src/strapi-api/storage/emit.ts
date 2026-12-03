@@ -11,6 +11,7 @@ import { emitCorsConfig } from "../core/cors";
 import { emitScopeMethod } from "../core/scope";
 import { emitSerializer } from "../core/serializer";
 import { emitStrapiValidator } from "../core/validation-runtime";
+import { emitStrapiUpserts, upserts, UPSERTS_PATH } from "../core/upserts-runtime";
 import { entityRules, VALIDATOR_PATH } from "../core/validation";
 import { wireShape } from "../core/wire-shape";
 import { emitStorageAuthController } from "./auth";
@@ -174,6 +175,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   });
   // The middleware renders the validator's.
   files.push({ path: "app/Support/StrapiError.php", content: emitStrapiError() });
+  if (emitted.some(upserts)) files.push({ path: UPSERTS_PATH, content: emitStrapiUpserts() });
   files.push({ path: "app/Http/Middleware/StrapiJsonBody.php", content: emitStrapiJsonBody() });
   files.push({
     path: "app/Console/Commands/CamisStrapiSchemaCheck.php",

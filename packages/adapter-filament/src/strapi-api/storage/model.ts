@@ -154,6 +154,16 @@ export const emitStorageModel = (
     .map(([column, cast]) => `            ${phpSingleQuoted(column)} => ${cast},`)
     .join("\n");
 
+  // Strapi made the columns without a default and applies a field's default itself when it creates
+  // an entry; the model's $attributes do that here.
+  const defaultLines = emits
+    .filter(({ emit }) => emit.defaultValue !== undefined)
+    .map(({ emit }) => `        ${phpSingleQuoted(emit.column)} => ${emit.defaultValue},`);
+  const attributesSection =
+    defaultLines.length > 0
+      ? `\n    protected $attributes = [\n${defaultLines.join("\n")}\n    ];\n`
+      : "";
+
   const { attributes, relations } = collectComponentNames(map);
 
   const relationBlocks: string[] = [];
@@ -219,7 +229,7 @@ ${observedAttr}class ${modelName} extends Model
     protected $fillable = [
 ${fillableLines}
     ];
-
+${attributesSection}
     protected function casts(): array
     {
         return [

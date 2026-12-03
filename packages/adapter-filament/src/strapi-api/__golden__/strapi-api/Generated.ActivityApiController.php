@@ -11,6 +11,7 @@ use App\Models\Activity;
 use App\Support\StrapiPopulate;
 use App\Support\StrapiQuery;
 use App\Support\StrapiRelations;
+use App\Support\StrapiUpserts;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -84,6 +85,13 @@ class ActivityApiController extends Controller
     }
 
     public function update(Request $request, string $key): JsonResponse
+    {
+        // A PUT that finds no row creates one: two of one new key at once would both create it.
+        return StrapiUpserts::serialize(Activity::class, $key, fn (): JsonResponse => $this->upsert($request, $key));
+    }
+
+    /** The update, or the creation of a missing entry, while this write holds its key. */
+    protected function upsert(Request $request, string $key): JsonResponse
     {
         $wire = ActivitySerializer::fromWire((array) $request->input('data', []));
         $links = StrapiRelations::read(array_diff_key((array) $request->input('data', []), ['creator' => true]), ActivitySerializer::FIELDS, $request->user());

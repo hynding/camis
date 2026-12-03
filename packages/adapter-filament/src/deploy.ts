@@ -489,6 +489,8 @@ export interface DeployExtras {
   sessions?: boolean;
   /** The served endpoints, whose declared guards their routes check (config/camis-endpoints.php). */
   endpoints?: Endpoint[];
+  /** A type's PUT creates its entry when none has the key (upsertBy): StrapiUpserts locks it. */
+  upserts?: boolean;
 }
 
 // Where Laravel serves routes/api.php, which camis writes the endpoints into.
@@ -547,6 +549,18 @@ if (class_exists(\\App\\Http\\Middleware\\StrapiEndpointCors::class)) {
 }
 \`\`\``;
 
+/** The lock a PUT that may create its entry takes, and the cache store it needs. */
+const upsertsSection = `
+
+## Writes that create their entry
+
+A \`PUT\` whose key names its entry creates the entry when none has that key. One write of a key
+runs at a time (\`App\\Support\\StrapiUpserts\`), so two writes of one new key do not both create
+it: the second waits up to 10 seconds and then updates the first's entry, or answers 503
+\`ServiceUnavailableError\` for the client to try again. The lock is taken in Laravel's cache, which
+every process serving the API must share: \`CACHE_STORE\` \`file\` (on one host), \`database\`,
+\`redis\` or \`memcached\` hold it; \`array\` keeps it in one process, where it locks nothing.`;
+
 const mcpSection = `
 
 ## MCP server
@@ -591,6 +605,7 @@ export const deployFile = (
     cors = false,
     sessions = false,
     endpoints = [],
+    upserts = false,
   }: DeployExtras = {},
 ): GeneratedFile => ({
   path: "DEPLOY.md",
@@ -630,7 +645,7 @@ DB_PASSWORD=secret
 
 ${firstDeploy(layout)}
 
-${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
+${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
 
 Build locally (scaffold + \`camis build\` + \`composer install\`), upload the whole app
 directory, and point the document root at \`public/\`. Laravel's \`.htaccess\` ships in

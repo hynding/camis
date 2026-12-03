@@ -54,6 +54,18 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
         .join("\n"),
     ).toMatchFileSnapshot("../../__golden__/storage/file-listing.txt");
   });
+  // A controller whose PUT may create its entry serializes it through StrapiUpserts.
+  it("emits StrapiUpserts beside the controllers that take its lock", () => {
+    expect(content("app/Http/Controllers/Api/Generated/NoteApiController.php")).toContain(
+      "StrapiUpserts::serialize(",
+    );
+    expect(paths).toContain("app/Support/StrapiUpserts.php");
+  });
+  it("DEPLOY.md says the upsert lock needs a cache store shared by every process", () => {
+    const deploy = content("DEPLOY.md");
+    expect(deploy).toContain("## Writes that create their entry");
+    expect(deploy).toMatch(/StrapiUpserts[\s\S]*`CACHE_STORE`[\s\S]*`array`/);
+  });
 
   // Strapi owns the schema, the admin panel and the Spatie-free authorization model, so every
   // Laravel-layout artifact that would fight it must be absent — not merely unused.
