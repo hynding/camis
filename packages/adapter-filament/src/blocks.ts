@@ -428,7 +428,9 @@ use Filament\\Schemas\\Components\\StateCasts\\Contracts\\StateCast;
 
 /**
  * Wraps the rich editor's own cast: the model holds a blocks list, the editor a document. A state
- * that is already a document (the editor's own, between requests) passes through.
+ * that is already in the shape asked for passes through: a document set (the editor's own, between
+ * requests), a blocks list got (Filament casts a rich editor's state again on save, after its
+ * before-dehydrate hook has put the cast state back).
  */
 final class BlocksStateCast implements StateCast
 {
@@ -436,6 +438,9 @@ final class BlocksStateCast implements StateCast
 
     public function get(mixed $state): mixed
     {
+        if (is_array($state) && $state !== [] && array_is_list($state)) {
+            return $state;
+        }
         $document = $this->editor->get($state);
 
         return StrapiBlocks::fromEditor(is_array($document) ? $document : null, ${media ? "self::image(...)" : "null"});
