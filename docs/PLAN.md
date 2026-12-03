@@ -4596,6 +4596,32 @@ Not done (the same loss, on paths this phase does not change):
   reads the stored text and saves objects as objects), and an admin save now goes through
   JsonCast's comparison as well.
 
+
+## Phase 106 — an account still to be confirmed signs in as a wrong password while accounts are hidden (`adapter-filament`, `adapter-strapi`)
+
+Issue #140. With `CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE` on and email confirmation on, strapi-php told
+whether an address had an account by registration and sign-in together: registering address X
+with a password of the caller's own answers `{email, sent: true}` whether or not X has an account,
+and an existing account keeps its password; signing in as X with that password then answered 400
+`ApplicationError` "Your account email is not confirmed" when X was new, and 400 `ValidationError`
+"Invalid identifier or password" when it was not.
+
+- **Sign-in.** With accounts hidden, an account still to be confirmed answers its right password
+  as a wrong one does: the same status, body and headers, after the same one hash check, taking the
+  same turn of the sign-in throttle. With the setting off it answers Strapi's "Your account email is
+  not confirmed", as before.
+- **The other answers** the setting equalises are checked for the same oracle: the blocked error,
+  recovery, reset, the confirmation resend and the confirmation link, a registration naming a known
+  address in another case, and GraphQL's sign-in.
+- **Confirming.** A refused sign-in tells nobody they must confirm: the client tells every refused
+  sign-in to look for the confirmation mail, which `send-email-confirmation` sends again with its
+  neutral answer.
+- **Strapi.** The Strapi target answers Strapi's own users-permissions errors, which tell whether
+  an account exists; the gap report says so.
+
+**Tests:** `scripts/php/AuthSecurityTest.php` (CI's `strapi-api` job, on sqlite, mysql and pgsql),
+the auth controller's golden, and the Strapi target's and the Strapi storage layout's gap reports.
+
 ---
 
 ## Sequencing rationale (quick reference)
