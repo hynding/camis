@@ -19,6 +19,7 @@ import {
   endpointGuardMiddlewares,
 } from "./hooks/endpoint-guards";
 import { emitScheduleFiles } from "./hooks/schedules";
+import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
@@ -178,6 +179,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...endpointGuardGaps(doc),
           ...perm.gaps,
           ...accountDeletion.gaps,
+          ACCOUNT_EXISTENCE_GAP,
           ...aiGaps,
         ],
       },

@@ -263,7 +263,13 @@ user, every such registration answers one error, \`ConfirmationPendingError\` (c
 \`STRAPI_CONFIRMATION_PENDING_ERROR\`, "Check your email to finish registering").
 \`/auth/send-email-confirmation\` answers every address \`{"email": ..., "sent": true}\` and mails
 only an account that is neither confirmed nor blocked. Sign-in checks one password hash whether
-or not an account matches, whatever the setting. Account mail (confirmation, recovery and these
+or not an account matches, whatever the setting. With confirmation on, an account still to be
+confirmed answers its right password as a wrong one does (400 \`ValidationError\` "Invalid
+identifier or password", the same body and the same turn of the sign-in throttle), since
+registration sets the password of a new account only: a caller who registered an address with a
+password of their own would otherwise learn from the sign-in whether the address was new. Nothing
+in that answer says to confirm, so a client should tell every refused sign-in to look for the confirmation mail
+and offer to send it again (\`/auth/send-email-confirmation\`). Account mail (confirmation, recovery and these
 notices) is sent after the answer, with no queue: under PHP-FPM or LiteSpeed the response is
 finished first (\`fastcgi_finish_request\`), while under mod_php or \`php artisan serve\` the client
 still waits for the mail, and its time shows. A mail that fails is logged, not answered. Each kind
@@ -286,8 +292,8 @@ names whatever the database.
 Without email confirmation registration cannot answer every address the same: a new account gets its token at
 once, so a taken address or username still answers Strapi's 400 "Email or Username are already
 taken". Turn confirmation on to hide it. What the setting leaves distinguishable: a new
-registration's insert, a few milliseconds; the blocked and unconfirmed errors, which come only
-after a correct password, as in Strapi; a person registering with their own address learns a
+registration's insert, a few milliseconds; the blocked error, which comes only after the account's
+own password, which a registration cannot set for an account that exists; a person registering with their own address learns a
 username is taken by getting the notice in place of a confirmation mail, which unique usernames make inherent; and an account whose stored hash has another cost, which
 takes another time to check. Every account imported from Strapi is bcryptjs cost 10, so imported
 accounts stay distinguishable by timing until their first sign-in, which stores the password again
@@ -364,6 +370,10 @@ proxy, trust it as above so the request's own origin reads \`https\`.
   \`/auth/send-email-confirmation\` answers \`{"email": ..., "sent": true}\` for every address,
   where a confirmed or blocked account answered an error. A failed mail is logged where it
   answered "Error sending confirmation email". Set it to \`false\` for Strapi's answers.
+- With accounts hidden and email confirmation on, an account still to be confirmed answers its right password as a wrong one
+  does, 400 \`ValidationError\` "Invalid identifier or password", where it answered 400
+  \`ApplicationError\` "Your account email is not confirmed": a client should tell every refused
+  sign-in to look for the confirmation mail.
 - An auth write or a GraphQL POST whose body is not JSON answers
   415 \`UnsupportedMediaTypeError\`: a client posting a form or text/plain must send
   \`Content-Type: application/json\`.
