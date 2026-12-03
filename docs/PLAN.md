@@ -4604,23 +4604,74 @@ whether an address had an account by registration and sign-in together: register
 with a password of the caller's own answers `{email, sent: true}` whether or not X has an account,
 and an existing account keeps its password; signing in as X with that password then answered 400
 `ApplicationError` "Your account email is not confirmed" when X was new, and 400 `ValidationError`
-"Invalid identifier or password" when it was not.
+"Invalid identifier or password" when it was not. The emitted `AuthController::login`
+(`users-permissions/auth.ts`) checked `confirmed` after the password whatever the setting.
 
-- **Sign-in.** With accounts hidden, an account still to be confirmed answers its right password
-  as a wrong one does: the same status, body and headers, after the same one hash check, taking the
-  same turn of the sign-in throttle. With the setting off it answers Strapi's "Your account email is
-  not confirmed", as before.
-- **The other answers** the setting equalises are checked for the same oracle: the blocked error,
-  recovery, reset, the confirmation resend and the confirmation link, a registration naming a known
-  address in another case, and GraphQL's sign-in.
-- **Confirming.** A refused sign-in tells nobody they must confirm: the client tells every refused
-  sign-in to look for the confirmation mail, which `send-email-confirmation` sends again with its
-  neutral answer.
-- **Strapi.** The Strapi target answers Strapi's own users-permissions errors, which tell whether
-  an account exists; the gap report says so.
+- **Sign-in.** With accounts hidden an account still to be confirmed answers its right password as
+  a wrong password and an unknown name do: 400 `ValidationError` "Invalid identifier or password",
+  the same body byte for byte and the same headers, by address (in any case) or by username, and
+  over GraphQL's `login`, which runs the same controller. With the setting off it answers Strapi's
+  `ApplicationError` "Your account email is not confirmed", as before.
+- **Throttle and time.** The sign-in turn is taken for the name given before any lookup
+  (`StrapiRateLimits::refuseNamed`), so a refused sign-in to an unconfirmed account takes one turn,
+  as a wrong password and an unknown name do, and the first attempt past the rate answers 429
+  for each alike. Every
+  sign-in already checked exactly one hash (`StrapiHashes::matches`, against the stand-in for no
+  account); the unconfirmed one checks the account's own and hashes nothing again, so it takes the
+  time a wrong password takes (the test compares the hash count and, at cost 11, the medians).
+- **The other answers**, checked for the same oracle with the setting on: recovery
+  (`forgot-password`) answers `{"ok":true}` for a registered, unconfirmed, blocked and unknown
+  address alike; the confirmation resend `{"email": ..., "sent": true}` alike; a used confirmation
+  code answers as an unknown one (400 "Invalid token"), and `reset-password` takes only a code; a
+  registered address registered again in another case is the registered one (stored lowercased)
+  and answers as a new address does, keeping its password, and one with spaces around it is
+  refused as an invalid email whether or not it is known. `change-password` and `GET`/`DELETE
+  /api/users/me` need a session, which an unconfirmed account never gets. None needed a change.
+- **Blocked.** A blocked account still answers "Your account has been blocked by an administrator"
+  after its right password, as Strapi does: a registration cannot set the password of an account
+  that exists, and one that makes a new account blocked (a project allowing `blocked` among the
+  register fields) makes it unconfirmed too, which answers first, so only whoever holds the
+  password learns it, and they could sign in were it not blocked. A blocked account still to be
+  confirmed answers as a wrong password.
+- **Confirming.** A refused sign-in no longer says the account waits on its email. The intended
+  flow: the client tells every refused sign-in to look for the confirmation mail and offers to send
+  it again through `send-email-confirmation`, whose answer is the same for every address and which
+  mails only an account still to be confirmed (within `CAMIS_ACCOUNT_MAIL_PER_HOUR`); following its
+  link confirms the account, which then signs in. DEPLOY.md says so, in the setting's section and
+  under Upgrading.
+- **Strapi.** Strapi's users-permissions answers a taken address ("Email or Username are already
+  taken"), an unconfirmed or blocked account after its right password, and a confirmed or blocked
+  account's resend ("Already confirmed", "User blocked") each in its own words, and the generated
+  project keeps them: equalising sign-in alone in the users-permissions extension would hide
+  nothing while registration names a taken address, and hiding that means replacing registration
+  and the resend and mailing a taken address instead, which the plugin does not do. The gap report
+  says so on every project (`accountExistence`, a downgrade). The Strapi storage layout of
+  strapi-php, whose own register and login answer Strapi's errors and do not read the setting,
+  reports `accountExistence` too.
 
-**Tests:** `scripts/php/AuthSecurityTest.php` (CI's `strapi-api` job, on sqlite, mysql and pgsql),
-the auth controller's golden, and the Strapi target's and the Strapi storage layout's gap reports.
+Unchanged: the setting off, the auth vectors CI records with it off, every answer without email
+confirmation (registration cannot be uniform then, as Phase 96's notes say), the blocked error, and
+what DEPLOY.md lists as still distinguishable apart from the unconfirmed error.
+
+Not done:
+
+- **The blocked error** stays told apart for whoever holds the password; hiding it would leave a
+  blocked owner without a reason, and the operator may prefer that. A decision, not a gap.
+- **Timing left as documented**: a new registration's insert, a stored hash of another cost (an
+  imported account until its first sign-in), the first sign-in for no account after the cache is
+  cleared (it makes the stand-in hash once), and account mail under mod_php or `artisan serve`.
+- **The Strapi target and the storage layout** keep Strapi's answers (reported, above).
+
+**Tests:** `scripts/php/AccountExistenceTest.php`, a new step of CI's `strapi-api` job that runs it
+on the job's database (sqlite, mysql and pgsql), covers the issue's sequence (register a new and a
+registered address with a chosen password, then sign in with it, equal to a wrong password and an
+unknown address byte for byte, and the registered account keeps its password), GraphQL's login, the
+setting off, the resend and a confirmed account signing in, the blocked cases, the throttle turns,
+one hash check on every refused sign-in, the timing, recovery, the resend and used codes, and an
+address in another case or with spaces; `users-permissions.test.ts`, `sessions.test.ts`
+(DEPLOY.md), the auth controller's golden (regenerated, a second run unchanged), the Strapi target's
+`account-existence.test.ts` and gap lists, and the storage layout's gap report. SQLite and
+PostgreSQL 16 ran locally (`AuthSecurityTest.php` on SQLite as well); MySQL runs only in CI.
 
 ---
 
