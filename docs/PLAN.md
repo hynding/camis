@@ -4563,8 +4563,38 @@ them apart.
   ran the json column's text through the cast again and stored it as a JSON string; the copy now
   takes the stored columns as they are (`setRawAttributes`).
 
-**Tests:** `json-values.test.ts` and goldens; `scripts/php/JsonObjectsTest.php` (CI's
-`json-objects` job over the `json-objects` fixture, on sqlite, mysql and pgsql).
+Nothing changes for any other value: key order, numbers, `null`, scalars and lists at the top
+level, and how an answer escapes slashes and unicode are as before. A json column keeps its key
+order on SQLite (text) and PostgreSQL (`json`); MySQL's JSON column orders an object's keys itself,
+as it did before, so the test compares key order on SQLite and PostgreSQL only and the kinds of
+every value on all three.
+
+**Tests:** `json-values.test.ts` (the JSON paths, the reads, the controllers, the cast, and
+StrapiJson's decoding and restoring run by PHP) and goldens (`LayoutSerializer.php` new),
+regeneration idempotent; `scripts/php/JsonObjectsTest.php` (CI's `json-objects` job over the
+`json-objects` fixture, on sqlite, mysql and pgsql) sends bodies as JSON text and checks the create
+and update answers and the single and list reads for a top-level and nested `{}` and `[]`, a mix,
+keys that look like indexes, a list of empty objects, deep nesting, a string, a number and null, a
+change between `{}` and `[]` saved, the json fields of an embedded component, a repeatable's items,
+a repeatable inside each, a dynamic zone's item, an empty component and item read as before, and a
+draft-and-publish type's draft and published version. SQLite and PostgreSQL ran locally; MySQL runs
+only in CI.
+
+Not done (the same loss, on paths this phase does not change):
+
+- **GraphQL.** A query reads an entry through the REST controller and decodes its answer to arrays
+  (`StrapiGraphql::dispatch`), so a json field's `{}` is answered `[]`; a mutation's variables are
+  decoded to arrays and sent on as JSON, so it writes `[]`.
+- **The admin's MCP tools** (`StrapiMcpContentManager::create` and `change`) write through
+  `fromWire` with the tool's arguments decoded to arrays.
+- **Data transfer.** The export decodes a json column to arrays (`StrapiExport::json`) and the
+  import decodes each archived record to arrays, so an archive carries `[]` for `{}` both ways.
+- **The Strapi storage layout** answers a json field through its cast and writes it from the body
+  decoded to arrays.
+- **The Laravel API style** validates and stores a json field from the body decoded to arrays and
+  answers it through the model's cast. Its admin and the Strapi API style's keep `{}` (JsonEditor
+  reads the stored text and saves objects as objects), and an admin save now goes through
+  JsonCast's comparison as well.
 
 ---
 
