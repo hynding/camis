@@ -399,8 +399,8 @@ whose grants assign an owner from the session (\`assign: { owner: "user.id" }\`)
 then the user's sessions and tokens, then the user, in one database transaction. It takes no id, so
 a session deletes no account but its own. It answers 200 with the user as \`DELETE /api/users/:id\`
 answers it, and clears the refresh cookie when one is used; 403 without a session, as
-\`GET /api/users/me\` and Strapi answer; 401 for an API token and for a blocked or unconfirmed
-account; 429 once its bucket is full (see the table above).
+\`GET /api/users/me\` and Strapi answer; 401 for a full-access API token (no account), 403 for a
+token without the action; 401 for a blocked or unconfirmed account; 429 once its bucket is full (see the table above).
 
 The body is \`{ "password": "..." }\`, the account's current password: a missing or wrong one answers
 400 \`ValidationError\` "The provided current password is invalid", so a copied access token alone

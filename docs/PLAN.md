@@ -4443,8 +4443,8 @@ without an owner.
   so it acts only on the session's own account. Without a session it answers as `GET /users/me`
   does on both targets, 403 `ForbiddenError` (Strapi's answer when the public role lacks a route's
   action, where the issue asked for 401: the targets answer every session route so), for a blocked
-  or unconfirmed account the 401 `Invalid credentials` every session route answers, and for an API
-  token (which has no account) 401. Success answers 200 with
+  or unconfirmed account the 401 `Invalid credentials` every session route answers, 401 for a
+  full-access API token (no account), 403 for a token without the action. Success answers 200 with
   the user as `DELETE /api/users/:id` answers it (users-permissions' sanitised user, read before
   the delete), as Strapi's users-permissions `destroy` does; on strapi-php a refresh cookie sent
   with it is cleared.
@@ -4482,7 +4482,8 @@ without an owner.
   session's credentials and the blocked check.
 - **The administrator's delete.** `DELETE /api/users/:id` on strapi-php now goes through the same
   `StrapiAccounts::delete`, so a user who owns rows can be deleted, with those rows, in one
-  transaction, where it answered 500 on the foreign key: the rows were the user's and could not
+  transaction, where the foreign key refused it (400 `ValidationError` "Validation failed"): the
+  rows were the user's and could not
   outlive them under a required owner key. No content relation's delete behaviour changes. The
   Content Manager's MCP `delete` tool, which deletes any type's rows generically, is unchanged and
   still refused by the key for a user who owns rows (a follow-up).
