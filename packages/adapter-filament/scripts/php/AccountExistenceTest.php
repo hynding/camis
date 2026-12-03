@@ -327,7 +327,7 @@ class AccountExistenceTest extends TestCase
      * An address registered again in another case is the registered one, and one with spaces
      * around it is no address: each answers as the same request for a new address does.
      */
-    public function test_a_registered_address_in_another_case_or_with_spaces_registers_as_a_new_one(): void
+    public function test_a_registered_address_in_another_case_or_with_spaces_answers_as_a_new_one(): void
     {
         self::account('alice');
         $body = fn (TestResponse $response): array => [$response->status(), array_diff_key((array) $response->json(), ['email' => 0])];
