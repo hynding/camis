@@ -90,7 +90,10 @@ describe("emitField", () => {
     expect(f.formComponent).toBe("Select::make('kind')->options(['o\\'k' => 'o\\'k'])");
   });
   it("maps json/media/richText/decimal", () => {
-    expect(emitField({ type: "json", name: "meta" } as Field).cast).toBe("'array'");
+    // Laravel's array cast takes `{}` for `[]`, so a change between them would not be saved.
+    expect(emitField({ type: "json", name: "meta" } as Field).cast).toBe(
+      "\\App\\Casts\\JsonCast::class",
+    );
     expect(emitField({ type: "media", name: "cover", multiple: true } as Field).migration).toBe(
       "$table->json('cover')->nullable()",
     );
