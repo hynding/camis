@@ -400,7 +400,9 @@ then the user's sessions and tokens, then the user, in one database transaction.
 a session deletes no account but its own. It answers 200 with the user as \`DELETE /api/users/:id\`
 answers it, and clears the refresh cookie when one is used; 403 without a session, as
 \`GET /api/users/me\` and Strapi answer; 401 for a full-access API token (no account), 403 for a
-token without the action; 401 for a blocked or unconfirmed account; 429 once its bucket is full (see the table above).
+token without the action; 401 for a blocked or unconfirmed account; 429 once its bucket is full
+(see the table above). The bucket counts per account, read from the session and never from the
+body, so no body a caller sends gives it a fresh turn.
 
 The body is \`{ "password": "..." }\`, the account's current password: a missing or wrong one answers
 400 \`ValidationError\` "The provided current password is invalid", so a copied access token alone

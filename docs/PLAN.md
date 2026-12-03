@@ -4493,7 +4493,11 @@ without an owner.
   ahead of `DELETE /users/:id`, which would read `me` as an id, behind users-permissions' own
   `rateLimit` (the throttle its change-password route has: koa2-ratelimit, 5 per 5 minutes by
   default, keyed per client address and path in the process's memory, as the Strapi target's other
-  throttles count). koa-body leaves a DELETE body unread, so the controller reads it itself: JSON
+  throttles count). Its key also holds the body's `email`, since Strapi 5.48's `rateLimit` keys
+  every route outside its own short list by it: koa-body leaves a DELETE body unread, so the key
+  cannot be varied today, but a project that configures body parsing for DELETE would let a caller
+  vary `email` for a fresh bucket on every request. Since the body is unread, the controller reads
+  it itself: JSON
   only (415 otherwise, an empty body passing), at most 16 KiB (413 beyond). The user is read again
   with its password and checked through users-permissions' `validatePassword`. One
   `strapi.db.transaction` holds the document service's deletes of the owned documents,
