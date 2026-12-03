@@ -12,6 +12,8 @@ interface PermissionRow {
 interface ApiRoles {
   roles: { type: string; actions: string[] }[];
   public: string[];
+  /** Every signed-in role's own actions; none unless a test names them. */
+  session?: string[];
 }
 
 /** A Strapi database as the generated bootstrap sees it: permissions, roles and the core store. */
@@ -92,7 +94,7 @@ const runBootstrap = async (
     query,
     store,
   };
-  await module([], adminRoles, apiRoles).bootstrap({ strapi });
+  await module([], adminRoles, { session: [], ...apiRoles }).bootstrap({ strapi });
   return upRoles;
 };
 
@@ -104,6 +106,28 @@ const actionsOf = (db: Database, role: number): string[] =>
     .filter((p) => p.role === role)
     .map((p) => p.action)
     .sort();
+
+describe("the generated bootstrap's session actions", () => {
+  // Deleting one's own account is every session's, whatever its role grants; a guest has none.
+  it("grants them to every signed-in role of the IR and not to the public role", async () => {
+    const destroyMe = "plugin::users-permissions.user.destroyMe";
+    const db: Database = { permissions: [], store: new Map() };
+    const roles = await runBootstrap(
+      {
+        roles: [
+          { type: "public", actions: [] },
+          { type: "member", actions: ["api::note.note.find"] },
+        ],
+        public: [REGISTER],
+        session: [destroyMe],
+      },
+      db,
+    );
+    const id = (type: string): number => roles.find((r) => r.type === type)!.id;
+    expect(actionsOf(db, id("member"))).toEqual(["api::note.note.find", destroyMe]);
+    expect(actionsOf(db, id("public"))).toEqual([REGISTER]);
+  });
+});
 
 describe("the generated bootstrap's revoke", () => {
   // An earlier boot granted user.find for the owner relation; once the owner is assigned on the

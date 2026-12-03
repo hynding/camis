@@ -4486,23 +4486,26 @@ without an owner.
   outlive them under a required owner key. No content relation's delete behaviour changes. The
   Content Manager's MCP `delete` tool, which deletes any type's rows generically, is unchanged and
   still refused by the key for a user who owns rows (a follow-up).
-- **Strapi.** The users-permissions `strapi-server` extension (now emitted for every project) adds
-  the route to the plugin's content API routes, handler `user.destroyMe`, behind users-permissions'
-  own `rateLimit` (the change-password throttle: koa2-ratelimit, 5 per 5 minutes by default, per
-  client address in the process's memory). koa-body leaves a DELETE body unread, so the controller
-  reads it itself: JSON only (415 `UnsupportedMediaTypeError` otherwise, an empty body passing),
-  at most 16 KiB (413 beyond). The user is read again with its password and checked through
-  users-permissions' `validatePassword`. One `strapi.db.transaction` holds the document service's
-  deletes of the owned documents, `strapi.sessionManager('users-permissions').invalidateRefreshToken`
-  and users-permissions' `user.remove`, since Strapi 5's queries join the transaction a callback
-  runs in. The bootstrap grants `plugin::users-permissions.user.destroyMe` to every role the IR
-  names other than public. The administrator's `DELETE /api/users/:id` is Strapi's own and
-  unchanged.
-- **Capability gaps (Strapi).** `accountDeletionThrottle` (downgrade): the route counts per address
-  in one process's memory, not per account; `accountDeletionAdminDelete` (downgrade): an
-  administrator's delete of a user, in the admin panel or through `DELETE /api/users/:id`, leaves
-  the rows the user owns without an owner; `accountDeletionRole` (downgrade), when the role new
-  accounts get (the IR's default role, else Strapi's `authenticated`) is not an IR role: no grant
+- **Strapi.** Served once the IR declares roles (no role could be granted it otherwise). The
+  users-permissions `strapi-server` extension (emitted when the project has roles or inverse
+  relations) sets `user.destroyMe` and puts its route first in the plugin's content API routes,
+  ahead of `DELETE /users/:id`, which would read `me` as an id, behind users-permissions' own
+  `rateLimit` (the throttle its change-password route has: koa2-ratelimit, 5 per 5 minutes by
+  default, keyed per client address and path in the process's memory, as the Strapi target's other
+  throttles count). koa-body leaves a DELETE body unread, so the controller reads it itself: JSON
+  only (415 otherwise, an empty body passing), at most 16 KiB (413 beyond). The user is read again
+  with its password and checked through users-permissions' `validatePassword`. One
+  `strapi.db.transaction` holds the document service's deletes of the owned documents,
+  `strapi.sessionManager('users-permissions').invalidateRefreshToken` and users-permissions'
+  `user.remove`, since Strapi 5's queries join the transaction a callback runs in; the answer is
+  the removed user through the content API's output sanitiser. The action is not a content type's,
+  so `api-roles.json` lists it under `session`, which the bootstrap grants to every IR role other
+  than public. The administrator's `DELETE /api/users/:id` is Strapi's own and unchanged.
+- **Capability gaps (Strapi).** `accountDeletion` (downgrade), when the IR declares no role: the
+  route is not served. Otherwise `accountDeletionAdminDelete` (downgrade), when some type is
+  owned: an administrator's delete of a user, in the admin panel or through `DELETE /api/users/:id`,
+  leaves the rows the user owns without an owner; and `accountDeletionRole` (downgrade), when the
+  IR does not declare `authenticated`, the role users-permissions gives a new account: no grant
   gives it the action, so its users cannot delete their accounts until an administrator grants it.
   The Strapi storage layout of strapi-php adds account deletion to its users-permissions gap.
 
@@ -4516,9 +4519,10 @@ deleted row to null, reads no id from the body or query, and refuses no session,
 unconfirmed user, a missing, wrong or non-string password, a form body, a throttled account (another
 account keeping its turns), and a deletion a restricting key refuses, from a link to an owned row
 or from a row naming the user (everything kept); the refresh cookie cleared; the administrator's
-delete of a user who owns rows; the password setting off. On Strapi, the extension, controller, roles and gaps pinned
-and in goldens, and the enforcement smoke deletes a member's account with its notes, leaving
-another member's.
+delete of a user who owns rows; the password setting off. On Strapi, the extension, the
+`api-roles.json` session list and the bootstrap that grants it, and the gaps pinned and in goldens,
+the copied runtime compiling under the generated project's tsconfig, regeneration idempotent; the
+enforcement smoke deletes a member's account with its notes, leaving another member's.
 
 ---
 

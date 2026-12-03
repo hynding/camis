@@ -8,7 +8,6 @@ import {
   ACCOUNT_DELETION_PATH,
   accountDeletionPlan,
 } from "./account-deletion";
-import { projectApiRoles } from "./project";
 
 const EXTENSION = "src/extensions/users-permissions/strapi-server.ts";
 const result = strapiAdapter.generate(ownershipBundle, { projectName: "notes" });
@@ -46,14 +45,15 @@ describe("DELETE /api/users/me on Strapi", () => {
     expect(runtime).toContain("export const accountDeletion =");
   });
   it("grants its action to every role of the IR but public", () => {
-    const roles = projectApiRoles(ownershipBundle.document, ownershipBundle.roles).roles;
-    for (const role of roles)
-      expect(role.actions.includes(ACCOUNT_DELETION_ACTION)).toBe(role.type !== "public");
+    const apiRoles = JSON.parse(file("src/permissions/api-roles.json")) as { session: string[] };
+    expect(apiRoles.session).toEqual([ACCOUNT_DELETION_ACTION]);
+    expect(file("src/index.ts")).toContain(
+      'for (const r of apiRoles.roles) if (r.type !== "public") await grant(r.type, [...r.actions, ...apiRoles.session]);',
+    );
   });
-  it("reports the throttle, an administrator's delete and a new account's undeclared role", () => {
+  it("reports an administrator's delete and a new account's undeclared role", () => {
     const gaps = result.gaps.gaps.filter((g) => g.feature.startsWith("accountDeletion"));
     expect(gaps.map((g) => g.feature)).toEqual([
-      "accountDeletionThrottle",
       "accountDeletionAdminDelete",
       "accountDeletionRole",
     ]);
@@ -96,6 +96,9 @@ describe("DELETE /api/users/me on Strapi", () => {
     const read = host.readFile.bind(host);
     host.readFile = (name) => sources.get(name) ?? read(name);
     host.fileExists = (name) => sources.has(name) || ts.sys.fileExists(name);
+    host.directoryExists = (name) =>
+      [...sources.keys()].some((path) => path.startsWith(`${name}/`)) ||
+      ts.sys.directoryExists(name);
     const program = ts.createProgram([...sources.keys()], options, host);
     const messages = ts
       .getPreEmitDiagnostics(program)

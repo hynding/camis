@@ -12,5 +12,8 @@
   "public": [
     "plugin::users-permissions.auth.register",
     "plugin::users-permissions.auth.callback"
+  ],
+  "session": [
+    "plugin::users-permissions.user.destroyMe"
   ]
 }

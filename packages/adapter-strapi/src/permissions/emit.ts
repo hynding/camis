@@ -2,6 +2,7 @@ import { stableJson, type GeneratedFile } from "@camis/adapter-kernel";
 import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
 import type { Role } from "@camis/permissions";
 import { permissionsIndexTs } from "../skeleton/templates";
+import { ACCOUNT_DELETION_ACTION } from "./account-deletion";
 import {
   checkedSingleSource,
   emitApiEnforcementFiles,
@@ -57,7 +58,11 @@ export const emitPermissions = (doc: IrDocument, roles: Role[]): PermissionEmiss
     { path: "src/permissions/roles.json", content: stableJson(emittedRoles) },
     {
       path: "src/permissions/api-roles.json",
-      content: stableJson({ roles: apiRoles.roles, public: apiRoles.public }),
+      content: stableJson({
+        roles: apiRoles.roles,
+        public: apiRoles.public,
+        session: [ACCOUNT_DELETION_ACTION],
+      }),
     },
   ];
   // The bootstrap imports the module whether or not any role has a condition.
