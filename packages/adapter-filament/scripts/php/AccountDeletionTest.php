@@ -53,7 +53,8 @@ class AccountDeletionTest extends TestCase
     private function send(string $method, string $uri, ?string $token, ?array $body = null): TestResponse
     {
         $this->app['auth']->forgetGuards();
-        $request = $token === null ? $this : $this->withToken($token);
+        // withToken() stays on the test case, so a request with none drops it.
+        $request = $token === null ? $this->flushHeaders() : $this->withToken($token);
 
         return $request->json($method, '/api/'.$uri, $body ?? []);
     }
@@ -64,18 +65,20 @@ class AccountDeletionTest extends TestCase
         return $this->send('DELETE', 'users/me', $token, $body);
     }
 
-    /** A note, a published diary (its draft and published rows) and a recipe in two locales. */
+    /** A note, a published diary (its draft and published rows) and a recipe in two locales: five rows. */
     private function ownRows(string $token): array
     {
         $note = $this->send('POST', 'notes', $token, ['data' => ['title' => 'Mine']])->assertCreated()->json('data.documentId');
         $diary = $this->send('POST', 'diaries', $token, ['data' => ['title' => 'Dear diary']])->assertCreated()->json('data.documentId');
         $recipe = $this->send('POST', 'recipes', $token, ['data' => ['title' => 'Soup']])->assertCreated()->json('data.documentId');
-        $this->send('PUT', "recipes/{$recipe}?locale=fr", $token, ['data' => ['title' => 'Soupe']])->assertOk();
+        // Its French row, as the admin's translation makes it: a document in two locales.
+        $english = Recipe::query()->where('document_id', $recipe)->firstOrFail();
+        Recipe::forceCreate(['title' => 'Soupe', 'locale' => 'fr', 'document_id' => $recipe, 'owner_id' => $english->owner_id]);
 
         return ['note' => $note, 'diary' => $diary, 'recipe' => $recipe];
     }
 
-    private function session(User $user): void
+    private function openSession(User $user): void
     {
         DB::table('strapi_sessions')->insert([
             'session_id' => bin2hex(random_bytes(16)),
@@ -102,11 +105,11 @@ class AccountDeletionTest extends TestCase
         $ada = $this->account('ada');
         $adaToken = $this->token($ada);
         $this->ownRows($adaToken);
-        $this->session($ada);
+        $this->openSession($ada);
         $bob = $this->account('bob');
         $bobToken = $this->token($bob);
         $bobs = $this->ownRows($bobToken);
-        $this->session($bob);
+        $this->openSession($bob);
         $adaDiary = Diary::query()->where('owner_id', $ada->getKey())->firstOrFail();
         // Nobody's row, written by bob, linking ada's diary: the link is set to null.
         $comment = Comment::create(['body' => 'Nice', 'author_id' => $bob->getKey(), 'diary_id' => $adaDiary->getKey()]);
@@ -213,12 +216,13 @@ class AccountDeletionTest extends TestCase
         $ada = $this->account('ada');
         $token = $this->token($ada);
         $this->ownRows($token);
-        $this->session($ada);
+        $this->openSession($ada);
         $note = Note::query()->where('owner_id', $ada->getKey())->firstOrFail();
         // A plain type's key restricts: this comment refuses the note's delete.
         Comment::create(['body' => 'Pinned', 'note_id' => $note->getKey()]);
 
-        $this->deleteMe($token)->assertStatus(500);
+        // As the content API answers a key its delete breaks.
+        $this->deleteMe($token)->assertStatus(400)->assertJsonPath('error.message', 'Validation failed');
 
         $this->assertKept($ada, 5);
         $this->assertSame(1, DB::table('strapi_sessions')->where('user_id', $ada->getKey())->count());
@@ -237,7 +241,8 @@ class AccountDeletionTest extends TestCase
         $this->ownRows($token);
         $comment = Comment::create(['body' => 'Hello', 'author_id' => $ada->getKey()]);
 
-        $this->deleteMe($token)->assertStatus(500);
+        // As the content API answers a key its delete breaks.
+        $this->deleteMe($token)->assertStatus(400)->assertJsonPath('error.message', 'Validation failed');
 
         $this->assertKept($ada, 5);
         $this->assertSame($ada->getKey(), (int) $comment->fresh()->author_id);

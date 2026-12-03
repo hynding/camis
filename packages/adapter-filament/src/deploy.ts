@@ -414,8 +414,8 @@ rows, webhooks and lifecycle hooks; a type holding a key to another owned type g
 user does not own stay. A row of another content type that links to a deleted row keeps the delete
 behaviour that link has: set to null where its target keeps several rows per entry (draft and
 publish, locales), refused otherwise. A refused key, from such a link or from a row naming the user
-through a relation no grant assigns, fails the whole deletion with 500 and leaves everything as it
-was. An administrator's \`DELETE /api/users/:id\` deletes the same way, the user's rows with it.`;
+through a relation no grant assigns, fails the whole deletion and leaves everything as it was,
+answered 400 \`ValidationError\` "Validation failed" as the content API answers a refused key. An administrator's \`DELETE /api/users/:id\` deletes the same way, the user's rows with it.`;
 
 /** Strapi's GraphQL endpoint: its library, its route outside /api, and its parsed-schema cache. */
 const graphqlSection = `

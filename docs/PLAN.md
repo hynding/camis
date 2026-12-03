@@ -4468,7 +4468,8 @@ without an owner.
   already has (set to null where the target keeps several rows per entry, refused otherwise), and a
   row naming the user through a relation no grant assigns keeps the key it has to the user (refused
   on strapi-php, as it refuses an administrator's delete): a refusing key fails the whole deletion
-  and leaves everything as it was, answered 500 as the content API answers such a refusal. Giving a
+  and leaves everything as it was, answered as the content API answers such a refusal (on strapi-php
+  400 `ValidationError` "Validation failed"). Giving a
   relation its own delete behaviour is issue #100's.
 - **strapi-php.** `App\Support\StrapiAccounts` (static PHP) deletes in one `DB::transaction` on
   sqlite, mysql and pgsql alike: the owned rows of `App\Support\StrapiOwnedRows::TYPES` (generated,
