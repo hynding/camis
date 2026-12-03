@@ -187,7 +187,7 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
     expect(content("app/Support/StrapiValidator.php")).toContain("final class StrapiValidator");
   });
 
-  it("reports the admin panel, the account routes and what it leaves to Strapi, and nothing else", () => {
+  it("reports the admin panel, the account routes, the account answers and what it leaves to Strapi, and nothing else", () => {
     expect(result.gaps.gaps).toEqual([
       {
         feature: "adminPanelNotEmitted",
@@ -204,6 +204,13 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
         message:
           "the Strapi storage layout serves register, login and GET /users/me only; password reset " +
           "and change, email confirmation, blocked users, refresh-token sessions, sign-in providers, account deletion (DELETE /users/me) and /users are left to the Strapi instance",
+      },
+      {
+        feature: "accountExistence",
+        location: {},
+        severity: "downgrade",
+        message:
+          'the Strapi storage layout answers Strapi\'s own registration and sign-in errors, which tell whether an account exists ("Email or Username are already taken", "Your account email is not confirmed", "Your account has been blocked by an administrator"): CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE does not apply to it',
       },
       {
         feature: "apiTokens",

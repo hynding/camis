@@ -101,7 +101,7 @@ describe("strapi endpoint guards: the generated project", () => {
     expect(file(plain, MIDDLEWARE)).toBeUndefined();
     expect(file(plain, CORS_MIDDLEWARE)).toBeUndefined();
     expect(file(plain, "config/middlewares.ts")!.content).not.toContain("camis_endpoint");
-    expect(plain.gaps.gaps.filter((g) => !g.feature.startsWith("accountDeletion"))).toEqual([]);
+    expect(plain.gaps.gaps.filter((g) => !g.feature.startsWith("account"))).toEqual([]);
   });
 
   it("writes DEPLOY.md for an operator: each guarded endpoint, its variables, and what the throttle can and cannot do", () => {

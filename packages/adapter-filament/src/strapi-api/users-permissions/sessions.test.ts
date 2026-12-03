@@ -222,6 +222,18 @@ describe("users-permissions sessions", () => {
     expect(deploy).toContain("the notice in place of a confirmation mail");
   });
 
+  // A client must tell a refused sign-in to look for the confirmation mail, since the answer no
+  // longer says the account waits on it (issue #140).
+  it("documents that an account still to be confirmed signs in as a wrong password while hidden", () => {
+    const deploy = content("DEPLOY.md");
+    const upgrading = deploy.slice(deploy.indexOf("### Upgrading"));
+    const text = "an account still to be confirmed answers its right password as a wrong one";
+    expect(deploy).toContain(text);
+    expect(upgrading).toContain(text);
+    expect(deploy).toContain("tell every refused sign-in to look for the confirmation mail");
+    expect(deploy).not.toContain("the blocked and unconfirmed errors");
+  });
+
   // The bound's two costs, the store a count needs and the collation a lookup runs through are
   // the operator's choices, so each must be written down.
   it("documents the mail burst's trade-off, the cache store counts need and the collation", () => {

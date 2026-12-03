@@ -313,6 +313,19 @@ describe("users-permissions routes", () => {
     expect(auth).toContain("StrapiUsers::passwordMatches($user, (string) $body['password'])");
     expect(auth).toContain("StrapiUsers::later(");
   });
+  // A registration sets the password of a new account only, so a sign-in with it that said the
+  // account waits on its email would tell the address was new (issue #140).
+  it("answers an account still to be confirmed as a wrong password while accounts are hidden", () => {
+    const auth = content("app/Http/Controllers/Api/AuthController.php");
+    const login = auth.slice(
+      auth.indexOf("public function login"),
+      auth.indexOf("public function changePassword"),
+    );
+    expect(login).toContain(
+      "throw StrapiUsers::hidesAccounts()\n                ? StrapiError::validation('Invalid identifier or password')\n                : StrapiUsers::application('Your account email is not confirmed');",
+    );
+    expect(login.indexOf("not confirmed")).toBeLessThan(login.indexOf("has been blocked"));
+  });
   // Checking and then counting lets parallel requests all pass the check: the count hit() returns
   // is the decision.
   it("decides on the count it takes, so parallel requests cannot pass one check together", () => {

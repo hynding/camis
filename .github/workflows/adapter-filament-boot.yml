@@ -1418,6 +1418,17 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/AuthSecurityTest.php tests/Feature/
           php artisan test tests/Feature/AuthSecurityTest.php
+      - name: With accounts hidden no auth answer tells whether an address has an account, an account still to be confirmed signing in as a wrong password does (${{ matrix.db }})
+        run: |
+          cd app
+          # phpunit.xml names an in-memory sqlite database; the environment's database wins over it.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          cp ../packages/adapter-filament/scripts/php/AccountExistenceTest.php tests/Feature/
+          php artisan test tests/Feature/AccountExistenceTest.php
       - name: camis:schema-sync brings the database up to the generated migrations and keeps its rows (${{ matrix.db }})
         run: |
           cd app
