@@ -4535,6 +4535,37 @@ delete of a user who owns rows; the password setting off. On Strapi, the extensi
 the copied runtime compiling under the generated project's tsconfig, regeneration idempotent; the
 enforcement smoke deletes a member's account with its notes, leaving another member's.
 
+## Phase 105 — a json field keeps `{}` apart from `[]` on the Strapi API style (`adapter-filament`)
+
+Issue #139. On strapi-php a json field holding an empty object was answered as an empty list, at
+any depth: `{}` came back `[]`, and `{"z":1,"modules":{},"a":{"y":{},"b":2}}` came back
+`{"z":1,"modules":[],"a":{"y":[],"b":2}}`, in the create and update answers and every read. PHP
+decodes a JSON object to an array, where an empty object and an empty list are the same empty
+array and an object whose keys run 0, 1, ... is a list, and all three of the field's paths did so:
+the request body (Laravel's `input()`), the model's `array` cast, and so the answer. Strapi keeps
+them apart.
+
+- **Writes.** A controller of a type that writes a json field reads its body through
+  `StrapiJson::data($request, Serializer::JSON)`: the `data` that `input()` gives, with the value of
+  each json field taken back from the body decoded with its objects as objects. `JSON` (generated
+  in the serializer) names each json field's path: on the entry, in an embedded component, in a
+  repeatable's items (`*`), in a repeatable inside those, and in a dynamic zone's items of the
+  member holding it (`['__component' => uid]`). Nothing else in the body changes: a component, an
+  item or a zone sent as `{}` is read as before.
+- **Storage.** A json field is stored through `App\Casts\JsonCast` in place of Laravel's `array`
+  cast, on both API styles: it reads as the array cast does and encodes as it does, but leaves
+  Eloquent to compare the stored text, where the array cast compared two values by their arrays
+  and took a change between `{}` and `[]` for none, which was then not saved.
+- **Answers.** The serializer answers a json field from its stored text (`StrapiJson::read`),
+  decoded with an object PHP would read as a list kept an object; any other object is an array, as
+  the cast reads it.
+- **Draft and publish.** Publishing copied the draft's stored columns through `forceFill`, which
+  ran the json column's text through the cast again and stored it as a JSON string; the copy now
+  takes the stored columns as they are (`setRawAttributes`).
+
+**Tests:** `json-values.test.ts` and goldens; `scripts/php/JsonObjectsTest.php` (CI's
+`json-objects` job over the `json-objects` fixture, on sqlite, mysql and pgsql).
+
 ---
 
 ## Sequencing rationale (quick reference)
