@@ -1418,6 +1418,11 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/AuthSecurityTest.php tests/Feature/
           php artisan test tests/Feature/AuthSecurityTest.php
+      - name: API answers carry the security headers and admin pages not the JSON policy, CAMIS_FORCE_HTTPS redirects reads and refuses writes, the content API throttle counts per address or per token, camis:token makes and rotates a token
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/ProductionSettingsTest.php tests/Feature/
+          php artisan test tests/Feature/ProductionSettingsTest.php
       - name: With accounts hidden no auth answer tells whether an address has an account, an account still to be confirmed signing in as a wrong password does (${{ matrix.db }})
         run: |
           cd app
