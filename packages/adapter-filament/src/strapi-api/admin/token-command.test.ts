@@ -43,6 +43,13 @@ describe("camis:token", () => {
     expect(php).toContain("StrapiApiTokens::regenerate(");
   });
 
+  // The migration's name and description are 255-character strings, which MySQL and PostgreSQL
+  // refuse beyond: the command says so before it writes anything.
+  it("refuses a name or description longer than its column", () => {
+    expect(php).toContain("private const MAX_LENGTH = 255;");
+    expect(php).toContain("mb_strlen($value) > self::MAX_LENGTH");
+  });
+
   it("checks each action against those a custom token can be given", () => {
     expect(php).toContain("StrapiApiTokens::actions()");
   });

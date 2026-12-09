@@ -326,6 +326,9 @@ class ProductionSettingsTest extends TestCase
             [['name' => 'f', '--type' => 'custom', '--permissions' => '/no/such/file.json'], '/no/such/file.json'],
             [['name' => 'g', '--permissions' => $this->permissionsFile(['api::book.book.find'])], 'custom'],
             [['name' => ' '], 'name'],
+            // The columns hold 255 characters: longer is refused before anything is written.
+            [['name' => str_repeat('é', 256)], 'The name must be at most 255 characters'],
+            [['name' => 'h', '--description' => str_repeat('d', 256)], '--description must be at most 255 characters'],
         ] as [$arguments, $message]) {
             [$code, $out, $err] = $this->token($arguments);
             $this->assertSame(1, $code, json_encode($arguments));
@@ -333,5 +336,9 @@ class ProductionSettingsTest extends TestCase
             $this->assertStringContainsString($message, $err);
         }
         $this->assertSame(0, StrapiApiToken::count());
+
+        // 255 is the most each takes.
+        [$code, , $err] = $this->token(['name' => str_repeat('é', 255), '--description' => str_repeat('d', 255)]);
+        $this->assertSame(0, $code, $err);
     }
 }
