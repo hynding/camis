@@ -14,6 +14,8 @@ const section = (text: string, heading: string): string => {
   return text.slice(start, next === -1 ? undefined : next);
 };
 
+const flat = (text: string): string => text.replace(/\s+/g, " ");
+
 const strapi = deploy(
   filamentAdapter.generate(strapiApiBundle, { projectName: "oyl", apiStyle: "strapi" }),
 );
@@ -123,6 +125,42 @@ describe("DEPLOY.md's Production settings", () => {
     expect(settings).toContain("stdout");
     expect(open).not.toContain("camis:token");
     expect(storage).not.toContain("camis:token");
+  });
+
+  // A new app key loses the encrypted copies and, with no salt of their own, every token's hash.
+  it("say what a new APP_KEY breaks, and keep API_TOKEN_SALT where the app keeps API tokens", () => {
+    const settings = section(strapi, "## Production settings");
+    expect(flat(settings)).toContain(
+      "It encrypts sessions and cookies and the copy of each API token's key; a new one signs the admin panel out, loses those copies and, while `API_TOKEN_SALT` / `TRANSFER_TOKEN_SALT` are unset, makes every API and transfer token stop verifying, since the app key salts their hashes.",
+    );
+    expect(settings).toMatch(/\n\| `API_TOKEN_SALT` \| [^\n]*set once and keep/);
+    for (const text of [laravel, open, storage]) {
+      const other = section(text, "## Production settings");
+      expect(other).not.toContain("API_TOKEN_SALT");
+      expect(flat(other)).toContain(
+        "It encrypts sessions and cookies; a new one signs the admin panel out.",
+      );
+    }
+  });
+
+  it("name where the response headers are sent and where they are not, and why /.env is checked", () => {
+    const settings = section(strapi, "## Production settings");
+    expect(flat(settings)).toContain("The redirect goes to the request's own host");
+    expect(settings).toContain("$middleware->trustHosts(");
+    expect(flat(settings)).toContain("the role routes (reads and writes), the permissions read");
+    expect(flat(settings)).not.toContain("the roles and permissions reads");
+    expect(flat(strapi)).toContain(
+      "Every answer of the `api` middleware group (a routed API request) carries",
+    );
+    expect(flat(strapi)).toContain(
+      "answers made before routing (a CORS preflight, a 405, `CAMIS_FORCE_HTTPS`'s redirect and refusal) carry none",
+    );
+    expect(flat(strapi)).not.toContain("Every API answer carries");
+    for (const text of [strapi, laravel]) {
+      const root = section(text, "## Document root at the app directory");
+      expect(root).toContain("`AllowOverride`");
+      expect(root).toContain("`AllowOverride None`");
+    }
   });
 
   // The Strapi API style signs its own tokens; Sanctum's global expiry is not what bounds them.
