@@ -54,6 +54,19 @@ Schema::create('widgets', function ($table): void {
 DB::table('migrations')->insert(['migration' => '0001_01_02_000099_create_widgets_table', 'batch' => 1]);
 DB::table('migrations')->where('migration', 'like', '%_create_tags_table')->update(['migration' => '0001_01_02_000077_create_tags_table']);
 
+// As if a type with a link were added after the link-order migration ran: its link table is new,
+// and the order columns for it are declared by that already-recorded migration.
+$linkOrder = glob(database_path('migrations/*_add_link_order_columns.php'))[0] ?? null;
+$linkTable = null;
+$orderColumn = null;
+if ($linkOrder !== null
+    && preg_match("/Schema::table\\('([a-z0-9_]+)'.*?->double\\('([a-z0-9_]+)'\\)/s", (string) file_get_contents($linkOrder), $match) === 1) {
+    [, $linkTable, $orderColumn] = $match;
+    Schema::disableForeignKeyConstraints();
+    Schema::drop($linkTable);
+    Schema::enableForeignKeyConstraints();
+}
+
 if (Artisan::call('camis:schema-sync', ['--force' => true]) !== 0) {
     $fail(Artisan::output());
 }
@@ -77,6 +90,9 @@ if (Schema::hasColumn('tags', 'obsolete')) {
 }
 if (! in_array(Schema::getColumnType('tags', 'label'), ['varchar', 'character varying'], true)) {
     $fail('tags.label kept its old type: '.Schema::getColumnType('tags', 'label'));
+}
+if ($linkTable !== null && ! Schema::hasColumn($linkTable, $orderColumn)) {
+    $fail("{$linkTable} was created without {$orderColumn}, which the recorded link-order migration declares");
 }
 if (Schema::hasTable('widgets')) {
     $fail('the abandoned widgets table was not dropped');
