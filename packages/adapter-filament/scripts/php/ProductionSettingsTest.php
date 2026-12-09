@@ -202,6 +202,13 @@ class ProductionSettingsTest extends TestCase
                 $this->stderr = $error;
             }
 
+            /** As ConsoleOutput does, so --quiet reaches stderr too. */
+            public function setVerbosity(int $level): void
+            {
+                parent::setVerbosity($level);
+                $this->getErrorOutput()->setVerbosity($level);
+            }
+
             public function section(): ConsoleSectionOutput
             {
                 throw new \LogicException('no sections');
@@ -265,6 +272,35 @@ class ProductionSettingsTest extends TestCase
         $this->fresh()->withToken($new)->getJson('/api/books')->assertOk();
         // The old key verifies no more: it is answered as a token that does not verify.
         $this->fresh()->withToken($old)->getJson('/api/notes')->assertUnauthorized();
+    }
+
+    public function test_camis_token_regenerate_takes_the_settings_given_and_restarts_the_lifespan(): void
+    {
+        [, $out] = $this->token(['name' => 'ingest', '--type' => 'custom', '--permissions' => $this->permissionsFile(['api::book.book.find']), '--lifespan' => '90']);
+        $old = trim($out);
+
+        [$code, $out, $err] = $this->token(['name' => 'ingest', '--regenerate' => true, '--type' => 'full-access', '--lifespan' => '7']);
+        $this->assertSame(0, $code, $err);
+        $new = trim($out);
+        $token = StrapiApiToken::where('name', 'ingest')->sole();
+        $this->assertSame('full-access', $token->type);
+        $this->assertNull($token->permissions);
+        $this->assertSame(7 * 86400000, (int) $token->lifespan);
+        $this->assertTrue($token->expires_at->between(now()->addDays(7)->subMinute(), now()->addDays(7)));
+        $this->assertSame(StrapiApiTokens::hash($new), $token->access_key);
+
+        // Full access now reaches what the custom token was not given; the old key reaches nothing.
+        $this->fresh()->withToken($new)->getJson('/api/notes')->assertOk();
+        $this->fresh()->withToken($old)->getJson('/api/books')->assertUnauthorized();
+    }
+
+    public function test_camis_token_prints_the_key_alone_even_when_quiet(): void
+    {
+        [$code, $out, $err] = $this->token(['name' => 'site', '--quiet' => true]);
+        $this->assertSame(0, $code);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{256}\n$/', $out);
+        $this->assertSame('', $err);
+        $this->assertSame(StrapiApiTokens::hash(trim($out)), StrapiApiToken::where('name', 'site')->sole()->access_key);
     }
 
     public function test_camis_token_refuses_what_the_admin_would_not_make(): void
