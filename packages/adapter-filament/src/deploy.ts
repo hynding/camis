@@ -402,9 +402,11 @@ proxy, trust it as above so the request's own origin reads \`https\`.
 - Logout without \`scope\` or \`deviceId\` ends the session of the access token it is sent with,
   where it ended the refresh cookie's; it clears the cookie only when the cookie named a session it
   ended, so another tab's newer sign-in keeps its cookie.
-- Every API answer carries \`X-Content-Type-Options\`, \`Referrer-Policy\`, \`X-Frame-Options\`,
-  \`Permissions-Policy\` and, on JSON, a \`Content-Security-Policy\` (see Production settings)
-  once \`bootstrap/app.php\` registers \`CamisSecurityHeaders\`; an empty variable turns one off.
+- Every answer of the \`api\` middleware group (a routed API request) carries
+  \`X-Content-Type-Options\`, \`Referrer-Policy\`, \`X-Frame-Options\`, \`Permissions-Policy\` and, on
+  JSON, a \`Content-Security-Policy\` (see Production settings) once \`bootstrap/app.php\` registers
+  \`CamisSecurityHeaders\`; answers made before routing (a CORS preflight, a 405,
+  \`CAMIS_FORCE_HTTPS\`'s redirect and refusal) carry none. An empty variable turns one off.
   HSTS, \`CAMIS_FORCE_HTTPS\` and the content API throttle stay off until their variables are set.`;
 
 /** A user deleting their own account, with the rows they own. */
@@ -555,6 +557,13 @@ health check over plain http gets the redirect too; point it at https or at Lara
 the proxy. Files the web server sends itself from \`public/\` (uploads among them) get neither
 the headers nor the redirect: set those in the web server.
 
+The redirect goes to the request's own host, as the client named it in \`Host\` (or a trusted
+proxy in \`X-Forwarded-Host\`), so a request naming another host would be sent there. Have Laravel
+refuse an unexpected host: \`$middleware->trustHosts()\` inside \`->withMiddleware(...)\` trusts
+\`APP_URL\`'s host and its subdomains, and \`$middleware->trustHosts(at: ['api.example.com'])\`
+names more. A request for any other host then answers 400 before any route runs. Laravel does not
+check it while \`APP_ENV\` is \`local\`.
+
 \`camis scaffold\` registers both in \`bootstrap/app.php\`; on an app scaffolded before, add inside
 \`->withMiddleware(...)\` (\`camis build\` warns until it is there):
 
@@ -572,8 +581,8 @@ const restThrottleSettings = (graphql: boolean): string => `
 
 \`CAMIS_REST_THROTTLE_PER_MINUTE\` (default \`0\`: off, as Strapi) bounds the requests each client
 address makes to the content API in a minute: every content route (lists, entries, searches and
-writes), the upload routes, \`/users\`, \`/users/me\`, the session's own routes, the roles and
-permissions reads, \`/i18n/locales\`${graphql ? ", `/email` and `/graphql` (a GraphQL request is one turn,\nwhatever it runs)" : " and `/email`"} share one bucket per client address, refused requests included. A request over
+writes), the upload routes, \`/users\`, \`/users/me\`, the session's own routes, the role routes
+(reads and writes), the permissions read, \`/i18n/locales\`${graphql ? ", `/email` and `/graphql` (a GraphQL request is one turn,\nwhatever it runs)" : " and `/email`"} share one bucket per client address, refused requests included. A request over
 it answers 429 \`RateLimitError\` in Strapi's error body with \`Retry-After\` (exposed to browsers
 through CORS). The credential routes keep their own buckets and take no turn of it (see Sign-in
 sessions), nor does a password change or an account's deletion.
@@ -623,7 +632,7 @@ Set these in the production \`.env\` before the app takes public traffic, then r
 | --- | --- | --- |
 | \`APP_ENV\` | \`production\` | Laravel's production behaviour; \`local\` relaxes checks meant for development |
 | \`APP_DEBUG\` | \`false\` | With \`true\` an error answers with its stack trace, the environment and the queries |
-| \`APP_KEY\` | \`php artisan key:generate\` once, then kept | It encrypts sessions and cookies${tokens ? " and the copy of each API token's key the admin shows again" : ""}; a new one signs everyone out${tokens ? " and loses those copies" : ""} |
+| \`APP_KEY\` | \`php artisan key:generate\` once, then kept | ${tokens ? "It encrypts sessions and cookies and the copy of each API token's key; a new one signs the admin panel out, loses those copies and, while `API_TOKEN_SALT` / `TRANSFER_TOKEN_SALT` are unset, makes every API and transfer token stop verifying, since the app key salts their hashes." : "It encrypts sessions and cookies; a new one signs the admin panel out."} |${tokens ? "\n| `API_TOKEN_SALT` | a long random value: set once and keep (`TRANSFER_TOKEN_SALT` too) | It salts each API token's hash in place of the app key; a new one makes every API token stop verifying |" : ""}
 | \`APP_URL\` | \`https://\` and the site's own address | Links, mails and redirects are built from it |
 | \`CACHE_STORE\` | \`database\` (Laravel's default), \`redis\` or \`memcached\` | Throttles count in the cache and must count atomically for parallel requests: not \`file\`, which does not, nor \`array\`, which keeps nothing between requests |${strapiApi ? "\n| `CAMIS_CORS_ORIGIN` | the frontends' origins, never `*` | `*` lets any site's pages call the API from a visitor's browser (see CORS) |" : ""}${restThrottle ? "\n| `CAMIS_JWT_LIFESPAN` | seconds a sign-in's token lasts | The Strapi API style signs its own tokens; Sanctum's expiry is not what bounds them |" : ""}
 
@@ -657,7 +666,10 @@ the rest are never served; without mod_rewrite it refuses everything rather than
 \`\`\`
 
 It assumes the app answers at the root of its domain; \`public/.htaccess\`, Laravel's own, takes it
-from there. Check after uploading that \`/.env\` answers 404.
+from there. Apache reads an \`.htaccess\` file only where \`AllowOverride\` lets it (\`All\`, or
+\`FileInfo\` and \`AuthConfig\` for these lines): under \`AllowOverride None\`, Apache's default, the
+file is ignored and the app directory is served as it is, \`.env\` included. So check after
+uploading that \`/.env\` answers 404.
 
 `;
 

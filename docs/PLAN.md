@@ -4752,9 +4752,12 @@ headers; the credential throttles; the Laravel API style.
 
 Not done:
 
-- **Answers made before routing** (a CORS preflight, Laravel's maintenance 503, a body over
-  `post_max_size`) and files the web server sends from `public/` carry no headers; the web server
-  sets those. `CAMIS_FORCE_HTTPS` redirects a plain http health check too (documented).
+- **Answers made before routing** (a CORS preflight, a 405 for a method the path does not take,
+  such as `PATCH /api/books`, Laravel's maintenance 503, a body over `post_max_size`,
+  `CAMIS_FORCE_HTTPS`'s own 308 and 403) and files the web server sends from `public/` carry no
+  headers; the web server sets those. DEPLOY.md's Upgrading bullet says so. `CAMIS_FORCE_HTTPS`
+  redirects a plain http health check too, and to the request's own host (documented, with
+  `trustHosts`).
 - **The Strapi storage layout's throttle** and **the Laravel API style** are left out (reported,
   and out of the issue's scope respectively).
 - **runtime-phpstan** did not run locally: composer could not download larastan here (GitHub
