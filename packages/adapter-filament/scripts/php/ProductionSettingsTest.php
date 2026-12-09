@@ -69,6 +69,19 @@ class ProductionSettingsTest extends TestCase
         $page->assertHeaderMissing('Content-Security-Policy');
     }
 
+    /** Within the api group the policy follows the answer's type: HTML is left out, any JSON type gets it. */
+    public function test_an_api_route_answering_html_gets_the_headers_but_not_the_json_policy(): void
+    {
+        Route::middleware('api')->get('/api/html-page', fn () => response('<p>x</p>')->header('Content-Type', 'text/html'));
+        Route::middleware('api')->get('/api/json-api-page', fn () => response('{"data":[]}')->header('Content-Type', 'application/vnd.api+json'));
+
+        $this->get('/api/html-page')->assertOk()
+            ->assertHeaderMissing('Content-Security-Policy')
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->get('/api/json-api-page')->assertOk()
+            ->assertHeader('Content-Security-Policy', self::JSON_POLICY);
+    }
+
     public function test_hsts_is_sent_over_https_once_its_max_age_is_set(): void
     {
         $this->get('https://localhost/api/books')->assertOk()->assertHeaderMissing('Strict-Transport-Security');

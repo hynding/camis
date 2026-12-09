@@ -69,8 +69,12 @@ describe("the response headers and https on the Strapi API style", () => {
   // The admin panel's pages need their own scripts and styles; only a JSON answer gets the policy.
   it("send the content security policy on JSON answers only", () => {
     const php = emitCamisSecurityHeaders();
-    expect(php).toContain("Content-Security-Policy");
-    expect(php).toMatch(/json/);
+    expect(php).toContain(`        if (self::isJson($response)) {
+            $headers['Content-Security-Policy'] = config('camis-http.json_content_security_policy');
+        }`);
+    expect(php).toContain(
+      "preg_match('#^application/([\\w.+-]+\\+)?json\\s*(;|$)#i', (string) $response->headers->get('Content-Type'))",
+    );
   });
 
   it("send Strict-Transport-Security only over https", () => {
