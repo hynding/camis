@@ -98,11 +98,20 @@ describe("DEPLOY.md's Production settings", () => {
       "`CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE`",
       "per client address",
       "per token",
-      "GraphQL",
       "Retry-After",
     ])
       expect(settings, needle).toContain(needle);
     expect(storage).not.toContain("CAMIS_REST_THROTTLE_PER_MINUTE");
+    const withGraphql = deploy(
+      filamentAdapter.generate(strapiApiBundle, {
+        projectName: "oyl",
+        apiStyle: "strapi",
+        graphql: true,
+      }),
+    );
+    expect(section(withGraphql, "## Production settings")).toContain(
+      "a GraphQL request is one turn",
+    );
   });
 
   it("make and rotate an API token with camis:token where the app keeps API tokens", () => {

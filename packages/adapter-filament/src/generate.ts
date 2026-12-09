@@ -622,6 +622,7 @@ export const filamentAdapter: GenerateAdapter = {
         upserts:
           apiStyle === "strapi" &&
           doc.contentTypes.some((ct) => ct.options?.upsertBy !== undefined),
+        apiTokens: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
       }),
     ];
     return {
