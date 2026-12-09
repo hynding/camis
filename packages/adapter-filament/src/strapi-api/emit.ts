@@ -88,6 +88,7 @@ import {
 } from "./core/rest-runtime";
 import { emitApiConfig, emitStrapiRoutes } from "./core/routes";
 import { emitCorsConfig } from "./core/cors";
+import { httpSecurityFiles } from "./core/http-security";
 import { emitStrapiMimeTypes } from "./upload/upload-security";
 import { emitAdminScopeMethod } from "./core/admin-scope";
 import { emitApiScopeMethod } from "./core/api-scope";
@@ -406,7 +407,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       endpoints,
     ),
   });
-  files.push({ path: "config/cors.php", content: emitCorsConfig() });
+  files.push({ path: "config/cors.php", content: emitCorsConfig() }, ...httpSecurityFiles());
   files.push({
     path: "config/camis.php",
     content: emitApiConfig(

@@ -7,6 +7,8 @@ overwrite app/Http/Controllers/Api/Generated/ConsumableApiController.php
 overwrite app/Http/Controllers/Api/Generated/NoteApiController.php
 overwrite app/Http/Controllers/Api/Generated/TaskApiController.php
 overwrite app/Http/Controllers/Api/Generated/TransactionApiController.php
+overwrite app/Http/Middleware/CamisForceHttps.php
+overwrite app/Http/Middleware/CamisSecurityHeaders.php
 overwrite app/Http/Middleware/StrapiErrors.php
 overwrite app/Http/Middleware/StrapiJsonBody.php
 overwrite app/Http/Middleware/StrapiJwtGuard.php
@@ -34,6 +36,7 @@ overwrite app/Support/StrapiError.php
 overwrite app/Support/StrapiRows.php
 overwrite app/Support/StrapiUpserts.php
 overwrite app/Support/StrapiValidator.php
+overwrite config/camis-http.php
 overwrite config/camis.php
 overwrite config/cors.php
 overwrite routes/api.php

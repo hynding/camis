@@ -198,6 +198,47 @@ export const patchBootstrapEndpointCors = (source: string): string =>
     ? source
     : source.replace(STRAPI_MIDDLEWARE_END, () => `${STRAPI_MIDDLEWARE_END}${ENDPOINT_CORS_SKIP}`);
 
+export const HTTP_SECURITY_LINES = `        // camis: the security headers on every API answer, outside the error envelope so its answers
+        // get them too, and CAMIS_FORCE_HTTPS on every request, after TrustProxies has read the proxy.
+        if (class_exists(\\App\\Http\\Middleware\\CamisSecurityHeaders::class)) {
+            $middleware->prependToGroup('api', \\App\\Http\\Middleware\\CamisSecurityHeaders::class);
+            $middleware->append(\\App\\Http\\Middleware\\CamisForceHttps::class);
+        }
+`;
+
+/**
+ * Send the generated security headers on every route of the api group (CamisSecurityHeaders) and
+ * check CAMIS_FORCE_HTTPS on every request (CamisForceHttps). Both are registered from
+ * bootstrap/app.php, which runs on every request whether routes are cached or not; the class_exists
+ * guard keeps an app generated without them booting. Idempotent. A source without camis's
+ * middleware block is returned unchanged; the caller treats that as a failure.
+ */
+export const patchBootstrapHttpSecurity = (source: string): string =>
+  source.includes("CamisSecurityHeaders")
+    ? source
+    : source.replace(STRAPI_MIDDLEWARE_END, () => `${STRAPI_MIDDLEWARE_END}${HTTP_SECURITY_LINES}`);
+
+const SECURITY_HEADERS_PATH = "app/Http/Middleware/CamisSecurityHeaders.php";
+
+/**
+ * Warn when a build emits the security headers but the app's bootstrap/app.php, scaffolded before
+ * they existed, does not register them: its API answers then carry none, and CAMIS_FORCE_HTTPS does
+ * nothing. Quiet before the app is scaffolded.
+ */
+export const warnUnpatchedHttpSecurity = async (
+  io: Io,
+  result: GenerationResult,
+  appDir: string,
+): Promise<void> => {
+  if (!result.files.some((f) => f.path === SECURITY_HEADERS_PATH)) return;
+  const bootstrapPath = join(appDir, "bootstrap/app.php");
+  const bootstrap = await io.readFile(bootstrapPath).catch(() => undefined);
+  if (bootstrap === undefined || bootstrap.includes("CamisSecurityHeaders")) return;
+  io.out(
+    `⚠ filament: ${bootstrapPath} does not send the security headers or check CAMIS_FORCE_HTTPS, so API answers carry none and plain http is served. Add these lines inside ->withMiddleware(...):\n${HTTP_SECURITY_LINES}`,
+  );
+};
+
 const ENDPOINT_CORS_PATH = "app/Http/Middleware/StrapiEndpointCors.php";
 
 /**
@@ -365,6 +406,13 @@ const patchBootstrap = async (
       );
       return false;
     }
+    patched = patchBootstrapHttpSecurity(patched);
+    if (!patched.includes("CamisSecurityHeaders")) {
+      io.out(
+        "✗ could not patch bootstrap/app.php: camis's middleware block is not the form it wrote",
+      );
+      return false;
+    }
     patched = patchBootstrapExceptions(patched);
     if (!patched.includes("Integration::handles(")) {
       io.out(
@@ -391,6 +439,9 @@ const patchBootstrap = async (
     io.out("✓ patched bootstrap/app.php to run StrapiErrors first on API routes");
     io.out(
       "✓ patched bootstrap/app.php to leave Laravel's CORS off endpoints that answer browsers themselves",
+    );
+    io.out(
+      "✓ patched bootstrap/app.php to send the security headers on API answers and check CAMIS_FORCE_HTTPS",
     );
     io.out("✓ patched bootstrap/app.php to report errors to Sentry once its SDK is installed");
     return true;
