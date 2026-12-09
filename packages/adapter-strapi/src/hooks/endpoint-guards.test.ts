@@ -62,12 +62,14 @@ const execFileAsync = promisify(execFile);
 const MIDDLEWARE = "src/middlewares/camis_endpoint_guards.ts";
 const CORS_MIDDLEWARE = "src/middlewares/camis_endpoint_cors.ts";
 
-// Named one by one so a gap of some other feature that starts with "account" is not hidden.
-const ACCOUNT_FEATURES = [
+// The gaps every project reports, named one by one so a gap of another feature is not hidden.
+const PROJECT_WIDE_FEATURES = [
   "accountDeletion",
   "accountDeletionAdminDelete",
   "accountDeletionRole",
   "accountExistence",
+  "securityHeaders",
+  "contentApiThrottle",
 ];
 
 describe("strapi endpoint guards: the generated project", () => {
@@ -109,7 +111,7 @@ describe("strapi endpoint guards: the generated project", () => {
     expect(file(plain, MIDDLEWARE)).toBeUndefined();
     expect(file(plain, CORS_MIDDLEWARE)).toBeUndefined();
     expect(file(plain, "config/middlewares.ts")!.content).not.toContain("camis_endpoint");
-    expect(plain.gaps.gaps.filter((g) => !ACCOUNT_FEATURES.includes(g.feature))).toEqual([]);
+    expect(plain.gaps.gaps.filter((g) => !PROJECT_WIDE_FEATURES.includes(g.feature))).toEqual([]);
   });
 
   it("writes DEPLOY.md for an operator: each guarded endpoint, its variables, and what the throttle can and cannot do", () => {
