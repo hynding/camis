@@ -31,12 +31,23 @@ final class CamisSecurityHeaders
             $headers['Strict-Transport-Security'] = self::strictTransportSecurity();
         }
         foreach ($headers as $name => $value) {
-            if (is_string($name) && is_string($value) && $value !== '' && ! $response->headers->has($name)) {
+            if (is_string($name) && self::sendable($value) && ! $response->headers->has($name)) {
                 $response->headers->set($name, $value);
             }
         }
 
         return $response;
+    }
+
+    /**
+     * A value holding a line break or a NUL (one pasted into .env, say) is taken as empty: PHP
+     * refuses to send such a header, which would turn every answer into a 500.
+     *
+     * @phpstan-assert-if-true non-empty-string $value
+     */
+    private static function sendable(mixed $value): bool
+    {
+        return is_string($value) && $value !== '' && strpbrk($value, "\r\n\0") === false;
     }
 
     private static function isJson(Response $response): bool
