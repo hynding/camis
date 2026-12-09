@@ -134,13 +134,20 @@ describe("DEPLOY.md's Production settings", () => {
       "It encrypts sessions and cookies and the copy of each API token's key; a new one signs the admin panel out, loses those copies and, while `API_TOKEN_SALT` / `TRANSFER_TOKEN_SALT` are unset, makes every API and transfer token stop verifying, since the app key salts their hashes.",
     );
     expect(settings).toMatch(/\n\| `API_TOKEN_SALT` \| [^\n]*set once and keep/);
-    for (const text of [laravel, open, storage]) {
+    for (const text of [laravel, open]) {
       const other = section(text, "## Production settings");
       expect(other).not.toContain("API_TOKEN_SALT");
       expect(flat(other)).toContain(
         "It encrypts sessions and cookies; a new one signs the admin panel out.",
       );
     }
+    // The Strapi storage layout has no camis admin panel to sign out of.
+    const strapiStorage = section(storage, "## Production settings");
+    expect(strapiStorage).not.toContain("API_TOKEN_SALT");
+    expect(flat(strapiStorage)).toContain(
+      "It encrypts sessions and cookies; a new one makes those already set unreadable.",
+    );
+    expect(flat(strapiStorage)).not.toContain("signs the admin panel out");
   });
 
   it("name where the response headers are sent and where they are not, and why /.env is checked", () => {
