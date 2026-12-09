@@ -5,6 +5,7 @@ import {
   patchBootstrapGraphql,
   patchBootstrapExceptions,
   patchBootstrapEndpointCors,
+  patchBootstrapHttpSecurity,
   patchBootstrapMiddleware,
   patchBootstrapTransfer,
   patchConsoleRoutes,
@@ -15,6 +16,7 @@ import {
   scaffoldCommand,
   setAppName,
   warnUnpatchedEndpointCors,
+  warnUnpatchedHttpSecurity,
 } from "./scaffold";
 
 interface ExecCall {
@@ -436,6 +438,85 @@ describe("warnUnpatchedEndpointCors", () => {
     ] as const) {
       const { io, lines } = fakeIo({ files });
       await warnUnpatchedEndpointCors(io, result([...paths]), "/proj/app");
+      expect(lines).toEqual([]);
+    }
+  });
+});
+
+// The response headers wrap every route of the api group (the content API, the admin API, GraphQL,
+// the transfer routes and hand-written ones), registered where route:cache cannot lose them; the
+// https check runs for every request, after Laravel's TrustProxies has read the proxy's headers.
+describe("patchBootstrapHttpSecurity", () => {
+  const HEADERS =
+    "$middleware->prependToGroup('api', \\App\\Http\\Middleware\\CamisSecurityHeaders::class);";
+  const HTTPS = "$middleware->append(\\App\\Http\\Middleware\\CamisForceHttps::class);";
+  it("adds the headers to the api group and the https check to every request, once the middleware exists", () => {
+    const patched = patchBootstrapHttpSecurity(patchBootstrapMiddleware(STOCK_BOOTSTRAP));
+    expect(patched).toContain(
+      "if (class_exists(\\App\\Http\\Middleware\\CamisSecurityHeaders::class)) {",
+    );
+    expect(patched).toContain(HEADERS);
+    expect(patched).toContain(HTTPS);
+    // Prepended after StrapiErrors, so it wraps the error envelope's answers too.
+    expect(patched.indexOf(HEADERS)).toBeGreaterThan(patched.indexOf("StrapiErrors::class);"));
+    expect(patched.indexOf(HTTPS)).toBeLessThan(patched.indexOf("->withExceptions"));
+  });
+  it("is idempotent, and keeps the endpoint CORS lines", () => {
+    const once = patchBootstrapHttpSecurity(
+      patchBootstrapEndpointCors(patchBootstrapMiddleware(STOCK_BOOTSTRAP)),
+    );
+    expect(patchBootstrapHttpSecurity(once)).toBe(once);
+    expect(once).toContain("StrapiEndpointCors::answers(...)");
+  });
+  it("leaves a bootstrap without camis's middleware block unchanged so the caller can fail loudly", () => {
+    expect(patchBootstrapHttpSecurity(STOCK_BOOTSTRAP)).toBe(STOCK_BOOTSTRAP);
+  });
+  it("is part of every scaffold", async () => {
+    for (const storage of ["laravel", "strapi"] as const) {
+      const { io, written, lines } = fakeIo({
+        files: {
+          "/proj/app/app/Models/User.php": STOCK_USER,
+          "/proj/app/app/Providers/Filament/AdminPanelProvider.php": STOCK_PANEL,
+          "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP,
+          "/proj/app/bootstrap/providers.php": STOCK_PROVIDERS,
+        },
+      });
+      expect(await scaffoldCommand("filament", "app", io, { storage })).toBe(0);
+      expect(written["/proj/app/bootstrap/app.php"]).toContain(HEADERS);
+      expect(lines).toContain(
+        "✓ patched bootstrap/app.php to send the security headers on API answers and check CAMIS_FORCE_HTTPS",
+      );
+    }
+  });
+});
+
+describe("warnUnpatchedHttpSecurity", () => {
+  const result = (paths: string[]) => ({
+    files: paths.map((path) => ({ path, content: "" })),
+    manifest: { generator: "camis", files: [] },
+    gaps: { target: "filament", gaps: [] },
+  });
+  const HEADERS = "app/Http/Middleware/CamisSecurityHeaders.php";
+  const unpatched = patchBootstrapMiddleware(STOCK_BOOTSTRAP);
+
+  it("warns, with the lines to add, when bootstrap/app.php does not register the headers", async () => {
+    const { io, lines } = fakeIo({ files: { "/proj/app/bootstrap/app.php": unpatched } });
+    await warnUnpatchedHttpSecurity(io, result([HEADERS]), "/proj/app");
+    const output = lines.join("\n");
+    expect(output).toContain(
+      "⚠ filament: /proj/app/bootstrap/app.php does not send the security headers or check CAMIS_FORCE_HTTPS",
+    );
+    expect(output).toContain("CamisSecurityHeaders::class");
+    expect(output).toContain("CamisForceHttps::class");
+  });
+  it("is quiet once patched, before the app is scaffolded, and on the Laravel API style", async () => {
+    for (const [files, paths] of [
+      [{ "/proj/app/bootstrap/app.php": patchBootstrapHttpSecurity(unpatched) }, [HEADERS]],
+      [{}, [HEADERS]],
+      [{ "/proj/app/bootstrap/app.php": unpatched }, []],
+    ] as const) {
+      const { io, lines } = fakeIo({ files });
+      await warnUnpatchedHttpSecurity(io, result([...paths]), "/proj/app");
       expect(lines).toEqual([]);
     }
   });
