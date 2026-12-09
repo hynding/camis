@@ -29,6 +29,9 @@ final class CamisToken extends Command
 
     private const LIFESPANS = ['7' => 7, '30' => 30, '90' => 90];
 
+    /** The migration's string columns for the name and description. */
+    private const MAX_LENGTH = 255;
+
     public function handle(): int
     {
         try {
@@ -36,6 +39,7 @@ final class CamisToken extends Command
             if ($name === '') {
                 throw new InvalidArgumentException('The token needs a name');
             }
+            self::fits('The name', $name);
             $existing = StrapiApiToken::query()->where('name', $name)->first();
             if ($existing !== null && ! $this->option('regenerate')) {
                 throw new InvalidArgumentException("An API token named \"{$name}\" exists; pass --regenerate to give it a new key");
@@ -44,6 +48,7 @@ final class CamisToken extends Command
             $permissions = $this->permissions($type, $existing);
             $lifespan = $this->lifespan($existing);
             $description = $this->option('description') ?? $existing?->description ?? '';
+            self::fits('--description', $description);
             $key = $existing === null
                 ? StrapiApiTokens::create(['name' => $name, 'description' => $description, 'type' => $type, 'lifespan' => $lifespan, 'permissions' => $permissions])['accessKey']
                 : $this->rotate($existing, $type, $permissions, $lifespan, $description);
@@ -60,6 +65,13 @@ final class CamisToken extends Command
         $this->output->writeln($key, OutputInterface::VERBOSITY_QUIET | OutputInterface::OUTPUT_RAW);
 
         return self::SUCCESS;
+    }
+
+    private static function fits(string $what, string $value): void
+    {
+        if (mb_strlen($value) > self::MAX_LENGTH) {
+            throw new InvalidArgumentException("{$what} must be at most ".self::MAX_LENGTH.' characters');
+        }
     }
 
     private function type(?StrapiApiToken $existing): string
