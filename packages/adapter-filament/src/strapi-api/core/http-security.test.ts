@@ -77,6 +77,12 @@ describe("the response headers and https on the Strapi API style", () => {
     );
   });
 
+  // PHP refuses to send a header holding a line break or a NUL, which would make every answer a
+  // 500; such a value from the environment is treated as empty. ProductionSettingsTest.php runs it.
+  it("send no header whose value holds a line break or a NUL", () => {
+    expect(emitCamisSecurityHeaders()).toContain('strpbrk($value, "\\r\\n\\0") === false');
+  });
+
   it("send Strict-Transport-Security only over https", () => {
     expect(emitCamisSecurityHeaders()).toContain("$request->isSecure()");
   });

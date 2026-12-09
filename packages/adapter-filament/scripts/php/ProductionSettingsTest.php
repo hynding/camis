@@ -98,6 +98,18 @@ class ProductionSettingsTest extends TestCase
         $this->getJson('/api/books')->assertHeaderMissing('X-Frame-Options')->assertHeaderMissing('Content-Security-Policy')
             ->assertHeader('X-Content-Type-Options', 'nosniff');
 
+        // A value that would break the header in two (a line break pasted into .env), or a NUL, is never sent:
+        // PHP refuses to send it, so the answer would be a 500.
+        config([
+            'camis-http.headers.Referrer-Policy' => "no-referrer\r\nSet-Cookie: x=y",
+            'camis-http.headers.Permissions-Policy' => "camera=()\n",
+            'camis-http.json_content_security_policy' => "default-src 'none'\r",
+            'camis-http.headers.X-Frame-Options' => "DENY\0",
+        ]);
+        $this->getJson('/api/books')->assertOk()->assertHeaderMissing('Referrer-Policy')->assertHeaderMissing('Permissions-Policy')
+            ->assertHeaderMissing('Content-Security-Policy')->assertHeaderMissing('X-Frame-Options')
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
         config(['camis-http.headers.X-Frame-Options' => 'DENY']);
         Route::middleware('api')->get('/api/framed-by-itself', fn () => response()->json([])->header('X-Frame-Options', 'SAMEORIGIN'));
         $this->getJson('/api/framed-by-itself')->assertHeader('X-Frame-Options', 'SAMEORIGIN');
