@@ -40,8 +40,10 @@ final class CamisSecurityHeaders
     }
 
     /**
-     * A value holding a line break or a NUL (one pasted into .env, say) is taken as empty: PHP
-     * refuses to send such a header, which would turn every answer into a 500.
+     * A value holding a carriage return, a line feed or a NUL (one pasted into .env, say) is taken
+     * as empty: PHP refuses to send a header with a line break inside it or a NUL anywhere, which
+     * would turn every answer into a 500, and a trailing line break is dropped with the rest so
+     * that every such value is treated alike.
      *
      * @phpstan-assert-if-true non-empty-string $value
      */

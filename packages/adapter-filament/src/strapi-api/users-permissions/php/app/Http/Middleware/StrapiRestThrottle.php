@@ -12,10 +12,11 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * The content API's throttle (CAMIS_REST_THROTTLE_PER_MINUTE, off by default): a turn of the
  * request's bucket in StrapiRateLimits::refuseContent, per client address, or per API token. It
- * runs on the content routes, the users and roles reads, the plugin services and GraphQL, after
- * StrapiApiToken has read the token and before the session's credentials, so refused requests count
- * too. A route with a credential throttle of its own (a password change, an account's deletion)
- * takes no turn here: it is counted per account already.
+ * runs on the content routes, the users routes, the role routes (reads and writes), the permissions
+ * read, the plugin services and GraphQL, after StrapiApiToken has read the token and before the
+ * session's credentials, so refused requests count too. A route with a credential throttle of its
+ * own (a password change, an account's deletion) takes no turn here: it is counted per account
+ * already.
  */
 final class StrapiRestThrottle
 {
