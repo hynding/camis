@@ -4681,6 +4681,104 @@ address in another case or with spaces; `users-permissions.test.ts`, `sessions.t
 `account-existence.test.ts` and gap lists, and the storage layout's gap report. SQLite and
 PostgreSQL 16 ran locally (`AuthSecurityTest.php` on SQLite as well); MySQL runs only in CI.
 
+## Phase 107 — production settings: response headers, https, a content API throttle and camis:token (`adapter-filament`, `adapter-strapi`, `cli`)
+
+Issue #142. A Strapi-API-style app prepared for a public shared host sent no security headers,
+served plain http, throttled no content route, had no way to make an API token without a browser,
+and its DEPLOY.md did not say how to run in production or where the document root cannot be
+`public/`.
+
+- **Response headers** (`core/http-security.ts`, static `CamisSecurityHeaders.php` and
+  `config/camis-http.php`, both storage layouts). Every answer of Laravel's `api` middleware group
+  (routes/api.php, Strapi's admin API in routes/admin.php, routes/transfer.php, routes/graphql.php,
+  `/mcp`, routes/api-custom.php) gets `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and a `Permissions-Policy` denying
+  sensors, camera, microphone, geolocation, payment and usb; a JSON answer (`application/json` or
+  `application/*+json`) also gets `Content-Security-Policy: default-src 'none'; frame-ancestors
+  'none'`; over https with `CAMIS_HSTS_MAX_AGE` above 0, `Strict-Transport-Security`
+  (`CAMIS_HSTS_INCLUDE_SUBDOMAINS`, `CAMIS_HSTS_PRELOAD` opt in). Each header has its variable
+  (`CAMIS_X_CONTENT_TYPE_OPTIONS`, `CAMIS_REFERRER_POLICY`, `CAMIS_X_FRAME_OPTIONS`,
+  `CAMIS_PERMISSIONS_POLICY`, `CAMIS_CONTENT_SECURITY_POLICY`), an empty one sending none, and a
+  header the answer already has is kept. HTML is excluded twice over: the Filament panel's pages
+  are in the `web` group, which the middleware is not on, and the policy goes on JSON answers alone.
+- **`CAMIS_FORCE_HTTPS`** (`CamisForceHttps.php`, default false), global middleware after
+  TrustProxies: every URL the app builds is https (`URL::forceScheme`), a plain http `GET`/`HEAD`
+  is redirected with 308 to the same URL over https, and any other plain http request is refused
+  with 403 `ForbiddenError` "HTTPS is required" in Strapi's error body, since its body and
+  credentials have already crossed in the clear and a client following a redirect would never
+  learn it. `isSecure()` reads `X-Forwarded-Proto` only from a proxy `trustProxies` trusts.
+- **Registration.** `camis scaffold` adds `patchBootstrapHttpSecurity`'s lines inside camis's
+  middleware block in `bootstrap/app.php` (`prependToGroup('api', CamisSecurityHeaders)` after
+  StrapiErrors, so it wraps the envelope's answers; `append(CamisForceHttps)`), guarded by
+  `class_exists`; `camis build` warns with the lines (`warnUnpatchedHttpSecurity`) on an app
+  scaffolded before, and every CI job of the Strapi API style patches it.
+- **Content API throttle** (`StrapiRestThrottle.php`, `StrapiRateLimits::refuseContent`, Laravel
+  storage). Off unless `CAMIS_REST_THROTTLE_PER_MINUTE` (in `camis.rest`) is above 0: then the
+  content routes (index, show, writes, single types), uploads, `/users*`, the session's own routes,
+  the roles and permissions reads, the plugin services, the routes Strapi opens with `auth: false`
+  and `/graphql` (one turn per request) share a bucket per client address
+  (`camis-throttle|rest|ip:<address>`), counted before the session's credentials so refusals count
+  too. A request an API token authenticated (StrapiApiToken runs first) is not counted per address:
+  `CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE` (default 0, uncounted) bounds it per token
+  (`camis-throttle|rest|token:<id>`), so a scheduled ingester is not throttled as a browser.
+  The credential routes keep their own buckets and are not wired; a route carrying a
+  `StrapiThrottle` of its own (password change, account deletion) takes no turn. 429
+  `RateLimitError` with `Retry-After` (already exposed through CORS) and `X-RateLimit-*`.
+- **`php artisan camis:token {name} --type= --permissions=<JSON file> --lifespan=7|30|90|unlimited
+  --description= [--regenerate]`** (`CamisToken.php`, with API tokens). It goes through
+  `StrapiApiTokens::create`/`regenerate`, as the admin's page and `/admin/api-tokens` do (the same
+  row, salted hash and encrypted copy). Read-only and unlimited by default; a custom token's actions
+  are checked against `StrapiApiTokens::actions()`, the list the admin page offers (the admin API
+  does not check them). The key alone goes to stdout, written even with `--quiet`; every message
+  goes to stderr; any problem exits 1. A taken name is refused unless `--regenerate`, which gives
+  the token a new key, applies the options given (keeping the others) and restarts its lifespan.
+  No `--role`: an API token has no role.
+- **DEPLOY.md** (`deploy.ts`). A "Production settings" section on every layout (APP_ENV, APP_DEBUG,
+  APP_KEY, an https APP_URL, an atomic CACHE_STORE, storage/ and bootstrap/cache permissions), with
+  on the Strapi API style the CORS origins (never `*`), "Response headers and https", and with
+  Laravel storage `CAMIS_JWT_LIFESPAN`, "Content API throttle" and (with roles) "API tokens from the
+  command line"; a "Document root at the app directory" section with the root `.htaccess`
+  (documented rather than emitted: a generated file at the app root would overwrite one the host
+  keeps there); an Upgrading bullet for the headers. `SANCTUM_TOKEN_EXPIRATION` was already
+  described as not read, beside `CAMIS_JWT_LIFESPAN` (since Phase 96): nothing to correct.
+- **Gaps.** The Strapi target reports `securityHeaders` (a Strapi project sends what
+  strapi::security is configured with and reads none of the variables, sending no
+  Permissions-Policy and redirecting no plain http) and `contentApiThrottle`; the Strapi storage
+  layout reports `contentApiThrottle` (it serves the headers and `CAMIS_FORCE_HTTPS`; API tokens
+  were already a gap).
+
+Unchanged: every answer of a project that sets none of the new variables, apart from the added
+headers; the credential throttles; the Laravel API style.
+
+Not done:
+
+- **Answers made before routing** (a CORS preflight, a 405 for a method the path does not take,
+  such as `PATCH /api/books`, Laravel's maintenance 503, a body over `post_max_size`,
+  `CAMIS_FORCE_HTTPS`'s own 308 and 403) and files the web server sends from `public/` carry no
+  headers; the web server sets those. DEPLOY.md's Upgrading bullet says so. `CAMIS_FORCE_HTTPS`
+  redirects a plain http health check too, and to the request's own host (documented, with
+  `trustHosts`).
+- **The Strapi storage layout's throttle** and **the Laravel API style** are left out (reported,
+  and out of the issue's scope respectively).
+- **runtime-phpstan** did not run locally: composer could not download larastan here (GitHub
+  refused the unauthenticated download); CI's job analyses the four new runtime files.
+
+**Tests:** `core/http-security.test.ts` (files on both layouts, the config evaluated by PHP,
+golden `config.camis-http.php`), `users-permissions/rest-throttle.test.ts`,
+`admin/token-command.test.ts`, `deploy-production.test.ts`, the Strapi target's
+`http-security.test.ts` and gap lists, `scaffold.test.ts` (the patch, its idempotence, the
+warning), and the regenerated goldens (file listings, `config.camis.php`,
+`routes.unsecured.api.php`; a second run unchanged). `scripts/php/ProductionSettingsTest.php`, a
+new step of CI's `strapi-api` job, boots the scaffolded app: the headers on an API answer, an
+error, an unrouted path and the admin API, none of the policy on `/admin/login`, HSTS, an empty
+setting, a route's own header, the redirect and refusal, a trusted and an untrusted proxy, the
+throttle off, per address, per token and the credential routes apart, and camis:token (a custom
+token reads books and is refused notes, the key alone on stdout, a taken name, rotation, each
+refusal). It ran on SQLite locally with AuthSecurityTest, ApiTokensTest, StrapiAdminTest,
+GraphqlTest and EmailApiTest; a served app (`php artisan serve`) was checked by hand with curl for
+the same headers, the 429 with `Retry-After`, the redirect and refusal, HSTS behind a trusted proxy
+and a key captured from `camis:token` reading and refused.
+
 ---
 
 ## Sequencing rationale (quick reference)

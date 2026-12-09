@@ -13,7 +13,9 @@ const file = (path: string): string => strapi.files.find((f) => f.path === path)
 describe("filament public content API actions", () => {
   it("routes a type's public actions outside every credential check", () => {
     const routes = file("routes/api.php");
-    const open = routes.indexOf("Route::middleware(StrapiPublicRoute::class)->group(");
+    const open = routes.indexOf(
+      "Route::middleware([StrapiPublicRoute::class, StrapiRestThrottle::class])->group(",
+    );
     expect(open).toBeGreaterThan(-1);
     const group = routes.slice(open, routes.indexOf("});", open));
     expect(group).toContain("Route::get('/memos', [MemoApiController::class, 'index']);");

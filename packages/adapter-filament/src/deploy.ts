@@ -401,7 +401,13 @@ proxy, trust it as above so the request's own origin reads \`https\`.
   \`true\` was taken as a role id.
 - Logout without \`scope\` or \`deviceId\` ends the session of the access token it is sent with,
   where it ended the refresh cookie's; it clears the cookie only when the cookie named a session it
-  ended, so another tab's newer sign-in keeps its cookie.`;
+  ended, so another tab's newer sign-in keeps its cookie.
+- Every answer of the \`api\` middleware group (a routed API request) carries
+  \`X-Content-Type-Options\`, \`Referrer-Policy\`, \`X-Frame-Options\`, \`Permissions-Policy\` and, on
+  JSON, a \`Content-Security-Policy\` (see Production settings) once \`bootstrap/app.php\` registers
+  \`CamisSecurityHeaders\`; answers made before routing (a CORS preflight, a 405,
+  \`CAMIS_FORCE_HTTPS\`'s redirect and refusal) carry none. An empty variable turns one off.
+  HSTS, \`CAMIS_FORCE_HTTPS\` and the content API throttle stay off until their variables are set.`;
 
 /** A user deleting their own account, with the rows they own. */
 const accountDeletionSection = `
@@ -518,6 +524,157 @@ valid token is answered 501: move the data with \`strapi:export\` and \`strapi:i
 or from the Strapi project with strapi-plugin-camis, which pushes to \`/admin/transfer/push\` and
 pulls from \`/admin/transfer/pull\` over plain HTTP with the same tokens.`;
 
+/** The Strapi API style's response headers and https switch (config/camis-http.php). */
+const headersSettings = `
+
+### Response headers and https
+
+\`CamisSecurityHeaders\` sets these on every answer of Laravel's \`api\` middleware group: the content
+API, Strapi's admin API under \`/admin\`, the transfer routes and hand-written routes in
+\`routes/api-custom.php\`. The admin panel's pages are not in that group and get none of them; the
+content security policy goes on JSON answers alone, since it forbids every script and style a page
+loads. An empty value sends no such header (\`CAMIS_X_FRAME_OPTIONS=\`), and a header a route sets
+itself is kept.
+
+| Variable | Default | Header |
+| --- | --- | --- |
+| \`CAMIS_X_CONTENT_TYPE_OPTIONS\` | \`nosniff\` | \`X-Content-Type-Options\` |
+| \`CAMIS_REFERRER_POLICY\` | \`no-referrer\` | \`Referrer-Policy\` |
+| \`CAMIS_X_FRAME_OPTIONS\` | \`DENY\` | \`X-Frame-Options\` |
+| \`CAMIS_PERMISSIONS_POLICY\` | no sensors, camera, microphone, geolocation, payment or usb | \`Permissions-Policy\` |
+| \`CAMIS_CONTENT_SECURITY_POLICY\` | \`default-src 'none'; frame-ancestors 'none'\` | \`Content-Security-Policy\`, on JSON answers |
+| \`CAMIS_HSTS_MAX_AGE\` | \`0\` (none) | \`Strict-Transport-Security\`, over https only, once above 0 (\`31536000\` is a year) |
+| \`CAMIS_HSTS_INCLUDE_SUBDOMAINS\`, \`CAMIS_HSTS_PRELOAD\` | \`false\` | Add \`includeSubDomains\` and \`preload\`: set them only when every subdomain is served over https, since browsers keep the rule for the max age |
+
+\`CAMIS_FORCE_HTTPS\` (default \`false\`), when \`true\`, makes every URL the app builds https,
+redirects a plain http \`GET\` or \`HEAD\` to the same URL over https with 308, and refuses any other
+plain http request with 403 \`ForbiddenError\` "HTTPS is required" in Strapi's error body, for every route, the admin
+panel included: a write's body and credentials have already crossed the network in the clear, so
+it is refused rather than replayed. Behind a proxy or load balancer that ends TLS, Laravel must
+trust it (\`$middleware->trustProxies(at: [...])\`, as Sign-in sessions says) to read https from
+\`X-Forwarded-Proto\`: untrusted, every request reads http and is redirected again and again. A
+health check over plain http gets the redirect too; point it at https or at Laravel's \`/up\` through
+the proxy. Files the web server sends itself from \`public/\` (uploads among them) get neither
+the headers nor the redirect: set those in the web server.
+
+The redirect goes to the request's own host, as the client named it in \`Host\` (or a trusted
+proxy in \`X-Forwarded-Host\`), so a request naming another host would be sent there. Have Laravel
+refuse an unexpected host: \`$middleware->trustHosts()\` inside \`->withMiddleware(...)\` trusts
+\`APP_URL\`'s host and its subdomains, and \`$middleware->trustHosts(at: ['api.example.com'])\`
+names more. A request for any other host then answers 400 before any route runs. Laravel does not
+check it while \`APP_ENV\` is \`local\`.
+
+\`camis scaffold\` registers both in \`bootstrap/app.php\`; on an app scaffolded before, add inside
+\`->withMiddleware(...)\` (\`camis build\` warns until it is there):
+
+\`\`\`php
+if (class_exists(\\App\\Http\\Middleware\\CamisSecurityHeaders::class)) {
+    $middleware->prependToGroup('api', \\App\\Http\\Middleware\\CamisSecurityHeaders::class);
+    $middleware->append(\\App\\Http\\Middleware\\CamisForceHttps::class);
+}
+\`\`\``;
+
+/** The content API's throttle (StrapiRestThrottle), served with users-permissions. */
+const restThrottleSettings = (graphql: boolean): string => `
+
+### Content API throttle
+
+\`CAMIS_REST_THROTTLE_PER_MINUTE\` (default \`0\`: off, as Strapi) bounds the requests each client
+address makes to the content API in a minute: every content route (lists, entries, searches and
+writes), the upload routes, \`/users\`, \`/users/me\`, the session's own routes, the role routes
+(reads and writes), the permissions read, \`/i18n/locales\`${graphql ? ", `/email` and `/graphql` (a GraphQL request is one turn,\nwhatever it runs)" : " and `/email`"} share one bucket per client address, refused requests included. A request over
+it answers 429 \`RateLimitError\` in Strapi's error body with \`Retry-After\` (exposed to browsers
+through CORS). The credential routes keep their own buckets and take no turn of it (see Sign-in
+sessions), nor does a password change or an account's deletion.
+
+A request an API token authenticates is not counted per client address, so a scheduled client
+writing many rows is not throttled as a browser is: \`CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE\` (default
+\`0\`: uncounted) bounds each token per token instead. A token sent to a route Strapi opens with
+\`auth: false\` is not read there, so that request counts per client address. Behind a proxy Laravel
+does not trust, every client shares the proxy's address and so one bucket.`;
+
+/** camis:token, where the app keeps API tokens. */
+const tokenSettings = `
+
+### API tokens from the command line
+
+\`php artisan camis:token\` makes an API token as Settings › API Tokens does, from a script: it prints
+the key once on stdout, and nothing else there (its messages go to stderr), so a script can capture
+it. A custom token takes a JSON file holding an array of action names (\`["api::book.book.find"]\`),
+each one a custom token can be given on the admin page; \`--lifespan\` is \`7\`, \`30\`, \`90\` (days) or
+\`unlimited\` (the default); \`--type\` is \`read-only\` (the default), \`full-access\` or \`custom\`.
+
+\`\`\`sh
+php artisan camis:token ingest --type=custom --permissions=ingest-actions.json --lifespan=90 --description="nightly import" > ingest.key
+\`\`\`
+
+A name already taken is refused unless \`--regenerate\` is given: the token then gets a new key, its
+old one stops working at once, the settings given replace its own (the others are kept), and its
+lifespan starts again. Rotate a token by running the same command with \`--regenerate\` and handing
+the new key to its client. It exits non-zero with a message on stderr on any problem.`;
+
+const productionSection = ({
+  strapiApi,
+  restThrottle,
+  tokens,
+  graphql,
+  adminPanel,
+}: {
+  strapiApi: boolean;
+  restThrottle: boolean;
+  tokens: boolean;
+  graphql: boolean;
+  adminPanel: boolean;
+}): string => `## Production settings
+
+Set these in the production \`.env\` before the app takes public traffic, then run
+\`php artisan config:cache\` again (and \`php artisan route:cache\`):
+
+| Variable | Production value | Why |
+| --- | --- | --- |
+| \`APP_ENV\` | \`production\` | Laravel's production behaviour; \`local\` relaxes checks meant for development |
+| \`APP_DEBUG\` | \`false\` | With \`true\` an error answers with its stack trace, the environment and the queries |
+| \`APP_KEY\` | \`php artisan key:generate\` once, then kept | ${tokens ? "It encrypts sessions and cookies and the copy of each API token's key; a new one signs the admin panel out, loses those copies and, while `API_TOKEN_SALT` / `TRANSFER_TOKEN_SALT` are unset, makes every API and transfer token stop verifying, since the app key salts their hashes." : adminPanel ? "It encrypts sessions and cookies; a new one signs the admin panel out." : "It encrypts sessions and cookies; a new one makes those already set unreadable."} |${tokens ? "\n| `API_TOKEN_SALT` | a long random value: set once and keep (`TRANSFER_TOKEN_SALT` too) | It salts each API token's hash in place of the app key; a new one makes every API token stop verifying |" : ""}
+| \`APP_URL\` | \`https://\` and the site's own address | Links, mails and redirects are built from it |
+| \`CACHE_STORE\` | \`database\` (Laravel's default), \`redis\` or \`memcached\` | Throttles count in the cache and must count atomically for parallel requests: not \`file\`, which does not, nor \`array\`, which keeps nothing between requests |${strapiApi ? "\n| `CAMIS_CORS_ORIGIN` | the frontends' origins, never `*` | `*` lets any site's pages call the API from a visitor's browser (see CORS) |" : ""}${restThrottle ? "\n| `CAMIS_JWT_LIFESPAN` | seconds a sign-in's token lasts | The Strapi API style signs its own tokens; Sanctum's expiry is not what bounds them |" : ""}
+
+The web server's user must be able to write \`storage/\` and \`bootstrap/cache\` (Laravel's logs,
+sessions, compiled views and caches${graphql ? ", and GraphQL's parsed schema" : ""}), and nothing else in the app:
+
+\`\`\`sh
+chmod -R u+rwX,g+rwX storage bootstrap/cache
+chgrp -R www-data storage bootstrap/cache   # the web server's group
+\`\`\`${strapiApi ? headersSettings : ""}${restThrottle ? restThrottleSettings(graphql) : ""}${tokens ? tokenSettings : ""}
+
+`;
+
+/** A host whose document root is the app directory rather than public/. */
+const documentRootSection = `## Document root at the app directory
+
+Point the document root at \`public/\` whenever the host allows it. Where it cannot (the site's
+root is the app directory itself), Apache with mod_rewrite can forward every request into
+\`public/\` with this \`.htaccess\` in the app directory, so \`.env\`, \`storage/\`, \`vendor/\` and
+the rest are never served; without mod_rewrite it refuses everything rather than serve those files:
+
+\`\`\`apache
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+<IfModule !mod_rewrite.c>
+    Require all denied
+</IfModule>
+\`\`\`
+
+It assumes the app answers at the root of its domain; \`public/.htaccess\`, Laravel's own, takes it
+from there. Apache reads an \`.htaccess\` file only where \`AllowOverride\` lets it (\`All\`, or
+\`FileInfo\` and \`AuthConfig\` for these lines): under \`AllowOverride None\`, Apache's default, the
+file is ignored and the app directory is served as it is, \`.env\` included. So check after
+uploading that \`/.env\` answers 404.
+
+`;
+
 /** What DEPLOY.md adds for the opt-in features this build includes. */
 export interface DeployExtras {
   graphql?: boolean;
@@ -536,6 +693,8 @@ export interface DeployExtras {
   endpoints?: Endpoint[];
   /** A type's PUT creates its entry when none has the key (upsertBy): StrapiUpserts locks it. */
   upserts?: boolean;
+  /** API tokens and camis:token: the Strapi API style over Laravel storage, with roles. */
+  apiTokens?: boolean;
 }
 
 // Where Laravel serves routes/api.php, which camis writes the endpoints into.
@@ -651,6 +810,7 @@ export const deployFile = (
     sessions = false,
     endpoints = [],
     upserts = false,
+    apiTokens = false,
   }: DeployExtras = {},
 ): GeneratedFile => ({
   path: "DEPLOY.md",
@@ -690,13 +850,13 @@ DB_PASSWORD=secret
 
 ${firstDeploy(layout)}
 
-${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
+${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
 
 Build locally (scaffold + \`camis build\` + \`composer install\`), upload the whole app
-directory, and point the document root at \`public/\`. Laravel's \`.htaccess\` ships in
+directory, and point the document root at \`public/\` (or see Document root at the app directory). Laravel's \`.htaccess\` ships in
 \`public/\` for Apache. ${offlineStep(layout)}
 
-## Regeneration
+${documentRootSection}## Regeneration
 
 Generated files are overwritten on every \`camis build\`; hand-written code belongs in the
 protected seams only (\`app/Hooks/*.php\` implementations and other seed-mode files).

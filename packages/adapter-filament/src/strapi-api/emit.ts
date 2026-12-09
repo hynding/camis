@@ -2,6 +2,7 @@ import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { CapabilityGap, ContentType, Endpoint, IrDocument } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
 import { strapiAdminFiles } from "./admin/admin-api";
+import { emitCamisTokenCommand, TOKEN_COMMAND_PATH } from "./admin/token-command";
 import { adminTokenFiles } from "./admin/admin-tokens";
 import {
   emitStrapiImportTokensCommand,
@@ -88,6 +89,7 @@ import {
 } from "./core/rest-runtime";
 import { emitApiConfig, emitStrapiRoutes } from "./core/routes";
 import { emitCorsConfig } from "./core/cors";
+import { httpSecurityFiles } from "./core/http-security";
 import { emitStrapiMimeTypes } from "./upload/upload-security";
 import { emitAdminScopeMethod } from "./core/admin-scope";
 import { emitApiScopeMethod } from "./core/api-scope";
@@ -252,6 +254,7 @@ import {
   millisecondRoleFiles,
 } from "./users-permissions/users-permissions";
 import { emitStrapiServices, STRAPI_SERVICES_PATH } from "./users-permissions/services";
+import { emitStrapiRestThrottle, REST_THROTTLE_PATH } from "./users-permissions/rest-throttle";
 
 export interface StrapiApiInput {
   doc: IrDocument;
@@ -406,7 +409,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       endpoints,
     ),
   });
-  files.push({ path: "config/cors.php", content: emitCorsConfig() });
+  files.push({ path: "config/cors.php", content: emitCorsConfig() }, ...httpSecurityFiles());
   files.push({
     path: "config/camis.php",
     content: emitApiConfig(
@@ -678,6 +681,7 @@ const usersPermissionsFiles = (
   },
   { path: "app/Http/Middleware/StrapiActiveUser.php", content: emitStrapiActiveUser() },
   { path: "app/Http/Middleware/StrapiThrottle.php", content: emitStrapiThrottle() },
+  { path: REST_THROTTLE_PATH, content: emitStrapiRestThrottle() },
   { path: "app/Http/Middleware/StrapiEncryptCookies.php", content: emitStrapiEncryptCookies() },
   { path: "app/Support/StrapiRateLimits.php", content: emitStrapiRateLimits() },
   { path: "app/Http/Middleware/StrapiCredentials.php", content: emitStrapiCredentials(secured) },
@@ -708,6 +712,7 @@ const apiTokenFiles = (
     content: emitStrapiApiTokens({ contentTypes, fileModel }),
   },
   { path: "app/Http/Middleware/StrapiApiToken.php", content: emitStrapiApiTokenMiddleware() },
+  { path: TOKEN_COMMAND_PATH, content: emitCamisTokenCommand() },
   { path: "app/Http/Middleware/StrapiPublicRoute.php", content: emitStrapiPublicRoute() },
   ...emitApiTokenResourceFiles(),
 ];

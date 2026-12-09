@@ -66,7 +66,7 @@ describe("the public role on the Strapi API style", () => {
   it("serves content to a caller without a session, and still refuses a bad token", () => {
     const routes = content("routes/api.php");
     expect(routes).toContain(
-      "Route::middleware([StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(",
+      "Route::middleware([StrapiRestThrottle::class, StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(",
     );
     expect(routes).toContain("Route::get('/books', [BookApiController::class, 'index']);");
     expect(content("app/Http/Middleware/StrapiCredentials.php")).toContain(

@@ -60,7 +60,7 @@ describe("API tokens", () => {
       "Route::middleware([StrapiErrors::class, StrapiApiToken::class])->group(function (): void {",
     );
     expect(routes).toContain(
-      "Route::middleware([StrapiCredentials::class.':required', StrapiActiveUser::class])->group(",
+      "Route::middleware([StrapiRestThrottle::class, StrapiCredentials::class.':required', StrapiActiveUser::class])->group(",
     );
     expect(routes).not.toContain("'auth:sanctum'");
     const middleware = content("app/Http/Middleware/StrapiApiToken.php");

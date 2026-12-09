@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import { strapiAdapter } from "../generate";
 import { permissionsBundle } from "../__fixtures__/permissions";
 
-// Named one by one so a gap of some other feature that starts with "account" is not hidden.
-const ACCOUNT_FEATURES = [
+// The gaps every project reports, named one by one so a gap of another feature is not hidden.
+const PROJECT_WIDE_FEATURES = [
   "accountDeletion",
   "accountDeletionAdminDelete",
   "accountDeletionRole",
   "accountExistence",
+  "securityHeaders",
+  "contentApiThrottle",
 ];
 
 describe("permissions golden", () => {
@@ -54,7 +56,7 @@ describe("permissions golden", () => {
   });
   // The Editor's condition is enforced by the generated controller, so nothing is reported.
   it("gap report holds only the account routes': the content API enforces the Editor's condition", () => {
-    expect(result.gaps.gaps.filter((g) => !ACCOUNT_FEATURES.includes(g.feature))).toEqual([]);
+    expect(result.gaps.gaps.filter((g) => !PROJECT_WIDE_FEATURES.includes(g.feature))).toEqual([]);
   });
   it("regeneration is idempotent", () => {
     const again = strapiAdapter.generate(permissionsBundle, { projectName: "blog" });

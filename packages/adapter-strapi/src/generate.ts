@@ -20,6 +20,7 @@ import {
 } from "./hooks/endpoint-guards";
 import { emitScheduleFiles } from "./hooks/schedules";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
+import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
@@ -180,6 +181,8 @@ export const strapiAdapter: GenerateAdapter = {
           ...perm.gaps,
           ...accountDeletion.gaps,
           ACCOUNT_EXISTENCE_GAP,
+          SECURITY_HEADERS_GAP,
+          CONTENT_API_THROTTLE_GAP,
           ...aiGaps,
         ],
       },

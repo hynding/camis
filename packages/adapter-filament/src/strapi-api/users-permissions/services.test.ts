@@ -43,7 +43,7 @@ describe("a role's plugin services", () => {
   it("read the caller's session on the locales list and the email route", () => {
     const routes = file("routes/api.php");
     const start = routes.indexOf(
-      "Route::middleware([StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {\n        Route::get('i18n/locales'",
+      "Route::middleware([StrapiRestThrottle::class, StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {\n        Route::get('i18n/locales'",
     );
     expect(start).toBeGreaterThan(-1);
     const group = routes.slice(start, routes.indexOf("});", start));

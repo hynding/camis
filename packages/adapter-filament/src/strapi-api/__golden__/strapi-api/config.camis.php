@@ -19,6 +19,12 @@ return [
         // Strapi 5 sends components only when populate names them; true keeps sending them
         // always, as camis did before, for clients written against that.
         'always_populate_components' => (bool) env('CAMIS_REST_ALWAYS_POPULATE_COMPONENTS', false),
+        // Requests per minute each client address may make to the content API (StrapiRestThrottle);
+        // 0, the default, counts none, as Strapi does.
+        'throttle_per_minute' => max(0, (int) env('CAMIS_REST_THROTTLE_PER_MINUTE', 0)),
+        // The same per API token, whose requests the address's bucket does not count; 0, the
+        // default, leaves a token's requests uncounted.
+        'token_throttle_per_minute' => max(0, (int) env('CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE', 0)),
     ],
 
     // Strapi's api.documents.strictRelations, on as a new Strapi project ships it: a write must

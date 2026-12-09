@@ -5,7 +5,11 @@ import { parseRolesFile, validateBundle, type Role } from "@camis/permissions";
 import type { Io } from "../io";
 import { loadConfig } from "../config";
 import { adapterFor } from "../registry";
-import { warnUnlistedAuthProvider, warnUnpatchedEndpointCors } from "./scaffold";
+import {
+  warnUnlistedAuthProvider,
+  warnUnpatchedEndpointCors,
+  warnUnpatchedHttpSecurity,
+} from "./scaffold";
 import { locStr } from "./validate";
 
 export const printGaps = (io: Io, gaps: CapabilityGap[]): boolean => {
@@ -105,6 +109,7 @@ export const generateCommand = async (
     if (t.target === "filament") {
       await warnUnlistedAuthProvider(io, result, t.out);
       await warnUnpatchedEndpointCors(io, result, t.out);
+      await warnUnpatchedHttpSecurity(io, result, t.out);
     }
   }
   return exit;
