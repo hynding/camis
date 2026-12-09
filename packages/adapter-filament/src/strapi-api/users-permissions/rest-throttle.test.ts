@@ -62,7 +62,11 @@ describe("the content API throttle", () => {
   // A password change and an account's deletion share the session's group but are counted per
   // account already: they take no second turn.
   it("skips a route that has a credential throttle of its own", () => {
-    expect(emitStrapiRestThrottle()).toContain("StrapiThrottle::class.':'");
+    const php = emitStrapiRestThrottle();
+    expect(php).toContain(`        if (! self::throttledOnItsOwn($request)) {
+            StrapiRateLimits::refuseContent($request);
+        }`);
+    expect(php).toContain("str_starts_with($middleware, StrapiThrottle::class.':')");
   });
 
   it("guards a project without roles, and the routes Strapi opens with auth false", () => {

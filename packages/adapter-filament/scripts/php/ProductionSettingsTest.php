@@ -158,6 +158,19 @@ class ProductionSettingsTest extends TestCase
         $this->fresh()->postJson('/api/auth/local', ['identifier' => 'nobody', 'password' => 'wrong'])->assertStatus(400);
     }
 
+    /** A password change is counted per account by its own throttle, so a full address bucket leaves it be. */
+    public function test_a_route_with_a_credential_throttle_of_its_own_takes_no_turn(): void
+    {
+        config(['camis.rest.throttle_per_minute' => 1]);
+        $jwt = (string) $this->postJson('/api/auth/local/register', ['username' => 'alice', 'email' => 'alice@example.test', 'password' => 'secret1'])
+            ->assertOk()->json('jwt');
+        $this->fresh()->withToken($jwt)->getJson('/api/books')->assertOk();
+        $this->fresh()->withToken($jwt)->postJson('/api/auth/change-password', ['currentPassword' => 'wrong1', 'password' => 'secret2', 'passwordConfirmation' => 'secret2'])
+            ->assertStatus(400)->assertJsonPath('error.name', 'ValidationError');
+        // The bucket it skipped is full.
+        $this->fresh()->withToken($jwt)->getJson('/api/books')->assertStatus(429);
+    }
+
     public function test_an_api_token_is_counted_per_token_and_only_at_its_own_rate(): void
     {
         config(['camis.rest.throttle_per_minute' => 1]);
