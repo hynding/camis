@@ -1418,7 +1418,7 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/AuthSecurityTest.php tests/Feature/
           php artisan test tests/Feature/AuthSecurityTest.php
-      - name: API answers carry the security headers and admin pages not the JSON policy, CAMIS_FORCE_HTTPS redirects reads and refuses writes, the content API throttle counts per address or per token, camis:token makes and rotates a token
+      - name: API answers carry the security headers and admin pages not the JSON policy, CAMIS_FORCE_HTTPS redirects reads and refuses writes, the content API throttle counts per address or per token, camis:token makes and rotates a token (${{ matrix.db }})
         run: |
           cd app
           cp ../packages/adapter-filament/scripts/php/ProductionSettingsTest.php tests/Feature/
