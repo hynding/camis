@@ -187,7 +187,7 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
     expect(content("app/Support/StrapiValidator.php")).toContain("final class StrapiValidator");
   });
 
-  it("reports the admin panel, the account routes, the account answers and what it leaves to Strapi, and nothing else", () => {
+  it("reports the admin panel, the account routes, the account answers, the content throttle and what it leaves to Strapi, and nothing else", () => {
     expect(result.gaps.gaps).toEqual([
       {
         feature: "adminPanelNotEmitted",
@@ -218,6 +218,13 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
         severity: "downgrade",
         message:
           "the Strapi storage layout does not accept API tokens: the Strapi instance keeps and checks them",
+      },
+      {
+        feature: "contentApiThrottle",
+        location: {},
+        severity: "downgrade",
+        message:
+          "the Strapi storage layout does not throttle the content API: CAMIS_REST_THROTTLE_PER_MINUTE and CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE do not apply to it",
       },
       {
         feature: "webhooks",

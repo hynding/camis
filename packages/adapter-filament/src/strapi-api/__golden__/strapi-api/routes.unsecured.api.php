@@ -19,6 +19,7 @@ use App\Http\Middleware\StrapiCredentials;
 use App\Http\Middleware\StrapiEncryptCookies;
 use App\Http\Middleware\StrapiErrors;
 use App\Http\Middleware\StrapiJsonBody;
+use App\Http\Middleware\StrapiRestThrottle;
 use App\Http\Middleware\StrapiThrottle;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Session\Middleware\StartSession;
@@ -57,7 +58,7 @@ Route::middleware([StrapiErrors::class])->group(function (): void {
     });
 
     // Roles live in the IR, so no grant opens these: an API token that holds the action reads them.
-    Route::middleware([StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {
+    Route::middleware([StrapiRestThrottle::class, StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {
         Route::get('/users-permissions/roles', [RoleController::class, 'find']);
         Route::post('/users-permissions/roles', [RoleController::class, 'createRole']);
         Route::get('/users-permissions/roles/{role}', [RoleController::class, 'findOne']);
@@ -67,11 +68,11 @@ Route::middleware([StrapiErrors::class])->group(function (): void {
     });
 
     // Strapi's plugin services, checked against the caller's role: its session is read when sent.
-    Route::middleware([StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {
+    Route::middleware([StrapiRestThrottle::class, StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {
         Route::get('i18n/locales', [LocaleController::class, 'index']);
     });
 
-    Route::middleware([])->group(function (): void {
+    Route::middleware([StrapiRestThrottle::class])->group(function (): void {
         Route::get('/users/me', [UserController::class, 'me'])->middleware(['auth:sanctum', StrapiActiveUser::class]);
         Route::delete('/users/me', [UserController::class, 'destroyMe'])->middleware([StrapiJsonBody::class, 'auth:sanctum', StrapiActiveUser::class, StrapiThrottle::class.':account-deletion']);
         Route::post('/auth/change-password', [AuthController::class, 'changePassword'])->middleware([StrapiJsonBody::class, 'auth:sanctum', StrapiActiveUser::class, StrapiThrottle::class.':password-change']);

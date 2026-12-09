@@ -21,7 +21,8 @@ use Illuminate\Support\Facades\RateLimiter;
  * A named group's turn is taken by its controller, with the very name it then looks the account
  * up by: nothing here reads a request's fields, so the turn and the lookup cannot disagree. The REST
  * routes and the GraphQL mutations take their turns here, so both count the same ones. Rates are
- * read per request, so a cached route file keeps no stale number.
+ * read per request, so a cached route file keeps no stale number. The content API's throttle
+ * (refuseContent) has buckets of its own, apart from every credential group's.
  */
 final class StrapiRateLimits
 {
@@ -89,9 +90,35 @@ final class StrapiRateLimits
         return RateLimiter::hit($key, 3600) <= max(1, (int) config('camis.users_permissions.account_mail_per_hour', 3));
     }
 
+    /**
+     * The content API's turn (StrapiRestThrottle): per client address at
+     * CAMIS_REST_THROTTLE_PER_MINUTE; a request an API token authenticated per token instead, at
+     * CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE, so a scheduled client writing many rows is not limited
+     * as a browser is, nor does it use up the address's bucket. A rate of 0 counts nothing.
+     */
+    public static function refuseContent(Request $request): void
+    {
+        $token = class_exists(StrapiApiTokens::class) ? StrapiApiTokens::current() : null;
+        [$caller, $rate] = $token === null
+            ? ['ip:'.$request->ip(), (int) config('camis.rest.throttle_per_minute', 0)]
+            : ['token:'.$token->getKey(), (int) config('camis.rest.token_throttle_per_minute', 0)];
+        if ($rate <= 0) {
+            return;
+        }
+        $wait = self::take('camis-throttle|rest|'.$caller, $rate);
+        if ($wait !== null) {
+            throw self::limited($rate, $wait);
+        }
+    }
+
     public static function tooMany(string $group, int $wait): ThrottleRequestsException
     {
-        return new ThrottleRequestsException('Too Many Attempts.', null, ['Retry-After' => $wait, 'X-RateLimit-Limit' => self::rate($group), 'X-RateLimit-Remaining' => 0]);
+        return self::limited(self::rate($group), $wait);
+    }
+
+    private static function limited(int $rate, int $wait): ThrottleRequestsException
+    {
+        return new ThrottleRequestsException('Too Many Attempts.', null, ['Retry-After' => $wait, 'X-RateLimit-Limit' => $rate, 'X-RateLimit-Remaining' => 0]);
     }
 
     public static function rate(string $group): int

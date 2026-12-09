@@ -216,6 +216,13 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
       "the Strapi storage layout does not accept API tokens: the Strapi instance keeps and checks them",
   });
   gaps.push({
+    feature: "contentApiThrottle",
+    location: {},
+    severity: "downgrade",
+    message:
+      "the Strapi storage layout does not throttle the content API: CAMIS_REST_THROTTLE_PER_MINUTE and CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE do not apply to it",
+  });
+  gaps.push({
     feature: "webhooks",
     location: {},
     severity: "downgrade",

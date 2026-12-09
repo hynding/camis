@@ -253,6 +253,7 @@ import {
   millisecondRoleFiles,
 } from "./users-permissions/users-permissions";
 import { emitStrapiServices, STRAPI_SERVICES_PATH } from "./users-permissions/services";
+import { emitStrapiRestThrottle, REST_THROTTLE_PATH } from "./users-permissions/rest-throttle";
 
 export interface StrapiApiInput {
   doc: IrDocument;
@@ -679,6 +680,7 @@ const usersPermissionsFiles = (
   },
   { path: "app/Http/Middleware/StrapiActiveUser.php", content: emitStrapiActiveUser() },
   { path: "app/Http/Middleware/StrapiThrottle.php", content: emitStrapiThrottle() },
+  { path: REST_THROTTLE_PATH, content: emitStrapiRestThrottle() },
   { path: "app/Http/Middleware/StrapiEncryptCookies.php", content: emitStrapiEncryptCookies() },
   { path: "app/Support/StrapiRateLimits.php", content: emitStrapiRateLimits() },
   { path: "app/Http/Middleware/StrapiCredentials.php", content: emitStrapiCredentials(secured) },

@@ -127,7 +127,7 @@ describe("users-permissions routes", () => {
   });
   it("checks a blocked or unconfirmed session on every authenticated route", () => {
     expect(routes).toMatch(
-      /Route::middleware\(\[StrapiCredentials::class\.':required', StrapiActiveUser::class\]\)/,
+      /Route::middleware\(\[StrapiRestThrottle::class, StrapiCredentials::class\.':required', StrapiActiveUser::class\]\)/,
     );
   });
   // Strapi rate-limits it too: a stolen access token must not buy unlimited guesses of the password.

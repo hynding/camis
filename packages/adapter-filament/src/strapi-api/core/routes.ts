@@ -118,6 +118,12 @@ export const emitApiConfig = (
         // Strapi 5 sends components only when populate names them; true keeps sending them
         // always, as camis did before, for clients written against that.
         'always_populate_components' => (bool) env('CAMIS_REST_ALWAYS_POPULATE_COMPONENTS', ${alwaysPopulateComponents}),
+        // Requests per minute each client address may make to the content API (StrapiRestThrottle);
+        // 0, the default, counts none, as Strapi does.
+        'throttle_per_minute' => max(0, (int) env('CAMIS_REST_THROTTLE_PER_MINUTE', 0)),
+        // The same per API token, whose requests the address's bucket does not count; 0, the
+        // default, leaves a token's requests uncounted.
+        'token_throttle_per_minute' => max(0, (int) env('CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE', 0)),
     ],
 
     // Strapi's api.documents.strictRelations, on as a new Strapi project ships it: a write must
@@ -230,6 +236,7 @@ export const emitStrapiRoutes = (
           "App\\Http\\Middleware\\StrapiActiveUser",
           "App\\Http\\Middleware\\StrapiCredentials",
           "App\\Http\\Middleware\\StrapiEncryptCookies",
+          "App\\Http\\Middleware\\StrapiRestThrottle",
           "App\\Http\\Middleware\\StrapiThrottle",
         ]
       : []),
@@ -265,13 +272,17 @@ export const emitStrapiRoutes = (
         Route::get('/upload/files/{id}', [UploadController::class, 'findOne']);
         Route::delete('/upload/files/{id}', [UploadController::class, 'destroy']);`
     : "";
+  // The content API's throttle (StrapiRestThrottle), ahead of the credentials so refusals count;
+  // the credential routes are left to their own.
+  const restThrottle = usersPermissions ? ["StrapiRestThrottle::class"] : [];
+  const rest = restThrottle.map((m) => `${m}, `).join("");
   const sanctum = tokens
-    ? "Route::middleware([StrapiCredentials::class.':required', StrapiActiveUser::class])"
+    ? `Route::middleware([${rest}StrapiCredentials::class.':required', StrapiActiveUser::class])`
     : usersPermissions
       ? "Route::middleware(['auth:sanctum', StrapiActiveUser::class])"
       : "Route::middleware('auth:sanctum')";
   const group = !secured
-    ? "Route::middleware([])"
+    ? `Route::middleware([${restThrottle.join("")}])`
     : jwt
       ? "Route::middleware(StrapiJwtGuard::class)"
       : sanctum;
@@ -325,7 +336,7 @@ export const emitStrapiRoutes = (
     });
 
     // Roles live in the IR, so no grant opens these: an API token that holds the action reads them.
-    Route::middleware([StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {
+    Route::middleware([${rest}StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {
         Route::get('/users-permissions/roles', [RoleController::class, 'find']);
         Route::post('/users-permissions/roles', [RoleController::class, 'createRole']);
         Route::get('/users-permissions/roles/{role}', [RoleController::class, 'findOne']);
@@ -346,7 +357,7 @@ export const emitStrapiRoutes = (
         ? `
 
     // Strapi's plugin services, checked against the caller's role: its session is read when sent.
-    Route::middleware([StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {
+    Route::middleware([${rest}StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {
 ${services.map((r) => `        ${r}`).join("\n")}
     });`
         : `
@@ -376,7 +387,7 @@ ${services.map((r) => `    ${r}`).join("\n")}`;
         ${ownRoutes}
     });
 
-    Route::middleware([StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {${userRoutes.slice(1)}
+    Route::middleware([${rest}StrapiCredentials::class.':optional', StrapiActiveUser::class])->group(function (): void {${userRoutes.slice(1)}
 
 ${resources}${uploads}
     });`
@@ -428,7 +439,7 @@ $authThrottle = 'throttle:'.(int) config('camis.auth_throttle_per_minute', ${AUT
         : `
 
     // Strapi's route auth: false: no credential is read and no grant asked (StrapiPublicRoute).
-    Route::middleware(StrapiPublicRoute::class)->group(function (): void {
+    Route::middleware(${restThrottle.length === 0 ? "StrapiPublicRoute::class" : `[StrapiPublicRoute::class, ${restThrottle.join("")}]`})->group(function (): void {
 ${opened}
     });`
     }
