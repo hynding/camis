@@ -19,6 +19,12 @@ export type {
   ExpandedZone,
   ExpandedZoneMember,
 } from "./expand";
+export {
+  endpointGuardNames,
+  endpointGuardsTable,
+  endpointThrottleEnv,
+  isGuardedEndpoint,
+} from "./endpoint-guards";
 export { fieldEditorGaps } from "./field-editors";
 export { privateFieldGaps } from "./private-fields";
 export { stableJson } from "./stable-json";
@@ -41,3 +47,25 @@ export type {
   Setting,
   UploadSettings,
 } from "./deployment-settings";
+export {
+  TIER_BYTES,
+  WORST_CASE_BYTES_PER_CHARACTER,
+  textTier,
+  textsBeyondTiers,
+} from "./text-size";
+export type { LocatedText, TextTier } from "./text-size";
+export {
+  INDEX_ENTRY_HEADER_BYTES,
+  INDEX_KEY_BYTES,
+  INDEXED_STRING_LENGTH,
+  STRING_LENGTH,
+  UNIQUE_INDEX_LIMIT,
+  enforcedLength,
+  holdsTextColumn,
+  isStringLike,
+  stringColumn,
+  stringsBeyondColumns,
+} from "./string-size";
+export type { LocatedString, StringBound, StringColumn } from "./string-size";
+export { characterCountVectors } from "./character-count";
+export type { CharacterCountVector } from "./character-count";

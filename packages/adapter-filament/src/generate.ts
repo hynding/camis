@@ -1,3 +1,6 @@
+import { filamentTextLengthGaps } from "./text-columns";
+import { filamentStringLengthGaps } from "./string-columns";
+import { filamentTextDefaultGaps } from "./text-defaults";
 import {
   buildManifest,
   columnField,
@@ -40,6 +43,7 @@ import {
 import { apiCustomSeed, emitApiController, emitApiRoutes } from "./api";
 import { emitBlocksFiles, hasBlocksFields } from "./blocks";
 import { emitJsonEditorFiles, hasJsonFields } from "./json-editor";
+import { jsonCastFiles } from "./json-cast";
 import { deployFile } from "./deploy";
 import { emitField, isSupportedField, type FieldEmit } from "./fields";
 import { emitHookFiles } from "./hooks/emit";
@@ -58,6 +62,8 @@ import { migrationOrder } from "./migration-order";
 import { emitModel } from "./model";
 import { filamentNames, snake, snakeColumn } from "./names";
 import { constrainedColumn, resolveRelations, type ForeignKeyColumn } from "./relations";
+import { filamentReservedNameGaps } from "./reserved-names";
+import { decimalDigitsFiles, filamentDecimalGaps } from "./decimals";
 import { emitResourceFiles } from "./resource";
 import { draftPublishPlan } from "./strapi-api/core/draft-publish";
 import { guestsPlan } from "./strapi-api/core/guests";
@@ -121,6 +127,7 @@ export const filamentAdapter: GenerateAdapter = {
         ? []
         : [...emitCustomFields(doc, apiStyle === "strapi"), ...emitInverseLinks(rel.inverseLinks)];
     const gaps: CapabilityGap[] = [
+      ...filamentReservedNameGaps(normalized, apiStyle, storage, fileModel !== undefined),
       ...draftPublish.gaps,
       ...localization.gaps,
       ...morphs.gaps,
@@ -133,6 +140,10 @@ export const filamentAdapter: GenerateAdapter = {
         : fieldEditorGaps(doc, "the Filament admin", CUSTOM_FIELD_REGISTRATIONS_PATH)),
       // The Strapi API style keeps private fields out of its answers; the Laravel one cannot.
       ...(apiStyle === "strapi" ? [] : privateFieldGaps(doc, "the Laravel API style")),
+      ...filamentDecimalGaps(doc, apiStyle, storage),
+      ...filamentTextLengthGaps(doc, storage),
+      ...filamentStringLengthGaps(doc, storage),
+      ...filamentTextDefaultGaps(doc, storage),
     ];
     if (storage !== requestedStorage) {
       gaps.push({
@@ -467,18 +478,27 @@ export const filamentAdapter: GenerateAdapter = {
         });
       });
       if (apiStyle === "laravel") {
+        const ownEmits = ct.fields
+          .filter((f) => f.type !== "relation" && f.type !== "component")
+          .map((f) => emitField(f));
         files.push({
           path: `app/Http/Controllers/Api/${names.model}ApiController.php`,
           content: emitApiController(
             ct,
             [
-              ...ct.fields
-                .filter((f) => f.type !== "relation" && f.type !== "component")
-                .map((f) => emitField(f).column),
+              ...ownEmits.map((e) => e.column),
               ...embeddedEmits.map((e) => e.column),
               ...(rel.fkNames.get(ct.name) ?? []),
             ],
-            { secured: ir.roles.length > 0 },
+            {
+              secured: ir.roles.length > 0,
+              decimals: [...ownEmits, ...embeddedEmits].flatMap((e) =>
+                e.decimalDigits === undefined ? [] : [{ column: e.column, ...e.decimalDigits }],
+              ),
+              lengths: [...ownEmits, ...embeddedEmits].flatMap((e) =>
+                e.maxLength === undefined ? [] : [{ column: e.column, maxLength: e.maxLength }],
+              ),
+            },
           ),
         });
       }
@@ -497,11 +517,13 @@ export const filamentAdapter: GenerateAdapter = {
       });
     }
     files.push(apiCustomSeed());
+    files.push(...decimalDigitsFiles(doc, files));
     // Edited in the admin, which the Strapi storage layout does not have.
     if (storage !== "strapi" && hasBlocksFields(doc)) {
       files.push(...emitBlocksFiles(fileModel !== undefined));
     }
     if (storage !== "strapi" && hasJsonFields(doc)) files.push(...emitJsonEditorFiles());
+    files.push(...jsonCastFiles(doc));
     if (storage !== "strapi") {
       const admin = emitAdminAccessFiles(ir.roles);
       files.push(...admin.files);
@@ -594,6 +616,12 @@ export const filamentAdapter: GenerateAdapter = {
         transfer: apiStyle === "strapi" && storage !== "strapi",
         schedules: (doc.schedules ?? []).length > 0,
         mcp: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
+        cors: apiStyle === "strapi",
+        sessions: apiStyle === "strapi" && storage !== "strapi",
+        endpoints: endpoints.served,
+        upserts:
+          apiStyle === "strapi" &&
+          doc.contentTypes.some((ct) => ct.options?.upsertBy !== undefined),
       }),
     ];
     return {

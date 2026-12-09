@@ -5,6 +5,7 @@ import { parseRolesFile, validateBundle, type Role } from "@camis/permissions";
 import type { Io } from "../io";
 import { loadConfig } from "../config";
 import { adapterFor } from "../registry";
+import { warnUnlistedAuthProvider, warnUnpatchedEndpointCors } from "./scaffold";
 import { locStr } from "./validate";
 
 export const printGaps = (io: Io, gaps: CapabilityGap[]): boolean => {
@@ -100,6 +101,10 @@ export const generateCommand = async (
       io.out(`✓ ${t.target}: wrote ${result.files.length} files → ${t.out}`);
     } else {
       io.out(`${t.target}: ${result.files.length} files → ${t.out} (dry-run)`);
+    }
+    if (t.target === "filament") {
+      await warnUnlistedAuthProvider(io, result, t.out);
+      await warnUnpatchedEndpointCors(io, result, t.out);
     }
   }
   return exit;

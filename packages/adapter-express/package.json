@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "lint": "eslint .",
-    "smoke": "tsx scripts/boot-smoke.ts"
+    "smoke": "tsx scripts/boot-smoke.ts",
+    "smoke:lengths": "tsx scripts/length-smoke.ts"
   },
   "dependencies": {
     "@camis/adapter-kernel": "workspace:*",
@@ -21,6 +22,8 @@
     "@camis/permissions": "workspace:*"
   },
   "devDependencies": {
+    "better-sqlite3": "12.11.1",
+    "drizzle-orm": "0.38.4",
     "tsx": "^4.22.4",
     "typescript": "^5.9.3"
   }

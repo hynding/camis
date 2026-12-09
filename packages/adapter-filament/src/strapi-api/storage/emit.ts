@@ -4,13 +4,14 @@ import { filamentNames } from "../../names";
 import { projectFilamentPermissions } from "../../permissions/project";
 import { emitGeneratedController, emitProtectedController } from "../core/controller";
 import type { StrapiApiEmission, StrapiApiInput } from "../emit";
-import { emitStrapiErrorsMiddleware } from "../core/errors";
+import { emitStrapiErrorsMiddleware, emitStrapiJsonBody } from "../core/errors";
 import { emitStrapiError } from "../core/rest-runtime";
 import { emitApiConfig, emitStrapiRoutes } from "../core/routes";
 import { emitCorsConfig } from "../core/cors";
 import { emitScopeMethod } from "../core/scope";
 import { emitSerializer } from "../core/serializer";
 import { emitStrapiValidator } from "../core/validation-runtime";
+import { emitStrapiUpserts, upserts, UPSERTS_PATH } from "../core/upserts-runtime";
 import { entityRules, VALIDATOR_PATH } from "../core/validation";
 import { wireShape } from "../core/wire-shape";
 import { emitStorageAuthController } from "./auth";
@@ -90,7 +91,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
     // No foreign-key columns on this layout: an owning relation is a link-table row, so the
     // serializer's `$wire['columns']` must name only columns the model can actually fill.
     const shape = wireShape(doc, ct, [], new Set(), new Set(), undefined, false);
-    const entity = entityRules(ct, doc, shape, "strapi");
+    const entity = entityRules(ct, doc, shape, "strapi", perm.assigns.get(ct.name) ?? []);
     gaps.push(...entity.gaps);
     files.push({
       path: `app/Http/Serializers/${names.model}Serializer.php`,
@@ -174,6 +175,8 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   });
   // The middleware renders the validator's.
   files.push({ path: "app/Support/StrapiError.php", content: emitStrapiError() });
+  if (emitted.some(upserts)) files.push({ path: UPSERTS_PATH, content: emitStrapiUpserts() });
+  files.push({ path: "app/Http/Middleware/StrapiJsonBody.php", content: emitStrapiJsonBody() });
   files.push({
     path: "app/Console/Commands/CamisStrapiSchemaCheck.php",
     content: emitSchemaCheck(expectedSchema(doc, emitted)),
@@ -195,7 +198,14 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
     location: {},
     severity: "downgrade",
     message:
-      "the Strapi storage layout serves register, login and /users/me only; password reset and change, email confirmation, blocked users, refresh-token sessions, sign-in providers and /users are left to the Strapi instance",
+      "the Strapi storage layout serves register, login and GET /users/me only; password reset and change, email confirmation, blocked users, refresh-token sessions, sign-in providers, account deletion (DELETE /users/me) and /users are left to the Strapi instance",
+  });
+  gaps.push({
+    feature: "accountExistence",
+    location: {},
+    severity: "downgrade",
+    message:
+      'the Strapi storage layout answers Strapi\'s own registration and sign-in errors, which tell whether an account exists ("Email or Username are already taken", "Your account email is not confirmed", "Your account has been blocked by an administrator"): CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE does not apply to it',
   });
   gaps.push({
     feature: "apiTokens",

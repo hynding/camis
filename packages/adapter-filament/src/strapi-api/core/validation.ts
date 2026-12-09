@@ -1,4 +1,11 @@
-import type { StorageLayout } from "@camis/adapter-kernel";
+import {
+  STRING_LENGTH,
+  enforcedLength,
+  isStringLike,
+  type StorageLayout,
+  type StringBound,
+} from "@camis/adapter-kernel";
+import { decimalDigits } from "@camis/ir-core";
 import {
   fieldApiName,
   type CapabilityGap,
@@ -56,6 +63,10 @@ interface RuleContext {
   contentType: string;
   /** Set once a field's uniqueness is checked against the stored rows. */
   unique: boolean;
+  /** The entry's own fields a grant assigns from the session, which the client never writes. */
+  assigned: ReadonlySet<string>;
+  /** Set once that field is a decimal stating its digits, compared as it is stored. */
+  uniqueDigits: boolean;
 }
 
 const sameKey = (a: readonly string[], b: readonly string[]): boolean =>
@@ -107,19 +118,40 @@ const memberAt =
       : { relation: member.relation, column };
   };
 
+/**
+ * The length a string is checked at: the length its column holds where that is less than its bound,
+ * so a value the column cannot hold is refused as invalid rather than failing in the database. On
+ * the laravel layout the migration capped the column (`stringColumn`); on the strapi layout it is
+ * Strapi's varchar(255), unless the Strapi project gave it column settings no migration can know.
+ */
+export const checkedLength = (
+  field: { type: string } & StringBound,
+  layout: StorageLayout,
+): number | undefined => {
+  if (!isStringLike(field) || field.maxLength === undefined) return undefined;
+  return layout === "laravel" ? enforcedLength(field) : Math.min(field.maxLength, STRING_LENGTH);
+};
+
 const constraints = (field: Field, locate: Locate, ctx: RuleContext, path: string[]): Rule => {
   const f = field as Field & Record<string, unknown>;
   const rule: Rule = { type: STRAPI_TYPE[field.type] ?? field.type };
   for (const key of ["required", "minLength", "maxLength", "min", "max", "default"] as const)
     if (f[key] !== undefined) rule[key] = f[key];
+  const checked = checkedLength(field, ctx.layout);
+  if (checked !== undefined) rule.maxLength = checked;
   if (f.pattern !== undefined) rule.regex = f.pattern;
   if (field.type === "enumeration") rule.enum = field.values;
   if (isUnique(field)) {
     const target = locate(fieldApiName(field));
     if (target === undefined) ctx.gaps.push(uncheckedUnique(ctx, [...path, fieldApiName(field)]));
     else {
-      rule.unique = target;
+      // Every write on the laravel layout keeps such a decimal rounded to its scale (DecimalDigits),
+      // which is what its unique index compares.
+      const digits = ctx.layout === "laravel" ? decimalDigits(field) : undefined;
+      rule.unique =
+        digits === undefined ? target : { ...target, digits: [digits.precision, digits.scale] };
       ctx.unique = true;
+      ctx.uniqueDigits ||= digits !== undefined;
     }
   }
   return rule;
@@ -156,6 +188,8 @@ const rules = (
   const out: Record<string, Rule> = {};
   for (const field of fields) {
     if (derived(field)) continue;
+    // The grant fills it after the check, whatever the body says: a rule would refuse its absence.
+    if (path.length === 0 && ctx.assigned.has(field.name)) continue;
     const key = fieldApiName(field);
     if (field.type === "relation" || field.type === "media") {
       const rule = linkRule(field, ctx);
@@ -168,6 +202,8 @@ const rules = (
       out[key] = {
         type: "component",
         repeatable: field.repeatable,
+        // Strapi requires a repeatable's list whether or not it says required (StrapiValidator).
+        ...(field.repeatable !== true && field.required === true ? { required: true } : {}),
         fields: rules(component?.fields ?? [], ctx, inner, [...path, key]),
       };
     } else if (field.type === "dynamicZone") {
@@ -222,6 +258,8 @@ export interface EntityRules {
   constant: string;
   /** Whether a field is unique, so the controller hands the validator the other entries. */
   unique: boolean;
+  /** Whether a unique field is a decimal stating its digits (see `emitStrapiValidator`). */
+  uniqueDigits: boolean;
   gaps: CapabilityGap[];
 }
 
@@ -231,12 +269,23 @@ export const entityRules = (
   doc: IrDocument,
   shape: WireShape,
   layout: StorageLayout,
+  assigned: readonly string[] = [],
 ): EntityRules => {
-  const ctx: RuleContext = { doc, shape, layout, gaps: [], contentType: ct.name, unique: false };
+  const ctx: RuleContext = {
+    doc,
+    shape,
+    layout,
+    gaps: [],
+    contentType: ct.name,
+    unique: false,
+    assigned: new Set(assigned),
+    uniqueDigits: false,
+  };
   const built = rules(ct.fields, ctx, pathAt(ctx, []), []);
   return {
     constant: `    /** Each written field's Strapi attribute, for StrapiValidator. */\n    private const RULES = ${literal(built, "    ")};\n`,
     unique: ctx.unique,
+    uniqueDigits: ctx.uniqueDigits,
     gaps: ctx.gaps,
   };
 };

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { filamentAdapter } from "../generate";
 import { strapiApiBundle } from "./__fixtures__/strapi-api";
 import { catalog } from "../__fixtures__/catalog";
+import { forStrapiApiStyle } from "../__fixtures__/strapi-api-style";
 
 describe("filamentAdapter apiStyle strapi", () => {
   const result = filamentAdapter.generate(strapiApiBundle, {
@@ -17,6 +18,17 @@ describe("filamentAdapter apiStyle strapi", () => {
         .sort()
         .join("\n"),
     ).toMatchFileSnapshot("./__golden__/strapi-api/file-listing.txt");
+  });
+  it("emits StrapiUpserts beside the controllers that take its lock", () => {
+    expect(content("app/Http/Controllers/Api/Generated/NoteApiController.php")).toContain(
+      "StrapiUpserts::serialize(",
+    );
+    expect(result.files.map((f) => f.path)).toContain("app/Support/StrapiUpserts.php");
+  });
+  it("DEPLOY.md says the upsert lock needs a cache store shared by every process", () => {
+    const deploy = content("DEPLOY.md");
+    expect(deploy).toContain("## Writes that create their entry");
+    expect(deploy).toMatch(/StrapiUpserts[\s\S]*`CACHE_STORE`[\s\S]*`array`/);
   });
   it("Note model gains scopeForUser", async () => {
     await expect(content("app/Models/Note.php")).toMatchFileSnapshot(
@@ -54,12 +66,18 @@ describe("filamentAdapter apiStyle strapi", () => {
 // scopeForUser and every controller free of $request->user(), or an unsecured app would call
 // methods on a null user at runtime.
 describe("filamentAdapter apiStyle strapi without roles", () => {
-  const result = filamentAdapter.generate(catalog, { projectName: "blog", apiStyle: "strapi" });
+  const result = filamentAdapter.generate(forStrapiApiStyle(catalog), {
+    projectName: "blog",
+    apiStyle: "strapi",
+  });
   const models = result.files.filter((f) => f.path.startsWith("app/Models/"));
   const controllers = result.files.filter((f) =>
     f.path.startsWith("app/Http/Controllers/Api/Generated/"),
   );
 
+  it("reports no error gap, so the CLI would generate it", () => {
+    expect(result.gaps.gaps.filter((g) => g.severity === "error")).toEqual([]);
+  });
   it("emits no scopeForUser on any model", () => {
     expect(models.length).toBeGreaterThan(0);
     for (const m of models) expect(m.content).not.toContain("scopeForUser");
@@ -71,6 +89,11 @@ describe("filamentAdapter apiStyle strapi without roles", () => {
       expect(c.content).not.toContain("AuthorizesRequests");
       expect(c.content).not.toContain("->forUser(");
     }
+  });
+  it("throttles a password change behind the session it needs", () => {
+    expect(result.files.find((f) => f.path === "routes/api.php")!.content).toContain(
+      "Route::post('/auth/change-password', [AuthController::class, 'changePassword'])->middleware([StrapiJsonBody::class, 'auth:sanctum', StrapiActiveUser::class, StrapiThrottle::class.':password-change']);",
+    );
   });
   it("unsecured routes golden", async () => {
     await expect(

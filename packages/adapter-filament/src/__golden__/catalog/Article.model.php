@@ -25,7 +25,7 @@ class Article extends Model
     protected function casts(): array
     {
         return [
-            'meta' => 'array',
+            'meta' => \App\Casts\JsonCast::class,
             'published_at' => 'datetime',
         ];
     }

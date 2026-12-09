@@ -8,10 +8,12 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Serializers\UserSerializer;
 use App\Models\User;
+use App\Support\StrapiAccounts;
 use App\Support\StrapiApiTokens;
 use App\Support\StrapiError;
 use App\Support\StrapiPopulate;
 use App\Support\StrapiQuery;
+use App\Support\StrapiSessions;
 use App\Support\StrapiUsers;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -68,11 +70,34 @@ final class UserController extends Controller
         return response()->json(StrapiPopulate::one($user, $request->query(), UserSerializer::class, $user));
     }
 
+    /**
+     * The session's own account, with every row it owns, its sessions and tokens. No id is read, so
+     * a session deletes no account but its own; the current password (unless the project turns it
+     * off) keeps a copied token alone from deleting it. Answered as DELETE /users/:id answers.
+     */
+    public function destroyMe(Request $request): JsonResponse
+    {
+        $user = $request->user() ?? throw new StrapiError(401, 'UnauthorizedError', 'Unauthorized');
+        if (StrapiAccounts::requiresPassword()) {
+            $sent = $request->json('password');
+            $password = is_string($sent) ? $sent : '';
+            // One hash check whatever was sent, and one answer for a missing and a wrong password.
+            if (! StrapiUsers::passwordMatches($user, $password) || ! is_string($sent)) {
+                throw StrapiError::validation('The provided current password is invalid');
+            }
+        }
+        $wire = StrapiUsers::wire($user);
+        StrapiAccounts::delete($user);
+        $response = response()->json($wire);
+
+        return StrapiSessions::cookieMode($request) ? $response->withCookie(StrapiSessions::forget()) : $response;
+    }
+
     public function create(Request $request): JsonResponse
     {
         $this->allow($request, 'user.create');
         $body = $request->json()->all();
-        StrapiUsers::validate($body, ['email' => ['required', 'email'], 'username' => ['required'], 'password' => ['required'], 'role' => ['required']]);
+        StrapiUsers::validate($body, ['email' => ['string', 'required', 'email', 'max:255'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required'], 'role' => ['required', 'id']]);
         if ((bool) (StrapiUsers::advanced()['unique_email'] ?? false) && User::query()->where('email', mb_strtolower((string) $body['email']))->exists()) {
             throw StrapiUsers::application('Email already taken');
         }
@@ -96,8 +121,8 @@ final class UserController extends Controller
         $this->allow($request, 'user.update');
         $user = User::query()->find($id) ?? throw new StrapiError(404, 'NotFoundError', 'User not found');
         $body = $request->json()->all();
-        StrapiUsers::validate($body, ['email' => ['email', 'nonEmpty'], 'username' => ['nonEmpty']]);
-        if (($user->provider ?? 'local') === 'local' && array_key_exists('password', $body) && in_array($body['password'], [null, '', false, 0], true)) {
+        StrapiUsers::validate($body, ['email' => ['string', 'email', 'nonEmpty', 'max:255'], 'username' => ['string', 'nonEmpty', 'max:255'], 'password' => ['updatePassword'], 'role' => ['id']]);
+        if (($user->provider ?? 'local') === 'local' && array_key_exists('password', $body) && in_array($body['password'], [null, ''], true)) {
             throw StrapiError::validation('password.notNull');
         }
         if (array_key_exists('username', $body) && User::query()->where('username', $body['username'])->whereKeyNot($user->getKey())->exists()) {
@@ -133,7 +158,7 @@ final class UserController extends Controller
             return response()->noContent();
         }
         $wire = StrapiUsers::wire($user);
-        $user->delete();
+        StrapiAccounts::delete($user);
 
         return response()->json($wire);
     }

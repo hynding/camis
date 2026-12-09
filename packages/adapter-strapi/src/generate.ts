@@ -13,7 +13,14 @@ import { usersPermissionsExtensionFile } from "./extensions";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles, routerConfig } from "./hooks/route-hooks";
 import { emitEndpointFiles } from "./hooks/endpoints";
+import {
+  emitEndpointGuardFiles,
+  endpointGuardGaps,
+  endpointGuardMiddlewares,
+} from "./hooks/endpoint-guards";
 import { emitScheduleFiles } from "./hooks/schedules";
+import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
+import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
 import {
@@ -22,7 +29,10 @@ import {
   componentUids,
   contentTypeSchema,
   kebab,
+  strapiDecimalGaps,
+  strapiStringLengthGaps,
   strapiNames,
+  strapiReservedNameGaps,
   synthesizedInverses,
 } from "@camis/strapi-schema";
 
@@ -86,10 +96,12 @@ export const strapiAdapter: GenerateAdapter = {
       (acc, name) => ({ ...acc, ...(inverses.get(name) ?? {}) }),
       {},
     );
+    const accountDeletion = accountDeletionPlan(doc, ir.roles);
     const files: GeneratedFile[] = [
       ...skeletonFiles(options.projectName, {
         cron: (doc.schedules ?? []).length > 0,
         plugins: fieldPlugins(doc),
+        endpointGuards: endpointGuardMiddlewares(doc),
       }),
       ...doc.contentTypes
         .filter((ct) => ct.builtin === undefined)
@@ -103,15 +115,29 @@ export const strapiAdapter: GenerateAdapter = {
           ),
         ),
       ...doc.components.map((c) => componentFile(c, builtinUsers, uids)),
-      ...(Object.keys(userInverses).length > 0
-        ? [usersPermissionsExtensionFile(userInverses)]
+      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined
+        ? [usersPermissionsExtensionFile(userInverses, accountDeletion.owned)]
         : []),
+      ...accountDeletion.files,
     ];
     const perm = emitPermissions(doc, ir.roles);
-    const withPerm =
-      perm.indexContent === undefined
-        ? files
-        : files.map((f) => (f.path === "src/index.ts" ? { ...f, content: perm.indexContent! } : f));
+    const controllerPaths = new Map<string, string>(
+      doc.contentTypes
+        .filter((ct) => perm.controllers.has(strapiNames(ct).uid))
+        .map((ct) => {
+          const names = strapiNames(ct);
+          return [
+            `src/api/${names.singularName}/controllers/${names.singularName}.ts`,
+            perm.controllers.get(names.uid)!,
+          ] as const;
+        }),
+    );
+    const withPerm = files.map((f) => {
+      if (f.path === "src/index.ts" && perm.indexContent !== undefined)
+        return { ...f, content: perm.indexContent };
+      const controller = controllerPaths.get(f.path);
+      return controller === undefined ? f : { ...f, content: controller };
+    });
     const aiGenFiles: GeneratedFile[] = [];
     const aiGaps: CapabilityGap[] = [];
     if (hasAiField(doc)) {
@@ -136,6 +162,7 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitHookFiles(doc),
       ...emitRouteHookFiles(doc),
       ...emitEndpointFiles(doc),
+      ...emitEndpointGuardFiles(doc),
       ...emitScheduleFiles(doc),
       ...aiGenFiles,
     ];
@@ -144,7 +171,17 @@ export const strapiAdapter: GenerateAdapter = {
       manifest: buildManifest(allFiles),
       gaps: {
         target: "strapi",
-        gaps: [...softDeleteGaps(doc), ...perm.gaps, ...aiGaps],
+        gaps: [
+          ...strapiReservedNameGaps(doc),
+          ...strapiDecimalGaps(doc),
+          ...strapiStringLengthGaps(doc),
+          ...softDeleteGaps(doc),
+          ...endpointGuardGaps(doc),
+          ...perm.gaps,
+          ...accountDeletion.gaps,
+          ACCOUNT_EXISTENCE_GAP,
+          ...aiGaps,
+        ],
       },
     };
   },

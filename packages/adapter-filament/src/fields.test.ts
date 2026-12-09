@@ -90,7 +90,10 @@ describe("emitField", () => {
     expect(f.formComponent).toBe("Select::make('kind')->options(['o\\'k' => 'o\\'k'])");
   });
   it("maps json/media/richText/decimal", () => {
-    expect(emitField({ type: "json", name: "meta" } as Field).cast).toBe("'array'");
+    // Laravel's array cast takes `{}` for `[]`, so a change between them would not be saved.
+    expect(emitField({ type: "json", name: "meta" } as Field).cast).toBe(
+      "\\App\\Casts\\JsonCast::class",
+    );
     expect(emitField({ type: "media", name: "cover", multiple: true } as Field).migration).toBe(
       "$table->json('cover')->nullable()",
     );
@@ -98,6 +101,67 @@ describe("emitField", () => {
       "MarkdownEditor::make('body')",
     );
     expect(emitField({ type: "decimal", name: "price" } as Field).cast).toBe("'decimal:2'");
+  });
+  it("keeps Laravel's decimal(8, 2) where a decimal states no digits", () => {
+    const f = emitField({ type: "decimal", name: "price" } as Field);
+    expect(f.migration).toBe("$table->decimal('price')->nullable()");
+    expect(f.cast).toBe("'decimal:2'");
+  });
+  it("gives a decimal its digits, and them to the cast that writes and reads it as a string", () => {
+    const f = emitField({ type: "decimal", name: "rate", precision: 9, scale: 4 } as Field);
+    expect(f.migration).toBe("$table->decimal('rate', 9, 4)->nullable()");
+    expect(f.cast).toBe("\\App\\Casts\\DecimalDigitsCast::class.':9,4'");
+  });
+  // ->numeric() makes Filament's state a PHP float, which keeps 14 significant digits.
+  it("edits a decimal stating its digits as text its digits rule refuses, never as a float", () => {
+    const f = emitField({
+      type: "decimal",
+      name: "rate",
+      required: true,
+      precision: 9,
+      scale: 4,
+    } as Field);
+    expect(f.formComponent).toBe(
+      "TextInput::make('rate')->inputMode('decimal')->rule(new \\App\\Rules\\DecimalDigitsRule(9, 4))->required()",
+    );
+    expect(emitField({ type: "decimal", name: "price" } as Field).formComponent).toBe(
+      "TextInput::make('price')->numeric()",
+    );
+  });
+  // SQLite keeps a decimal column's values as doubles, which PDO reads as PHP floats of 14 digits.
+  it("keeps a decimal beyond a PHP float as text on SQLite and as DECIMAL elsewhere, decided when it migrates", () => {
+    const f = emitField({
+      type: "decimal",
+      name: "balance",
+      required: true,
+      precision: 20,
+      scale: 6,
+    } as Field);
+    expect(f.migration).toBe(
+      "(Schema::getConnection()->getDriverName() === 'sqlite' ? $table->string('balance', 22) : $table->decimal('balance', 20, 6))",
+    );
+    expect(f.cast).toBe("\\App\\Casts\\DecimalDigitsCast::class.':20,6'");
+    expect(
+      emitField({ type: "decimal", name: "share", precision: 15, scale: 5 } as Field).migration,
+    ).toBe(
+      "(Schema::getConnection()->getDriverName() === 'sqlite' ? $table->string('share', 17) : $table->decimal('share', 15, 5))->nullable()",
+    );
+    expect(
+      emitField({ type: "decimal", name: "exact", precision: 14, scale: 2 } as Field).migration,
+    ).toBe("$table->decimal('exact', 14, 2)->nullable()");
+  });
+  // MySQL's TEXT holds 65,535 bytes: a longer value fails the insert in strict mode (issue #123).
+  it("sizes a text column by its bound at four bytes a character, longtext without one", () => {
+    const migration = (maxLength?: number) =>
+      emitField({
+        type: "text",
+        name: "body",
+        ...(maxLength === undefined ? {} : { maxLength }),
+      } as Field).migration;
+    expect(migration()).toBe("$table->longText('body')->nullable()");
+    expect(migration(16_383)).toBe("$table->text('body')->nullable()");
+    expect(migration(524_288)).toBe("$table->mediumText('body')->nullable()");
+    expect(migration(4_194_304)).toBe("$table->longText('body')->nullable()");
   });
   // Strapi's richtext is Markdown: an HTML editor would rewrite it on the first save.
   it("edits richText as Markdown", () => {
@@ -110,7 +174,7 @@ describe("emitField", () => {
     const f = emitField({ type: "json", name: "meta" } as Field);
     expect(f.formComponent).toBe("JsonEditor::make('meta')");
     expect(f.formImport).toBe("App\\Filament\\Forms\\JsonEditor");
-    expect(f.cast).toBe("'array'");
+    expect(f.cast).toBe("\\App\\Casts\\JsonCast::class");
   });
   it("checks a pattern in the admin form, as a PCRE whose delimiter cannot clash", () => {
     expect(

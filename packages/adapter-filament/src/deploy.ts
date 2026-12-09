@@ -1,4 +1,10 @@
-import type { GeneratedFile, StorageLayout } from "@camis/adapter-kernel";
+import {
+  endpointGuardsTable,
+  isGuardedEndpoint,
+  type GeneratedFile,
+  type StorageLayout,
+} from "@camis/adapter-kernel";
+import type { Endpoint } from "@camis/ir-schema";
 
 /**
  * The paragraphs that differ per storage layout: what the overlay contains, who owns the database
@@ -37,7 +43,10 @@ this layout does not use. Add that line by hand on an existing app. Custom endpo
 With the Strapi API style, \`camis scaffold filament\` also prepends the generated
 \`StrapiErrors\` middleware to the \`api\` group in \`bootstrap/app.php\`; on an existing app add
 \`$middleware->prependToGroup('api', \\App\\Http\\Middleware\\StrapiErrors::class);\` inside
-\`->withMiddleware(...)\` by hand. \`routes/api.php\` does the same, but \`route:cache\` stops
+\`->withMiddleware(...)\` by hand, with
+\`$middleware->prependToPriorityList(\\Illuminate\\Routing\\Middleware\\ThrottleRequests::class, \\App\\Http\\Middleware\\StrapiJsonBody::class);\`
+so a credential body refused as not JSON takes no throttle turn. \`routes/api.php\` prepends
+\`StrapiErrors\` too, but \`route:cache\` stops
 Laravel reading route files, so without the bootstrap line a cached app loses Strapi's error
 envelope.
 
@@ -48,8 +57,8 @@ that failure looks exactly like a bad token, every authenticated request would a
 other clue. Strapi imposes no such minimum, so a secret that works there can still be too short
 here. \`CAMIS_EMAIL_CONFIRMATION\` mirrors Strapi's "Enable email confirmation" advanced
 setting, and \`CAMIS_AUTH_THROTTLE_PER_MINUTE\` (default 10, floored at 1) sets the request rate
-allowed on \`/auth/local\` and \`/auth/local/register\` — one bucket per client address, shared
-by both routes. The throttle is read through the generated \`config/camis.php\`; after changing
+allowed on \`/auth/local\` and \`/auth/local/register\` — each route in a bucket of its own per
+client address. The throttle is read through the generated \`config/camis.php\`; after changing
 it re-run \`php artisan config:cache\`, and \`php artisan route:cache\` too if routes are cached —
 the rate is baked into the cached route definition.
 
@@ -68,18 +77,27 @@ an existing app. Custom endpoints belong in \`routes/api-custom.php\` (never ove
 With the Strapi API style, \`camis scaffold filament\` also prepends the generated
 \`StrapiErrors\` middleware to the \`api\` group in \`bootstrap/app.php\`; on an existing app add
 \`$middleware->prependToGroup('api', \\App\\Http\\Middleware\\StrapiErrors::class);\` inside
-\`->withMiddleware(...)\` by hand. \`routes/api.php\` does the same, but \`route:cache\` stops
+\`->withMiddleware(...)\` by hand, with
+\`$middleware->prependToPriorityList(\\Illuminate\\Routing\\Middleware\\ThrottleRequests::class, \\App\\Http\\Middleware\\StrapiJsonBody::class);\`
+so a credential body refused as not JSON takes no throttle turn. \`routes/api.php\` prepends
+\`StrapiErrors\` too, but \`route:cache\` stops
 Laravel reading route files, so without the bootstrap line a cached app loses Strapi's error
 envelope.
 
 The Strapi API style adds a NOT NULL unique \`username\` column to \`users\`; run its migration
-against an empty users table, or backfill usernames first. Two \`.env\` knobs govern its auth
-endpoints: \`SANCTUM_TOKEN_EXPIRATION\` bounds token lifetime (tokens do not expire by default),
-and \`CAMIS_AUTH_THROTTLE_PER_MINUTE\` (default 10, floored at 1) sets the request rate allowed
-on \`/auth/local\` and \`/auth/local/register\` — one bucket per client address, shared by both
-routes. The throttle is read through the generated \`config/camis.php\`; after changing it
-re-run \`php artisan config:cache\`, and \`php artisan route:cache\` too if routes are cached —
-the rate is baked into the cached route definition.
+against an empty users table, or backfill usernames first. Its tokens last as long as Strapi's
+settings say, each set on the token itself: \`CAMIS_JWT_LIFESPAN\` seconds (default 2592000, 30
+days; 0: no expiry) for the token sign-in returns by default (\`CAMIS_JWT_MANAGEMENT=legacy-support\`), and with \`CAMIS_JWT_MANAGEMENT=refresh\`
+\`CAMIS_ACCESS_TOKEN_LIFESPAN\` seconds (default 600) for each access token, renewed through
+\`/auth/refresh\` (see Sign-in sessions). Laravel's \`SANCTUM_TOKEN_EXPIRATION\` is not read:
+leave \`expiration\` null in \`config/sanctum.php\`, since Sanctum applies it to every token by
+age, on top of the token's own expiry, and so would cut those lifetimes short.
+\`CAMIS_AUTH_THROTTLE_PER_MINUTE\` (default 10, floored at 1) sets the request rate allowed
+on \`/auth/local\` and \`/auth/local/register\` — each in a bucket of its own per client address
+(with the Strapi API style, every credential route: see Sign-in sessions). It is read through the
+generated \`config/camis.php\`; after changing it re-run \`php artisan config:cache\`. Without the
+Strapi API style re-run \`php artisan route:cache\` too if routes are cached —
+the rate is baked into the cached route definition; with it, the rates are read per request.
 
 \`\`\`sh
 composer install --no-dev --optimize-autoloader
@@ -118,6 +136,23 @@ accounts were separate still signs its admins in as users: add \`->authGuard('ad
 \`->login()\` in \`app/Providers/Filament/AdminPanelProvider.php\`, make each admin again with
 \`camis:admin\`, then delete their old rows from \`users\`, where the API still lists them.
 
+The panel's sign-in checks one password hash whether or not the email names an account, so its
+time tells no admin account apart; a stored hash the hasher cannot read fails as a wrong password
+rather than a 500, Strapi's \`$2a$\` hashes match, and a matched password of another cost is stored
+again at the configured one. The generated \`CamisAuthServiceProvider\` sets that up, and
+\`camis scaffold filament\` registers it in \`bootstrap/providers.php\`. On an app scaffolded
+before, add this line to that file's array, after the admin panel's provider; until then the panel
+signs in as Laravel's own provider does:
+
+\`\`\`php
+    ...(class_exists(\\App\\Providers\\CamisAuthServiceProvider::class) ? [\\App\\Providers\\CamisAuthServiceProvider::class] : []),
+\`\`\`
+
+\`php artisan make:provider\` and \`php artisan make:filament-panel\` rewrite that file from its
+evaluated array, which drops the line until the first build has emitted the provider (and lists it
+plainly after one). \`camis build\` warns, with the line to add again, whenever the file no longer
+lists the provider.
+
 `;
 
 const offlineStep = (layout: StorageLayout): string =>
@@ -126,6 +161,277 @@ const offlineStep = (layout: StorageLayout): string =>
 job runner, or locally against the production database.`
     : `Run the migrate/seed steps via your host's one-off job runner, or
 locally against the production database.`;
+
+/** strapi::cors as config/cors.php has it, and where it is stricter than Strapi. */
+const corsSection = `
+
+## CORS
+
+\`config/cors.php\` is Strapi's \`strapi::cors\` with one deliberate difference: credentials
+(cookies) are allowed only for origins listed in \`CAMIS_CORS_ORIGIN\`, never with \`*\`. With the
+default \`*\` any origin is answered with \`Access-Control-Allow-Origin: *\` and no credentials,
+which is all a client sending its token in the \`Authorization\` header needs. Strapi echoes any
+origin with credentials instead, which lets any site read what a visitor's cookies buy.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| \`CAMIS_CORS_ORIGIN\` | \`*\` | Comma-separated origins (\`https://app.example.com,https://admin.example.com\`); \`*\` is any origin, without credentials |
+| \`CAMIS_CORS_CREDENTIALS\` | \`true\` | Allow credentials for the listed origins; never applied with \`*\` |
+| \`CAMIS_CORS_HEADERS\` | \`Content-Type,Authorization,Origin,Accept,X-Requested-With,x-strapi-refresh-cookie\` | Request headers allowed; \`*\` allows any |
+| \`CAMIS_CORS_EXPOSE\` | \`Retry-After\` | Response headers a browser lets the caller read, so a throttled client knows when to retry |
+| \`CAMIS_CORS_METHODS\`, \`CAMIS_CORS_MAX_AGE\` | Strapi's | As in \`strapi::cors\` |
+
+Re-run \`php artisan config:cache\` after changing them.`;
+
+/** users-permissions' credential routes, its refresh cookie and what an upgrade changes. */
+const sessionsSection = `
+
+## Sign-in sessions
+
+Every route that checks a password or a refresh token is throttled, each group of routes in a
+bucket of its own so a flood of one never locks out another. A sign-in, recovery mail or
+confirmation mail counts per client address and the name it gives, so a guesser at one name, or
+everyone else behind the same address, does not lock another account out.
+A name counts with its case, width, accents and surrounding spaces folded out, and the turn is
+taken before the account is looked up: whether it finds an account has no bearing on the throttle,
+so the throttle tells a caller neither that an account exists nor which names are one account. A
+guesser who tries many names gets a turn for each, among them
+an account's username and email, or two names the database matches (its collation may ignore what
+folding keeps), so the per-address ceiling is the bound:
+\`CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE\` (default 50, never below the credential rate) turns a
+minute across every name one address tries. A password change counts per account: a stolen access
+token gets no more guesses from more addresses. Every other group counts per client address.
+Only a refresh that fails is counted, and once its bucket is full only failures are refused: a page of
+another site that fires refreshes from a visitor's browser never stops a refresh with a valid
+token, but its refused requests are failures from the visitor's address, so the visitor's own
+failing refresh (an expired or revoked token) may answer 429 rather than 401 until the bucket
+empties. The GraphQL mutations take turns of the same buckets as their REST routes. The rates are read per request, so
+\`php artisan config:cache\` is enough after changing them.
+
+The throttles and the mail bound count in Laravel's cache, which must count atomically for parallel
+requests not to share one turn: \`CACHE_STORE\` \`database\` (Laravel's default), \`redis\` or
+\`memcached\` do; the \`file\` store does not count atomically, so do not use it for a deployment
+taking parallel requests, and \`array\` keeps nothing between requests.
+
+| Group | Routes | Rate per minute |
+| --- | --- | --- |
+| sign-in | \`POST /auth/local\`, \`GET /auth/local/callback\` (Strapi's password login, which Strapi leaves unthrottled), GraphQL \`login\`, per address and name given | \`CAMIS_AUTH_THROTTLE_PER_MINUTE\` (10) |
+| register | \`POST /auth/local/register\`, GraphQL \`register\` | the same |
+| recovery | \`POST /auth/forgot-password\`, GraphQL \`forgotPassword\`, per address and name given | the same |
+| password-reset | \`POST /auth/reset-password\`, GraphQL \`resetPassword\` | the same |
+| confirmation | \`POST /auth/send-email-confirmation\`, per address and name given | the same |
+| provider | \`GET /connect/{provider}\` and its callback, \`GET /auth/{provider}/callback\` for another provider than \`local\` | the same |
+| password-change | \`POST /auth/change-password\`, GraphQL \`changePassword\`, per account | the same |
+| account-deletion | \`DELETE /users/me\`, per account | the same |
+| refresh | \`POST /auth/refresh\`, failures only | \`CAMIS_REFRESH_THROTTLE_PER_MINUTE\` (60) |
+
+A throttled request answers 429 \`RateLimitError\` in Strapi's error envelope, over REST with
+\`Retry-After\`. A rate of 0, or one that is not a number, means 1 per minute: a typo cannot turn
+the throttle off, nor lock every client out.
+
+The client address is the one the request comes from. Behind a reverse proxy or load balancer
+that Laravel does not trust, every client has the proxy's address, shares its buckets with every
+other client and is throttled with them, and the request's own origin reads \`http\`. The
+generated app does not trust any proxy by itself, since which addresses to trust belongs to the
+deployment: add \`$middleware->trustProxies(at: ['10.0.0.0/8']);\` (the proxy's addresses, or
+\`'*'\` when only the proxy can reach the app) inside \`->withMiddleware(...)\` in
+\`bootstrap/app.php\`.
+
+Every auth write (\`/auth/local\`, \`/auth/local/register\`, \`/auth/forgot-password\`,
+\`/auth/reset-password\`, \`/auth/send-email-confirmation\`, \`/auth/refresh\`,
+\`/auth/change-password\`, \`/auth/logout\`) and a GraphQL POST takes its body only as JSON: a
+body whose \`Content-Type\` is not \`application/json\` or an \`application/*+json\` type answers
+415 \`UnsupportedMediaTypeError\` in Strapi's error envelope, unread and uncounted. A text/plain
+body or a form is what a page of another site can post with no CORS preflight; Strapi parses a
+form, and it is refused here on purpose, whether its body is raw or PHP has already parsed it into
+fields and files. A request with no body goes on as Strapi takes it. Laravel's priority sort runs
+its own throttle ahead of route middleware it does not list, so \`camis scaffold\` adds
+\`$middleware->prependToPriorityList(\\Illuminate\\Routing\\Middleware\\ThrottleRequests::class, \\App\\Http\\Middleware\\StrapiJsonBody::class);\`
+beside the \`StrapiErrors\` line in \`bootstrap/app.php\`; on an app scaffolded before, add it by hand.
+
+\`CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE\` (default \`true\`) keeps the auth routes from telling a
+caller whether an account exists, where Strapi tells. With email confirmation on (the
+users-permissions advanced setting), registration answers a new address and a registered one, or
+a username already taken, alike: 200 \`{"email": ..., "sent": true}\`, after hashing the password
+on both paths, and even when a concurrent registration takes the name first. The new address gets
+its confirmation mail; a registered address, or the address given with a taken username, gets one
+notice saying a registration was attempted with it, which names neither as taken
+(\`account_emails\` in \`config/camis.php\`). A username is looked up as an address too, as Strapi
+looks it up, so a username that is an email address other than the one registering is refused
+with 400 \`ValidationError\` before any lookup. Over GraphQL, whose \`register\` payload must hold a
+user, every such registration answers one error, \`ConfirmationPendingError\` (code
+\`STRAPI_CONFIRMATION_PENDING_ERROR\`, "Check your email to finish registering").
+\`/auth/send-email-confirmation\` answers every address \`{"email": ..., "sent": true}\` and mails
+only an account that is neither confirmed nor blocked. Sign-in checks one password hash whether
+or not an account matches, whatever the setting. With confirmation on, an account still to be
+confirmed answers its right password as a wrong one does (400 \`ValidationError\` "Invalid
+identifier or password", the same body and the same turn of the sign-in throttle), since
+registration sets the password of a new account only: a caller who registered an address with a
+password of their own would otherwise learn from the sign-in whether the address was new. Nothing
+in that answer says to confirm, so a client should tell every refused sign-in to look for the confirmation mail
+and offer to send it again (\`/auth/send-email-confirmation\`). Account mail (confirmation, recovery and these
+notices) is sent after the answer, with no queue: under PHP-FPM or LiteSpeed the response is
+finished first (\`fastcgi_finish_request\`), while under mod_php or \`php artisan serve\` the client
+still waits for the mail, and its time shows. A mail that fails is logged, not answered. Each kind
+of mail a caller can send to an address they name (the registration notice, the confirmation
+resend, recovery) goes to one address at most \`CAMIS_ACCOUNT_MAIL_PER_HOUR\` times an hour
+(default 3, floored at 1), whoever asks; a mail over the bound is skipped silently, so the answer
+does not change. The bound weighs two costs: lower, it caps the unsolicited mail anyone can send
+an address; but whoever spends an address's turns first, a stranger included, leaves its owner's
+own request answered as sent, though no mail goes and the owner is told nothing until the hour is up.
+The default burst of 3 leaves an owner a mail of their own unless someone is spending them on
+purpose. A failure of the cache the bound counts in sends no mail.
+
+A username containing "@", once folded (case, width and look-alikes such as a fullwidth "@"
+removed), is read as an address, since the database's collation may read it as one: under MySQL's
+\`utf8mb4_unicode_ci\` a fullwidth or small "@" compares equal to "@". Whether a name is taken is
+still asked through that collation, so which names count as one depends on the database (SQLite
+and PostgreSQL compare them as stored, MySQL ignores case, width and accents); the throttles fold
+names whatever the database.
+
+Without email confirmation registration cannot answer every address the same: a new account gets its token at
+once, so a taken address or username still answers Strapi's 400 "Email or Username are already
+taken". Turn confirmation on to hide it. What the setting leaves distinguishable: a new
+registration's insert, a few milliseconds; the blocked error, which comes only after the account's
+own password, which a registration cannot set for an account that exists; a person registering with their own address learns a
+username is taken by getting the notice in place of a confirmation mail, which unique usernames make inherent; and an account whose stored hash has another cost, which
+takes another time to check. Every account imported from Strapi is bcryptjs cost 10, so imported
+accounts stay distinguishable by timing until their first sign-in, which stores the password again
+at the configured cost. \`BCRYPT_ROUNDS=10\` closes that at once, at the price of hashing every new
+password at cost 10 rather than Laravel's 12, a quarter of the work for anyone cracking a stolen
+hash offline. \`false\` restores Strapi's answers (registration's \`{"user": ...}\`,
+the resend's errors for a confirmed or blocked account) and sends mail inside the request.
+
+Strapi's bcryptjs hashes (\`$2a$\`) are imported as PHP's (\`$2y$\`), and one stored by an earlier
+import is read as PHP's at sign-in. A stored hash the configured hasher cannot verify fails as a
+wrong password, logged for the operator, never a 500: changing \`HASH_DRIVER\` away from the driver
+the stored hashes use makes every such account unable to sign in, answered as a wrong password,
+until its password is reset.
+
+In refresh mode every answer that issues an access token (sign-in, registration, refresh, password
+change and reset) adds \`expiresIn\`, the seconds the token lasts (\`CAMIS_ACCESS_TOKEN_LIFESPAN\`), so
+a client can renew it before it is refused. Strapi's answers have no such field; a legacy token's
+answer is Strapi's own.
+
+With \`CAMIS_JWT_MANAGEMENT=refresh\` a client may keep its refresh token in an httpOnly cookie
+rather than the response body: for every request with \`CAMIS_SESSIONS_HTTP_ONLY=true\`, or per
+request with the \`x-strapi-refresh-cookie: httpOnly\` header. The body stays the default, as in
+Strapi. The cookie is always HttpOnly, and stricter than Strapi's by default:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| \`CAMIS_SESSIONS_COOKIE_SECURE\` | \`true\` | \`false\` is honoured only with \`APP_ENV=local\` (browsers accept a Secure cookie from \`http://localhost\`) |
+| \`CAMIS_SESSIONS_COOKIE_SAME_SITE\` | \`strict\` | A frontend on another site (not the API's own domain or a subdomain of it) needs \`none\` |
+| \`CAMIS_SESSIONS_COOKIE_PATH\` | \`/api/auth\` | Sent to every route under \`/api/auth\` (refresh and logout read it), and to no content route |
+| \`CAMIS_SESSIONS_COOKIE_DOMAIN\`, \`CAMIS_SESSIONS_COOKIE_NAME\` | host only, \`strapi_up_refresh\` | As in Strapi |
+
+The cookie lasts until its session's absolute expiry (\`CAMIS_MAX_REFRESH_TOKEN_LIFESPAN\`), not
+just the browser session.
+
+On \`/auth/refresh\` the cookie is the only credential, and a browser attaches it to a request any
+site makes. It is taken only from a request whose \`Origin\` is this app's own (\`APP_URL\` or the
+request's own scheme and host) or a CORS origin allowed credentials, or from a request with no
+\`Origin\` that carries \`X-Requested-With\` or \`x-strapi-refresh-cookie\` (headers a page of
+another site cannot send without a preflight CORS refuses). Anything else answers 403
+\`ForbiddenError\`. A refresh token sent in the JSON body is unaffected. Behind a TLS-terminating
+proxy, trust it as above so the request's own origin reads \`https\`.
+
+### Upgrading
+
+- A browser client on another origin that sends the refresh cookie needs its origin listed in
+  \`CAMIS_CORS_ORIGIN\`: with \`*\` credentials are no longer allowed.
+- A cookie refresh with neither an allowed \`Origin\` nor one of the two headers is refused:
+  send \`x-strapi-refresh-cookie: httpOnly\` (Strapi's own header) or \`X-Requested-With\`.
+- The cookie moved to \`Path=/api/auth\`, \`SameSite=Strict\`, \`Secure\` and a Max-Age. A cookie set
+  before, at \`/\` for the browser session, stays until the browser closes; the new one is sent
+  first and wins, but logout clears only the new path. A deployment served over plain HTTP outside
+  local development must move to HTTPS, and a frontend on another site must set
+  \`CAMIS_SESSIONS_COOKIE_SAME_SITE=none\`.
+- \`/auth/refresh\`, \`/auth/change-password\` and \`GET /auth/{provider}/callback\` are now
+  throttled, and each group of credential routes counts on its own: raise
+  \`CAMIS_REFRESH_THROTTLE_PER_MINUTE\` or \`CAMIS_AUTH_THROTTLE_PER_MINUTE\` if many clients
+  share one address, then re-run \`php artisan config:cache\`.
+- A sign-in, recovery mail or confirmation mail counts per address and the name it gives, under
+  the per-address \`CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE\`: raise it for an office or a
+  carrier-grade NAT where many users sign in from one address. A password reset has a bucket of
+  its own, no longer shared with recovery mails.
+- A throttled request answers 429 with Strapi's error body, \`RateLimitError\` and
+  "Too many requests, please try again later.", and \`Retry-After\`, where it answered Laravel's
+  own 429 body.
+- A username or email longer than 255 characters is refused on registration and on
+  \`POST\`/\`PUT /users\`, and a sign-in identifier that long is refused unread, as a wrong one.
+- A string field of the auth and \`/users\` routes given a number, boolean, null, array or
+  object answers 400 \`ValidationError\` with yup's message, as Strapi's strict validation does,
+  where a number was taken as its string and an array or object answered 500. \`POST /users\`
+  takes a single role id.
+- \`CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE\` is on by default. With email confirmation on, registration
+  answers \`{"email": ..., "sent": true}\` for every address, where a new account answered
+  \`{"user": ...}\` and a taken address or username answered 400 (it is now told by mail), and
+  \`/auth/send-email-confirmation\` answers \`{"email": ..., "sent": true}\` for every address,
+  where a confirmed or blocked account answered an error. A failed mail is logged where it
+  answered "Error sending confirmation email". Set it to \`false\` for Strapi's answers.
+- With accounts hidden and email confirmation on, an account still to be confirmed answers its right password as a wrong one
+  does, 400 \`ValidationError\` "Invalid identifier or password", where it answered 400
+  \`ApplicationError\` "Your account email is not confirmed": a client should tell every refused
+  sign-in to look for the confirmation mail.
+- On the Strapi API style, a version published before this change holds a json field (and a blocks field) as a JSON string, because publishing encoded the stored text a second time.
+  Such a version answers the field as a string until the document is published again:
+  publish affected documents again after upgrading. This cannot be repaired automatically,
+  since a JSON string is itself a valid json value.
+- An auth write or a GraphQL POST whose body is not JSON answers
+  415 \`UnsupportedMediaTypeError\`: a client posting a form or text/plain must send
+  \`Content-Type: application/json\`.
+- In refresh mode the answers that issue an access token add \`expiresIn\`.
+- With accounts hidden, a username that is an email address other than the one registering is
+  refused with 400 \`ValidationError\`; the notices for a taken address and a taken username are one
+  (\`account_emails.registration_attempted\`), and over GraphQL a registration waiting on its email
+  answers \`ConfirmationPendingError\`, where the account was made but the answer failed.
+- Account mail to one address is bounded by \`CAMIS_ACCOUNT_MAIL_PER_HOUR\` (default 3) per kind.
+- Strapi's \`POST /admin/login\` and the admin panel's sign-in check one password hash whether or
+  not the email names an account; the panel's needs \`CamisAuthServiceProvider\` in
+  \`bootstrap/providers.php\` (see Admin sign-in).
+- Imported \`$2a$\` hashes sign in, a hash the hasher cannot verify answers as a wrong password
+  instead of 500, and a sign-in stores a hash of another cost again at the configured one.
+- Add \`$middleware->prependToPriorityList(\\Illuminate\\Routing\\Middleware\\ThrottleRequests::class, \\App\\Http\\Middleware\\StrapiJsonBody::class);\`
+  to an app scaffolded before, beside the \`StrapiErrors\` line in \`bootstrap/app.php\`.
+- An entry created or updated without a field the grant assigns (an \`owner\` taken from the
+  session, say) is accepted, where a required one answered 400 "owner must be defined"; the
+  body's value for a field the grant assigns is still never taken.
+- \`PUT /users\` refuses a \`role\` that is not a single role id with 400 \`ValidationError\`, where
+  \`true\` was taken as a role id.
+- Logout without \`scope\` or \`deviceId\` ends the session of the access token it is sent with,
+  where it ended the refresh cookie's; it clears the cookie only when the cookie named a session it
+  ended, so another tab's newer sign-in keeps its cookie.`;
+
+/** A user deleting their own account, with the rows they own. */
+const accountDeletionSection = `
+
+## Deleting an account
+
+\`DELETE /api/users/me\` deletes the signed-in user's own account: every row of every content type
+whose grants assign an owner from the session (\`assign: { owner: "user.id" }\`) that the user owns,
+then the user's sessions and tokens, then the user, in one database transaction. It takes no id, so
+a session deletes no account but its own. It answers 200 with the user as \`DELETE /api/users/:id\`
+answers it, and clears the refresh cookie when one is used; 403 without a session, as
+\`GET /api/users/me\` and Strapi answer; 401 for a full-access API token (no account), 403 for a
+token without the action; 401 for a blocked or unconfirmed account; 429 once its bucket is full
+(see the table above). The bucket counts per account, read from the session and never from the
+body, so no body a caller sends gives it a fresh turn.
+
+The body is \`{ "password": "..." }\`, the account's current password: a missing or wrong one answers
+400 \`ValidationError\` "The provided current password is invalid", so a copied access token alone
+cannot delete an account. Set \`CAMIS_ACCOUNT_DELETION_REQUIRES_PASSWORD\` to \`false\` (or \`0\`) to
+stop asking for it; any other value, or none, keeps asking. An account with no password (one signed in through a
+provider) cannot delete itself while it is asked: it can set one through the recovery mail first.
+The body is taken only as JSON (415 otherwise); an empty body is fine when the password is not asked.
+
+Each owned row is deleted as the content API deletes one, with its components, media links, link
+rows, webhooks and lifecycle hooks; a type holding a key to another owned type goes first. Rows the
+user does not own stay. A row of another content type that links to a deleted row keeps the delete
+behaviour that link has: set to null where its target keeps several rows per entry (draft and
+publish, locales), refused otherwise. A refused key, from such a link or from a row naming the user
+through a relation no grant assigns, fails the whole deletion and leaves everything as it was,
+answered 400 \`ValidationError\` "Validation failed" as the content API answers a refused key. An administrator's \`DELETE /api/users/:id\` deletes the same way, the user's rows with it.`;
 
 /** Strapi's GraphQL endpoint: its library, its route outside /api, and its parsed-schema cache. */
 const graphqlSection = `
@@ -208,7 +514,9 @@ Settings › Transfer Tokens makes Strapi's transfer tokens; set \`TRANSFER_TOKE
 Strapi project's own to keep its tokens' hashes (unset, the app key salts them). A token is shown
 once. \`strapi transfer --to/--from\` reaches \`/admin/transfer/runner/*\` and is checked as Strapi
 checks it, but the transfer itself needs a WebSocket server, which PHP under FPM cannot keep, so a
-valid token is answered 501: move the data with \`strapi:export\` and \`strapi:import\` instead.`;
+valid token is answered 501: move the data with \`strapi:export\` and \`strapi:import\` instead,
+or from the Strapi project with strapi-plugin-camis, which pushes to \`/admin/transfer/push\` and
+pulls from \`/admin/transfer/pull\` over plain HTTP with the same tokens.`;
 
 /** What DEPLOY.md adds for the opt-in features this build includes. */
 export interface DeployExtras {
@@ -220,7 +528,83 @@ export interface DeployExtras {
   schedules?: boolean;
   /** Strapi's MCP server: the Strapi API style with roles, so admin tokens to sign in with. */
   mcp?: boolean;
+  /** config/cors.php: the Strapi API style, on either storage layout. */
+  cors?: boolean;
+  /** users-permissions' sessions and credential routes: the Strapi API style over Laravel storage. */
+  sessions?: boolean;
+  /** The served endpoints, whose declared guards their routes check (config/camis-endpoints.php). */
+  endpoints?: Endpoint[];
+  /** A type's PUT creates its entry when none has the key (upsertBy): StrapiUpserts locks it. */
+  upserts?: boolean;
 }
+
+// Where Laravel serves routes/api.php, which camis writes the endpoints into.
+const LARAVEL_API_PREFIX = "/api";
+
+/** The IR endpoints' declared guards, checked at their routes before their handlers run. */
+const endpointGuardsSection = (guarded: Endpoint[]): string => `
+
+## Endpoint guards
+
+These endpoints' routes check the guards the IR declares before the hand-written handler runs, in
+this order: a cross-origin preflight is answered; a caller over the throttle answers 429
+\`RateLimitError\` with \`Retry-After\` (refused requests count too); a body whose \`Content-Type\`,
+without its parameters, is not listed answers 415 \`UnsupportedMediaTypeError\`, as does a body
+sent with no \`Content-Type\`; a body larger than the limit, by its \`Content-Length\` or by the
+bytes actually sent, answers 413 \`PayloadTooLargeError\`. Laravel decodes a JSON body when it
+receives the request, before any route runs, so for JSON the size limit keeps the body from the
+handler, not from that decoding; PHP's \`post_max_size\` bounds it there.
+
+${endpointGuardsTable(guarded, LARAVEL_API_PREFIX)}
+
+A throttle's variable overrides its rate when it is a whole number in ASCII digits, floored at 1;
+any other value keeps the declared rate (an empty one, \`1e3\`, a sign or words); re-run
+\`php artisan config:cache\` after changing it. It counts per client address in Laravel's cache, an
+IPv6 caller by its /64 (the block one subscriber is given), keyed by an HMAC of the address under
+\`APP_KEY\`, so the cache holds no address; the cache store applies to it as well. Its windows
+are fixed minutes, so a caller can make up to twice its rate across the turn of a window. Grouping
+IPv6 by /64 puts callers who share one in a single count: those behind one NAT64, Teredo clients
+of one relay, every host of a shared /64. The key is an HMAC under \`APP_KEY\`, so changing \`APP_KEY\`
+starts every count afresh; with no \`APP_KEY\` the throttled routes answer 500.
+
+The client address is the one Laravel reads from the request: behind a reverse proxy or load
+balancer Laravel does not trust, every caller shares the proxy's address, and so one count, and
+the throttle refuses them all together. Trust the proxy as Sign-in sessions says, with
+\`$middleware->trustProxies(at: [...])\` in \`bootstrap/app.php\` naming the proxy's addresses;
+trusting \`'*'\` while clients can reach the app directly lets each one name its own address in
+\`X-Forwarded-For\`, and so pass the throttle.
+
+A public endpoint asks no credentials and no role: its route runs the guards, then the handler,
+which is its only authorization. On an endpoint that is not public, the route checks the caller's
+credentials first, before any guard, then the guards, then the roles the IR lists (403), then the
+handler. Every public endpoint's contract in \`app/Hooks/Contracts\`, guarded or not, now says
+that its handler is its only authorization, so regenerating changes that generated file in an
+existing project; the hand-written handler is not touched.
+
+An endpoint with a cross-origin column (\`none\`: no request header beyond those always allowed)
+answers browsers on any origin itself, without
+credentials, refusals included, whatever \`CAMIS_CORS_ORIGIN\` says; its preflight allows its
+method and exactly the listed headers. Laravel's CORS answers every other route as before, and must
+be left off these routes, which \`camis scaffold\` does in \`bootstrap/app.php\`; on an app scaffolded
+before, add inside \`->withMiddleware(...)\`:
+
+\`\`\`php
+if (class_exists(\\App\\Http\\Middleware\\StrapiEndpointCors::class)) {
+    \\Illuminate\\Http\\Middleware\\HandleCors::skipWhen(\\App\\Http\\Middleware\\StrapiEndpointCors::answers(...));
+}
+\`\`\``;
+
+/** The lock a PUT that may create its entry takes, and the cache store it needs. */
+const upsertsSection = `
+
+## Writes that create their entry
+
+A \`PUT\` whose key names its entry creates the entry when none has that key. One write of a key
+runs at a time (\`App\\Support\\StrapiUpserts\`), so two writes of one new key do not both create
+it: the second waits up to 10 seconds and then updates the first's entry, or answers 503
+\`ServiceUnavailableError\` for the client to try again. The lock is taken in Laravel's cache, which
+every process serving the API must share: \`CACHE_STORE\` \`file\` (on one host), \`database\`,
+\`redis\` or \`memcached\` hold it; \`array\` keeps it in one process, where it locks nothing.`;
 
 const mcpSection = `
 
@@ -249,6 +633,11 @@ them, and \`php artisan schedule:test\` runs one now. \`camis scaffold\` loads t
 \`routes/console.php\`; on an app scaffolded before it did, add
 \`if (is_file(__DIR__.'/schedule.php')) { require __DIR__.'/schedule.php'; }\` there.`;
 
+const guardSection = (endpoints: Endpoint[]): string => {
+  const guarded = endpoints.filter(isGuardedEndpoint).sort((a, b) => a.name.localeCompare(b.name));
+  return guarded.length === 0 ? "" : endpointGuardsSection(guarded).slice(2) + "\n\n";
+};
+
 // Generator-owned deployment guide for the overlaid Laravel app. Regenerated on every run.
 export const deployFile = (
   layout: StorageLayout = "laravel",
@@ -258,6 +647,10 @@ export const deployFile = (
     transfer = false,
     schedules = false,
     mcp = false,
+    cors = false,
+    sessions = false,
+    endpoints = [],
+    upserts = false,
   }: DeployExtras = {},
 ): GeneratedFile => ({
   path: "DEPLOY.md",
@@ -297,7 +690,7 @@ DB_PASSWORD=secret
 
 ${firstDeploy(layout)}
 
-${layout === "strapi" ? "" : adminSection}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}## Shared hosting (no shell)
+${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
 
 Build locally (scaffold + \`camis build\` + \`composer install\`), upload the whole app
 directory, and point the document root at \`public/\`. Laravel's \`.htaccess\` ships in

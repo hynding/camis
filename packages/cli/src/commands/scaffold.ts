@@ -1,5 +1,5 @@
 import { isAbsolute, dirname, join, resolve } from "node:path";
-import type { StorageLayout } from "@camis/adapter-kernel";
+import type { GenerationResult, StorageLayout } from "@camis/adapter-kernel";
 import type { Io } from "../io";
 
 const STOCK_TRAIT_USE = "use HasFactory, Notifiable;";
@@ -65,6 +65,50 @@ const PROFILE_AND_LOCALE =
   "            ->profile(class_exists(\\App\\Filament\\Pages\\AdminProfile::class) ? \\App\\Filament\\Pages\\AdminProfile::class : null, isSimple: false)\n" +
   "            ->middleware(class_exists(\\App\\Http\\Middleware\\AdminLocale::class) ? [\\App\\Http\\Middleware\\AdminLocale::class] : [], isPersistent: true)\n";
 
+// Any indent, line ending (Laravel writes PHP_EOL), leading backslash or trailing comma.
+const PANEL_PROVIDER_ENTRY =
+  /^([ \t]*)(\\?App\\Providers\\Filament\\AdminPanelProvider::class)[ \t]*,?[ \t]*(\r?\n)/m;
+// Guarded: an app on Strapi's own storage layout has no admin accounts, so camis emits no provider.
+export const AUTH_PROVIDER_ENTRY =
+  "...(class_exists(\\App\\Providers\\CamisAuthServiceProvider::class) ? [\\App\\Providers\\CamisAuthServiceProvider::class] : []),";
+
+/**
+ * Register camis's auth service provider in bootstrap/providers.php, after the admin panel's: it
+ * puts the admin guard's accounts behind camis's user provider, whose sign-in checks one hash
+ * whatever the email finds. Idempotent. A source without the panel provider's entry is returned
+ * unchanged; the caller treats that as a failure.
+ */
+export const patchBootstrapProviders = (source: string): string =>
+  source.includes("CamisAuthServiceProvider")
+    ? source
+    : source.replace(
+        PANEL_PROVIDER_ENTRY,
+        (_entry, indent: string, panel: string, lineEnding: string) =>
+          `${indent}${panel},${lineEnding}${indent}${AUTH_PROVIDER_ENTRY}${lineEnding}`,
+      );
+
+const AUTH_SERVICE_PROVIDER_PATH = "app/Providers/CamisAuthServiceProvider.php";
+
+/**
+ * Warn when a build emits camis's auth service provider but the app's bootstrap/providers.php no
+ * longer lists it: Laravel's make:provider and Filament's make:filament-panel rewrite that file from
+ * its evaluated array, dropping the scaffold's guarded entry before a first build, and the panel then
+ * quietly signs in through Laravel's own provider. Quiet before the app is scaffolded.
+ */
+export const warnUnlistedAuthProvider = async (
+  io: Io,
+  result: GenerationResult,
+  appDir: string,
+): Promise<void> => {
+  if (!result.files.some((f) => f.path === AUTH_SERVICE_PROVIDER_PATH)) return;
+  const providersPath = join(appDir, "bootstrap/providers.php");
+  const providers = await io.readFile(providersPath).catch(() => undefined);
+  if (providers === undefined || providers.includes("CamisAuthServiceProvider")) return;
+  io.out(
+    `⚠ filament: ${providersPath} does not list CamisAuthServiceProvider, so the admin panel signs in through Laravel's own user provider (one hash check per sign-in is lost). Add this line to its array, after the admin panel's provider:\n    ${AUTH_PROVIDER_ENTRY}`,
+  );
+};
+
 /**
  * Sign the admin panel in on the generated `admin` guard, whose accounts are AdminUser rows apart
  * from the API's users, and give it the admin's profile page and interface language (Strapi's
@@ -108,6 +152,8 @@ const STRAPI_ERRORS_FIRST = `->withMiddleware(function (Middleware $middleware):
         // camis: the Strapi error envelope must wrap every API route, ahead of auth and throttling.
         if (class_exists(\\App\\Http\\Middleware\\StrapiErrors::class)) {
             $middleware->prependToGroup('api', \\App\\Http\\Middleware\\StrapiErrors::class);
+            // A body refused as not JSON must take no throttle turn: Laravel sorts its throttle first.
+            $middleware->prependToPriorityList(\\Illuminate\\Routing\\Middleware\\ThrottleRequests::class, \\App\\Http\\Middleware\\StrapiJsonBody::class);
             // Strapi stores a string as sent, spaces and empty ones included.
             $strapiRoutes = fn (\\Illuminate\\Http\\Request $request): bool => $request->is('api', 'api/*', 'graphql');
             $middleware->trimStrings(except: [$strapiRoutes]);
@@ -128,6 +174,49 @@ const STRAPI_ERRORS_FIRST = `->withMiddleware(function (Middleware $middleware):
 export const patchBootstrapMiddleware = (source: string): string => {
   if (source.includes("StrapiErrors::class")) return source;
   return source.replace(STOCK_WITH_MIDDLEWARE, STRAPI_ERRORS_FIRST);
+};
+
+// The end of the StrapiErrors block patchBootstrapMiddleware writes, in every form it has had.
+const STRAPI_MIDDLEWARE_END =
+  "            $middleware->convertEmptyStringsToNull(except: [$strapiRoutes]);\n        }\n";
+export const ENDPOINT_CORS_SKIP = `        // camis: an endpoint that answers browsers on any origin itself (crossOrigin) is left alone by the app's CORS.
+        if (class_exists(\\App\\Http\\Middleware\\StrapiEndpointCors::class)) {
+            \\Illuminate\\Http\\Middleware\\HandleCors::skipWhen(\\App\\Http\\Middleware\\StrapiEndpointCors::answers(...));
+        }
+`;
+
+/**
+ * Leave Laravel's global HandleCors off the requests an IR endpoint answers browsers for itself
+ * (StrapiEndpointCors): HandleCors runs before routing, so it would answer that endpoint's preflight
+ * with the app's settings and add its own headers to its answers. Its skip callbacks are static, so
+ * they are registered from bootstrap/app.php, which runs on every request, cached or not; the
+ * class_exists guard keeps an app without such an endpoint as it was. Idempotent. A source without
+ * camis's middleware block is returned unchanged; the caller treats that as a failure.
+ */
+export const patchBootstrapEndpointCors = (source: string): string =>
+  source.includes("StrapiEndpointCors")
+    ? source
+    : source.replace(STRAPI_MIDDLEWARE_END, () => `${STRAPI_MIDDLEWARE_END}${ENDPOINT_CORS_SKIP}`);
+
+const ENDPOINT_CORS_PATH = "app/Http/Middleware/StrapiEndpointCors.php";
+
+/**
+ * Warn when a build emits StrapiEndpointCors but the app's bootstrap/app.php, scaffolded before it
+ * existed, does not leave Laravel's CORS off its routes: their preflights are then answered with the
+ * app's CORS settings. Quiet before the app is scaffolded.
+ */
+export const warnUnpatchedEndpointCors = async (
+  io: Io,
+  result: GenerationResult,
+  appDir: string,
+): Promise<void> => {
+  if (!result.files.some((f) => f.path === ENDPOINT_CORS_PATH)) return;
+  const bootstrapPath = join(appDir, "bootstrap/app.php");
+  const bootstrap = await io.readFile(bootstrapPath).catch(() => undefined);
+  if (bootstrap === undefined || bootstrap.includes("StrapiEndpointCors")) return;
+  io.out(
+    `⚠ filament: ${bootstrapPath} does not leave Laravel's CORS off the endpoints that answer browsers themselves (crossOrigin), so their preflights get the app's CORS answer. Add these lines inside ->withMiddleware(...):\n${ENDPOINT_CORS_SKIP}`,
+  );
 };
 
 /**
@@ -269,6 +358,13 @@ const patchBootstrap = async (
       );
       return false;
     }
+    patched = patchBootstrapEndpointCors(patched);
+    if (!patched.includes("StrapiEndpointCors")) {
+      io.out(
+        "✗ could not patch bootstrap/app.php: camis's middleware block is not the form it wrote",
+      );
+      return false;
+    }
     patched = patchBootstrapExceptions(patched);
     if (!patched.includes("Integration::handles(")) {
       io.out(
@@ -293,6 +389,9 @@ const patchBootstrap = async (
     if (graphql) io.out("✓ patched bootstrap/app.php to route routes/graphql.php");
     io.out("✓ patched bootstrap/app.php to route routes/transfer.php");
     io.out("✓ patched bootstrap/app.php to run StrapiErrors first on API routes");
+    io.out(
+      "✓ patched bootstrap/app.php to leave Laravel's CORS off endpoints that answer browsers themselves",
+    );
     io.out("✓ patched bootstrap/app.php to report errors to Sentry once its SDK is installed");
     return true;
   } catch (e) {
@@ -445,6 +544,22 @@ export const scaffoldCommand = async (
     io.out("✓ patched the admin panel to sign in on the admin guard (admin accounts)");
   } catch (e) {
     io.out(`✗ cannot patch ${panelPath}: ${(e as Error).message}`);
+    return 1;
+  }
+
+  const providersPath = join(appDir, "bootstrap/providers.php");
+  try {
+    const patched = patchBootstrapProviders(await io.readFile(providersPath));
+    if (!patched.includes("CamisAuthServiceProvider")) {
+      io.out("✗ could not patch bootstrap/providers.php: no admin panel provider entry");
+      return 1;
+    }
+    await io.writeFile(providersPath, patched);
+    io.out(
+      "✓ registered camis's admin sign-in (one hash check per sign-in) in bootstrap/providers.php",
+    );
+  } catch (e) {
+    io.out(`✗ cannot patch ${providersPath}: ${(e as Error).message}`);
     return 1;
   }
 

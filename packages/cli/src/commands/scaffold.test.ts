@@ -4,14 +4,17 @@ import {
   patchBootstrapApp,
   patchBootstrapGraphql,
   patchBootstrapExceptions,
+  patchBootstrapEndpointCors,
   patchBootstrapMiddleware,
   patchBootstrapTransfer,
   patchConsoleRoutes,
   isPatchedUserModel,
   patchAdminPanelProvider,
+  patchBootstrapProviders,
   patchUserModel,
   scaffoldCommand,
   setAppName,
+  warnUnpatchedEndpointCors,
 } from "./scaffold";
 
 interface ExecCall {
@@ -19,6 +22,14 @@ interface ExecCall {
   args: string[];
   cwd: string;
 }
+
+const STOCK_PROVIDERS = `<?php
+
+return [
+    App\\Providers\\AppServiceProvider::class,
+    App\\Providers\\Filament\\AdminPanelProvider::class,
+];
+`;
 
 const fakeIo = (opts: {
   files?: Record<string, string>;
@@ -34,7 +45,10 @@ const fakeIo = (opts: {
   const madeDirs: string[] = [];
   const lines: string[] = [];
   const written: Record<string, string> = {};
-  const files = opts.files ?? {};
+  const files: Record<string, string> = {
+    "/proj/app/bootstrap/providers.php": STOCK_PROVIDERS,
+    ...(opts.files ?? {}),
+  };
   const execResults = opts.execResults ?? [];
   const io: Io = {
     readFile: (p) =>
@@ -164,6 +178,63 @@ class AdminPanelProvider extends PanelProvider
     }
 }
 `;
+
+// The admin guard's accounts are checked through camis's own user provider (one hash check
+// whatever the email finds), which a service provider registers; the Strapi storage layout has no
+// admin accounts, so the entry is guarded by the class existing.
+describe("patchBootstrapProviders", () => {
+  const ENTRY =
+    "    ...(class_exists(\\App\\Providers\\CamisAuthServiceProvider::class) ? [\\App\\Providers\\CamisAuthServiceProvider::class] : []),";
+  it("registers camis's auth service provider when it exists", () => {
+    const patched = patchBootstrapProviders(STOCK_PROVIDERS);
+    expect(patched).toContain(ENTRY);
+    expect(patched.indexOf("AdminPanelProvider::class")).toBeLessThan(patched.indexOf(ENTRY));
+  });
+  it("is idempotent", () => {
+    const once = patchBootstrapProviders(STOCK_PROVIDERS);
+    expect(patchBootstrapProviders(once)).toBe(once);
+  });
+  // Laravel writes the file with PHP_EOL, and a hand-edited one may use any indent or form.
+  it.each([
+    [
+      "CRLF line endings",
+      STOCK_PROVIDERS.replaceAll("\n", "\r\n"),
+      "    App\\Providers\\Filament\\AdminPanelProvider::class,\r\n" + ENTRY + "\r\n];",
+    ],
+    [
+      "a tab indent",
+      STOCK_PROVIDERS.replaceAll("    ", "\t"),
+      "\tApp\\Providers\\Filament\\AdminPanelProvider::class,\n" +
+        ENTRY.replace("    ", "\t") +
+        "\n];",
+    ],
+    [
+      "no trailing comma",
+      STOCK_PROVIDERS.replace("AdminPanelProvider::class,", "AdminPanelProvider::class"),
+      "    App\\Providers\\Filament\\AdminPanelProvider::class,\n" + ENTRY + "\n];",
+    ],
+    [
+      "a leading backslash",
+      STOCK_PROVIDERS.replace("    App\\Providers\\Filament", "    \\App\\Providers\\Filament"),
+      "    \\App\\Providers\\Filament\\AdminPanelProvider::class,\n" + ENTRY + "\n];",
+    ],
+  ])("registers the provider after an entry with %s, idempotently", (_form, source, expected) => {
+    const once = patchBootstrapProviders(source);
+    expect(once).toContain(expected);
+    expect(patchBootstrapProviders(once)).toBe(once);
+  });
+  it("is patched by the scaffold", async () => {
+    const { io, written } = fakeIo({
+      files: {
+        "/proj/app/app/Models/User.php": STOCK_USER,
+        "/proj/app/app/Providers/Filament/AdminPanelProvider.php": STOCK_PANEL,
+        "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP,
+      },
+    });
+    expect(await scaffoldCommand("filament", "app", io)).toBe(0);
+    expect(written["/proj/app/bootstrap/providers.php"]).toContain(ENTRY);
+  });
+});
 
 describe("patchAdminPanelProvider", () => {
   // Admin accounts are AdminUser rows on the generated admin guard, apart from the API's users.
@@ -295,6 +366,13 @@ describe("patchBootstrapMiddleware", () => {
     expect(patched).toContain("$middleware->trimStrings(except: [$strapiRoutes]);");
     expect(patched).toContain("$middleware->convertEmptyStringsToNull(except: [$strapiRoutes]);");
   });
+  // Laravel's priority sort runs ThrottleRequests ahead of any unlisted route middleware, so a body
+  // StrapiJsonBody refuses would take a throttle turn first unless it is listed ahead of it.
+  it("runs the JSON body check ahead of Laravel's throttle", () => {
+    expect(patchBootstrapMiddleware(STOCK_BOOTSTRAP)).toContain(
+      "$middleware->prependToPriorityList(\\Illuminate\\Routing\\Middleware\\ThrottleRequests::class, \\App\\Http\\Middleware\\StrapiJsonBody::class);",
+    );
+  });
   it("is idempotent", () => {
     const once = patchBootstrapMiddleware(STOCK_BOOTSTRAP);
     expect(patchBootstrapMiddleware(once)).toBe(once);
@@ -305,6 +383,61 @@ describe("patchBootstrapMiddleware", () => {
       "        $middleware->trustProxies(at: '*');\n",
     );
     expect(patchBootstrapMiddleware(hand)).toBe(hand);
+  });
+});
+
+// Laravel's HandleCors is global and runs before routing, so it would answer an endpoint's preflight
+// with the app's CORS settings and add its own headers to that endpoint's answers: an endpoint that
+// answers browsers itself (crossOrigin) is skipped, from bootstrap/app.php, which runs on every request.
+describe("patchBootstrapEndpointCors", () => {
+  const SKIP =
+    "\\Illuminate\\Http\\Middleware\\HandleCors::skipWhen(\\App\\Http\\Middleware\\StrapiEndpointCors::answers(...));";
+  it("leaves the app's CORS off the routes that answer browsers themselves, once the middleware exists", () => {
+    const patched = patchBootstrapEndpointCors(patchBootstrapMiddleware(STOCK_BOOTSTRAP));
+    expect(patched).toContain(
+      "if (class_exists(\\App\\Http\\Middleware\\StrapiEndpointCors::class)) {",
+    );
+    expect(patched).toContain(SKIP);
+    expect(patched.indexOf(SKIP)).toBeGreaterThan(patched.indexOf("convertEmptyStringsToNull"));
+    expect(patched.indexOf(SKIP)).toBeLessThan(patched.indexOf("->withExceptions"));
+  });
+  it("is idempotent", () => {
+    const once = patchBootstrapEndpointCors(patchBootstrapMiddleware(STOCK_BOOTSTRAP));
+    expect(patchBootstrapEndpointCors(once)).toBe(once);
+  });
+  it("leaves a bootstrap without camis's middleware block unchanged so the caller can fail loudly", () => {
+    expect(patchBootstrapEndpointCors(STOCK_BOOTSTRAP)).toBe(STOCK_BOOTSTRAP);
+  });
+});
+
+describe("warnUnpatchedEndpointCors", () => {
+  const result = (paths: string[]) => ({
+    files: paths.map((path) => ({ path, content: "" })),
+    manifest: { generator: "camis", files: [] },
+    gaps: { target: "filament", gaps: [] },
+  });
+  const CORS = "app/Http/Middleware/StrapiEndpointCors.php";
+  const unpatched = patchBootstrapMiddleware(STOCK_BOOTSTRAP);
+
+  it("warns, with the lines to add, when an endpoint answers browsers and bootstrap/app.php does not skip the app's CORS for it", async () => {
+    const { io, lines } = fakeIo({ files: { "/proj/app/bootstrap/app.php": unpatched } });
+    await warnUnpatchedEndpointCors(io, result([CORS]), "/proj/app");
+    const output = lines.join("\n");
+    expect(output).toContain(
+      "⚠ filament: /proj/app/bootstrap/app.php does not leave Laravel's CORS off the endpoints that answer browsers themselves (crossOrigin)",
+    );
+    expect(output).toContain("StrapiEndpointCors::answers(...)");
+  });
+  it("is quiet once patched, before the app is scaffolded, and without such an endpoint", async () => {
+    for (const [files, paths] of [
+      [{ "/proj/app/bootstrap/app.php": patchBootstrapEndpointCors(unpatched) }, [CORS]],
+      [{}, [CORS]],
+      [{ "/proj/app/bootstrap/app.php": unpatched }, []],
+    ] as const) {
+      const { io, lines } = fakeIo({ files });
+      await warnUnpatchedEndpointCors(io, result([...paths]), "/proj/app");
+      expect(lines).toEqual([]);
+    }
   });
 });
 
@@ -459,6 +592,7 @@ describe("scaffoldCommand", () => {
         "/proj/generated/filament/app/Models/User.php": STOCK_USER,
         "/proj/generated/filament/app/Providers/Filament/AdminPanelProvider.php": STOCK_PANEL,
         "/proj/generated/filament/bootstrap/app.php": STOCK_BOOTSTRAP,
+        "/proj/generated/filament/bootstrap/providers.php": STOCK_PROVIDERS,
       },
     });
     expect(await scaffoldCommand("filament", "generated/filament", io)).toBe(0);
@@ -507,6 +641,7 @@ describe("scaffoldCommand", () => {
     expect(code).toBe(0);
     expect(written["/proj/app/bootstrap/app.php"]).toContain("prependToGroup('api'");
     expect(written["/proj/app/bootstrap/app.php"]).toContain("Integration::handles($exceptions);");
+    expect(written["/proj/app/bootstrap/app.php"]).toContain("StrapiEndpointCors::answers(...)");
     expect(calls.map((c) => `${c.cmd} ${c.args[0] ?? ""}`.trim())).toEqual([
       "composer create-project",
       "composer require",

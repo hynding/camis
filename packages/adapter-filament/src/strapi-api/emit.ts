@@ -25,6 +25,12 @@ import {
   emitUsernameMigration,
   USERNAME_MIGRATION_PATH,
 } from "./users-permissions/auth";
+import {
+  emitStrapiAccounts,
+  emitStrapiOwnedRows,
+  STRAPI_ACCOUNTS_PATH,
+  STRAPI_OWNED_ROWS_PATH,
+} from "./users-permissions/account-deletion";
 import { emitGeneratedController, emitProtectedController } from "./core/controller";
 import { emitHasDraftAndPublish, emitStrapiDocuments } from "./core/draft-publish-runtime";
 import {
@@ -52,7 +58,7 @@ import {
   LOCALES_MIGRATION_PATH,
 } from "./i18n/i18n-runtime";
 import { emitResourceFiles } from "../resource";
-import { emitStrapiErrorsMiddleware } from "./core/errors";
+import { emitStrapiErrorsMiddleware, emitStrapiJsonBody } from "./core/errors";
 import { mediaFields } from "./upload/media";
 import {
   emitFileModel,
@@ -87,6 +93,7 @@ import { emitAdminScopeMethod } from "./core/admin-scope";
 import { emitApiScopeMethod } from "./core/api-scope";
 import { emitStrapiPublicRoute } from "./core/public-actions";
 import { emitEndpointFiles } from "../hooks/endpoints";
+import { emitEndpointGuardFiles } from "./core/endpoint-guards";
 import {
   emitConnectController,
   emitPasswordlessMigration,
@@ -104,7 +111,13 @@ import {
   linkOrderColumns,
   toOneLinkOrders,
 } from "./core/link-order";
-import { emitSerializer } from "./core/serializer";
+import {
+  emitSerializer,
+  statesDecimalDigits,
+  writesJson,
+  zoneItemsStateDigits,
+} from "./core/serializer";
+import { emitStrapiJson, JSON_PATH } from "./core/json-runtime";
 import {
   emitRoleController,
   emitSessionController,
@@ -157,6 +170,8 @@ import {
 import { emitRoleResourceFiles, emitStrapiRoles, STRAPI_ROLES_PATH } from "./admin/roles-admin";
 import { emitContentTypeBuilder } from "../content-type-builder";
 import {
+  emitStrapiTransferPull,
+  emitStrapiTransferPush,
   emitStrapiTransferRunner,
   emitStrapiTransferTokens,
   emitTransferRoutes,
@@ -209,6 +224,7 @@ import { emitMorphTypes, emitStrapiMorphs, type MorphPlan } from "./core/morphs"
 import { emitStrapiZones } from "./core/zones-runtime";
 import { emitStrapiItems, ITEMS_PATH, writesItems } from "./core/items-runtime";
 import { emitStrapiValidator } from "./core/validation-runtime";
+import { emitStrapiUpserts, upserts, UPSERTS_PATH } from "./core/upserts-runtime";
 import { entityRules, VALIDATOR_PATH } from "./core/validation";
 import {
   emitUserResourceFiles,
@@ -217,6 +233,9 @@ import {
 import {
   emitSettingsMigration,
   emitStrapiActiveUser,
+  emitStrapiEncryptCookies,
+  emitStrapiRateLimits,
+  emitStrapiThrottle,
   emitStrapiCredentials,
   emitStrapiSettings,
   emitStrapiUsers,
@@ -311,6 +330,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   const fileModel = input.media === undefined ? undefined : filamentNames(input.media).model;
 
   const shapes = new Map<string, WireShape>();
+  let uniqueDigits = false;
   for (const ct of emitted) {
     const names = filamentNames(ct);
     const shape: WireShape = {
@@ -319,7 +339,8 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       morphInverses: (input.morphs?.inverses.get(ct.name) ?? []).map((i) => i.wire),
     };
     shapes.set(ct.name, shape);
-    const entity = entityRules(ct, doc, shape, "laravel");
+    const entity = entityRules(ct, doc, shape, "laravel", perm.assigns.get(ct.name) ?? []);
+    uniqueDigits ||= entity.uniqueDigits;
     gaps.push(...entity.gaps);
     files.push({
       path: `app/Http/Serializers/${names.model}Serializer.php`,
@@ -369,6 +390,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   if (linkOrder.length > 0)
     files.push({ path: LINK_ORDER_MIGRATION_PATH, content: emitLinkOrderMigration(linkOrder) });
   files.push(...emitEndpointFiles(endpoints, bundle.roles, secured));
+  files.push(...emitEndpointGuardFiles(endpoints));
   files.push({
     path: "routes/api.php",
     content: emitStrapiRoutes(
@@ -404,6 +426,8 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   });
   files.push({ path: USERNAME_MIGRATION_PATH, content: emitUsernameMigration() });
   files.push(
+    { path: STRAPI_ACCOUNTS_PATH, content: emitStrapiAccounts() },
+    { path: STRAPI_OWNED_ROWS_PATH, content: emitStrapiOwnedRows(doc, bundle.roles) },
     ...usersPermissionsFiles(secured, guests, bundle.defaultRole, {
       group: "CollectionTypes",
       label: USER_DISPLAY_NAME,
@@ -466,8 +490,17 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     path: "app/Http/Middleware/StrapiErrors.php",
     content: emitStrapiErrorsMiddleware(),
   });
+  files.push({ path: "app/Http/Middleware/StrapiJsonBody.php", content: emitStrapiJsonBody() });
   files.push({ path: "app/Support/StrapiError.php", content: emitStrapiError() });
-  files.push({ path: "app/Support/StrapiQuery.php", content: emitStrapiQuery(secured) });
+  if (emitted.some(upserts)) files.push({ path: UPSERTS_PATH, content: emitStrapiUpserts() });
+  if ([...shapes.values()].some((shape) => writesJson(shape)))
+    files.push({ path: JSON_PATH, content: emitStrapiJson() });
+  // Filters, imports and writes compare and keep a decimal stating its digits exactly.
+  const statesDigits = [...shapes.values()].some(statesDecimalDigits);
+  files.push({
+    path: "app/Support/StrapiQuery.php",
+    content: emitStrapiQuery(secured, statesDigits),
+  });
   files.push({ path: "app/Support/StrapiPopulate.php", content: emitStrapiPopulate() });
   files.push({ path: "app/Support/StrapiRelations.php", content: emitStrapiRelations() });
   files.push({ path: "app/Support/StrapiMorphs.php", content: emitStrapiMorphs() });
@@ -480,11 +513,14 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     path: "app/Support/StrapiRelationsOrderer.php",
     content: emitStrapiRelationsOrderer(),
   });
-  files.push({ path: VALIDATOR_PATH, content: emitStrapiValidator() });
+  files.push({ path: VALIDATOR_PATH, content: emitStrapiValidator(uniqueDigits) });
   if (emitted.some((ct) => ct.fields.some((f) => f.type === "dynamicZone")))
     files.push({
       path: "app/Support/StrapiZones.php",
-      content: emitStrapiZones(doc.components.map(componentUid).sort()),
+      content: emitStrapiZones(
+        doc.components.map(componentUid).sort(),
+        [...shapes.values()].some(zoneItemsStateDigits),
+      ),
     });
   files.push({ path: "app/Models/Concerns/HasDocumentId.php", content: emitHasDocumentId() });
   files.push({
@@ -585,7 +621,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   });
   files.push(
     { path: TRANSFER_MAP_PATH, content: transferMap },
-    { path: IMPORT_ENGINE_PATH, content: emitStrapiImport() },
+    { path: IMPORT_ENGINE_PATH, content: emitStrapiImport(statesDigits) },
     { path: TRANSFER_CIPHER_PATH, content: emitStrapiTransferCipher() },
     {
       path: TRANSFER_SCHEMAS_PATH,
@@ -641,6 +677,9 @@ const usersPermissionsFiles = (
     content: emitUserController(secured, guests),
   },
   { path: "app/Http/Middleware/StrapiActiveUser.php", content: emitStrapiActiveUser() },
+  { path: "app/Http/Middleware/StrapiThrottle.php", content: emitStrapiThrottle() },
+  { path: "app/Http/Middleware/StrapiEncryptCookies.php", content: emitStrapiEncryptCookies() },
+  { path: "app/Support/StrapiRateLimits.php", content: emitStrapiRateLimits() },
   { path: "app/Http/Middleware/StrapiCredentials.php", content: emitStrapiCredentials(secured) },
   { path: USERS_PERMISSIONS_MIGRATION_PATH, content: emitUsersPermissionsMigration() },
   { path: SETTINGS_MIGRATION_PATH, content: emitSettingsMigration() },
@@ -682,6 +721,8 @@ const transferTokenFiles = (): GeneratedFile[] => [
     path: "app/Http/Controllers/Admin/StrapiTransferRunner.php",
     content: emitStrapiTransferRunner(),
   },
+  { path: "app/Http/Controllers/Admin/StrapiTransferPush.php", content: emitStrapiTransferPush() },
+  { path: "app/Http/Controllers/Admin/StrapiTransferPull.php", content: emitStrapiTransferPull() },
   ...emitTransferTokenResourceFiles(),
 ];
 

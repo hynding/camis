@@ -1,6 +1,8 @@
 import type { IrDocument } from "@camis/ir-schema";
 import { runtimeSchemas, type RuntimeSchema } from "@camis/strapi-schema";
 import { z } from "zod/v4";
+import { PHP_FLOAT_DIGITS } from "../../decimals";
+import { checkedLength } from "../core/validation";
 
 /**
  * The content-manager tools of Strapi 5's MCP server, as its `tools/list` describes them: per
@@ -201,7 +203,16 @@ const sortSchema = (attributes: Attributes, permitted: ReadonlySet<string>) => {
     );
 };
 
+/** A decimal whose column (Strapi's column settings) keeps more digits than a PHP float carries. */
+const exactDecimal = (attribute: Attribute): boolean => {
+  const column = attribute.column as { args?: unknown[] } | undefined;
+  const precision = column?.args?.[0];
+  return typeof precision === "number" && precision > PHP_FLOAT_DIGITS;
+};
+
 const filterValue = (attribute: Attribute): z.ZodType => {
+  if (exactDecimal(attribute))
+    return z.union([z.string(), z.number(), z.array(z.union([z.string(), z.number()]))]);
   switch (attribute.type) {
     case "integer":
     case "biginteger":
@@ -415,6 +426,33 @@ const componentInput = (
   );
 };
 
+/**
+ * The length StrapiValidator checks a string attribute at (`checkedLength`), less than its bound
+ * where an index caps its column. The server checks a tool call's arguments against the input
+ * schema, so a value the column cannot hold is refused as invalid arguments. MCP is served on the
+ * Laravel storage layout only.
+ */
+const checkedMax = (attribute: Attribute): number | undefined =>
+  typeof attribute.maxLength === "number"
+    ? checkedLength(
+        {
+          type: String(attribute.type),
+          maxLength: attribute.maxLength,
+          unique: attribute.unique === true,
+        },
+        "laravel",
+      )
+    : undefined;
+
+/**
+ * Strapi states no length for an email or a uid; camis states the one REST checks wherever the
+ * field has a bound, so MCP and REST agree.
+ */
+const checked = (s: z.ZodString, attribute: Attribute): z.ZodString => {
+  const max = checkedMax(attribute);
+  return max === undefined ? s : s.max(max);
+};
+
 const attributeInput = (
   components: Components,
   attribute: Attribute,
@@ -434,12 +472,14 @@ const attributeInput = (
     case "password": {
       let s = z.string();
       if (typeof attribute.minLength === "number") s = s.min(attribute.minLength);
-      if (typeof attribute.maxLength === "number") s = s.max(attribute.maxLength);
+      if (typeof attribute.maxLength === "number")
+        s = s.max(checkedMax(attribute) ?? attribute.maxLength);
       return finish(s);
     }
     case "email":
-      return finish(z.string().email());
+      return finish(checked(z.string().email(), attribute));
     case "uid":
+      return finish(checked(z.string(), attribute));
     case "biginteger":
     case "date":
     case "datetime":
@@ -449,6 +489,10 @@ const attributeInput = (
     case "integer":
       return finish(bounded(z.number().int()));
     case "decimal":
+      // A decimal beyond a double is answered as a string, and taken as one or as a number.
+      return finish(
+        exactDecimal(attribute) ? z.union([z.string(), bounded(z.number())]) : bounded(z.number()),
+      );
     case "float":
       return finish(bounded(z.number()));
     case "boolean":

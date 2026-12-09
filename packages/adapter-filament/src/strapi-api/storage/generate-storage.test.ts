@@ -7,6 +7,7 @@ import { normalize } from "@camis/ir-core";
 import { filamentAdapter } from "../../generate";
 import { catalog } from "../../__fixtures__/catalog";
 import { hooksBundle } from "../../__fixtures__/hooks";
+import { forStrapiApiStyle } from "../../__fixtures__/strapi-api-style";
 import { strapiApiBundle } from "../__fixtures__/strapi-api";
 import { storageBundle } from "./__fixtures__/storage";
 import { expectedSchema } from "./schema-check";
@@ -33,6 +34,18 @@ const content = (p: string): string => {
 };
 
 describe("filamentAdapter storageLayout strapi — file set", () => {
+  // A route naming a middleware the layout does not emit fails on every request to it.
+  it("emits every App middleware its routes name", () => {
+    const named = [...content("routes/api.php").matchAll(/^use App\\Http\\Middleware\\(\w+);$/gm)];
+    expect(named.length).toBeGreaterThan(0);
+    for (const [, middleware] of named)
+      expect(paths).toContain(`app/Http/Middleware/${middleware}.php`);
+  });
+  // Its sign-in reads the shared table with password_verify, which takes Strapi's $2a$ hashes and
+  // never throws, so the hasher-backed StrapiHashes would be unused here.
+  it("emits no StrapiHashes, which its password_verify sign-in has no use for", () => {
+    expect(paths).not.toContain("app/Support/StrapiHashes.php");
+  });
   it("file listing golden", async () => {
     await expect(
       result.files
@@ -40,6 +53,18 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
         .sort()
         .join("\n"),
     ).toMatchFileSnapshot("../../__golden__/storage/file-listing.txt");
+  });
+  // A controller whose PUT may create its entry serializes it through StrapiUpserts.
+  it("emits StrapiUpserts beside the controllers that take its lock", () => {
+    expect(content("app/Http/Controllers/Api/Generated/NoteApiController.php")).toContain(
+      "StrapiUpserts::serialize(",
+    );
+    expect(paths).toContain("app/Support/StrapiUpserts.php");
+  });
+  it("DEPLOY.md says the upsert lock needs a cache store shared by every process", () => {
+    const deploy = content("DEPLOY.md");
+    expect(deploy).toContain("## Writes that create their entry");
+    expect(deploy).toMatch(/StrapiUpserts[\s\S]*`CACHE_STORE`[\s\S]*`array`/);
   });
 
   // Strapi owns the schema, the admin panel and the Spatie-free authorization model, so every
@@ -162,7 +187,7 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
     expect(content("app/Support/StrapiValidator.php")).toContain("final class StrapiValidator");
   });
 
-  it("reports the admin panel, the account routes and what it leaves to Strapi, and nothing else", () => {
+  it("reports the admin panel, the account routes, the account answers and what it leaves to Strapi, and nothing else", () => {
     expect(result.gaps.gaps).toEqual([
       {
         feature: "adminPanelNotEmitted",
@@ -177,8 +202,15 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
         location: {},
         severity: "downgrade",
         message:
-          "the Strapi storage layout serves register, login and /users/me only; password reset " +
-          "and change, email confirmation, blocked users, refresh-token sessions, sign-in providers and /users are left to the Strapi instance",
+          "the Strapi storage layout serves register, login and GET /users/me only; password reset " +
+          "and change, email confirmation, blocked users, refresh-token sessions, sign-in providers, account deletion (DELETE /users/me) and /users are left to the Strapi instance",
+      },
+      {
+        feature: "accountExistence",
+        location: {},
+        severity: "downgrade",
+        message:
+          'the Strapi storage layout answers Strapi\'s own registration and sign-in errors, which tell whether an account exists ("Email or Username are already taken", "Your account email is not confirmed", "Your account has been blocked by an administrator"): CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE does not apply to it',
       },
       {
         feature: "apiTokens",
@@ -260,12 +292,16 @@ describe("storageLayout omitted leaves the laravel layout byte-identical", () =>
 // layout emits its own models, so `generate.ts` has to thread the observed set through or every
 // Ring 2 hook on this layout is silently dead.
 describe("storageLayout strapi with a hook", () => {
-  const hooked = filamentAdapter.generate(hooksBundle, {
+  const hooked = filamentAdapter.generate(forStrapiApiStyle(hooksBundle), {
     projectName: "oyl",
     apiStyle: "strapi",
     storageLayout: "strapi",
   });
   const hookedPaths = hooked.files.map((f) => f.path);
+
+  it("reports no error gap, so the CLI would generate it", () => {
+    expect(hooked.gaps.gaps.filter((g) => g.severity === "error")).toEqual([]);
+  });
 
   it("emits the observer file and registers it on the storage model", () => {
     expect(hookedPaths).toContain("app/Observers/ArticleObserver.php");

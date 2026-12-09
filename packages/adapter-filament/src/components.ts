@@ -8,6 +8,7 @@ import {
   type ComponentRelation,
 } from "./component-relations";
 import { emitField, type FieldEmit } from "./fields";
+import { attributesProperty } from "./model";
 import { constrainedTo } from "./identifiers";
 import { withMilliseconds } from "./migration";
 import { filamentNames, snake, snakeColumn } from "./names";
@@ -20,6 +21,9 @@ const studlySegment = (segment: string): string =>
 
 export const camelPath = (path: string[]): string =>
   path.map((s, i) => (i === 0 ? s : studlySegment(s))).join("");
+
+/** The column a dynamic zone member's row keeps its place in the zone by. */
+export const ITEM_POSITION_COLUMN = "position";
 
 export interface ChildTableEmit {
   table: string;
@@ -172,7 +176,7 @@ return new class extends Migration
     {
         Schema::create('${child.table}', function (Blueprint $table): void {
             $table->id();
-            $table->foreignId('${child.fk}')${constrainedTo(child.table, child.fk, child.parentTable)}->cascadeOnDelete();${child.ordered === true ? "\n            $table->unsignedInteger('position');" : ""}
+            $table->foreignId('${child.fk}')${constrainedTo(child.table, child.fk, child.parentTable)}->cascadeOnDelete();${child.ordered === true ? `\n            $table->unsignedInteger('${ITEM_POSITION_COLUMN}');` : ""}
 ${columns}
             $table->timestamps(${milliseconds ? "3" : ""});
         });
@@ -194,7 +198,7 @@ export const emitChildModel = (
   milliseconds = false,
 ): string => {
   const fillable = [
-    ...(child.ordered === true ? ["position"] : []),
+    ...(child.ordered === true ? [ITEM_POSITION_COLUMN] : []),
     ...child.emits.map((e) => e.column),
     ...child.relations.flatMap((r) => (r.foreignKey === null ? [] : [r.foreignKey.column])),
   ]
@@ -248,7 +252,7 @@ class ${child.model} extends Model
     protected $fillable = [
 ${fillable}
     ];
-${mediaComponents}${castsMethod}${media.join("")}${links.join("")}}
+${attributesProperty(child.emits)}${mediaComponents}${castsMethod}${media.join("")}${links.join("")}}
 `;
 };
 
@@ -256,7 +260,7 @@ ${mediaComponents}${castsMethod}${media.join("")}${links.join("")}}
 // (a link a deleted target nulled) after the others.
 export const childRelationMethod = (child: ChildTableEmit): RelationMethod => ({
   import: "Illuminate\\Database\\Eloquent\\Relations\\HasMany",
-  php: `    public function ${child.relationName}(): HasMany\n    {\n        return $this->hasMany(${child.model}::class, '${child.fk}')->orderBy('${child.ordered === true ? "position" : "id"}');\n    }`,
+  php: `    public function ${child.relationName}(): HasMany\n    {\n        return $this->hasMany(${child.model}::class, '${child.fk}')->orderBy('${child.ordered === true ? ITEM_POSITION_COLUMN : "id"}');\n    }`,
 });
 
 export interface RepeaterEmit {

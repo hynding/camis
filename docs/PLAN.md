@@ -1004,7 +1004,8 @@ expired, regenerated and revoked token) answers in the boot job as strapi-php an
 SQLite, MySQL and Postgres; `TransferTokensTest.php` covers the admin page, lifespans and the
 hourly last use.
 
-Known gap (reported as `remoteDataTransfer`): `strapi transfer --to/--from` itself. Data moves
+Known gap (reported as `remoteDataTransfer`): `strapi transfer --to/--from` itself (Phase 93's
+strapi-plugin-camis moves the same archive over plain HTTP). Data moves
 as an archive instead, with the commands or, without a shell, with Part 5's page.
 
 **Part 5 — data transfer without a shell.** Settings › Data transfer runs the commands' engines
@@ -2639,6 +2640,2046 @@ Phase 64 left the Express target reporting each polymorphic field as unsupported
 
 Exit: `morphs.test.ts` (schema, routes, goldens), `syntax.test.ts`, and the boot smoke's sqlite
 leg, which drives the links over HTTP (`scripts/morph-smoke.ts`).
+
+## Phase 93 — strapi-plugin-camis: push to and pull from CAMIS over HTTP (`adapter-filament`, `integrations/strapi-plugin-camis`)
+
+`strapi transfer --to/--from` needs a WebSocket, which PHP under FPM cannot keep open (Phase 29's
+`remoteDataTransfer` gap). A Strapi plugin carries the same archive over plain HTTP instead.
+
+- **CAMIS.** A transfer token's scopes gate new routes beside the runner's:
+  `POST /admin/transfer/push` starts an upload, `PUT /admin/transfer/push/{id}?offset=N` appends a
+  chunk of at most 6 MiB (the offset must be the bytes held, so a retried chunk is refused with
+  the right size rather than doubled), `POST …/{id}/check` answers `StrapiImport::schemaDiffs()`,
+  `POST …/{id}/apply` (`{only?, exclude?}`) runs `StrapiImport`, `DELETE …/{id}` drops it, and
+  `GET /admin/transfer/pull` streams `StrapiExport`'s gzipped, unencrypted archive. Uploads live
+  apart from the Data transfer page's archives and are dropped after a day.
+  `StrapiTransferTokens::demand()` is the one token check, which the runner shares.
+- **The plugin** (`integrations/strapi-plugin-camis`, npm `strapi-plugin-camis`, not a pnpm
+  workspace member). It writes and restores archives with Strapi's own `@strapi/data-transfer`
+  engine, as `strapi export` and `strapi import` drive it. Push is export, chunked upload, check,
+  apply. Pull is download, then restore, with schema diffs refused unless forced. An empty
+  `options`/`pluginOptions` and the Enterprise types CAMIS does not build are let through. It has
+  an admin page (connection, data kinds, check, push, pull, last 20 transfers; RBAC actions read,
+  push and pull) and a CLI (`npx strapi-plugin-camis check|push|pull`). The content model is not
+  transferred: CAMIS is regenerated from it (`camis import strapi`).
+
+Exit: `transfer-tokens.test.ts` (routes, goldens), `TransferPushPullTest.php` in the boot job
+(chunking, resume, check, apply, only/exclude, scopes, pull round trip), the plugin's vitest suite,
+typecheck, build and `strapi-plugin verify` in CI. Checked by hand against a Strapi 5.63 project
+and a CAMIS app generated from it: push, pull and the admin page.
+
+---
+
+## Phase 94 — row conditions and assigned owners on the Strapi content API (`permissions`, `adapter-strapi`, `adapter-filament`)
+
+The Strapi target projected a grant onto users-permissions actions only, which carry no condition:
+an `authenticated` grant with `condition: record.ownerId == user.id` let any signed-in user list,
+read, change and delete every user's rows, with only an `apiGrantCondition` warning, and its
+`assign: { owner: "user.id" }` did nothing, so a client set and moved the owner. The role also got
+`plugin::users-permissions.user.find` (all users' usernames and emails at `GET /api/users`) for the
+relation write, and a database seeded once kept it.
+
+- **Shared record filter** (`@camis/permissions`). `recordVariables`, `recordEquality` and
+  `toRecordFilter` decide once which conditions a target may answer in its query instead of row by
+  row: `eq`/`and`/`or` over `record.<field>` or `record.<relation>Id` against a literal or a user
+  variable, typed as Ring 1 compares, plus `caller` parts that read no record variable and are
+  decided per request. The Filament list scope compiles its equalities through it (no emitted file
+  changed).
+- **Strapi target.** A collection type a non-admin role holds under a condition or an assign gets a
+  generated controller over the core one (`src/api/<type>/controllers/<type>.ts`), built from
+  `src/permissions/api-controller.ts` and the pure decisions of `src/permissions/api-conditions.ts`
+  (the Ring 1 runtime, the decisions, and the project's `TABLES`: per-type `RULES`, each type's
+  conditions compiled for its own fields, and `HOLDERS`). The role is `ctx.state.user.role.type`;
+  a request without a session is the public role. Role names and attribute names are looked up as
+  own properties only, so a role named `constructor` is a stranger.
+  - `find` runs the document service with the role's read condition `$and`-ed with the client's
+    filters, so paging and counts hold only rows the caller may read and no filter widens them.
+  - `findOne`, `update`, `delete` load every row of the entry (each version and locale) through the
+    query engine and evaluate Ring 1 over `record.*` and `user.*` before acting: an entry the caller
+    may not read is 404 `NotFoundError`, as the Filament target answers; one it may read but not
+    change is 403 `ForbiddenError`. A guest's comparison with a user variable denies.
+  - **Entry queries.** Strapi's `deleteDocument` reads a delete's `filters` into its where, so a
+    relation filter there decided whether an entry the caller may delete was deleted: an oracle on
+    what the relation reaches, through shapes refused elsewhere too. For a restricted caller a
+    delete may carry only `locale` and `status` (anything else is 400: refused rather than dropped,
+    so a client never gets an unconditional delete it did not ask for). An update's `filters` are
+    400 too: Strapi 5.48's update ignores them (`pickSelectionParams`), but the check then holds
+    whatever a later Strapi does with them. `locale` and `status` cannot pick a version the verdict did not check: the
+    verdict loads every row of the document. An update naming a locale the document lacks creates
+    that locale's row, decided by the update verdict on the existing rows as any update is (Strapi
+    treats locales as one document); `status=published` publishes, as Strapi's content API does.
+    `findOne`'s filters stay, scoped like a list's: they can only hide the entry the verdict
+    already lets the caller read.
+  - **Query parameters by allowlist.** For a restricted caller on a type with rules or a reach,
+    `scopeQuery` lets through only the parameters Strapi 5.48's content API accepts
+    (`ALLOWED_QUERY_PARAM_KEYS`: `filters`, `sort`, `fields`, `populate`, `status`, `locale`,
+    `page`, `pageSize`, `start`, `limit`, `_q`, `pagination`, `count`, `ordering`) and, on each
+    populate path that reaches a conditioned type (a zone's `on` fragment included), only the
+    options `convertNestedPopulate` reads (`sort`, `filters`, `fields`, `populate`, `count`,
+    `ordering`, `page`, `pageSize`, `start`, `limit`, `on`); anything else is 400, so a parameter
+    a later Strapi adds is refused until reviewed. A populate path that reaches no conditioned
+    type is checked at its first level only and passed on as sent. `publicationFilter`
+    and `hasPublishedVersion` are refused: their cohorts compile to an EXISTS over the document's
+    other version, which would tell whether a version the caller may not read exists.
+  - `create` evaluates the role's create condition on the fields sent, an omitted field as its IR
+    `default` (which Strapi fills), an assigned relation as the caller's id; it drops the assigned
+    fields from the body and sets each from the session after Strapi's validation, so the role need
+    not read the user type; `update` drops them, so ownership cannot move. A token or an open route
+    leaves an assigned owner unset. A restricted caller's create or update whose `data` is not an
+    object is 400 before Strapi sees it.
+  - **Reach.** Every content type and component with a path (relation, relation inverse, a
+    localized type's `localizations` — i18n's `oneToMany` relation to the entry's other locales —
+    component, dynamic zone, or media field, whose file's polymorphic `related` leads to every type
+    and component with a media field) to a type some role reads under a condition is a holder; a
+    reaching collection type gets the controller too, with no rules of its own. For a restricted
+    caller, a populate of a conditioned type — at any depth, in any form (`*`, comma lists, dotted
+    paths, arrays, objects, a zone's shared `populate` or `on` fragments) — carries its read
+    filter, `$and`-ed with the client's populate filter; a relation filter through one is narrowed
+    the same way, so it is no oracle, and so are the filters of a component's populate (and of a
+    zone's `on` fragments), whose rows are the holder's but whose relations are not; a sort through
+    one (top level, inside a populate, a component's or a fragment's included) is refused with 400,
+    since its join carries no filter; a populate of a file's `related` entries under any media field
+    is refused with 400. `fields`, `count` and populate paging need nothing more: they select from,
+    count and page the rows the filter already narrowed.
+  - **Negation.** SQL's NOT of an unknown is unknown: an entry whose scope reads a NULL (no owner, no
+    `shared`) drops out of `$not(guess and scope)` when the guess is right and stays when it is
+    wrong. So a client `$not` whose subtree crosses a relation into a conditioned type (directly,
+    through a component, or further along any path) is refused with 400, at the top level and in
+    populate filters. Everywhere else the scope sits in a positive `$and` beside the client's
+    filter on that relation, where an unknown never matches, so the rest of the class is safe: a
+    `$not` inside a relation's own filter (it wraps only the client's part, the scope stays
+    outside), `$ne`, `$notIn`, `$null` and `$notNull` on a related attribute, and an `$or` mixing
+    branches (each branch's relation carries its own scope and join). The scope itself has no
+    negation: a read condition's filter is `eq`/`and`/`or` only (a negated read condition such as
+    `record.shared != true` is an `apiGrantCondition` error), and a null literal compiles to
+    `$null`, matching Ring 1's `null == null`.
+  - **No linked entry.** Strapi LEFT JOINs a filtered relation, so an entry with no link joins an
+    all-NULL row. A scope a NULL satisfies — a null-literal condition (`owner IS NULL`), a null
+    user variable, or the filter of a role with no read on the target — and a client shape a NULL
+    satisfies (`$null`, `$notNull: false`, a `$not` inside the relation's own filter such as
+    `$not: { title: { $notNull: true } }`, an `$or` holding one) together matched that row, so
+    "no linked entry" answered unlike "a linked entry you cannot read". Every scope on a joined
+    relation is therefore `{ $and: [client, { id: { $notNull: true } }, scope] }`, needing a real
+    joined row, and the filter of a role with no read is `id IS NULL AND id IS NOT NULL`, which no
+    row satisfies, the all-NULL one included (`id IS NULL` alone matched it; over HTTP Strapi's
+    own query validation already refuses a filter through a relation whose target the role cannot
+    `find`, so that one is defence in depth, while the null-literal case was reachable). `$ne`, `$notIn` and
+    `$notContains` are unknown on a NULL and never matched it; they are covered all the same. A
+    populate's own scope and the own type's scope apply to real rows (a populate queries the
+    target's rows, a list its own), where `owner IS NULL` is Ring 1's `record.owner == null`;
+    the write checks (`refsQuery`, `currentLinksQuery`, `holdersQuery`) carry no scope and test
+    ids positively. The engine test checks each such shape for a role with no read, a null-literal
+    condition, the public role and an owner condition, through a relation, a component, a parent
+    tag and a populate filter.
+  - **A relation's own operator.** Strapi reads a bare value (`filters[note]=5`), a list, or a lone
+    operator on the relation (`[$eq]`, `[$in]`, …) as a test of the related id; it is rewritten to
+    `{ id: … }` so it can sit beside the scope (it was a 500). `$notNull` (or `$null: false`) asks
+    for a readable entry; `$null` (or `$notNull: false`) across a conditioned relation is refused
+    with 400, since it would count an unreadable entry as none and "none readable" needs a
+    negation. The value arrives as a string and is read as Strapi's `parseType` reads a boolean
+    (`true`/`t`/`1`, `false`/`f`/`0`); anything else is refused with 400 rather than guessed at; operators mixed with attributes, or two operators, are refused with 400 (Strapi
+    throws on both). A filter through a dynamic zone or a file's `related` is not narrowed: those
+    are polymorphic relations with no `target`, which Strapi's `processWhere` refuses to filter on.
+  - Each relation or component filter becomes its own
+    item of an `$and` at its level, the scope beside the client's filter on that same relation:
+    Strapi's `processWhere` merges a nested relation's where into its parent with `Object.assign`,
+    so two side by side, or one beside the client's own `$and`, overwrote each other (results
+    over-broad, never the scope dropped alone); splitting the scope into a sibling would not do,
+    since each relation filter gets its own join and on a to-many relation two joins match two
+    different entries.
+  - **Relation writes.** A write that links an entry of a conditioned type (document id, row id,
+    `connect`, `set`, plain arrays; in components and zones) loads its rows and is 403 unless the
+    caller may read every one of them, the same answer for one that does not exist. A link both
+    sides declare (`inversedBy`/`mappedBy`) shows on the entry at the other end, so writing it
+    changes that entry: each entry it connects or disconnects, and on update each entry a
+    replacement drops (`set`, a shorthand id or list, `null`, or any write of a to-one side; the
+    entry's current links are loaded), must be one the caller may update when its type has rules.
+    A link whose other side holds one entry at most (a bidirectional `oneToOne` or `oneToMany`:
+    Strapi's `deletePreviousOneToAnyRelations`) takes the entry from its last holder, which must be
+    one the caller may update when the written type has rules. A link only one side declares
+    (including a unidirectional many-to-many, and every relation in a component) changes nothing at
+    the other end and needs read alone. A collection type with a mirrored relation into a type with
+    rules is served by the controller too.
+  - **The write body's shape (a fix to this phase, carried by Phase 95's PR).** As first merged, a
+    relation item was checked by the entry it named and then passed to Strapi whole, and the
+    database layer spreads an item's `__pivot` into the join row after the ids (`{ note_id, tag_id,
+    ...on, ...item.__pivot }` in `attachRelations`/`updateRelations`), so `{ connect: [{ id: 2,
+    __pivot: { note_id: 9 } }] }` linked entry 9, never checked: the `__pivot` hole was in code
+    already on master. Now a restricted caller's create or update body is first checked against the
+    type's attributes at every depth (the generated `SHAPES` table, `projectShapes` in
+    `api-shapes.ts`; `writeShape` in `api-conditions.ts`), and anything else is 400 before any
+    decision: a key that is no attribute of the type or component (top-level `documentId`, `locale`,
+    `publishedAt`, `createdBy`, `localizations` on an unlocalized type, `__pivot`, `__temp_key__`,
+    …); a relation item other than a row id (a number or plain digits), a documentId (a string
+    `parseInt` cannot read: Strapi takes `"5abc"` as row id `"5abc"`, which MySQL casts to 5), or an
+    object with exactly one of `id`/`documentId` and only `locale`, `status` (`draft`/`published`)
+    and `position` beside it (`before`/`after` naming an entry, which must be one the caller may
+    read on every row of its document, `start`/`end` booleans, and the `locale` and `status` Strapi
+    looks the anchor up in, plus `__type` on a polymorphic relation); `__type` only, and always, on
+    a polymorphic item; an operation object other than a non-empty set of `connect`, `set`,
+    `disconnect` and `options` (`{ strict: boolean }` alone); a `set` beside a `connect` or a
+    `disconnect` (Strapi applies only the set, yet its document service still looks up the others'
+    entries); more than one entry on a to-one relation, a polymorphic relation to one or a single
+    media field, at any depth (`toOneRelation`, `toOnePolymorphic`, `toOneMedia` in `SHAPES`: Strapi
+    keeps the last and checks only what it keeps); a component item with keys other than its
+    attributes and a positive integer `id` (Strapi's `deleteOldComponents` refuses an id not on the
+    entry); a zone item whose `__component` is not one of the zone's. `null` clears a component, a
+    repeatable component or a zone, as in Strapi.
+  - **One reading of a relation value.** `relationChange` (`api-conditions.ts`) turns every value
+    the body check accepts into the change Strapi makes, `{ mode: replace | change, connect,
+    disconnect, anchors }`, and the body check, the reach check, the write plan and the media
+    checks all take it: a shorthand (an id, a documentId, an item, a list, `null`) or any `set`
+    that is not `null` (a list, an item, one id or documentId) replaces the relation; otherwise
+    `connect` adds and `disconnect` removes, a to-one `connect` replacing the link it holds. A
+    review found the plan reading `set: "<documentId>"` and `set: 7` as no replacement, so a
+    reviewer's set of its own note dropped another member's note from a category unchecked; that
+    is fixed by this one reading. `runtime/engine.test.ts` writes every row id form on Strapi's own
+    entity manager, to-many and to-one, and compares the links left with the change predicted.
+  - **Where the body check applies.** Every collection type served by the generated controller:
+    besides the types above, each content type with a relation or media field (its own, an
+    embedded component's, or an inverse Strapi gives it) that a restricted role creates or
+    updates, or an `auth: false` route opens for either (`linkWritten`, `api-shapes.ts`). A
+    collection type served only for this (no rules, no reach, no mirrored link) leaves its reads
+    and deletes to Strapi's own controller. A single type is served the same way by
+    `bodyCheckedSingle` (`api-controller.ts`, listed in `singles`): Strapi's single type
+    controller with only the update of a caller that is not an admin role or an API token (or
+    anyone's, on an open route) checked by `writeShape` first, so a `__pivot` cannot name another
+    row of the single type (a locale, the published version) or an unchecked target there; its
+    find and delete are Strapi's. The single type errors stay (a media field a restricted role
+    writes; a reach into a conditioned type it reads; a mirrored relation into a type it does not
+    update outright). Not checked: the built-in user (a non-admin write is an `apiUserWrite`
+    error) and the media library (the upload API takes only the documented `fileInfo` fields);
+    admin roles and API tokens; GraphQL.
+  - **A write's response.** A create or update on a served type answers through the same scoped
+    query as a read (`scopeQuery` under the caller's reach, the public role's on an open route),
+    so `?populate=` on a POST or PUT is narrowed as on a GET, whether or not the role reads the
+    type; a served single type's find and update are checked the same way (`checkedSingle`). Every
+    path that is not narrowed fails the build, for a reader, a writer and an open route alike: a
+    polymorphic relation (`apiPolymorphicReach`) and a single type's reach into a conditioned type
+    (`apiRelationReach`). A file's `related` entries are polymorphic too: every type with a media
+    field at any depth, and every type leading to one, is served, and a populate of `related`
+    under a media field is refused, whether or not a conditioned type holds media (seen on 5.48:
+    an anonymous `GET /api/galleries?populate[cover][populate]=related` on an open route returned
+    an entry of a type the public holds no grant on; now 400, nested and `*` forms included). The
+    upload API refuses every query parameter but `id`, and a non-admin write of the built-in user
+    is an error.
+  - **Open routes.** An `auth: false` action on a type with a polymorphic relation (its own, or a
+    component's or zone's at any depth) fails the build whatever roles the IR names: Strapi
+    sanitises such a request with no credentials, which strips an ordinary relation from populate
+    but not a polymorphic one (seen on 5.48: an anonymous list returned a note the public may not
+    read and an entry of a type it holds no grant on). An open type camis does not serve has no
+    media field, no polymorphic relation and no reach into a conditioned type; its query reaches
+    Strapi as sent, and each part is safe there: `populate` of an ordinary relation is stripped
+    and a relation in `filters` or `sort` is a 400 (Strapi's own sanitiser and validator, seen on
+    5.48), `fields` names only its own attributes, and pagination, `locale`, `status`, `_q`,
+    `publicationFilter` and `hasPublishedVersion` choose among its own rows, which the route serves
+    to anyone already. An open create or update on a single type that reaches a conditioned type
+    is an error too: that is conservative, as Strapi strips an ordinary relation from such a
+    request's populate and refuses it in the body ("Invalid key", seen on 5.48), but camis does
+    not rest on Strapi's sanitiser for it.
+  - **The common root cause.** Strapi's sanitizer (`@strapi/utils` remove-restricted-relations,
+    `handleMorphRelation`) puts a polymorphic list back only when some entry of it is readable (`if
+    (newMorphValue.length) set(key, newMorphValue)`), so a list none of whose entries the caller may
+    read reaches the response untouched; every leak of the fourth and fifth review rounds was this
+    one. The rule: no polymorphic populate reaches Strapi unchecked for anyone but an admin role, a
+    full-access or a read-only API token (see **API tokens**). So a polymorphic relation or inverse
+    (its own, or a component's or zone's at any depth) on a type any non-admin role reads or writes
+    fails the build, conditions or not (`apiPolymorphicReach`: a role with no condition anywhere
+    still gets entries of types it holds no grant on); an open action on one fails it whatever roles
+    exist; a populate of a file's `related` is refused under every media field (the entry
+    controllers, `checkedSingle`) and on the upload API's `find` and `findOne` (Phase 95; seen on
+    5.48: a role holding only File read got another user's note through `GET
+    /api/upload/files/2?populate=related`); and an IR with no roles but an `auth: false` route is
+    still enforced: the enforcement files and controllers are emitted, the bootstrap stays the
+    skeleton's, as there is no role to grant (seen on 5.48 before the fix: with no roles, an
+    anonymous `?populate[pic][populate]=related` and `?populate=subj` returned a private entry).
+    Only an IR with neither a non-admin role nor an open route emits no enforcement. Every type with
+    a polymorphic relation or inverse at any depth, and every type leading to one, is served once
+    the rules restrict anyone (a polymorphic link in its holder), and a populate of it is refused
+    (400 "Invalid populate of a polymorphic relation"). For roles and open routes this is a runtime
+    refusal on top of the build error: a role reading the polymorphic type itself fails the build,
+    and otherwise Strapi strips the ordinary relation leading to it, which camis does not rest on.
+    The built-in user is a node of the reach graph with its inverses as edges (users-permissions
+    serves it, but a relation to it leads on: a board's author to the author's boards), so a
+    populate through it is walked, and a type reaching a polymorphic relation or a conditioned type
+    only through it is served; on those paths a nested populate beneath an attribute the graph does
+    not know (the user's `role`, an admin's `createdBy`) is refused (400 "Invalid populate beneath
+    …") rather than passed on unchecked (the two paths left to Strapi are below, issue #113). Live
+    on 5.48: a role's `GET /api/albums?populate[curator][populate][boards][populate]=subjects` (and
+    `=*`, and `[curator][populate][role][populate]=users`) and the same through an open route
+    (`/api/galleries?populate[owner]…`) are 400; `populate[curator][populate]=boards` and `=role`
+    are 200. `populate[x][populate]=*` beneath the built-in user expands to the user's inverses
+    only, so `role` is not populated. This is a deliberate difference from Strapi, which also
+    populates `role`: camis expands `*` to the attributes the graph knows. Every built-in user type
+    of the IR is one node (eighth review round), with the union of their inverse edges, because
+    users-permissions serves one user. Before this, two built-in user types each became a node with
+    the same uid, and only the last one's inverses were walked. A grant on any built-in user type
+    counts for `apiUserWrite`, and a grant on any built-in file type counts for `apiRelationReach`
+    and for the upload enforcement. The media library was already one node. Each generated holder
+    names the relations Strapi adds that the graph does not walk (`unwalked`: every content type's
+    `createdBy` and `updatedBy`, and the user's `role`), from the IR, not guessed from the request.
+    For a restricted caller, a filter on one of them is refused whatever its value (ninth review
+    round: `role=3`, `role[$eq]=3`, `role[$in][0]=4` and `role[$null]=true` were a role-membership
+    oracle by role id), and so is a sort through one (400 "Invalid filter through …", "Invalid sort
+    through a relation in populate"). Filters and sorts on the entry's own fields (`id`,
+    `documentId`, `createdAt`, `publishedAt` included) and on known relations, components and media
+    pass, under `$or`, `$and` and `$not` too. These refusals hold on the paths the generated
+    controllers walk: a served type's own query and its populates through graph links. Two paths
+    stay Strapi's own behaviour, tracked in issue #113: a type that links to the user but that camis
+    does not serve, and a populatable relation that is not a graph link
+    (`populate[ref][filters][writer][role][type]`, where `ref` leads to no conditioned type). On
+    those, a populate's filter or sort through the user's `role` (or an admin's
+    `createdBy`/`updatedBy`) reaches Strapi unchecked; what it exposes is which role a user has (or
+    which admin created or last updated an entry), not an entry the caller may not read. At top
+    level Strapi's validator already refuses a filter through `role` (400 "Invalid key role at
+    writer.role"). Live on 5.48 with two built-in user types:
+    - `GET /api/posts?populate[writer][filters][role][name][$eq]=viewer` and
+      `[writer][sort]=role.name` are 400 for a role, and the same through an open route's `[owner]`
+      is 400 for an anonymous caller.
+    - `[writer][filters][username][$notNull]=true` and `[writer][filters][albums][name][$eq]=…` are
+      200.
+    - `populate[writer][populate][albums][populate]=art`, through the first user type's inverse, is
+      200.
+  - **API tokens.** Strapi 5.48 authenticates a content API token with the strategy
+    `content-api-token` (`@strapi/admin` `strategies/content-api-token.js`) and leaves
+    `ctx.state.auth` as `{ strategy, credentials, ability }`, `credentials` the stored token, its
+    `type` `full-access`, `read-only` or `custom` (only a custom token carries an ability). camis
+    recognises exactly that (`TOKEN_STRATEGY`); `api-token` (the name older Strapi releases used;
+    camis pins 5.48.0, which does not) and a type Strapi does not issue are refused (403), as an
+    unknown strategy is. A full-access token and a read-only token pass unchanged: no row condition
+    applies (a token stands for no role and no user) and either reads every type, so Strapi's
+    sanitizer never meets a polymorphic list none of whose entries it may read (seen live: a
+    read-only token's `GET /api/boards?populate=subjects` returns the Secret it may read through
+    `/api/secrets` anyway, and its create is 403, Strapi's). **Custom tokens are not supported on
+    enforced routes.** Strapi checks one against its own scopes, but its `handleMorphElements`
+    checks each polymorphic entry against the token's ability and keeps the list whole when none
+    passes, at any depth of any type: a populate check on served types alone was shown not to hold
+    (seventh review round: a custom token reached a Secret through the built-in user, `GET
+    /api/boards?populate[author][populate][boards][populate]=subjects`, the same through an album's
+    curator, the single type's pin and a PUT's response). So every route camis serves refuses a
+    custom token with 403 "A custom API token is not supported on this route: use a full-access or
+    read-only token" before anything else: every action of `enforcedController`, `checkedSingle`'s
+    find, update and delete, and the upload API's `find`, `findOne`, `upload` and `destroy`
+    (fail-closed, as before the sixth round, now deliberate). camis leaves these routes to Strapi,
+    each for a reason. `/api/users*`: a custom token is subject to Strapi's polymorphic sanitizer
+    behaviour there (live: a custom token holding `user.find` got the Secret through `GET
+    /api/users?populate[boards][populate]=subjects`), tracked in issue #111. The content API of a
+    type camis does not serve where the rules do restrict someone (a plain type with no link, media
+    or polymorphic reach): safe, since nothing polymorphic can be populated from it (a type leading
+    to a polymorphic relation, a media field or a conditioned type is served). `/api/i18n/locales`
+    and the other allowlisted plugin routes (the users-permissions auth routes): safe, since locales
+    hold no relation and the auth routes populate nothing from the query. Every route where the
+    rules restrict no one, as no enforcement is emitted there: issue #111. An `auth: false` route
+    authenticates no one, so a token sent there is an anonymous request, decided as the public
+    role's.
+  - **Route sweep (fifth review round).** Every route a non-admin or anonymous caller can reach, and
+    whether a polymorphic or relation populate reaches Strapi unchecked there (live probes on 5.48,
+    sqlite, with a role holding File and User read beside the ownership fixture's roles):
+
+    | Route | Populate reaching Strapi unchecked | Live probe |
+    | --- | --- | --- |
+    | Content API of a served collection type (`find`, `findOne`, `create`, `update`) | none: `scopeQuery` scopes every relation into a conditioned type and refuses a file's `related` | 400 for `related` under media, nested and `*` forms |
+    | Content API of an unserved type | none: no media field, no polymorphic relation, no reach into a conditioned type (else it is served or the build fails); Strapi strips an ordinary relation the role may not read | ordinary relation stripped |
+    | Single type (`find`, `update`) | none when served (`checkedSingle`); a single type reaching a conditioned type fails the build | 400 for `related` |
+    | Upload `find`, `findOne` | none: `related` refused in every form (`populatesRelated`); `folder` is Strapi's "Invalid key" for a role that cannot read folders | was 200 with another user's note; now 400 |
+    | Upload `upload`, `?id=`, `destroy` | none: the plugin answers with the stored file, populating nothing from the query (`findOne(id)` with no populate) | not populated |
+    | `GET /api/users`, `/api/users/:id`, `/api/users/count` | for a role, none: an inverse onto the user that reaches a conditioned type fails the build (`apiRelationReach`), a role reading a polymorphic type fails it too, and otherwise Strapi strips a relation the role may not read (user fields of the IR's own are not emitted, so a user holds no media); camis does not wrap these routes, so for a custom API token a polymorphic populate through an inverse reaches Strapi (issue #111) | role: `?populate=*`, `=role`, `[secrets][populate]=keeper` and `/api/users/:id?populate[boards][populate]=subjects` returned no relation; custom token: `?populate[boards][populate]=subjects` returned a Secret |
+    | `GET /api/users/me` | the same (Strapi's default for the authenticated role; camis grants it only when a role lists it) | `?populate=secrets`, `=*`, `=role`, `[role][populate]=permissions` returned no relation, `role` included |
+    | `/api/auth/*` | none: they answer with the sanitized user, populating nothing from the query | `POST /api/auth/local?populate=*` populates nothing |
+    | i18n `GET /api/i18n/locales` | none: locales hold no relation; 403 unless a role is granted it | 403 |
+    | Other allowlisted plugin routes | none: `scripts/content-api-allowlist.json` names only the content API and the users-permissions and upload routes above | — |
+    | Any served route and the upload API, with a content API token (sixth and seventh rounds) | full-access and read-only: passed unchanged, every type readable to them; custom: refused (403) on every route camis serves; on a route camis does not serve (`/api/users*`; an unserved type, which leads to no polymorphic relation, media field or conditioned type where the rules restrict anyone; `/api/i18n/locales` and the auth routes, which populate nothing polymorphic; and every route where the rules restrict no one): Strapi's sanitizer, issue #111 where something polymorphic can be populated | full-access 200 with `related`; read-only 200 on reads, 403 on a create; custom 403 "A custom API token is not supported…" on a served list, the single type, a PUT and the upload list |
+  - Not narrowed, as on Strapi and the Filament target: admin roles and full-access and read-only
+    API tokens (Phase 25; a custom token is refused, above). An
+    `auth: false` action (Phase 57) serves its own type's rows to anyone, and its reach is decided
+    as the public role's, so a reach-only type's open route still answers. A session whose role is
+    not loaded, a role the IR does not grant the type, and an unknown strategy are refused.
+- **Gaps.** What the content API cannot enforce fails the build (`error`), located by type and role.
+  `apiGrantCondition`: a read condition outside the filter subset, an update/delete condition
+  reading a variable an entry lacks, a create condition reading a relation the client writes, any
+  condition on a single type or on the built-in user or media library. `apiPolymorphicReach`: a
+  non-admin role reads or writes (creates or updates) a type with a polymorphic relation or inverse
+  (its own, or a component's or zone's at any depth), with or without conditions anywhere — Strapi
+  leaves a polymorphic list untouched when it can read none of its entries, a write's response is
+  populated like a read, and a polymorphic link is written unchecked; and any `auth: false` action
+  on a type with a polymorphic relation at any depth, whatever roles exist, none included.
+  `apiRelationReach`: a relation from the built-in user or media library (its own, or an inverse
+  onto it) reaches a type the role reads under a condition, since their plugins serve it; a role
+  that reads the media library while a file's `related` entries reach a type it reads under a
+  condition; a single type the role reads or writes reaches one, since its relation writes are not
+  checked (a review showed a member with update alone on a single type link another member's private
+  note and read it back in the response); a reach through a single type's media field (a file's
+  `related`) counts too, which is conservative now that `checkedSingle` refuses a populate of
+  `related` there, kept since no test shows that nothing else reaches through the file node on a
+  single type; an `auth: false` create or update route on such a single type counts as the public
+  role writing, which is conservative (Strapi strips an ordinary relation on such a route) but kept;
+  or a role writes the built-in user or a single type whose mirrored relation changes entries of a
+  type it does not update outright; or a restricted role writes, or an `auth: false` action opens
+  for create or update, a single type with a media field (its own or an embedded component's), since
+  Strapi's own single type controller links any stored file id there (Phase 95; file grants or not).
+  A role that writes files was itself an error here (the upload API attached, replaced or deleted a
+  file on any entry: seen on Strapi 5.48, a member attached a file to another member's private
+  note); Phase 95 enforces the upload API and lifts it. `apiUserWrite`: a non-admin role may create
+  or update the built-in user (no grant set of its own exempts it: another role may hold an endpoint
+  or plugin service it lacks), since users-permissions' `PUT /api/users/:id` and `POST /api/users`
+  set the role and password of any user from the body, so the caller could take any other role. An
+  admin role's condition stays a downgrade (admin panel only). The admin-panel copy of a non-admin
+  role cannot read `record.*`, so its condition there denies every entry: `conditionContext`
+  (downgrade) says so, as the adapter already projects every role onto an admin role.
+- **users-permissions.** A role whose grants on a type assign every user relation of it no longer
+  gets `user.find` (nor the `userRelationWrite` gap). The bootstrap revokes every `api::` action it
+  no longer grants and a `plugin::` action only when an earlier boot of it created that action for
+  that role, as recorded in Strapi's core store (`strapi.store({ type: "plugin", name: "camis" })`,
+  key `granted-plugin-actions`); an action Strapi or an administrator granted is never touched,
+  even one camis also grants. The public role's registration actions and its IR grants are granted
+  in one pass, so neither revokes the other. A role type the IR no longer has, found among those
+  the record names, has every action camis granted it revoked and is dropped from the record; the
+  role itself stays (users may hold it), and one already deleted is not created again.
+- **CI.** `strapi-enforcement-boot` (pull requests touching `adapter-strapi` or `permissions`, and
+  on demand) runs `scripts/enforcement-smoke.ts`: it boots the ownership fixture on Strapi 5 and
+  sqlite, registers two accounts and moves them to the member role in the database, then checks
+  over HTTP that another member's note is not listed, read, updated or deleted, a client-supplied
+  owner is overridden, the member role has no `GET /api/users`, a tag's populate (`note`, `*`,
+  with `fields`), relation filter and sort do not reach another member's note for a member or a
+  guest, and connecting it is 403 and writes nothing; every list it reads must answer 200, each
+  denied filter beside a positive control; two scoped relation filters in one request both apply;
+  a file's `related` entries are refused; a member cannot take a tag pinned on another
+  member's note nor pin one there; a `$not` around the note filter and a `$null` on the note
+  relation are 400 while `$notNull` lists only tags with a readable note (`$null=false` the same,
+  `$notNull=false` 400, as strings); a drafter, who reads only the notes no one owns (a
+  null-literal condition), gets the same answer for a tag with no note as for one with another
+  member's (`[note][id][$null]`, `[note][title][$null]`, and through the component), and a
+  contributor, who reads tags but no note, has such a filter refused by Strapi's own query
+  validation; a delete or update of alice's own note filtered by a right or a wrong guess at bob's
+  is 400 alike and the note survives; and, with Strapi stopped, it loads the app
+  (`scripts/content-api-routes.mjs`) and fails unless every content API route a role can reach is
+  in `scripts/content-api-allowlist.json` with a reason (where it is enforced or why it is safe):
+  a route is decided by its `config.auth.scope`, as users-permissions decides it, so every scope
+  action of a route a role holds one of must be named, and its handler too where it differs; a
+  route with no scope (a function handler) is open to any authenticated caller and one with
+  `auth: false` to anyone, so each needs an entry of its own (`scripts/route-guard.ts`, with unit
+  tests showing it fails on each). A route a Strapi version, plugin or grant adds is reviewed
+  before it passes; it also checks that every documented query parameter passes and an unknown
+  one, `publicationFilter` and `hasPublishedVersion` are 400; and a component's
+  populate filter through its note matches another member's note for its owner only, a sort
+  through it 400. Run locally against Strapi 5.48.0 before
+  merge, it found two bugs the fake had hidden, each fixed test-first: the bootstrap's admin-panel
+  permission without conditions crashed the boot on sqlite, and a refused relation write still
+  created the entry, since Strapi's response helpers return nothing.
+
+Known limits:
+- MySQL compares strings under the column's collation, and its default collations ignore case (most
+  also accents), where Ring 1 compares code points: a list, populate or relation filter on a string
+  condition may let through rows Ring 1 would deny there (`user.email == "A@x"` matches `a@x`);
+  entry checks (`findOne`, `update`, `delete`, linked entries) evaluate Ring 1 and are exact.
+  Closing it needs a binary comparison (`BINARY col = ?`, or a `_bin` collation on those columns),
+  which Strapi's filter syntax cannot express; it would mean a raw-query path or a schema
+  collation option, not attempted here. sqlite and Postgres compare exactly.
+- A database seeded by an earlier camis version (before the core-store record) keeps a
+  `user.find` it granted until it is removed by hand: the bootstrap cannot tell it from an
+  administrator's.
+- GraphQL (if a project adds the plugin) and a hand-written controller in `protected/` that
+  replaces the generated one bypass the enforcement. A publish condition is not enforced apart from
+  update's. Deleting an entry drops its links, which changes the entries at their other ends
+  without asking for update on them.
+- Localized types are covered by unit tests only: the boot job's fixture is not localized.
+- camis emits a bidirectional `oneToMany` declared on its "one" side as the owning side, which
+  Strapi refuses at boot; such a relation must be declared from its `manyToOne` side (as the
+  fixture's `Tag.pinnedOn` is). Not changed here.
+- The Filament target authorizes a create by role alone, so there a failing create condition is not
+  refused. Stored dates compare as ISO strings; a `bigInteger` comes back from Strapi as a string,
+  so a condition comparing one with a number denies on an entry while a list filter matches it.
+- The Strapi surface the controllers use (core-controller prototype and `super`, `ctx.state`
+  shape, document-service `find`/`findOne`/`create`/`update` params, query-engine `findMany`
+  `where`/`select`/`populate`, populate `filters` and zone `on`, relation `set`/`connect` syntax,
+  `ctx.badRequest`, `strapi.store`) is exercised by the unit tests against a fake; the scoped
+  queries themselves run on Strapi's own `@strapi/database` 5.48 over sqlite in
+  `runtime/engine.test.ts` (hand-written models of the fixture's types, a repeatable component's
+  `_cmps` join table included; REST parameters mapped to the engine's by hand); the boot job
+  covers on a real Strapi only the paths it names (sqlite; one repeatable component; no zones,
+  nested or dotted populate, locales, drafts, unowned rows, MySQL or Postgres).
+
+Exit: `record-filter.test.ts`; `api-enforcement.test.ts` (rules, per-type filters, defaults, holders
+including localizations and media, relation writes, open actions, every error gap, two built-in user
+types and two built-in file types); `runtime/api-conditions.test.ts` (populate normalisation and
+scoping, filter scoping and lifting, sort refusal, a filter on a relation the graph does not walk,
+whatever its value, and a sort through one, component populate filters, `$not` refusal, a relation's
+own operators, localizations, a file's related entries, open routes, relation refs, write plans,
+prototype role names); `runtime/engine.test.ts` (the scoped queries on Strapi's query engine and
+sqlite: a right guess at an unreadable title answers as a wrong one for relation filters, NULL-owner
+rows, two relation filters, populate filters, a component's populate filters and `$not` shapes,
+which are refused; a relation's own operators, string booleans included; no linked entry answering
+as an unreadable one for every NULL-satisfied shape); `enforcement-behaviour.test.ts` (the emitted
+modules against a fake core controller, document service and query engine: another member's note is
+not listed, read, updated or deleted, a client filter cannot widen the list, an owner is assigned on
+create and kept on update, draft/published rows that disagree, non-object data, a create condition
+with a default, a guest create, populate/filter/sort/connect through a tag, a category's notes
+connected, disconnected or replaced, a pinned tag taken, a file's related entries, reviewer 403,
+guest, admin, token (a custom token's 403 on every served action, the single type's find, update and
+delete included), unknown and prototype-named roles, roleless session);
+`enforcement-compile.test.ts`; `bootstrap-revoke.test.ts`; `content-api-allowlist.test.ts` (every
+action camis grants is allowlisted); `scripts/route-guard.test.ts`; `project.test.ts`; goldens under
+`__golden__/ownership/`, idempotent; the `strapi-enforcement-boot` CI job.
+
+## Phase 95 — the upload API decides on the entries it changes (`adapter-strapi`)
+
+**Goal:** a role the rules restrict may hold the file grants (`plugin::upload.content-api.upload`,
+`destroy`) without reaching entries it may not change: Phase 94 failed the build for it, since
+Strapi 5.48's upload plugin attaches, replaces and deletes files on any entry unchecked.
+
+Built from the plugin's source (`controllers/content-api.js`, `services/upload.js`,
+`utils/mime-validation.js`) and the database layer's media handling (`entity-manager` `toAssocs`):
+
+- **The uploader.** The content API passes no user to the upload service, so a file's `createdBy`
+  (an admin user) is empty for every users-permissions caller and cannot tie a file to one. The
+  generated `src/extensions/upload/strapi-server.ts` adds a private integer attribute
+  `camisUploader` (not configurable) to the plugin's file and records the session user's id on
+  every file an upload with a session creates (a replace keeps its file and uploader). Private, the
+  content API never returns it and drops it from filters, sorts and fields; the upload body's
+  `fileInfo` is validated `noUnknown` and the plugin builds the stored file from named fields, so no
+  client sets it. A guest's or API token's upload records none.
+- **The controller.** The extension puts `enforcedUpload`
+  (`src/permissions/api-upload-controller.ts`) over the plugin's `content-api` controller factory,
+  deciding `find` and `findOne` (no populate of a file's `related` entries, in any form or depth:
+  `populatesRelated`, the check the entry controllers run under a media field) and `upload` and
+  `destroy` first for a caller the rules restrict (a session's role, the public role without one);
+  an admin role and a full-access or read-only API token pass, a custom token is refused (403) on
+  all four (Phase 94, **API tokens**), and a session whose role was not loaded is 403. Every refusal
+  comes before the plugin stores, replaces or deletes a file. The extension is emitted wherever the
+  rules restrict anyone (a non-admin role or an open route), since a custom token may hold the
+  upload API's scopes whatever the roles and must meet the refusal; `camisUploader` only once a
+  restricted role writes files.
+- **`POST /api/upload`** (the decisions are `src/permissions/api-uploads.ts`, pure):
+  - Query parameters other than `id` and body fields other than `fileInfo`, `ref`, `refId` and
+    `field` are 400: the upload keeps every other field as a meta of the stored file (`path` among
+    them), and `folder`, `source` or a text field named `files` are no part of the documented API.
+  - `ref`, `refId` and `field` come together or not at all (Strapi ignores a partial set; here it
+    is 400), each a single non-empty value (a repeated multipart field arrives as an array: 400),
+    `refId` a positive row id, as a number or plain digits: Strapi stores it in the link as the
+    row id, so a documentId is 400 rather than a broken link.
+  - The attach names a content type's own media field: `ref` must be a content type of the
+    project with a media field and `field` one of its top-level media attributes, else 403. A
+    component's uid is refused (its rows belong to the entry holding them, which the upload does
+    not name), as is a plugin's type, a non-media attribute, a component attribute and a dotted
+    path. Then the entry: its row is loaded by id, then every row of its document, and the caller
+    must hold update on all of them (a type with rules by its Ring 1 verdict; any other content
+    type, a single type included, by the roles holding update outright). An entry that does not
+    exist is 403 too, so the answer tells nothing of what exists.
+  - With no `ref` the file is stored unattached, owned by its uploader.
+- **`POST /api/upload?id=`** (a replace with a file, an info update without) **and
+  `DELETE /api/upload/files/:id`**: the file is loaded with its `related` entries; the caller must
+  hold update on every entry it is attached to (a component's row, or an entry of a type the
+  checks do not know, refuses), or, when it is attached to none, have uploaded it. A missing file,
+  a malformed id, or `ref`/`refId`/`field` beside `id` is refused (403, 400, 400). An unattached
+  file uploaded through the admin panel or by a guest has no uploader and no restricted caller
+  may change it.
+- **Linking a stored file through an entry write** (`{ avatar: 12 }`): the enforced controller
+  walks the data's media fields at any depth of its components and dynamic zones and refuses (403)
+  a file the caller neither uploaded nor finds on an entry it may update. A media item is a row id
+  (a number or plain digits) or `{ id }` and nothing else: the database layer writes media links
+  straight into `files_related_mph` as `{ file_id, related_id, related_type, field, order,
+  ...item.__pivot }`, so a `__pivot` (or any other key, `position` included) would override the
+  file, entry or type linked; it is 400, as is a value outside a row id, a list of them, or a
+  `connect`/`set`/`disconnect` object (`options` carrying `strict` alone). Every collection type
+  with a media field (its own or an embedded component's) that a restricted role creates or
+  updates, or the router opens for create or update, is served by the enforced controller for
+  this, with no rules of its own if it has none, **whether or not any role writes files**: Strapi
+  links any stored file id through an entry write with no upload grant at all.
+- **Who may link and who may change a file.** Link (an entry write naming the file): the caller
+  uploaded it, or it is attached to an entry the caller may update. Change (`?id=` replace or info
+  update, delete): the caller uploaded it, or it is attached and the caller may update every entry
+  it is attached to. Neither can be abused: a reader cannot take a file it only sees (read no
+  longer suffices, so it cannot attach another's file to its own entry and then, as an updater of
+  every entry the file is on, replace or delete it); a file one member attaches to a shared entry
+  stays that member's to replace or delete, and a co-updater of that entry may link it elsewhere
+  only as far as it already controls the file through the entry. Linking adds an entry to the
+  file, so a non-uploader who links a file on entry A to its entry B can change it only if it
+  also updates A, as before. The uploader always keeps its own file, wherever it is attached:
+  others linking it cannot lock its owner out.
+- **Without file grants.** When no restricted role writes files the upload extension is still
+  emitted wherever the rules restrict anyone, with no `camisUploader`, and when none writes them no
+  `camisUploader` exists (`TABLES.uploads.uploaderRecorded: false`): no file has an uploader, so a
+  link or change is decided on the entry rule alone, and an unattached file cannot be linked by a
+  restricted caller (the media checks and tables are still emitted).
+- **What stays.** `GET /api/upload/files` and `/files/:id` answer as the plugin does once the
+  populate is checked (a populate of `related` is 400 for every restricted caller, conditions or
+  not: Strapi returns the list whole when it can read none of its entries); reading the media
+  library while a file's `related` entries reach a type read under a condition stays an
+  `apiRelationReach` error (Phase 94), and the files a role lists are not scoped by uploader. The
+  upload, replace, info update and delete answers populate nothing from the query. Reads
+  of media through an entry are unchanged and a populate of `related` is still refused. A single
+  type with a media field that a restricted role creates or updates, or that `publicApiActions`
+  opens for create or update (located as "anyone (an auth: false route)"), is an
+  `apiRelationReach` error, file grants or not: Strapi's own single type controller links any
+  stored file id there. The extension is emitted wherever the rules restrict anyone; the media
+  checks whenever a restricted role or an open action writes a media field.
+- **Tables.** `TABLES.uploads` (`api-upload-enforcement.ts`, `projectUploads`): the admin roles;
+  every content type and component with a media field at some depth (its media attributes, and
+  the component or zone attributes leading to one); each content type's outright readers and
+  updaters; `uploaderRecorded`. `TABLES.shapes` (`api-shapes.ts`): each served type's and
+  embedded component's attributes and how each is written (scalar, relation, polymorphic, media,
+  component, zone), for the body check of Phase 94.
+- **CI.** `strapi-enforcement-boot` now also checks, with members holding File create and delete:
+  an upload to the member's own note is 201 and attached, with the member recorded as uploader; an
+  upload to another member's note, to a note that does not exist, to a component's uid and to a
+  non-media field is 403, with a documentId `refId` or a `path` 400, and none stores a file nor
+  attaches one to the other note; a replace, an info update and a delete of a file on another
+  member's note, and a delete of another member's unattached file, are 403 and the file stays
+  attached; linking another member's file by id in a note create or update is 403; the member's
+  own upload links to her note, and is replaced and deleted there, and a member deletes his own
+  unattached file. The content API allowlist names `upload` and `destroy` with where they are
+  enforced. Added with the review fixes: a media `connect` item whose `__pivot` names another
+  `file_id` or `related_id`, and a media `set` item with a `__pivot` on create, are 400 and
+  `files_related_mph` is unchanged (the other member's file stays off the note); a relation
+  `connect` item whose `__pivot` names another `note_id` is 400 and the join table is unchanged,
+  while the plain connect is 201; a reviewer who reads but does not update the note holding a
+  file cannot link it (403) and still updates her own note; a reviewer's `set` of her own note,
+  by documentId and by row id, on a category holding another member's note is 403 and the
+  category keeps that note; on the fixture's single type (`Front`, which reviewers update), a
+  relation `connect` item with a `__pivot` is 400 and links nothing, while a plain write is 200.
+  Added with the fifth review round: the reviewer also reads the media library (File read): she
+  lists it (200), and `?populate=related`, `=*`, `[0]=related.owner` on the list and `related`,
+  `[related][populate]=*` and `[related][on][api::note.note]=true` on another member's file are
+  400; generation checks that an IR with no roles fails the build for an open list of a type with a
+  polymorphic relation and still serves the types leading to a media field, and that a role reading
+  a polymorphic type with no condition anywhere fails it. The allowlist names `find` and `findOne`.
+
+Known limits: the upload API is enforced for the content API only (GraphQL's upload mutations, if a
+project adds the plugin, are not); an IR relation (not a media field) to the media library's type is
+not supported: the schema names its target `api::file.file`, which Strapi does not define, and the
+app fails to boot (`Metadata for "api::file.file" not found`); a file's uploader is recorded after
+the plugin stores it, so a failure between the two leaves the file with none (no restricted caller
+may then change it unattached).
+
+Exit: `runtime/api-uploads.test.ts` (every request shape: fileInfo forms, refId as a row id, a
+documentId, decimals, signs and arrays, partial and empty triples, `path`/`folder`/`source`/`files`,
+`?id=` forms and beside a ref, unknown query parameters; the attach field; the caller; entry, change
+and attach verdicts; media value forms, components and zones; `__pivot`, `position` and `options` in
+media items; the link and change rules, with and without a recorded uploader);
+`runtime/api-conditions.test.ts` (relation items, to-one and `set` writes, `writeShape` at every
+depth); `runtime/engine.test.ts` (the real entity manager writes a `__pivot`-named entry into the
+join row; camis refuses the body; every accepted relation value leaves the links `relationChange`
+predicts); `enforcement-behaviour.test.ts` (a rule-less type served for the body check: writes pass,
+a `__pivot` is 400, reads and deletes are Strapi's; the single type's update the same over Strapi's
+single type controller, an admin role's and a token's passed on); `upload-behaviour.test.ts` (the
+emitted extension and controllers against a fake upload plugin and query engine: nothing stored,
+replaced or deleted on any refusal); `api-enforcement.test.ts` (the lifted error, the single type
+error with and without file grants and for an open action, the tables, the media tables without file
+grants, the shapes, the served types); `enforcement-golden.test.ts` (no extension without file
+grants); goldens `api-conditions.ts.txt`, `api-controller.ts.txt`, `api-uploads.ts.txt`,
+`api-upload-controller.ts.txt`, `upload.strapi-server.ts.txt`, idempotent; the boot job. Added with
+the fifth review round: `upload-behaviour.test.ts` (a populate of `related` on `find` and `findOne`
+is 400 in every form, string, list, dotted, `*`, object, `on`, nested under `folder`, for a member
+and a guest, and the plugin reads nothing; other populates pass; a token and an admin role pass; a
+session whose role was not loaded is 403); `api-enforcement.test.ts` (an unconditioned reader or
+writer of a polymorphic relation or inverse at any depth fails the build, an admin and a role not
+touching it do not; with no roles an open polymorphic type fails it, an open media type is served
+with no `roles.json` and the skeleton's bootstrap, and nothing is emitted with no open route; a File
+reader alone tables the uploads and emits the extension without `camisUploader`). Added with the
+sixth review round: every token test uses Strapi 5.48's state (`src/__fixtures__/token-states.ts`:
+`content-api-token`, `credentials.type`); `runtime/api-conditions.test.ts` (each token type's
+caller, the old name and an unknown type refused, a custom token's polymorphic and `related`
+populates refused and its other populates and filters passed as sent, a role's polymorphic populate
+refused); `enforcement-behaviour.test.ts` and `upload-behaviour.test.ts` (full-access and read-only
+pass, custom refused on find, findOne, create, a deep populate, the single type and the upload API's
+reads); `api-enforcement.test.ts` (a polymorphic type no role reaches is served with every type
+leading to it, not where the rules restrict no one); the boot job creates real tokens (full-access,
+read-only, custom) and checks the strategy name against the installed Strapi. Added with the seventh
+review round: a custom token is refused (403) on every action of every served type, the single type
+and the upload API (`enforcement-behaviour.test.ts`, `upload-behaviour.test.ts`,
+`runtime/api-conditions.test.ts`, which no longer has a custom-token populate walk); a populate
+through the built-in user is walked and one beneath an attribute the graph does not know is refused,
+for a role and a guest (`runtime/api-conditions.test.ts`); the user is a reach graph node and a type
+reaching through it is served (`api-enforcement.test.ts`); roles without any condition still emit
+`src/permissions/conditions.ts`, and every relative import of the bootstrap names an emitted file
+(`api-enforcement.test.ts`; such a project failed to boot with "Cannot find module
+'./permissions/conditions'"); the boot job's custom token gets 403, with the message, on
+`/api/notes`, `/api/front` and `/api/upload/files`.
+
+## Phase 96 — credential routes and the refresh cookie hardened (`adapter-filament`, `adapter-strapi`)
+
+**Goal:** the strapi-php target answers Strapi's sign-in routes without the weaknesses Strapi 5.48
+ships with, keeping every Strapi client that sends its tokens in the body or the `Authorization`
+header working unchanged.
+
+- **Throttling.** `/auth/refresh`, `/auth/change-password` (Strapi rate-limits it too) and
+  `GET /auth/{provider}/callback` join the credential throttle. For provider `local` that route
+  is Strapi's password login (`auth.callback`), which Strapi leaves without its rate limit; camis
+  keeps the route but never checks a password unthrottled. Each group of credential routes
+  (sign-in, register, recovery, password-reset, confirmation, provider, refresh, password-change)
+  takes turns of a bucket of its own in `StrapiRateLimits`, through the `StrapiThrottle` route
+  middleware, so a flood of one never locks out another; refresh has its own rate
+  (`CAMIS_REFRESH_THROTTLE_PER_MINUTE`, 60). Sign-in, recovery mail and confirmation mail count per
+  client address and the name given (a 32-character SHA-256 prefix of the trimmed, lower-cased
+  identifier or email, never raw body text in a key), so neither a guesser at one account nor a
+  foreign client sharing an office's address locks another account out, under a per-address
+  ceiling across every name given (`CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE`, 50, never below the
+  credential rate). The controller takes a named turn (`StrapiRateLimits::refuseNamed`) with the
+  very value it looked the account up by, and the limiter reads no request field, so a query
+  string or another content type cannot split the key. A name counts in one bucket, its folded
+  form's (NFKD, marks stripped, case-folded), taken before the lookup: nothing the lookup finds
+  bears on the turn, since a bucket per account would tell a caller that an account exists, or
+  that a username and an email are one account. An account's other names, and names a collation
+  matches that folding keeps apart, are bounded by the per-address ceiling. Every auth and user
+  field cast to a string is checked to be one first (yup's `string()`), so an array answers
+  ValidationError, and an identifier longer than the 255-character name columns is refused as a
+  wrong one before folding or lookup. Strapi keys `/auth/local` by address alone
+  (GHSA-7mqx-wwh4-f9fw, so a varied `email` cannot split its key); the ceiling is what bounds a guesser varying the identifier here.
+  Refresh is counted in `SessionController` and only when it fails, and once full refuses only
+  failures: a foreign page firing cookie refreshes from a visitor's browser never stops a valid
+  refresh, though the visitor's own failing refresh may then answer 429 rather than
+  401. A refresh token is a random 128-bit id and 256-bit secret, so it is its length,
+  not the throttle, that bounds guessing; the throttle bounds the work failures cost. The decision is the count `RateLimiter::hit()` returns, so parallel requests
+  cannot all pass one check. A password change counts per account: `StrapiThrottle` is not
+  Laravel's `ThrottleRequests`, which the priority sort runs before every unprioritised route
+  middleware, so it runs where the route lists it, after the session's credentials there. Only a
+  password change counts per account: GraphQL's sign-in, registration and
+  recovery mutations take a caller's session as Strapi's do (`auth: false`), so counting them per
+  account would give every account whose token a caller sends a fresh bucket for its address. The
+  GraphQL mutations take turns of the same buckets, so REST and GraphQL count one password-change
+  total. A throttled REST request answers Strapi's `RateLimitError`, as GraphQL does. Rates are read per request, not baked into cached routes. A throttled
+  answer keeps its `Retry-After`: `StrapiErrors` now carries an HTTP exception's headers onto the
+  envelope. Behind an untrusted proxy every client shares the proxy's address; DEPLOY.md says how
+  to trust it, which the generated app leaves to the deployment.
+- **CORS.** `config/cors.php` allows credentials only for origins listed in `CAMIS_CORS_ORIGIN`,
+  never with `*` (Strapi echoes any origin with credentials, so any site could refresh a visitor's
+  cookie session and read the access token). `X-Requested-With` and `x-strapi-refresh-cookie` are
+  allowed and `Retry-After` exposed by default. This reverses the Phase 50-era default for a
+  cookie client on another origin, which now needs its origin listed.
+- **The refresh cookie.** On `/auth/refresh` the cookie is taken only from the app's own origin, a
+  CORS origin allowed credentials, or a request without an `Origin` carrying `X-Requested-With` or
+  `x-strapi-refresh-cookie`; otherwise 403 `ForbiddenError`. Logout needs the access token, so the
+  cookie is never its only credential; it ends the access token's own session (not the cookie's,
+  which may be another tab's newer sign-in) and clears the cookie only when the cookie named a
+  session it ended, with the attributes the cookie was set with. An access token that names no
+  session (one issued before refresh mode), or whose session row is already swept, revokes itself
+  alone. The provider routes encrypt
+  their cookies through `StrapiEncryptCookies`, which leaves the refresh cookie a provider sign-in
+  sets as `/auth/refresh` reads it. The cookie defaults to `Secure` (`false` honoured only with
+  `APP_ENV=local`), `SameSite=Strict`, `Path=/api/auth`, and a lifetime equal to what its
+  session's absolute lifespan has left (the expiry the session was issued with, never a second
+  read; without one, the browser session), where Strapi sets `lax`, Secure in production only, `/`
+  and a browser-session cookie. Body mode stays the default (`CAMIS_SESSIONS_HTTP_ONLY=false`), as
+  in Strapi: turning the cookie on by default would drop `refreshToken` from every login body.
+- **Account existence.** `CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE` (on by default, a deliberate
+  departure from Strapi, which names a taken or confirmed account) hides whether an account
+  exists. With email confirmation on, registration answers a new and a taken address or username
+  alike (200 `{email, sent: true}`, one password hash on each path) and tells the address by mail
+  (`account_emails`: confirmation for a new account, a notice for a registered address or taken
+  username); the confirmation resend answers every address `{email, sent: true}` and mails only a
+  pending account. Sign-in always checks one password hash (`StrapiUsers::passwordMatches`, against
+  a cached stand-in hash when no account or password matches), whatever the setting, since that
+  changes no answer. Account mail goes after the answer through `StrapiUsers::later`, drained once
+  per application in `terminating` (no queue needed; fastcgi_finish_request finishes the response
+  first under PHP-FPM or LiteSpeed, not under mod_php or `artisan serve`), and a failed mail is
+  logged, not answered. Without confirmation registration cannot be uniform, since a new account
+  gets its token at once; DEPLOY.md recommends confirmation on. What stays distinguishable: the
+  insert on a new registration, the blocked and unconfirmed errors after a correct password (as in
+  Strapi), a stored hash of another cost, and mail time without fastcgi_finish_request. `false`
+  restores Strapi's answers; the CI auth vectors run with it, as they record Strapi's.
+- **Account existence, second pass.** With accounts hidden a username that is an email address
+  other than the one registering is refused before any lookup (Strapi looks a username up as an
+  email too, so it would tell its registrant whether that address has an account); a taken address
+  and a taken username get one notice (`account_emails.registration_attempted`) that names
+  neither. A registrant using their own address can still tell a taken username from the notice
+  arriving instead of a confirmation, which unique usernames make inherent. Each kind of mail a
+  caller can aim (registration notice, confirmation resend, recovery) goes to one address at most
+  `CAMIS_ACCOUNT_MAIL_PER_HOUR` (3, a burst so a stranger cannot spend an owner's only mail) times
+  an hour, keyed by the folded recipient through the throttles' limiter (`StrapiRateLimits::mailable`)
+  and counted where the mail is sent, so a skipped mail changes neither answer nor time. The count
+  is atomic on the `database` (Laravel's default), `redis` and `memcached` cache stores, not on
+  `file`; DEPLOY.md says so rather than locking around the file store's count. The email-shaped
+  username rule reads folded names, since MySQL's collation reads a fullwidth or small "@" as "@";
+  the taken check still runs through the collation, which DEPLOY.md records. An insert that loses a race for its name (a unique
+  violation inside its own savepoint) is a taken name: the notice when hidden, Strapi's taken error
+  otherwise, never "Validation failed". GraphQL's `register`, whose payload's user is non-null,
+  answers a hidden registration with `ConfirmationPendingError` (`STRAPI_CONFIRMATION_PENDING_ERROR`)
+  for every address; its `login` and `forgotPassword` run REST's controllers and so its protections.
+- **Hashes.** `StrapiHashes` reads Strapi's bcryptjs `$2a$`/`$2b$` as PHP's `$2y$`: the users and
+  admin imports store it rewritten, and a hash stored by an earlier import is read rewritten. A
+  stored hash the configured hasher refuses (another `HASH_DRIVER`'s, or not a hash) fails as a
+  wrong password, checked against the stand-in so it takes as long, and is logged with the
+  account's kind and id once an hour per account, where it answered 500. `StrapiHashes::matches`
+  holds the one-check rule, and the rehash of a matched password of another cost, for every
+  sign-in: users, Strapi's `POST /admin/login` (which returned before any hash check for an unknown
+  email) and the admin panel, whose guard's accounts go through `CamisAdminUserProvider` (an unknown
+  email gets the stand-in check in `retrieveByCredentials`, since the session guard checks no
+  password for an account it did not find). `CamisAuthServiceProvider` swaps the guard's provider
+  driver and defines it as the auth manager resolves, both at register time, so a provider that
+  resolves the guard while it boots finds it; the scaffold lists it in `bootstrap/providers.php`
+  after the panel's entry in whatever form that has (indent, line ending, backslash, comma),
+  guarded by the class existing; `config/auth.php` keeps Laravel's driver, so an app not yet
+  listing it signs in as before. Laravel's `make:provider` and `make:filament-panel` rewrite that
+  file and drop the guarded line before a first build, so `camis build` warns, with the line to
+  add, while a Filament app's file does not list it. `StrapiHashes` is emitted with the admin guard, so every layout that has one has it.
+  The Strapi storage layout keeps its `password_verify` sign-in, which reads `$2a$` and never
+  throws, and has no admin guard. An imported (cost 10) account stops being told apart by timing
+  once it has signed in; DEPLOY.md gives `BCRYPT_ROUNDS=10` as the immediate fix and its cost.
+- **JSON bodies.** Every auth write and `POST /graphql` takes its body only as JSON
+  (`StrapiJsonBody`): another type, a form included, answers 415 `UnsupportedMediaTypeError`
+  before the body is read or a throttle turn taken, since Laravel's `json()` decodes a text/plain
+  body a foreign page posts with no preflight. Strapi parses forms; refusing them is deliberate. A
+  form type, or fields and files PHP has already parsed from a form, count as a body; an empty body
+  passes. The scaffold lists `StrapiJsonBody` ahead of Laravel's `ThrottleRequests` in the middleware
+  priority (`bootstrap/app.php`), which otherwise sorts the throttle first in the variant without
+  users-permissions. The Strapi storage layout now emits the middleware its routes name.
+- **Token lifetime.** In refresh mode the answers that issue an access token add `expiresIn`, its
+  lifetime in seconds (`CAMIS_ACCESS_TOKEN_LIFESPAN`), a field Strapi 5.48 lacks (its controllers
+  answer `jwt` and `refreshToken` only); the auth vectors leave it out of the comparison.
+  `SANCTUM_TOKEN_EXPIRATION`, which DEPLOY.md claimed bounded token lifetime, is read by nothing:
+  the docs now name `CAMIS_JWT_LIFESPAN` and `CAMIS_ACCESS_TOKEN_LIFESPAN`, set per token, and say
+  to leave Sanctum's `expiration` null, a global cap by age that would cut those lifetimes short;
+  wiring it would add a second, conflicting knob.
+- **Assigned fields.** A field a grant assigns (`assign: { owner: "user.id" }`) has no rule of its
+  own (`entityRules` skips it), so a create that leaves out a required assigned relation is filled
+  by the grant rather than refused "owner must be defined"; the client's value is still never taken.
+  `PUT /users` validates `role` as a single id (`true` was taken as one).
+- **Import.** A strapi::cors allowing credentials for any origin (its defaults among them, and an
+  origin read from a variable without a fallback, unset where the variable is) is a
+  `corsCredentialsAnyOrigin` capability gap, since the app answers `*` without credentials.
+- **Docs.** DEPLOY.md gains a CORS and a Sign-in sessions section with an upgrade list;
+  `deployment.env` notes that credentials go to listed origins only.
+
+**Tests:** `cors.test.ts` evaluates `config/cors.php` under PHP for each env contract;
+`sessions.test.ts`, `oauth.test.ts`, `auth.test.ts`, `users-permissions.test.ts` and
+`generate-strapi.test.ts` pin the routes and runtime; `scripts/php/AuthSecurityTest.php` (CI, with
+low rates set per test) exercises each bucket on its own, sign-in per identifier and the address
+ceiling, a foreign page's refreshes leaving the victim's valid refresh, a password change from changing addresses,
+`Retry-After`, preflights, the refused and accepted cookie refreshes, the cookie's attributes and
+lifetime, logout with another tab's cookie and after its session row is swept, registration and
+the confirmation resend answering every address alike with the mail each address gets, one hash
+check per sign-in (a counting hasher) and its timing against a wrong password, mail sent after
+`RequestHandled`, 415 for text/plain, form and multipart bodies on every auth write, `expiresIn`
+and the token's actual expiry, `PUT /users` role ids, imported `$2a$` and unverifiable hashes (another
+driver's included) answering as no account, the rehash at sign-in, email-shaped usernames refused
+alike, one notice text, the per-recipient mail bound, a registration losing a race (an existing
+account hidden from the check), GraphQL registration, login and recovery, parsed forms refused, and
+a refused body taking no turn of Laravel's throttle; `AuthorRoleTest.php` creates and
+updates an owned entry without, and against, the assigned owner; `GraphqlTest.php` counts REST and GraphQL password
+changes together; `deployment-settings.test.ts` the import gap.
+
+---
+
+## Phase 96 — the Strapi target boots with any mix of conditions (`adapter-strapi`)
+
+A generated Strapi project with roles did not boot on a fresh database (issue #102):
+
+- An admin permission with no condition has no `conditions` key, and Strapi 5's query engine
+  binds that json column unserialised, which sqlite refuses (`SQLite3 can only bind numbers,
+  strings, bigints, buffers, and null`). The bootstrap now creates each admin permission with
+  `conditions: []` beneath its own.
+- `src/index.ts` imported `./permissions/conditions` even when no grant carried a condition and
+  the module was not emitted. The bootstrap now imports and registers the conditions module only
+  with it (`permissionsIndexTs(withConditions)`), so a project with conditions emits the same
+  bootstrap as before, and one without emits no Ring 1 runtime it never runs.
+
+The bootstrap still creates its admin permissions again on every start (issue #100).
+
+Exit: `bootstrap-boot.test.ts` (every module the bootstrap imports is emitted; the bootstrap runs
+against a query engine that refuses an absent `conditions`, for a project with no condition and
+one with conditions on some grants only; the golden of a bootstrap without conditions), which run
+on every pull request. The boot smoke (`pnpm --filter @camis/adapter-strapi smoke`) boots both
+notes projects on fresh sqlite databases besides the blog, and reads their public notes (200); it
+runs by hand, or in the `strapi-boot-smoke` workflow, which runs nightly or when dispatched, not on
+pull requests.
+
+---
+
+## Phase 97 — field names a target keeps for itself (`ir-core`, `strapi-schema`, `adapter-strapi`, `adapter-filament`, `adapter-express`, `cli`)
+
+The IR accepted fields named `publishedAt` and `updatedAt`, the Strapi target emitted them, and
+Strapi then overwrote the one and refused writes naming the other (`Invalid key updatedAt`), with
+no gap reported (issue #103).
+
+- **Where the rule lives.** Only `id` is kept by every target, and it stays an IR rule
+  (`reserved_field_name`). The other names are one target's concept, so the adapter that owns the
+  name reports it: an `error`-severity `reservedFieldName` gap, located at the content type (or
+  component) and the field, so `camis generate`/`camis build` stop before writing. A relation's
+  inverse is located on the type it lands on, by its name there; a field is reported once for each
+  name the target keeps however many of its names (a key and its key column) map onto it, and its
+  inverse apart, likewise once however many of its names map onto one (the message says the name
+  the target maps it to, where that is not its own), so `updatedBy` with inverse `updatedBy` is
+  reported on both types. `ir-core`'s
+  `reservedNameGaps(doc, target, reserved, namesOf, options)` walks the fields; each target says how
+  it maps a field's names and which it keeps, and whether a built-in type's own fields are checked
+  (`builtins`): Strapi and Filament map a built-in type onto a model of their own (users-permissions'
+  user, the host app's `users` or Strapi's `up_users`) and generate nothing from its own fields,
+  while Express emits it as a plain table with the same timestamps, so only Express checks them.
+  A built-in type's relations' inverses are checked on every target: they land on the related
+  type, which each generates (`User.notes` with inverse `createdBy` is a second `created_by_id` on
+  the Filament Strapi API style's `notes`, and an inverse `publishedAt` overwrites Strapi's key).
+- **Strapi** (`@camis/strapi-schema`'s `STRAPI_RESERVED_NAMES`, `strapiReservedNameGaps`). What
+  camis refuses: the keys of the entry itself, `documentId`, `createdAt`, `updatedAt`,
+  `publishedAt`, `createdBy`, `updatedBy`, `locale`, `localizations`, and the
+  `created_by_id`/`updated_by_id` key columns; Strapi's discriminator keys `__component` (which a
+  dynamic zone item's component goes by on the wire, beside the item's own keys) and
+  `__contentType`, which only an API key can spell (camis's own rule, since they are keys on the
+  wire: Strapi's builder snake_cases a name before comparing it, which strips the leading
+  underscores, so it does not refuse them); and any name with Strapi's `strapi`, `_strapi`
+  or `__strapi` prefix (`strapi_stage`, `strapi_assignee` are its own columns). Names are compared
+  snake_cased as Strapi's Content-Type Builder compares attribute names, so an API key
+  `published_at` or `PublishedAt` is caught. A field's API key, a relation's inverse (Strapi adds it
+  to the related type) and a component's field (the builder refuses it there too) are checked. What
+  Strapi's builder additionally refuses, and camis lets through: `status` (since 5.48), `meta` and
+  `entry_id`, which are not keys of an entry (`meta` sits beside `data` in a response), so such a
+  field reads and writes as it should, and Strapi only warns of `status` when it boots; the blog
+  fixtures keep a `status` and the catalogs a `meta`. Each decision is pinned by a test.
+- **Embedded components.** A non-repeatable component's fields are flattened into the row holding
+  it, as columns named by their path snake_cased and joined, so a field `created` holding a
+  component with a field `at` is a column `created_at`, which a target may keep. With the walker's
+  `columns` option a target says what a field's column is called by its path from its row, and an
+  embedded field is reported located at the content type, the component and its field, with the
+  path in the message. Such a column is checked against the names the target keeps, not a prefix
+  it keeps, which is its own names' (on the Filament Strapi API style `Note.strapi` embedding a
+  field `foo` is reported for the key `strapi`, not again as `strapi_foo`). A repeatable component, or a dynamic zone where the target keeps one as
+  tables, is rows of a table of its own: the target names each item table it emits (`items`), with
+  the names its rows keep, and an item's fields, its embedded components' included, are checked
+  from the item's row, the path restarting there, located at the component and its field. A
+  component's path is checked from no row of its own where the target keeps no table of its items:
+  only embedded, `Note.seo` holding a Seo that embeds Stamp as `created` is `seo_created_at`.
+- **Filament.** The Strapi API style answers Strapi's REST API, so it reports Strapi's names, and
+  also a column of its own rows a field's column would repeat: a to-one relation named `document`
+  keeps `document_id`. On the Laravel storage layout a one-to-many's key is a column of its
+  target's rows, named by its inverse, so `Note.tags` with inverse `document` is a second
+  `document_id` on `tags`, reported as the inverse on Tag; without an inverse it is named by the
+  type holding the relation (a type `Document`'s is `document_id`), reported at the relation. A
+  one-to-one's inverse keeps no column (the key is the owning side's), nor does a one-to-many to a
+  built-in type, whose table the host app owns; the Strapi storage layout links either in a table
+  of Strapi's. A to-one polymorphic relation, served only on the Strapi API style over Laravel
+  storage, keeps its link's `<name>_id` and `<name>_type` on the entry's row (one named
+  `document` keeps a second `document_id`); a to-many one keeps its links in a table of their own,
+  and the IR keeps either out of a component. The Laravel API style reports `createdAt` and `updatedAt`, whose columns are
+  Laravel's timestamps on every table, a component item's included. On the Laravel storage layout,
+  in either API style, an embedded component's columns land on the entry's row, checked against
+  the names above, and an item's fields' columns on its item table's rows, checked against that
+  row's own: its timestamps. The item tables are those the generator plans (`childTableEmit` over
+  `expandComponents`): a repeatable's, and on the Strapi API style only a repeatable's nested in an
+  item and a dynamic zone member's (the Laravel API style keeps a zone in one column). On the
+  Strapi API style a to-one relation inside a component is a key column, `created.by` being
+  `created_by_id` (the entry's creator, not an item's: an item's row keeps none), and a media field
+  is a column only without a media library: the Strapi API style keeps one, whose files a media
+  field links, only when a content type has a media field of its own or a file type is declared,
+  as `mediaPlan` decides. The Strapi storage layout keeps a component in a table of its own, as
+  Strapi does.
+- **Express** reports `createdAt` and `updatedAt` on a content type, a built-in one included (each
+  table's timestamp columns), an embedded component's columns on the entry's table among them. A
+  repeatable component's items are rows of a table without timestamps whose rows keep a key to
+  their entry, `<type>_id` (`itemEntryKey`): an item's field whose column there, by its path from
+  the item, is that key (`noteId` in `Note.items`) is reported, since Drizzle would keep one
+  `note_id` and lose the foreign key.
+- **Item tables' own columns.** On Filament's Laravel storage layout an item's row keeps, besides
+  its timestamps, its key to the row holding it, `<type>_id` (`<parent model>_id` in a nested
+  table, `note_items_id`), and a dynamic zone member's its place, `position` (on the Strapi API
+  style, where a zone is tables); an item's field whose column repeats either is reported, located
+  at the component and its field, with its place from the entry's type in the message (in
+  `Note.items.sub`, a nested table's item; embedded in `Note.items.created`, an item's embedded
+  component's field). A repeatable item's rows keep no `position`, and none keeps the entry's own
+  columns (`document_id`, `created_by_id`).
+- **Import.** A Strapi project's schema.json never carries these names (Strapi adds them itself and
+  its builder refuses them), so it imports and generates as before. One edited by hand to carry one
+  imports as it is, and generation reports it.
+
+Exit: `reserved-names.test.ts` in `ir-core`, `strapi-schema`, `adapter-strapi` (with the import
+cases), `adapter-filament` (both API styles) and `adapter-express`, each with its fixtures reporting
+none; `generate.test.ts` in the CLI fails with a located message per name and writes nothing.
+
+---
+
+## Phase 98 — decimals state their digits (`ir-schema`, `ir-core`, `strapi-schema`, `adapter-strapi`, `adapter-filament`, `adapter-express`, `ai-authoring`)
+
+A `decimal` could not state its precision or scale (issue #104): the Filament target migrated
+`$table->decimal('value')`, Laravel's (8, 2), cast `decimal:2`, so 12345678901.123456 read back as
+12345678901.12 on SQLite and overflowed MySQL and PostgreSQL; the Strapi target got Strapi's
+decimal(10, 2), and a double on SQLite.
+
+- **The IR.** A decimal takes `precision` and `scale`, both or neither (`invalid_decimal_digits`,
+  located at the field's `precision` or `scale`). Bounds: precision 1 to 65, scale 0 to 30 and at
+  most the precision. A `default`, `min` or `max` with more digits before the point than
+  `precision - scale`, or a `default` with more after it than `scale`, is refused too, located at
+  that key: MySQL and PostgreSQL refuse such a default when the table migrates. They are MySQL's DECIMAL's; PostgreSQL's NUMERIC takes 1000 digits and SQLite
+  declares any, so MySQL's are what every database every target runs on takes. Both together,
+  because the targets' defaults differ ((8, 2), (10, 2), Drizzle's), so a scale alone would mean a
+  different precision per target, and a scale cannot be checked against a precision no one stated.
+  Without them each target emits what it did before, byte for byte (every existing golden is
+  unchanged). `ir-core`'s `decimalDigits`, `digitsBeyond`, `decimalsBeyond`, `beyondDouble` and
+  `decimalsBeyondDouble` are what the targets share: `DOUBLE_DIGITS`, 15, is the significant digits
+  of which a double keeps every decimal exactly (DBL_DIG), so on the JavaScript targets (Strapi,
+  Express) a decimal of more digits must not pass through a number. Each target owns its own
+  threshold where its runtime's numbers keep fewer.
+- **Filament.** `$table->decimal('x', p, s)`, cast by `DecimalDigitsCast` (see Writing; Laravel
+  12's decimal cast answers the column as a string at the scale through brick/math, but makes that
+  string from what PDO reads: a PHP float where SQLite keeps a double). PHP writes a float with 14 significant digits
+  (its `precision` setting), so `PHP_FLOAT_DIGITS`, 14, owned by `adapter-filament`, is its
+  threshold: a (15, 5) decimal's 1234567890.12345 reads back from SQLite's double as
+  1234567890.12350, while every (14, s) value round trips. A decimal of 15 digits or more is
+  therefore `$table->string('x', p + 2)` on SQLite and DECIMAL elsewhere, chosen by the
+  connection's driver when the migration runs (`Schema::getConnection()`), so one generated
+  migration serves every database with no code change.
+- **Writing.** SQLite's text column takes any string, so a value it stored verbatim (`" 12"`,
+  `"1e5"`, more digits than the column states) broke every later read there while MySQL and
+  PostgreSQL normalised or refused it. Every write of a decimal stating its digits now goes through
+  `App\Support\DecimalDigits` (a static runtime file, emitted with the two below only for a project
+  with such a decimal): a string or a JSON number (taken as `var_export`'s shortest digits, not
+  PHP's 14-digit string of a float), trimmed, read only when it is ASCII digits with at most one
+  point, an optional sign and an exponent of at most three digits, in at most 100 characters
+  (brick/math writes out every zero an exponent stands for, so `1e100000000` would exhaust memory),
+  parsed by brick/math, rounded half away from zero to the scale, as MySQL's DECIMAL and
+  PostgreSQL's NUMERIC round what they store, and kept with exactly the scale's digits after the
+  point, no exponent, no leading plus or zeros, `-0` as zero, so every database holds the same
+  digits and a unique index sees 1.5 and 1.50 as one. The model casts such a decimal with
+  `App\Casts\DecimalDigitsCast` (`DecimalDigitsCast::class.':p,s'` in place of `decimal:s`), so
+  every write of a model's attributes through Eloquent (either API style, the admin, a seeder,
+  `Model::create`, `save()`) stores that form, and one writing a value that is not a decimal, or
+  has more digits before the point than `precision - scale` after rounding, gets a
+  `ValidationException`; it reads back as the same string, and a stored value it cannot read is
+  answered as stored, so one bad row cannot break a list. The APIs refuse such a value before the
+  model sees it: Strapi's `ValidationError` (400) from the Strapi API style's serializers
+  (`fromWire`), named by its full path, an item's index included (`["entries", "1", "amount"]`,
+  `entries[1].amount must be ...`, as StrapiValidator names one; a zone's item by its place, which
+  `StrapiZones` then passes its columns callback), and Laravel's 422 validation errors from the
+  Laravel API style's controllers (`withDecimals`), as Laravel refuses any invalid field. A value
+  StrapiValidator already refuses as not a number (`"abc"`) is refused there first, as before. The
+  admin's form edits such a decimal as text (`TextInput` with `inputMode('decimal')`, not
+  `->numeric()`, which makes the state a PHP float) with `App\Rules\DecimalDigitsRule`, so it shows
+  a validation message for what the cast would refuse. A unique one is checked by
+  `App\Rules\DecimalDigitsUniqueRule` (emitted only for a project with one) in place of Filament's
+  `->unique()`, which compares the text as typed with the stored digits: on SQLite `1.5` typed
+  beside a stored `1.500000` passed it and the unique index answered a 500, and MySQL compares a
+  string with a DECIMAL as two doubles. The rule compares the value as it is stored, rounded to the
+  scale (`DecimalDigits::canonical`), since that is what the unique index compares (`1.500004` typed
+  beside a stored `1.50000` is that value), bound exactly as a filter binds it
+  (`DecimalDigits::where`), against the table as Laravel's unique rule reads it, ignoring the
+  record being edited, with Laravel's "has already been taken" message; a value the column cannot
+  hold is `DecimalDigitsRule`'s to refuse. The rule is emitted only when a generated form checks it,
+  so not, on the Strapi API style, for one whose only such decimal is in a draft-and-publish or
+  localized type, whose form there leaves a unique field's rule out (the Laravel API style keeps
+  one row per record and keeps the rule). The Strapi API style's unique check had the same flaw: it
+  looked the value up as sent (yup's cast, a float), so a duplicate in another spelling (`1.5`
+  beside a stored `1.50000` on SQLite, `1.500004` on PostgreSQL) reached the unique index and was
+  answered with a bare 400 "Validation failed" with no details. For a project with a unique decimal
+  stating its digits on the Laravel storage layout, its rule in the controller's `RULES` carries
+  `digits` under `unique`, and `StrapiValidator` (patched only for such a project, at its anchors,
+  as `StrapiImport` is) looks it up by the value as sent, rounded to the scale and bound through
+  `DecimalDigits::where`, in the entry's row or its items' rows alike, answering Strapi's "This
+  attribute must be unique". The archive import writes
+  rows with the query builder, past every cast: its transfer map carries such a decimal's `digits`,
+  and `StrapiImport` (patched only for a project with one, at the three lines that write a column,
+  each to call `DecimalDigits::archived`) writes it as `DecimalDigits` keeps it and stops at one
+  that does not fit, as it stops at any value its column cannot take (a located
+  `RuntimeException`).
+- **Filtering.** The Strapi API style's `StrapiQuery` cast every decimal filter value to a float,
+  so `filters[balance][$eq]=12345678901.123456` matched nothing. A decimal stating its digits now
+  carries them in its serializer's `FIELDS`, and `StrapiQuery` (emitted with this only for a
+  project with such a decimal) compares `$eq`, `$ne`, `$in`, `$notIn`, the `$lt`/`$gt` family and
+  `$between` (a value or a list given without an operator, and GraphQL's filters, too) through
+  `DecimalDigits::where`, exactly and never rounding the filter's value: every value the column
+  holds is a multiple of 10^-scale below 10^(precision - scale) in magnitude, so a value with more
+  digits after the point than the scale is compared through the nearest such multiple (`$gt
+  1.00005` on a (9, 4) column is `>= 1.0001`, `$lte 1.00005` is `<= 1.0000`), `$eq` and `$in` find
+  nothing by it and `$ne` and `$notIn` every row with a value, and a value beyond every one the
+  column holds decides the comparison alone; what is bound therefore always fits the column. A
+  comparison decided without its value is still one SQL compares (`x = x` for every value, `x <> x`
+  for none), so it is unknown for a row without a value, as any comparison is, and `$not` leaves
+  that row out too. An item of `$in` or `$notIn` that is not a decimal equals none of the column's
+  values, so the others are still compared exactly, and `$between` takes its first two values as
+  its bounds. It is bound as a parameter, typed: `CAST(? AS DECIMAL(p, s))` on MySQL, which
+  compares a DECIMAL with a string as two doubles (the column's own digits rather than DECIMAL(65,
+  30), which keeps only 35 digits before the point where a column may keep 65), `CAST(? AS
+  NUMERIC)` on PostgreSQL, and as text on SQLite, which compares it with the text column's
+  canonical digits or gives it a numeric column's affinity. A value that is not a decimal (`abc`,
+  or one past the length or exponent bound) is bound as it came, as every other number field's
+  filter value is. On SQLite an equality finds nothing by it, while an ordering or negated
+  comparison compares it as SQLite compares text with the column, as for every number field (`$lt
+  abc` finds every row with a value). PostgreSQL refuses only a value it cannot read as NUMERIC
+  (`abc`), which the Strapi API style answers with its 400 `ValidationError`, and compares one it
+  can (`1e1000`). The admin list's search on such a column compares the same way.
+- **The wire.** A JSON number of 17 significant digits is rounded by every JavaScript client, and
+  PHP's `json_decode` reads it as a double too. The Laravel API style already answered every
+  decimal as a string (its `decimal:N` cast), and keeps doing so. The Strapi API style answers a
+  decimal of 15 digits or more as a string, over REST (`toWire`), GraphQL (`String`, filtered by
+  `StringFilterInput`), the OpenAPI document (answered `string`, taken `string` or `number`) and
+  the content manager's MCP tools (taken as either, and filtered by either, alone or in a list);
+  every other decimal stays the number Strapi answers, so a project without such a decimal answers
+  exactly as before. A client keeps every digit by sending the value as a string; the API takes
+  either, but a JSON number has lost the digits a double does not keep before PHP reads it.
+- **What Filament reports.** A `decimalPrecision` downgrade gap, located at the content type or
+  component and the field, for each decimal of 15 digits or more on the Strapi API style: on SQLite
+  a filter finds equal values exactly (every write keeps the canonical digits), but an ordering
+  comparison or a sort compares its text, not numbers; an exact value is sent as a string; the
+  admin list's number filters (Filament's `NumberConstraint`) compare it through a PHP float, as
+  text on SQLite; and a data-transfer archive carries it as a number, as Strapi's archives do,
+  rounded to 15 digits. On Strapi's storage layout the column is the one Strapi made, which SQLite
+  keeps as a double that PHP reads back with 14 digits: the same gap says so. The Laravel API style
+  neither filters nor sorts, so it reports none.
+- **Strapi.** Strapi 5.48's database layer (the `@strapi/database` the repository's tests install)
+  makes a decimal column decimal(10, 2) and then lays the attribute's `column` over it
+  (`createColumn` spreads `attribute.column` last), and `@strapi/core` 5.48 (read from its published
+  package, which the repository does not install) passes a scalar attribute to it unchanged and
+  does not refuse unknown attribute keys; so a decimal stating its
+  digits gets `"column": { "type": "decimal", "args": [p, s] }`. Strapi reads and writes every
+  decimal as a JavaScript number whatever its column (the database layer's `NumberField` converts
+  with `Number()` and lodash's `toNumber`, the REST API validates `z.number()`), so a decimal
+  beyond a double is rounded to 15 significant digits on every database: a `decimalPrecision` gap,
+  located. It is a downgrade, as `softDelete` and `privateField` are: the project generates and runs
+  and the field keeps its 15 leading digits; an `error` is for what makes a target refuse or
+  overwrite data outright (`reservedFieldName`). Within a double a decimal is exact: its column has
+  the stated digits on MySQL and PostgreSQL, and SQLite's double keeps every value of 15 digits.
+  Strapi's Content-Type Builder does not show `column`, so a type saved there loses it.
+- **Express.** `decimal('x', { precision, scale })` on MySQL, `numeric('x', { precision, scale })`
+  on PostgreSQL; SQLite takes no digits, so `numeric('x')`, or `text('x')` (its default as text) for
+  a decimal beyond a double, whose digits a JavaScript number does not keep. Drizzle answers such a
+  decimal as a string on every database; the generated admin shows and edits it with `TextField`
+  and `TextInput`, since react-admin's `NumberField` and `NumberInput` parse it to a number. The
+  generated list sorts rows in JavaScript, comparing such strings as text, and Express's JSON body
+  parser reads a JSON number as a double: a `decimalPrecision` downgrade gap, located, says the list
+  sorts it as text on every database and that an exact value is sent as a string.
+- **Import.** The Strapi importer reads the digits back from `column`, so a generated schema
+  round trips; column settings on a decimal that are not digits the IR takes are reported
+  (`decimalColumn`, a downgrade) and the field imported without them. The AI authoring prompt says
+  a decimal may state both.
+
+Not covered: sorting, and the Express list's ordering, of a decimal stating no digits or within a
+double is as it was (Drizzle answers every decimal as a string on MySQL and PostgreSQL, so the
+Express list already compared those as text); on Strapi's storage layout only the writes changed,
+the column staying Strapi's (its gap stands); a value StrapiValidator refuses as not a number, or
+reads as an infinite one (`1e400`), still answers a 500 there, because its error carries NaN or
+INF, which `json_encode` refuses (every number field, not only decimals); the admin list's number
+filters compare through a float (the gap says so); a write past the model's cast keeps no
+canonical form: `$model->increment()` or `decrement()`, an Eloquent or query-builder `update()`,
+and any other write through the query builder than the import (the Content-Type Builder's column
+conversion, `ColumnConversion`); a GraphQL filter's `in` or `notIn` list has no length bound
+(REST's query string has PHP's `max_input_vars`, 1000), so a list of 50,000 decimals takes over a
+second to compare. A unique field inside a dynamic zone's component gets the form's unique rule
+(`DecimalDigitsUniqueRule`, like Filament's `->unique()` for every other type) checked against the
+parent's model, whose table has no such column: saving that form fails on PostgreSQL (the column
+does not exist), and SQLite, reading the unknown quoted name as text, lets duplicates through. The
+Laravel API style checks no uniqueness before a write, for any unique field, so a duplicate still
+reaches the unique index there. On Strapi's storage layout `StrapiValidator` compares a unique
+value as sent, as before. Two items of one request are still compared with each other as sent,
+not as stored, so `"7"` beside `"7.0"` in one repeatable passes where `"7"` twice is refused. The
+patched `StrapiValidator`, like the patched `StrapiImport`, is not analysed by the
+`runtime-phpstan` job, which analyses the static files only.
+
+Exit: `fields.test.ts` and `parse.test.ts` in `ir-schema`; `decimals.test.ts` in `adapter-filament`
+(goldens of both API styles' migrations, models, admin forms, the Laravel controller, the Strapi
+serializer and the admin list's search; the 14-digit threshold; `DecimalDigits`, its cast and
+rules, the unique rule in the form and when it is emitted, the unique check's `digits` in `RULES`,
+the patched `StrapiValidator`'s golden and a missing anchor refused, and `StrapiQuery`'s exact
+filter; the import's map, its patched
+golden and a missing anchor refused; the paths a refusal names; GraphQL, OpenAPI and MCP; the
+gaps), `adapter-strapi` (schema.json goldens, the gap, the round trip) and `adapter-express` (a
+schema golden per dialect, the admin, the gap); `attributes.test.ts` in `strapi-schema` and the
+importer. The round trip of 12345678901.123456 with precision 20 and scale 6 runs in CI on SQLite,
+MySQL and PostgreSQL: on the Laravel API style in the `boot` job (the boot fixture's
+`Article.balance`, written through the API and read back, then a value in exponent form kept at its
+scale and one too long refused with a 422), on the Strapi API style in the `decimals` job (the
+decimals fixture, `DecimalsTest`: REST and GraphQL round trips of (20, 6), (18, 2), (15, 5) and
+(14, 4) decimals, every filter operator, filter values beyond the scale or the range compared
+exactly, also under `$not`, a list's unreadable items skipped, values past the length or exponent
+bound refused, writes kept at the scale or refused with their full path in a repeatable or a zone,
+writes through the model's cast past the request's trimming, and the admin's form driven through
+Livewire, a unique decimal checked as it is stored, rounded to the scale, in the form on create and
+edit and over REST on create and update). `DecimalDigits.php`, the cast and the rules are
+analysed by the `runtime-phpstan` job (`scripts/runtime-phpstan.sh` copies `src/php/` into its
+app), in CI only. MySQL, and with it the `CAST(? AS DECIMAL(p, s))` comparison, runs only in CI;
+SQLite and PostgreSQL also ran locally.
+
+## Phase 99 — an explicit null clears a field on the Strapi API style (`adapter-filament`)
+
+Issue #122: `fromWire` dropped every null column (`array_filter(..., $v !== null)`), which kept an
+update that names a field as null from clearing it, though Strapi clears it. The filter was there
+to tell a key the body leaves out (kept) from one it names; it did so by dropping both. The entry's
+columns are now set only for the keys the payload names (`given`), so a null clears a column and a
+missing key leaves it, and a null where a component sits clears every column of the component (as
+Strapi deletes it). The entry's repeatables are read through the same `given`, so a null component
+also names the repeatables inside it, whose items are then deleted rather than reappearing when the
+component is next written. A component holding nothing but empty lists (a repeatable or a set of
+files with no items) reads as null, as one with no value does (`nested`); any other value, an empty
+json among them, and a link it holds (its foreign key, or a row of its link table) make it an
+object, which populate then fills. A repeatable's items are written afresh on every write, where a
+null is no value, so they keep the filter. A zone's item is read by the keys it names, as the entry
+is (`named`): one kept by its id is cleared by a null, the items of a repeatable below a null
+component in it with it, and keeps a key it leaves out; a new one stores a null as null. An update
+reads the body before StrapiValidator checks it, so `fromWire` reads only a repeatable's items that
+are objects, leaving the validator to refuse any other by its path (a 500 before).
+
+Recorded from Strapi 5.48 on SQLite (a project with the same types), and followed where it differs
+from the issue: a null on create is stored as null, not the field's default (the database layer
+takes a default for a missing key only); a required field, a repeatable component and a dynamic
+zone refuse null with Strapi's "must be a `type` type" error, the zone being the one case strapi-php
+accepted (`StrapiValidator::zone`); a to-one or to-many link, a file and a set of files are unlinked
+by null, an embedded component cleared with the items of the repeatables inside it, and a zone's
+item kept by its id cleared by null as the entry is; unique, pattern and bounds do not run on null. A field a grant assigns stays the caller's: its relation is not read
+from the body. A required single component refuses null on a create or an update ("must be a
+`object` type"), and a create that leaves it out ("must be defined."), but on a draft write:
+Strapi's notNil and notNull on it, whose object type check comes first, which the component's rule
+now carries (`required`).
+
+Exit: `serializer.test.ts` and `validation.test.ts` (goldens regenerated) and `NullClearsTest.php`
+(the null-clears fixture, which holds an optional field of each scalar kind, a repeatable inside a
+component, a required component and a draft-and-publish type holding one) in the `null-clears` job
+on SQLite, MySQL and PostgreSQL. SQLite and PostgreSQL ran locally; MySQL runs only in CI.
+
+Not done:
+
+- Strapi replaces an embedded component that carries no id whole, so a missing key inside it
+  becomes null there, where the Laravel storage layout keeps it.
+- A draft write that sets a required field to null is answered with a generic 400 (the database's
+  NOT NULL), where Strapi stores the null: the field's column is NOT NULL whether or not the type has
+  drafts (`fields.ts`), and the validator lets a draft's null through. The gap was there before;
+  clearing on update makes it reachable from an update too.
+- The admin's MCP tools (`StrapiMcpContentManager::create` and `change`) write through `fromWire`
+  without StrapiValidator, as before this phase. A null for a required field their input schema
+  lets through (a json field, whose schema takes any value) now reaches its NOT NULL column and
+  answers "Internal Server Error". Strapi refuses it on a type without drafts, its validator
+  running, and stores it on a draft. Checking it needs the validator's rules, which live in each
+  REST controller (`RULES`) and are not in `resources/strapi/mcp.json`; not done here.
+- On the Strapi storage layout, a component sent as an object whose every value is null
+  (`{"seo": {"headline": null}}`) is deleted, as `StrapiComponents::write` takes an all-null
+  component for none, and the entry answers `seo: null`. Strapi writes an id-less component afresh,
+  so it too loses the `summary` the body leaves out, but keeps a component row of nulls, which a
+  Strapi reading the same database answers as an object of nulls. A component sent with its id is
+  updated in place by Strapi, keeping the fields the body leaves out; `StrapiComponents` ignores
+  the id and replaces it whole, for any write and not only one of nulls. Neither is fixed here:
+  keeping the fields a body leaves out would part from Strapi for an id-less component, and the
+  wire answers a component of nulls as null on both layouts (`nested`).
+
+## Phase 100 — text columns sized by their bound (`adapter-kernel`, `adapter-filament`, `adapter-express`)
+
+Issue #123: the Filament adapter migrated every `text` field as `$table->text(...)`, and the Express
+target's MySQL schema used `text(...)`, whatever the field's `maxLength`; MySQL's TEXT holds 65,535
+bytes, so a longer value failed the insert in strict mode. `textTier` (`adapter-kernel`) is neutral:
+it picks the smallest of three tiers that holds `maxLength` characters at the worst case of four
+bytes each, and the large tier for a text with no bound, as Strapi's longtext is, and for rich text
+whatever its bound. Each adapter names its own columns: Filament `text`, `mediumText` and
+`longText` (up to 16,383, 4,194,303 and 1,073,741,823 characters), on every database, as Laravel maps
+all three to `text` on SQLite and PostgreSQL; Express `text`, `mediumtext` and `longtext` on MySQL
+only. A bound the large tier cannot hold is a `textLength` capability gap from each adapter that
+makes the column (Filament on the Laravel storage layout, Express on MySQL), the column staying
+the large tier, which refuses a larger value in strict mode rather than truncating it.
+
+The Strapi adapter reports no such gap: Strapi's database layer makes both `text` and `richtext`
+a `longtext` whatever the bound (`@strapi/database` schema.js, checked in 5.48), so the column is
+Strapi's, not camis's, and its validator enforces the bound.
+
+Existing databases: a create-table migration that has run is not run again, so old `text` columns
+stay; `packages/cli/README.md` ("Text columns") gives the hand-written change. On the Strapi API
+style with the Content-Type Builder, `CamisSchemaSync::changeColumnTypes` compares recorded and
+declared types; `ColumnConversion::sizeChange` makes a change between text sizes a no-op on SQLite
+and PostgreSQL (one type there, so no table rebuild), a `->change()` on MySQL when it widens, and
+a reported `kept` when it would narrow, which the sync never does on its own. On MySQL and
+MariaDB the size compared is the live column's (`Schema::getColumnType`, information_schema's
+`DATA_TYPE`: `tinytext`, `text`, `mediumtext`, `longtext`), not the recorded one: a `kept` record
+would otherwise skip a later widening once the owner had narrowed the column by hand. What is
+recorded is what the column has, and a failed widening reports and records the live type. The live size is
+read only where the record is missing or a text type (`ColumnConversion::readsLiveSize`): MariaDB keeps
+JSON as a LONGTEXT, so a recorded `json` column changed to text still goes through `convertColumn`. The
+remaining gap: a column with no record whose live MariaDB type is JSON reads as a longText and is left
+alone, as every unrecorded column is.
+
+Limits, tracked in #126: string columns with a large `maxLength`, and targets that do not enforce
+`maxLength` at all, are not covered (Phase 101 covers both).
+
+The gap covers the column type only, not the server's or request's limits (MySQL's
+`max_allowed_packet`, PostgreSQL's and SQLite's value limits, near 1 GB), which stop a value
+before LONGTEXT's 4 GiB.
+
+Exit: `text-size.test.ts` (kernel), `text-columns.test.ts` in each adapter (golden
+`text-sizes/create_pages_table.php`; the Express gap on MySQL only), and in the `text-columns` job
+on SQLite, MySQL and PostgreSQL, with the matrix database exported: `TextSizesTest.php` (the
+text-sizes fixture, values past 64 KiB) and `TextSchemaSyncTest.php` (a real TEXT column widened and
+a longText column kept past a refused narrowing (the guard's own message, also where narrowing would
+succeed), a column narrowed by hand widened again, each with a value past 64 KiB read back, and
+`sizeChange`'s decision). SQLite and PostgreSQL ran locally; MySQL runs only in CI.
+
+## Phase 101 — string columns and maxLength on the write paths (`adapter-kernel`, `strapi-schema`, `adapter-strapi`, `adapter-filament`, `adapter-express`)
+
+Issue #126, found reviewing Phase 100. Before it:
+
+| | no bound | `string` bound ≤ 255 | `string` bound > 255 | unique `string` bound > 673 | `maxLength` enforced |
+|---|---|---|---|---|---|
+| Filament (Laravel storage) | `string(c)`, VARCHAR(255) | VARCHAR(n) | VARCHAR(n): MySQL refuses the migration past 16,383 utf8mb4 characters, and a row past 65,535 bytes in all (one VARCHAR(16,383) with an id already is); PostgreSQL past 10,485,760 | the unique index refuses the migration on MySQL (3,072 bytes); PostgreSQL refuses a value past its btree entry (2,704 bytes) | Strapi API style only (StrapiValidator, `mb_strlen`); not the Laravel API style, not the admin form |
+| Filament (Strapi storage) | Strapi's varchar(255) | Strapi's varchar(255) | Strapi's varchar(255): MySQL and PostgreSQL refuse past 255 | as before | StrapiValidator |
+| Express | `text` (SQLite), varchar(255) | varchar(255) | varchar(255) whatever the bound on MySQL and PostgreSQL | varchar(255) | nowhere |
+| Strapi | varchar(255) | varchar(255) | varchar(255) whatever the bound | varchar(255) | Strapi's validator (yup, UTF-16 code units) |
+
+A `text` field was sized by Phase 100 everywhere camis makes the column; Strapi's text is always a
+longtext.
+
+- **The column (`stringColumn`, `adapter-kernel`).** A string, email or uid with no bound keeps the
+  target's own string column (255). A bound up to `STRING_LENGTH` (255) is a string column of that
+  length. Past it the column is the text tier holding the bound (`tierHolding`, Phase 100's tiers:
+  TEXT up to 16,383 characters, MEDIUMTEXT up to 4,194,303, LONGTEXT above), because a VARCHAR's
+  whole declared length counts toward MySQL's 65,535 bytes a row (TEXT counts a few bytes): a
+  bounded string's column that is not unique is never wider than an unbounded one's, so a table
+  holds as many. A unique string cannot be a TEXT, which an index does not take whole: it stays a
+  string column, capped at `INDEXED_STRING_LENGTH`, 673 characters: a PostgreSQL btree entry holds
+  2,704 bytes (a third of an 8 KiB page), 12 of them its headers, which leaves 673 four-byte
+  characters (PostgreSQL 16 takes 673 distinct ones and refuses 674 with "index row size 2712
+  exceeds btree version 4 maximum 2704"; MySQL InnoDB's index key holds 3,072 bytes). A unique
+  bound from 256 to 673 is therefore a VARCHAR wider than an unbounded string's, up to 2,692 of the
+  65,535 bytes a MySQL row may take. `stringsBeyondColumns` lists, located, each bound its column
+  cannot hold: a unique bound past 673, and one past LONGTEXT; each adapter words its own
+  `stringLength` downgrade gap. The write paths camis generates check a capped column's length
+  rather than the bound (`enforcedLength`; on the Strapi API style `checkedLength`, which also caps a
+  string at Strapi's varchar(255) on Strapi's storage layout), so a value between the cap and the
+  bound is refused as invalid (400 or 422), not a database error, and the gap states that length.
+  The rule follows the IR's `unique`, not whether the index survives: on the Strapi API style a
+  component's unique field and a draft-and-publish or localized type's lose their index (their
+  uniqueness is the validator's) and keep the capped string column, so the gap says the field is
+  declared unique and sized to what a unique index holds.
+- **Filament.** One migration serves every database: `$table->string(c, n)`, or `text`,
+  `mediumText`, `longText` (Laravel makes all three a `text` on SQLite and PostgreSQL). On Strapi's
+  storage layout the column is the one Strapi made: a bound past 255 is a `stringLength` gap there,
+  since the column is a varchar(255) unless the Strapi project gave it column settings, which no
+  migration of ours can know, so StrapiValidator checks such a string at 255 characters.
+- **Express.** SQLite keeps `text`, which takes any length, indexed or not. MySQL follows
+  `stringColumn` (`varchar`, `text`, `mediumtext`, `longtext`), with the gap. PostgreSQL makes a
+  bound up to 255 a `varchar(n)`, a unique one a `varchar` capped at 673 with the gap, and a longer
+  one otherwise a `text`, which takes any length. `MAX_LENGTHS` holds the capped length on MySQL and
+  PostgreSQL.
+- **Strapi.** Strapi 5.48's database layer makes a string, email or uid a varchar(255) whatever its
+  bound (`@strapi/database` schema.js, `type: 'string'` with no length) and lays an attribute's
+  `column` over it, as Phase 98 uses for decimals: a bound past 255 that is not unique gets
+  `"column": { "type": "text", "args": ["longtext"] }` whatever its tier, because Strapi's MySQL
+  schema inspector reads back only a longtext as a text column, so a text or mediumtext column would
+  differ from its settings and be altered again on every start; a unique one gets
+  `{ "type": "string", "args": [n] }` (knex's `string(name, n)`), with the same gap past 673 or
+  LONGTEXT. Strapi's validator checks the IR's bound, which camis does not replace, so a unique
+  value between 673 characters and its bound is a database error there, as the gap says. The
+  importer ignores a string's column settings, which camis derives from the bound, so a generated
+  schema round trips; the boot smoke boots such a schema.
+- **Defaults on text columns.** MySQL takes no literal default on a TEXT column
+  (ER_BLOB_CANT_HAVE_DEFAULT), so a default on a string bounded past 255, or on a `text` or
+  `richText`, is not the database's: Filament's migration leaves it out and the model applies it
+  (`$attributes`, on an entry's model and a component's child model, on every database, since one
+  migration serves them all), and Express on MySQL applies it with Drizzle's `$defaultFn` (also for
+  an enumeration, a text there). Each is a located `textDefault` downgrade gap: a row inserted
+  without the model or Drizzle gets none. Strapi applies defaults itself, as do the Strapi API
+  style's StrapiValidator and Strapi's storage layout.
+- **Enforcement, in characters.** A `maxLength` counts Unicode code points, as PHP's `mb_strlen`
+  does and as a VARCHAR's length does. `characterCountVectors` (`adapter-kernel`) are the canonical
+  vectors: ASCII, two-, three- and four-byte characters, characters past the Basic Multilingual Plane
+  and combining marks and modifiers. The Laravel API style validates `RULES` (`max:n` for each
+  bounded field, own and embedded) on create and update, after authorizing: Laravel's `max` rule
+  counts a string with `mb_strlen` (`Validator::getSize`) and answers 422. Each checks the length
+  `enforcedLength` gives, a capped column's where it is less than the bound. The Filament admin form
+  (TextInput, Textarea, MarkdownEditor) adds `->rule('max:n')`, not `->maxLength(n)`, whose HTML
+  `maxlength` a browser counts in UTF-16 code units and would stop a bound's worth of emoji at half.
+  The Strapi API style's StrapiValidator already counted `mb_strlen`; REST, GraphQL (dispatched to
+  the REST controllers), single types and a new locale's version all go through it. Its MCP tools'
+  input schemas state the same `checkedLength` as the `maxLength` of every bounded string, email
+  and uid (Strapi states none for an email or a uid; camis does, so MCP and REST agree), and the MCP
+  server checks a tool call's arguments against them, so `create_*`, `update_*` and a single type's
+  write refuse a value past the length REST checks with "Input validation error: Invalid arguments
+  for tool …"; the OpenAPI document states it too. Express generates
+  `src/lengths.ts` (`characterCount`: `Array.from(value).length`, code points) and each router with a
+  bounded field refuses a body whose value is longer, answering 400
+  `{ error: "<field> must be at most <n> characters" }`: on a secured API it checks what the caller
+  may write, after the record condition refuses a row the role could not have written (403) and the
+  field rules strip what it may not write, so a stripped field past its bound is no 400. The
+  length smoke exercises the 400 over HTTP on SQLite, MySQL and PostgreSQL (until Phase 103 the
+  generated routers called better-sqlite3's synchronous API and served writes on SQLite only, and
+  the smoke checked MySQL's and PostgreSQL's columns through the driver). Real Strapi counts with yup's
+  `value.length`, UTF-16 code units, so it refuses a value of characters past the Basic Multilingual
+  Plane at half the bound: stricter than the IR's bound, never looser, so no column overflows; it is
+  Strapi's validator, which camis does not replace, and is not reported as a gap.
+
+Not covered: a dynamic zone item in an MCP tool call, which Strapi's input schema leaves
+unchecked (on PostgreSQL and on MySQL in strict mode an item past a capped column fails in the
+database and the call answers an execution error, nothing written; SQLite ignores a VARCHAR's
+length and stores the item as sent); a Strapi archive's import (data transfer), which writes rows as Strapi's
+does, without validation; an unbounded string is still checked nowhere but StrapiValidator (which bounds a
+string at 255) while its column is a varchar(255); `minLength` is still
+enforced only by StrapiValidator; a unique index over more than one column (none is generated for a
+string) would hold less than 673 characters; a JSON column's default, which MySQL also refuses as a
+literal; existing databases keep their columns until a migration changes them
+(the Content-Type Builder's schema sync changes a string to a text, within one group, as before).
+
+Exit: `string-size.test.ts` and `character-count.test.ts` (kernel); `string-columns.test.ts` in each
+adapter (goldens `string-sizes/create_entries_table.php` and `string-sizes/entry.schema.json`; the
+Express gap on MySQL, and for a unique string on PostgreSQL); `mcp-tools.test.ts` (golden
+`string-sizes/create_entry.input.json`) and `openapi.test.ts` for the checked length;
+`max-length.test.ts` in Filament (goldens `string-sizes/EntryForm.php`
+and `EntryApiController.php`, and `mb_strlen` counting the vectors where PHP is installed) and in
+Express (goldens `lengths/lengths.ts.txt` and `lengths/entries.routes.ts.txt`, the generated
+`lengths.ts` loaded and counting the vectors); in CI the `text-columns` job runs `StringSizesTest.php`
+(the string-sizes fixture on the Strapi API style: values of four-byte characters at each bound, a
+unique value of 673 distinct four-byte characters, the API and admin form refusing one more, the API
+refusing 674 characters for a unique field bounded at 1,000 with 400, the MCP `create_entry` and
+`update_entry` tools refusing them as invalid arguments, and a create without
+`tagline` (bounded at 500, a TEXT) or `summary` storing their defaults, whose MySQL leg migrates the
+defaulted text columns) and the `boot` job round trips a 1,000-character subtitle through the Laravel
+API style and refuses 1,001, on SQLite, MySQL and PostgreSQL; the `adapter-express-boot` workflow
+runs `length-smoke.ts` as a step of its own on all three, before the boot smoke: on SQLite over HTTP
+on a secured project (values at each bound kept, one character more refused on create and update, a
+create the record condition refuses a 403 even past a bound, a stripped field past its bound no 400,
+a text column's default stored), and since Phase 103 the same over HTTP on MySQL and PostgreSQL,
+in a database of its own so drizzle-kit's push meets no other project's tables. That workflow is disabled for inactivity on
+GitHub and its last scheduled runs on master failed on every leg, so it does not run on pull
+requests until it is enabled. SQLite and PostgreSQL ran locally for the Filament tests and the
+Express length smoke; MySQL runs only in CI.
+
+
+## Phase 103 — the Express API on every database (`adapter-express`)
+
+Issue #128, item 1. The generated routers and `src/morphs.ts` called drizzle's better-sqlite3 API
+synchronously (`.all()`, `.get()`, `.run()`, `.returning().get()`), which the postgres-js and mysql2
+clients do not have: on MySQL and PostgreSQL every route answered 500
+(`db.select(...).from(...).all is not a function`), and the boot smoke's server never came up. The
+project builds its `db` from the dialect it is generated for (`src/db/client.ts`: better-sqlite3,
+postgres-js or a mysql2 pool), and the connection comes from the environment.
+
+- **Awaited queries.** Every drizzle query builder is a promise on all three clients (on
+  better-sqlite3 it runs when awaited), so the routers await each query and are the same text on
+  every database but for two calls: an insert takes its id from `RETURNING` (`.returning({ id })`)
+  on SQLite and PostgreSQL and from MySQL's insert id (`$returningId()`) there, and a secured
+  router's `lockRow` adds `.for("update")` on PostgreSQL and MySQL. No MySQL write returns its row,
+  so on every database a create and an update read the row back by id (`find`: `limit(1)`, its first
+  element), keeping the answers the same; a create whose row is not there to read back throws, so it
+  answers 500 (the write succeeded; a 404 would misdescribe it), while an update's answers 404. A
+  list is ordered by id, which no database guarantees without an `ORDER BY`. The secured list still
+  filters, sorts and counts in JavaScript, so its `Content-Range` total is a length, never a
+  database's bigint count, and it reads each row's links concurrently through the pool, unbounded.
+- **Ids.** Each router's `param("id", routeId)` (`src/ids.ts`) serves only an id written as one
+  (`/^[1-9]\d*$/`, so no `0001`) from 1 to 2,147,483,647, what an integer id column holds on PostgreSQL and MySQL; any other id answers the
+  JSON 404 before a query, on every database. PostgreSQL refuses to compare an integer column with
+  NaN or with a number past its range, which answered 500 before. A link naming such an id is
+  refused (400) as naming no entry.
+- **Errors.** The project uses Express 4, which does not catch a rejected promise: each route is
+  wrapped in `asyncRoute` (`src/async-route.ts`), which hands the error on, and no rejection is left
+  unhandled. The last middleware, `errorHandler` (`src/error-handler.ts`), answers a 500 with
+  `{"error":"internal error"}` and nothing of the error (no stack, query or path), logging to the
+  server's stderr only the error's name, its message and its stack frames, or for an error with a
+  code (a driver's, whose `sql`, `parameters` or `detail` carry the values and whose message can
+  quote one) its name, its code and its frames; a client error a middleware hands on (`express.json()`'s 400 for a body that does
+  not parse) answers `{ "error": <its message> }`. Express's own handler answered an HTML page with
+  the stack, which can hold a failed query's text. The routes' own 4xx answers are unchanged.
+- **Transactions.** `atomic` (`src/db/atomic.ts`, generated for a secured project or one with
+  to-many links) is drizzle's `db.transaction` on a connection of its own on PostgreSQL (READ
+  COMMITTED) and MySQL (READ COMMITTED, asked for: at InnoDB's default REPEATABLE READ, gap locks
+  deadlocked concurrent link writes, which delete an owner's link rows and insert them again). Every
+  query the work makes goes through its `tx` (`lockRow`, `permittedUpdate`, `checkLinks` and the
+  link reads and writes of `src/morphs.ts` take an executor), never the pool: a transaction holds a
+  pooled connection, and a query through the pool inside it waits for a second one, so as many
+  concurrent transactions as the pool holds (10) waited forever. When the database rolls a
+  transaction back to break a deadlock or a serialization conflict (MySQL 1213, PostgreSQL 40001
+  and 40P01), `atomic` runs the work again after a pause of 10 to 50ms, three attempts in all; the
+  work only queries through its `tx` and returns what it found (the answer is sent after `atomic`
+  returns), so running it again is safe. MySQL's lock wait timeout (1205) is not retried: the work
+  already waited `innodb_lock_wait_timeout` (50s by default) for its lock and would wait as long
+  again, so it answers 500. A MySQL server logging with `binlog_format=STATEMENT` refuses a write at
+  READ COMMITTED (error 1665); the generated project needs ROW or MIXED, MySQL 8's default being
+  ROW. On SQLite, whose drizzle transaction
+  takes no async work, it is `BEGIN IMMEDIATE` … `COMMIT` by hand, one at a time: a second call
+  waits for the first (a promise chain), a call inside a transaction's work is refused with an
+  error naming it, and a rollback that fails is logged without hiding the work's error. The work
+  awaits only better-sqlite3 queries, which settle before any other request's callback runs, so no
+  other statement falls inside; and BEGIN IMMEDIATE holds the whole database for writing. What is
+  atomic, per write:
+  - *A secured update* reads its row (`lockRow`: `SELECT … FOR UPDATE` on PostgreSQL and MySQL,
+    which waits for any other write holding the row and then reads its committed version), checks
+    the record condition, the field rules, the links' targets and the bounds on that row
+    (`permittedUpdate`), writes it and its to-many links, and commits, in one transaction: a write
+    that takes the row out of the caller's condition first makes the update a 404, never a write.
+    With an AI field, the fields are generated first (the provider is awaited outside any
+    transaction) from the row as read then; inside the transaction the row is read locked and
+    checked again, and if what the caller may write has changed the update answers 409 and writes
+    nothing.
+  - *A secured delete* reads its row locked, checks the record condition, deletes its to-many links
+    and the row, and commits, in one transaction.
+  - *A create* (secured or not) is one statement, or the row and its to-many links in one
+    transaction; its record condition is on the body, which no other write changes.
+  - *An unsecured update or delete* has no condition to keep. Without to-many links it is one
+    statement: a concurrent delete leaves an update no row to write, and its read back answers
+    404, not 500. That holds of the race only: a value the database refuses on a foreign key
+    still answers 500 (unchanged by this phase), so an update setting a manyToOne column to an id
+    no row has, or a delete of a row another type's rows reference, answers 500. With to-many links an update
+    first looks the row up through the pool and answers a missing one with 404 before it checks
+    the links or generates AI fields; that look-up only answers early, and decides nothing. It
+    then reads the row locked inside the transaction that writes the row and its links
+    (`lockRow`, as a secured one does): concurrent updates of one row take
+    turns, each replacing the links the one before it left, so the row ends with exactly one
+    update's links; an update after a delete finds no row and answers 404, and a delete after
+    nothing answers 204 as before. (Before, the row was looked up through the pool before the
+    transaction: at PostgreSQL's READ COMMITTED a second update's delete of the link rows skipped
+    the first one's new rows, so both sets survived, and an update inserting link rows after a
+    delete's made the delete fail on the foreign key, a 500.)
+  - Outside every transaction: the read back after a write (another write may land between the
+    commit and it, and show in the answer); a create's link targets, and an unsecured update's,
+    checked through the pool (`checkLinks(db, …)`) before its transaction, so a target deleted
+    between the check and the write is linked to nothing and is left out when the links are read;
+    a create's and an unsecured update's AI fields, generated before the transaction. A secured
+    update reads its link targets inside its transaction but unlocked, so on PostgreSQL and MySQL
+    an entry hidden or deleted by a concurrent write after its check may still be linked (on SQLite
+    the transaction holds the database, so it cannot).
+- **An unsecured update with nothing to write** answers the row unchanged, as the secured router
+  does, where it sent an empty `set({})` and answered 500.
+- **The smokes.** `boot-smoke.ts` (the secured project, now also its list, update, an update with
+  nothing to write, delete, ids 2,147,483,648, 99,999,999,999, `0001`, forty zeros and a one, and
+  one that is not a number as
+  the JSON 404, and a body that does not parse as a JSON 400; the AI project, which also checks an
+  update with nothing to write and an update of no row; and `morph-smoke.ts`, which also refuses a
+  link to an id past the range, and sends 16 concurrent creates with to-many links and then 24
+  concurrent link-writing updates, 8 of them of one note, more than the pool holds: every one
+  answers within 30s, none with a 500, and a read afterwards answers; and on the same fixture
+  without roles, five rounds of 8 concurrent updates of one note, which must leave exactly one
+  update's links, then 5 updates racing its delete, which answer 200 or 404 and the delete 204,
+  never 500) and `length-smoke.ts` drive the API over HTTP, writes included, on
+  SQLite, MySQL and PostgreSQL. On MySQL and PostgreSQL the length smoke races a secured update
+  against a second connection that holds the row locked for 1.5s and then closes it: the update
+  waits for the lock and answers 404, and the row keeps its value. Each project has a database of
+  its own next to DATABASE_URL's (`scripts/smoke-project.ts`), dropped when the smoke ends, on
+  failure too (a failing drop is logged and fails the run without replacing the smoke's own
+  error; the server's process group gets SIGTERM, then SIGKILL after 5s); the boot smoke builds the dialect-agnostic admin on SQLite only. Every smoke starts
+  its server in a process group of its own and stops the group, so no `tsx` server outlives it (the
+  boot smoke left its servers running before).
+
+Not covered: a date sent as a string, which drizzle's timestamp columns do not take on any database
+(unchanged); a foreign key or other column value a database refuses (out of range, of the wrong
+type), which answers the JSON 500, not a 400; a link's target changed concurrently on PostgreSQL
+and MySQL (above).
+
+Exit: `async-queries.test.ts` (no synchronous call on any dialect or router variant, every route
+wrapped, the `:id` guard on every router, the routers differing across dialects only in the
+insert's id and the row lock, a secured update and delete reading, checking and writing in one
+transaction, the AI fields generated outside it and checked again inside, a create that cannot read
+its row back throwing, the error handler mounted last, goldens `async-route.ts.txt`,
+`error-handler.ts.txt`, `ids.ts.txt`, `atomic/atomic.<dialect>.ts.txt` and
+`morphs/notes.routes.mysql.ts.txt`, idempotent regeneration on every dialect);
+`generated-runtime.test.ts` (the generated SQLite `atomic` run on better-sqlite3, the major
+generated projects install (12): a second transaction waits, a nested one is refused and the outer
+rolled back, a failed rollback keeps the work's error; the PostgreSQL and MySQL `atomic` against a
+stand-in client: retried on a deadlock up to three attempts, not on another failure, MySQL at READ
+COMMITTED; the id guard; the error handler leaking nothing of a 500 and logging no value a forged
+mysql2 or postgres-js error carries, a retried transaction pausing first, for 10ms plus up to
+40ms at random); a test that each router
+variant (the secured ones with an AI field, with and without links, the unsecured one with an AI
+field and links, and the unsecured one reading inverses, included) has the number of
+`atomic` callbacks it should, none of which names `db`, calls `find` or `view`, calls a link
+check without an executor, or awaits anything but a query through its `tx` or a helper handed
+the `tx` (so never the AI provider); an unsecured update and delete of a row with to-many links
+reading it locked inside the transaction, the update answering a missing row with 404 before
+checking its links; the generated `package.json` stating Node 20 or later, for which
+better-sqlite3 12 has prebuilt binaries; the router goldens
+regenerated; `syntax.test.ts` parses the morphs project on every dialect; the
+`adapter-express-boot` workflow's `smoke:lengths` and `smoke` steps on SQLite, MySQL and
+PostgreSQL. Both smokes ran locally on SQLite, PostgreSQL 16 and MariaDB 10.11; MySQL 8 runs in CI.
+
+---
+
+## Phase 102 — an endpoint's declared guards: throttle, body size, media types and cross-origin answers (`ir-schema`, `adapter-kernel`, `adapter-filament`, `adapter-strapi`, `adapter-express`, `cli`)
+
+Issue #98. A public ingestion endpoint is called cross-origin by a browser SDK, with `fetch`
+(`application/json` and a custom write-key header, so a preflight, credentials omitted) or with
+`navigator.sendBeacon` (a `text/plain` body). Which origins it allows is data (a row the key finds),
+so the handler decides the origin; before this phase the handler was also the only defence against
+floods, large bodies and other content types, and the project's global CORS answered its preflight
+with the app's settings, which do not allow a custom header.
+
+- **IR.** An `endpoint` takes four optional settings: `throttle: { perMinute }` (a whole number from
+  1 to 2147483647, so no target writes it in exponent form; requests a minute per caller address,
+  refused requests included, then 429 with `Retry-After`), `maxBodyBytes` (1 to 2147483647; a
+  larger body, declared or sent, is 413), `accepts` (media types, `type/subtype` without parameters
+  or a wildcard such as `text/*`, `invalid_media_type` otherwise;
+  another `Content-Type` is 415, a request's parameters such as `;charset=UTF-8` ignored, and a
+  body sent with no `Content-Type` refused) and `crossOrigin: { headers }` (header names as HTTP
+  tokens, `invalid_header_name` otherwise): the endpoint answers browsers on any origin without
+  credentials, its preflight allowing its method and exactly those request headers, and every
+  answer, refusals included, carries `Access-Control-Allow-Origin: *` and exposes `Retry-After`;
+  `Access-Control-Allow-Credentials` is never sent. `crossOrigin` without `public: true` is
+  `cross_origin_not_public`, since a page on any origin must reach nothing a credential guards. The
+  route checks them in this order: preflight, throttle, media type, body size, then the handler. An
+  endpoint's error is now located by its name (`location.rule`). The IR reserves no path parameter
+  name: how a target tells its endpoints apart is the target's own.
+- **Kernel.** `endpointThrottleEnv` names each endpoint's override in one scheme for every target,
+  `CAMIS_ENDPOINT_<NAME>_THROTTLE_PER_MINUTE` with the name in upper snake case (`IngestEvents` is
+  `CAMIS_ENDPOINT_INGEST_EVENTS_THROTTLE_PER_MINUTE`), read alike by both targets: a whole number in
+  ASCII digits overrides the IR's rate, floored at 1; anything else (unset, empty, `1e3`, a sign,
+  words) keeps the IR's rate. Past any real rate the two part: Strapi keeps the IR's rate for a
+  number beyond 9007199254740991, while PHP's `(int)` saturates at `PHP_INT_MAX` (no limit in
+  practice, which is what such a number asks for) up to 308 digits and reads 309 or more as 0,
+  floored to 1 (stricter, never open). Only Strapi has a tracked-caller cap; Laravel's cache holds
+  Filament's counts. `isGuardedEndpoint` and
+  `endpointGuardNames` tell the adapters which guards an endpoint has.
+- **Filament (Strapi API style, laravel storage).** A guarded endpoint's route names the runtime
+  `StrapiEndpointCors` (outermost) and `StrapiEndpointGuard`, which read
+  `config/camis-endpoints.php` (generated only with a guarded endpoint) by the route's endpoint
+  name, per request, so `config:cache` keeps working. Every endpoint route names its endpoint in the
+  route default `camis.endpoint` (it was `endpoint`), which `CamisEndpoints` and both middlewares
+  read: Laravel lets a path parameter replace a default of the same name, and an IR path parameter
+  is letters, digits, `_` and `-`, so the dot keeps a parameter (`/memos/:endpoint/tally`) from
+  choosing another endpoint's handler, roles or guards; `route:cache` keeps it; a route naming an endpoint the config lacks
+  (a config cache older than the routes) answers 500 rather than check nothing. The guard counts
+  through Laravel's `RateLimiter` in a bucket per endpoint, an IPv6 caller by its /64 and an
+  IPv4-mapped one as its IPv4 address, keyed by a 32-character prefix of an HMAC-SHA256 of that
+  address under `APP_KEY` (the cache holds no address, and no list of addresses reverses it without
+  the key; an empty `APP_KEY` answers 500 rather than key it with nothing), the count `hit()`
+  returns deciding; it reads at most one
+  byte past the limit from the body's stream, besides the declared `Content-Length`; its refusals
+  are thrown, so `StrapiErrors` answers `RateLimitError`, `UnsupportedMediaTypeError` and
+  `PayloadTooLargeError` in Strapi's error body. Cross-origin endpoints route one `OPTIONS` per path
+  (Laravel keeps only the last route of a method and path), whose `camis.endpoint` default lists every
+  such endpoint on it; `StrapiEndpointCors` answers it for the one whose method the preflight asks,
+  with `Vary: Access-Control-Request-Method, Access-Control-Request-Headers` (never `Origin`, since
+  every answer allows `*`); it sets the CORS headers on whatever the route
+  answers, the guard's refusals and the handler's errors included. Laravel's `HandleCors` is global
+  and runs before routing, so `camis scaffold` adds to `bootstrap/app.php`, beside the
+  `StrapiErrors` block, `HandleCors::skipWhen(StrapiEndpointCors::answers(...))`, guarded by the
+  class existing: `answers()` matches the request against the routes and skips the app's CORS only
+  for a route that runs `StrapiEndpointCors` (a preflight only when it asks for the method of an
+  endpoint on the path), so every other route, and another method's preflight on the same path, keep
+  `config/cors.php` unchanged. `camis build` warns, with the lines to add, while an app scaffolded
+  before lacks them. The contract's docblock says what the route checked, and a public endpoint's
+  that its handler is the only authorization; DEPLOY.md lists each guarded endpoint's guards and
+  variable (a `|` or backtick in a header name escaped in its table), how the throttle reads the
+  caller's address behind a proxy, and where the guards stand beside authentication. Elsewhere the endpoint gap names the guards that are not generated either.
+- **Strapi.** Two generated global middlewares (an underscore no IR middleware's file name has),
+  each only when an endpoint needs it, both matching an endpoint's path under `api.rest.prefix` as
+  `@koa/router` does (any case, an optional trailing slash, a `:param` as one segment; a GET's HEAD
+  too). `src/middlewares/camis_endpoint_cors.ts`, listed after `strapi::errors` and
+  `strapi::security` and ahead of `strapi::cors`, answers a preflight asking for the method of a
+  cross-origin endpoint on the path itself (with the `Vary` above), so `strapi::cors` never sees
+  it, and on that endpoint's actual request sets its CORS headers and replaces those `strapi::cors`
+  set on the way out, a refusal and an error thrown below included.
+  `src/middlewares/camis_endpoint_guards.ts`, listed after `strapi::cors` (so a refusal on an
+  endpoint without `crossOrigin` carries the app's CORS headers, and an allowed origin can read the
+  429 and its `Retry-After`) and ahead of `strapi::body`, checks the guards and refuses in Strapi's
+  error body without calling the rest. A refusal that leaves a body unread sends
+  `Connection: close` and closes as nginx lingers: from the refusal on it reads and discards the
+  body still coming, counting it in a `data` listener (read there, since Node would otherwise
+  discard it uncounted once the answer is sent), and once past 1 MiB (by at most the piece that
+  takes it past, so about 1 MiB) stops reading rather than drop the connection, since on a fast
+  link 1 MiB comes within a millisecond and a reset then can still beat the answer to a client busy
+  sending; once the answer is sent it takes back Node's own close
+  (which, with request bytes unread, would make the kernel reset the connection and could drop the
+  answer), shuts only its sending side, and drops the connection when the client ends or 2 seconds
+  have passed, so a client can neither hold it open by streaming the rest nor lose the answer to a
+  reset. A request pipelined behind the refused one must not be processed (RFC 9112 §9.6): the
+  refusal marks the connection in a `WeakSet` the two middlewares share under a `Symbol.for`
+  registry key (each is a module of its own), as soon as the refusal is decided (for a chunked body,
+  when the limit is passed, since Node may read the next request before the refusal is written),
+  and the mark is checked first thing in the first camis middleware on the chain (either one): a
+  request on a marked connection is dropped with Koa's `ctx.respond = false`, unanswered, with no
+  `next()` and nothing destroyed, which would reset the connection under the refusal; the lingering
+  close then ends it. Only `strapi::logger`, `strapi::errors` and `strapi::security` run before
+  that check (and `strapi::cors`, in a project with no cross-origin endpoint): they log, catch and
+  set headers, process nothing, and an answer `strapi::cors` writes to a preflight is never sent,
+  the sending side being shut. The size is checked from `Content-Length` (Node reads
+  no more than a declared length), and a body sent without one (chunked) is read up to one byte
+  past the limit before `strapi::body`, refused, or handed on as the same request with that body
+  and its length. The throttle counts in the process's memory, as users-permissions'
+  `koa2-ratelimit` does by default, per endpoint and caller (an IPv6 caller by its /64), keyed by
+  an HMAC-SHA256 of the address under the app's keys (`server.app.keys`, `APP_KEYS`; the
+  middleware refuses to start without them). Each endpoint has its own counters. A count lives in
+  the fixed minute window it began in, by the monotonic clock (`performance.now()`, so a step of
+  the wall clock changes nothing), and at a window's turn the one before it is dropped whole, so no
+  request walks the callers. Each endpoint tracks at most `CAMIS_ENDPOINT_MAX_TRACKED_CALLERS`
+  callers (read as a rate override is, 100000 by default; a number in digits too large to count
+  exactly, past 9007199254740991, keeps the default, as it keeps the IR's rate for a throttle's
+  variable, rather than read as Infinity and lift the cap or the limit; the middleware's config is
+  not used, since camis regenerates `config/middlewares.ts`), about 205 bytes each, about 20 MB per
+  throttled endpoint at the default (measured on Node 22). A count stops taking room once it has
+  expired: each window's map holds its counts in the order they began, which is the order they
+  expire (a count in the current window's map never expires before the turn, so none is replaced
+  there), so when the cap is full the oldest count, the first key of the previous window's map, is
+  dropped if it has expired and the caller takes its room, in O(1). The cap therefore binds only on
+  callers active within the last window. While it does, every caller not tracked shares one
+  overflow count for the endpoint, limited to the endpoint's `perMinute` a window. So memory stays
+  bounded, the callers not tracked together make no more than the endpoint's rate, one endpoint's
+  flood of addresses leaves every other endpoint's counts as they were, and a caller already
+  tracked keeps its own count until it expires. What remains: an attacker keeping the cap's worth
+  of distinct callers (IPv6 counted per /64) active every minute keeps the cap full, and every
+  caller not already tracked then shares the endpoint's `perMinute` in total; DEPLOY.md says so,
+  with the mitigation (a limit at the reverse proxy or network, or a larger
+  `CAMIS_ENDPOINT_MAX_TRACKED_CALLERS` at about 205 bytes a caller). A project with a guarded endpoint also gets a
+  generated `DEPLOY.md` saying all this to its operator, with the guards' table (shared with
+  Filament's DEPLOY.md through the kernel's `endpointGuardsTable`, which takes the route prefix
+  from each adapter: `/api`, where Laravel serves `routes/api.php` and where Strapi serves the
+  content API, `config/api.ts` as camis writes it setting no `rest.prefix`). No
+  dependency is added: the middlewares import only Node's modules and `@strapi/strapi`'s types. `strapi::body` parses a JSON
+  body up to 1mb and a text or form body up to 56kb (koa-body 6's defaults, which camis's
+  `config/middlewares.ts` keeps), so a `maxBodyBytes` above that for an accepted type, or for any
+  type when `accepts` lists none, is a located `endpointBodyLimit` downgrade gap. A public
+  endpoint's seeded controller says its handler is the only authorization. `camis import strapi`
+  reads the endpoint's route back without its guards, which it does not import (a project's own
+  middlewares stay `customMiddleware` gaps); the generated middleware carries the generated marker
+  and is passed over, so a generated project still imports with no gap.
+- **Express** reports each endpoint as before; a guarded one's gap names its guards.
+
+The caller's address is only as good as the deployment's proxy setting. Laravel reads it from the
+request; behind a proxy it does not trust (`trustProxies`, as DEPLOY.md's Sign-in sessions says)
+every caller shares the proxy's address and one count, and trusting `'*'` where clients reach the
+app directly lets each name its own address. Strapi with `server.proxy` on takes the address from
+`X-Forwarded-For`, which a client writes unless the proxy in front replaces it, so there the
+throttle is only as good as that proxy's configuration.
+
+On both targets the windows are fixed minutes, so a caller can make up to twice its rate across a
+window's turn; grouping IPv6 by /64 puts callers who share one in a single count (those behind one
+NAT64, Teredo clients of one relay, every host of a shared /64); and since the key is an HMAC under
+the app's key (`APP_KEY`, `APP_KEYS`), changing that key starts every count afresh. All three are
+in each target's DEPLOY.md.
+
+The guards beside authentication: on Filament, a public endpoint's route runs the guards and then
+the handler; a non-public one's route group checks the caller's credentials first, then the
+guards, then `CamisEndpoints` the roles the IR lists, then the handler. On Strapi both middlewares
+are global, so they run before the router authenticates the caller and asks its role, on every
+endpoint.
+
+Recorded exception to "unguarded output unchanged": every public endpoint's generated contract
+(Filament, `app/Hooks/Contracts`) now says its handler is its only authorization, guarded or not,
+so regenerating an existing project changes that generated file; the Strapi target's seeded
+controller says it too, but a seeded file is written only once, so only a newly seeded endpoint
+carries it. No hand-written handler is touched. Likewise every endpoint's route in
+`routes/api.php`, guarded or not, now names its endpoint in `->defaults('camis.endpoint', ...)`
+instead of `->defaults('endpoint', ...)`, and `CamisEndpoints` reads that name, so regenerating
+changes both generated files in an existing project (the routes golden changes for every endpoint).
+
+Not covered: Laravel decodes a JSON body when it captures the request (`Request::createFromBase`),
+before any middleware, so for JSON the 413 keeps the body from the handler but not from that
+decoding, which PHP's `post_max_size` bounds; a multipart body PHP has already parsed is checked by
+its declared length only. The Strapi target's throttle counts per process (several Strapi processes count apart),
+and `strapi::cors` still runs on a cross-origin endpoint's actual request before its
+headers are replaced (it adds `Vary: Origin`). A body's size counts the bytes as sent, before any
+`Content-Encoding` is undone. Which origins an endpoint serves stays the handler's to decide. An app
+scaffolded before this phase answers a cross-origin endpoint's preflight with its own CORS until
+`bootstrap/app.php` has the lines `camis build` prints. On Filament, the 500 a guarded route answers
+when its config entry is missing carries no CORS headers, so a browser on another origin cannot read
+it; a plain `OPTIONS` (no `Access-Control-Request-Method`, so no preflight) on a path shared by
+cross-origin endpoints is answered with all their methods and no request headers. On Strapi, while
+an endpoint's tracked-caller cap is full of callers active within the last window, a new caller
+there, or a returning one whose count has expired, shares the one overflow count with every other
+caller not tracked, so it can be refused for requests others made until the oldest count expires.
+A client that reads nothing until it has sent the whole body loses a Strapi refusal to the reset 2
+seconds on when more than about 1 MiB of its body is still to come once it is refused (counted from
+the refusal, not the limit: for a 429, a 415 or a 413 by `Content-Length` that is the whole body),
+as it would behind nginx once the lingering time is up; and a request pipelined
+behind a refused one is dropped only if Node reads it after the refusal is decided, which the
+middlewares Strapi runs ahead of them (all synchronous up to `next()`) ensure for a body read in
+one go, but which a project's own asynchronous middleware listed ahead of them would not.
+
+Exit: `custom-code.test.ts` and `parse.test.ts` (ir-schema: the four settings, `crossOrigin` without
+`public`, bad header names and media types, wildcards, rates and sizes below 1 or above
+2147483647, any path parameter name taken, `endpoint` included, the error located by the endpoint's
+name); `endpoint-guards.test.ts` in the kernel (the variable's name, the guards named, the guards'
+table under the route prefix each target passes, `/api` on both);
+in Filament, `endpoint-guards.test.ts` (the author-role fixture gains MemoIngest with all four, and
+MemoRestate, a cross-origin PUT on its path, and MemoTally, `GET /memos/:endpoint/tally` with a
+throttle; the routes and the one preflight route naming both, every route's `camis.endpoint`
+default and the files reading it, goldens `camis-endpoints.php` and `MemoIngestEndpoint.php`, the
+runtime middlewares copied as they are, nothing emitted and the routes unchanged for endpoints with
+no guard, DEPLOY.md, the Laravel API style's gap, and the config evaluated under PHP: the IR's rate,
+the variable's in digits, 1 for 0, and the IR's rate for an empty, signed, exponent or worded
+one; DEPLOY.md's proxy, authentication order and table escaping), `endpoints.test.ts` (golden `CamisEndpoints.php` gains
+MemoIngest's and MemoRestate's rows; MemoPin's contract golden is unchanged); `scaffold.test.ts` in cli (the
+`bootstrap/app.php` patch, idempotent, and the build warning); in Strapi, `endpoint-guards.test.ts`
+(goldens `middlewares.guarded.ts.txt`, `camis_endpoint_cors.ts.txt` and
+`camis_endpoint_guards.ts.txt`, each middleware only when needed, a project without guards
+unchanged, the body limit gap, the seeded controller, the routes read back without guards, and the
+generated middlewares loaded and run around a stand-in for `strapi::cors` against Koa-shaped
+requests: the preflight with `Vary`, a PUT and a POST on one path each answered by the method
+asked, another method's preflight and other paths left alone, the router's path spellings, JSON
+and text bodies passed on with the CORS headers replaced, the headers kept on a thrown error, 429
+with `Retry-After` counting refused requests per address and per endpoint, the app's CORS headers
+on a refusal of an endpoint without `crossOrigin`, an IPv6 caller by its /64 and an IPv4-mapped one
+as its IPv4 address, the HMAC under the app's keys, the variable read only in digits and its floor,
+windows by a monotonic clock however the wall clock steps, each endpoint's own cap on callers
+tracked from `CAMIS_ENDPOINT_MAX_TRACKED_CALLERS` (read only in digits), while full the callers
+not tracked sharing one count at the endpoint's rate however many addresses they come from,
+tracked callers keeping their own counts, another endpoint untouched, an expired count's room
+freed for the next caller, the oldest first, new callers served once a flood's counts expire
+though the flood returns every two minutes (at least 530 of 600, against 30 when expired counts
+kept their room until the turn), only the oldest count looked at, no more callers kept than the
+cap, no `Map` walked once more than
+10000 callers have expired, 415 with and without a type, 413 by length, a chunked body counted,
+refused or passed on whole, `Connection: close` after a refusal that leaves a body unread, a
+request on a refused connection dropped unanswered by either middleware with nothing destroyed,
+reading stopped on the piece that takes the drained body past 1 MiB and the connection dropped 2
+seconds after the answer, and DEPLOY.md; then, behind a real `node:http` server running both
+middlewares, a client refused mid-body seeing the server's side shut and the connection dropped
+after the 2-second linger rather than reset, a GET, a preflight and an allowed POST pipelined
+behind a refused declared or chunked body never reaching the handler while the client reads the
+one 413 and a clean close, and a client in a child process (`scripts/streaming-client.mjs`)
+streaming a 50 MB body, declared and chunked, reading the 413 in each of 10 runs, which the code
+before the lingering close fails); `custom-code.test.ts`
+in Express. In CI the author-role job patches `bootstrap/app.php` as `camis scaffold` does and runs
+`EndpointGuardsTest.php` (the preflight's headers, JSON and `text/plain;charset=UTF-8` bodies
+reaching the handler, 429 with `Retry-After` and the handler not run, refused requests counted, 415,
+413 by `Content-Length` and by the body with a lying or absent `Content-Length`, the CORS headers on
+every refusal and success and never credentials, while the app's CORS, set to allow credentials to
+the browser's origin, still answers another route, its preflight, and another method's preflight on
+the endpoint's path; MemoRestate's PUT preflight answered on the same route with its own headers
+and `Vary`; MemoTally reached with its own handler and throttle whatever endpoint's name the path
+holds; IPv6 callers counted by /64 under an HMAC keyed by `APP_KEY`; and 500 for every request
+on a guarded route whose config entry is missing, or when `APP_KEY` is empty); `runtime-phpstan.sh` copies the two middlewares into the first app, whose
+fixture has no guarded endpoint. Locally, `EndpointGuardsTest`, `EndpointsTest`, `AuthorRoleTest`
+and `PublicActionsTest` ran on SQLite in a copy of a scaffolded strapi-php app, and the Strapi
+middleware ran in front of Strapi 5.48's own `strapi::errors`, `strapi::cors` and `strapi::body`
+and `@koa/router` (preflights for a POST and a PUT on one path, JSON, text, chunked bodies under
+and over the limit, the throttle, a 429 on an endpoint without `crossOrigin` carrying the app's
+CORS headers for an allowed origin, a client still streaming a chunked body after its refusal hung
+up on within milliseconds over a keep-alive agent, and another route's CORS unchanged); no real Strapi project was booted, and Larastan did not run
+locally.
+
+---
+
+## Phase 104 — a user deletes their own account (`permissions`, `adapter-filament`, `adapter-strapi`)
+
+Issue #135. A signed-in user of the users-permissions API had no way to delete their own account;
+the only user delete was an administrator's (`DELETE /api/users/:id`), and on the strapi-php target
+it failed on the foreign key of every row the user owned, while on Strapi it left those rows
+without an owner.
+
+- **What a user owns.** A row is the user's when a field some grant `assign`s from `user.id` (in
+  any role) holds the user: `assign` is the IR's one statement that a relation names the account
+  that made the row, and the validator already requires it to be a `manyToOne`/`oneToOne` to the
+  built-in user (`assign_not_user_relation`). No IR field is added: a second marker could disagree
+  with the grants that fill the relation. `ownedRelations(doc, roles)` in `@camis/permissions`
+  gives each owned content type its assigned fields (sorted, types in IR order), and both targets
+  read it; a row is owned when any of its type's assigned fields holds the user. A relation to the
+  user that no grant assigns (a reviewer, say) does not make a row the user's: it keeps the delete
+  behaviour its target already gives it.
+- **The route.** `DELETE /api/users/me` on both targets, beside `GET /api/users/me`; it takes no id,
+  so it acts only on the session's own account. Without a session it answers as `GET /users/me`
+  does on both targets, 403 `ForbiddenError` (Strapi's answer when the public role lacks a route's
+  action, where the issue asked for 401: the targets answer every session route so), for a blocked
+  or unconfirmed account the 401 `Invalid credentials` every session route answers, 401 for a
+  full-access API token (no account), 403 for a token without the action. Success answers 200 with
+  the user as `DELETE /api/users/:id` answers it (users-permissions' sanitised user, read before
+  the delete), as Strapi's users-permissions `destroy` does; on strapi-php a refresh cookie sent
+  with it is cleared.
+- **The password.** The body is `{ "password": "..." }`, the account's current password, required
+  by default so a copied access token alone cannot delete an account. A missing, non-string or
+  wrong password answers 400 `ValidationError` "The provided current password is invalid", the
+  answer change-password gives a wrong current password, after one hash check whatever was sent
+  (strapi-php's `StrapiUsers::passwordMatches`, against its stand-in hash for an account with no
+  password). `CAMIS_ACCOUNT_DELETION_REQUIRES_PASSWORD` turns it off on both targets: `false` or
+  `0` (any case) turns it off; anything else, unset or empty included, leaves it on. An account
+  with no password (signed in through a provider) cannot delete itself while it is on; it can set a
+  password through the recovery mail first.
+- **What it removes, in order:** every owned row of every owned type, then the user's sessions and
+  tokens, then the user, all in one transaction; a failure rolls everything back and answers the
+  error. Rows are deleted one by one through the target's own delete (strapi-php: each model's
+  `delete()`, which removes its components, media links and pivots and fires its webhooks and
+  lifecycle hooks as the content API's delete does; Strapi: the document service's `delete` with
+  `locale: '*'`, every version and locale of each owned document), types ordered so a type holding
+  a key to another owned type goes first (the reverse of strapi-php's migration order). A row the
+  user does not own is never deleted; one that links to a deleted row keeps the behaviour that link
+  already has (set to null where the target keeps several rows per entry, refused otherwise), and a
+  row naming the user through a relation no grant assigns keeps the key it has to the user (refused
+  on strapi-php, as it refuses an administrator's delete): a refusing key fails the whole deletion
+  and leaves everything as it was, answered as the content API answers such a refusal (on strapi-php
+  400 `ValidationError` "Validation failed"). Giving a
+  relation its own delete behaviour is issue #100's.
+- **strapi-php.** `App\Support\StrapiAccounts` (static PHP) deletes in one `DB::transaction` on
+  sqlite, mysql and pgsql alike: the owned rows of `App\Support\StrapiOwnedRows::TYPES` (generated,
+  model class → assigned columns, in delete order), the `strapi_sessions` rows, the Sanctum tokens,
+  then the user (Spatie detaches its roles on delete). `UserController::destroyMe` checks the
+  password (`camis.users_permissions.account_deletion.require_password`), reads the user's wire
+  shape, and calls it. The route takes its body as JSON only (`StrapiJsonBody`: 415 otherwise, an
+  empty body passing) and its turn of a bucket of its own, `account-deletion`, counted per account
+  like `password-change` at the credential rate (`CAMIS_AUTH_THROTTLE_PER_MINUTE`), after the
+  session's credentials and the blocked check.
+- **The administrator's delete.** `DELETE /api/users/:id` on strapi-php now goes through the same
+  `StrapiAccounts::delete`, so a user who owns rows can be deleted, with those rows, in one
+  transaction, where the foreign key refused it (400 `ValidationError` "Validation failed"): the
+  rows were the user's and could not
+  outlive them under a required owner key. No content relation's delete behaviour changes. The
+  Content Manager's MCP `delete` tool, which deletes any type's rows generically, is unchanged and
+  still refused by the key for a user who owns rows (a follow-up).
+- **Strapi.** Served once the IR declares roles (no role could be granted it otherwise). The
+  users-permissions `strapi-server` extension (emitted when the project has roles or inverse
+  relations) sets `user.destroyMe` and puts its route first in the plugin's content API routes,
+  ahead of `DELETE /users/:id`, which would read `me` as an id, behind users-permissions' own
+  `rateLimit` (the throttle its change-password route has: koa2-ratelimit, 5 per 5 minutes by
+  default, keyed per client address and path in the process's memory, as the Strapi target's other
+  throttles count). Its key also holds the body's `email`, since Strapi 5.48's `rateLimit` keys
+  every route outside its own short list by it: koa-body leaves a DELETE body unread, so the key
+  cannot be varied today, but a project that configures body parsing for DELETE would let a caller
+  vary `email` for a fresh bucket on every request. Since the body is unread, the controller reads
+  it itself: JSON
+  only (415 otherwise, an empty body passing), at most 16 KiB (413 beyond). The user is read again
+  with its password and checked through users-permissions' `validatePassword`. One
+  `strapi.db.transaction` holds the document service's deletes of the owned documents,
+  `strapi.sessionManager('users-permissions').invalidateRefreshToken` and users-permissions'
+  `user.remove`, since Strapi 5's queries join the transaction a callback runs in; the answer is
+  the removed user through the content API's output sanitiser. The action is not a content type's,
+  so `api-roles.json` lists it under `session`, which the bootstrap grants to every IR role other
+  than public. The administrator's `DELETE /api/users/:id` is Strapi's own and unchanged.
+- **Capability gaps (Strapi).** `accountDeletion` (downgrade), when the IR declares no role: the
+  route is not served. Otherwise `accountDeletionAdminDelete` (downgrade), when some type is
+  owned: an administrator's delete of a user, in the admin panel or through `DELETE /api/users/:id`,
+  leaves the rows the user owns without an owner; and `accountDeletionRole` (downgrade), when the
+  IR does not declare `authenticated`, the role users-permissions gives a new account: no grant
+  gives it the action, so its users cannot delete their accounts until an administrator grants it.
+  The Strapi storage layout of strapi-php adds account deletion to its users-permissions gap.
+- **Known limit (Strapi), issue #136.** A role that may update rows it does not own and whose own
+  grants do not assign the owner relation writes that relation itself on the Strapi target (the
+  `userRelationWrite` downgrade), so it can name itself the owner of such a row and then delete
+  the document with its account. The Strapi API style of strapi-php drops every assigned field
+  from every API write, so it cannot there. Until the Strapi target does the same, give such a
+  role no update over others' owned rows, or an assign of its own.
+
+**Tests:** `ownedRelations` in `permissions`; on strapi-php, the routes, `UserController`,
+`StrapiOwnedRows`, `StrapiAccounts`, the rate limit group, `config/camis.php` and DEPLOY.md pinned
+and in goldens, regeneration idempotent; `scripts/php/AccountDeletionTest.php` (CI's
+`account-deletion` job on sqlite, mysql and pgsql, over the `account-deletion` fixture) deletes an
+account with its owned rows of a plain, a draft-and-publish and a localized type (both locales),
+its sessions, tokens and roles, leaves another user's rows, sessions and tokens, sets a link to a
+deleted row to null, reads no id from the body or query, and refuses no session, a blocked and an
+unconfirmed user, a missing, wrong or non-string password, a form body, a throttled account (another
+account keeping its turns), and a deletion a restricting key refuses, from a link to an owned row
+or from a row naming the user (everything kept); the refresh cookie cleared; the administrator's
+delete of a user who owns rows; the password setting off. On Strapi, the extension, the
+`api-roles.json` session list and the bootstrap that grants it, and the gaps pinned and in goldens,
+the copied runtime compiling under the generated project's tsconfig, regeneration idempotent; the
+enforcement smoke deletes a member's account with its notes, leaving another member's.
+
+## Phase 105 — a json field keeps `{}` apart from `[]` on the Strapi API style (`adapter-filament`)
+
+Issue #139. On strapi-php a json field holding an empty object was answered as an empty list, at
+any depth: `{}` came back `[]`, and `{"z":1,"modules":{},"a":{"y":{},"b":2}}` came back
+`{"z":1,"modules":[],"a":{"y":[],"b":2}}`, in the create and update answers and every read. PHP
+decodes a JSON object to an array, where an empty object and an empty list are the same empty
+array and an object whose keys run 0, 1, ... is a list, and all three of the field's paths did so:
+the request body (Laravel's `input()`), the model's `array` cast, and so the answer. Strapi keeps
+them apart.
+
+- **Writes.** A controller of a type that writes a json field reads its body through
+  `StrapiJson::data($request, Serializer::JSON)`: the `data` that `input()` gives, with the value of
+  each json field taken back from the body decoded with its objects as objects. `JSON` (generated
+  in the serializer) names each json field's path: on the entry, in an embedded component, in a
+  repeatable's items (`*`), in a repeatable inside those, and in a dynamic zone's items of the
+  member holding it (`['__component' => uid]`). Nothing else in the body changes: a component, an
+  item or a zone sent as `{}` is read as before.
+- **Storage.** A json field is stored through `App\Casts\JsonCast` in place of Laravel's `array`
+  cast, on both API styles: it reads as the array cast does and encodes as it does, but leaves
+  Eloquent to compare the stored text, where the array cast compared two values by their arrays
+  and took a change between `{}` and `[]` for none, which was then not saved.
+- **Answers.** The serializer answers a json field from its stored text (`StrapiJson::read`),
+  decoded with an object PHP would read as a list kept an object; any other object is an array, as
+  the cast reads it.
+- **Draft and publish.** Publishing copied the draft's stored columns through `forceFill`, which
+  ran the json column's text through the cast again and stored it as a JSON string; the copy now
+  takes the stored columns as they are (`setRawAttributes`).
+
+Nothing changes for any other value: key order, numbers, `null`, scalars and lists at the top
+level, and how an answer escapes slashes and unicode are as before. A json column keeps its key
+order on SQLite (text) and PostgreSQL (`json`); MySQL's JSON column orders an object's keys itself,
+as it did before, so the test compares key order on SQLite and PostgreSQL only and the kinds of
+every value on all three. On MySQL the JSON column hands back normalised text, so a json field
+sent in an update is written again even when unchanged, which is harmless.
+
+**Tests:** `json-values.test.ts` (the JSON paths, the reads, the controllers, the cast, and
+StrapiJson's decoding and restoring run by PHP) and goldens (`LayoutSerializer.php` new),
+regeneration idempotent; `scripts/php/JsonObjectsTest.php` (CI's `json-objects` job over the
+`json-objects` fixture, on sqlite, mysql and pgsql) sends bodies as JSON text and checks the create
+and update answers and the single and list reads for a top-level and nested `{}` and `[]`, a mix,
+keys that look like indexes, a list of empty objects, deep nesting, a string, a number and null, a
+change between `{}` and `[]` saved, the json fields of an embedded component, a repeatable's items,
+a repeatable inside each, a dynamic zone's item, an empty component and item read as before, and a
+draft-and-publish type's draft and published version. SQLite and PostgreSQL ran locally; MySQL runs
+only in CI.
+
+Not done (the same loss, on paths this phase does not change):
+
+- **Versions published before this change.** They hold a json field (and a blocks field) as a JSON
+  string, and answer it as a string until the document is published again; there is no automatic
+  repair, since a JSON string is itself a valid json value. DEPLOY.md's Upgrading section tells the
+  operator to publish affected documents again.
+- **Rows that stored `[]` where `{}` was meant** before this change cannot be recovered.
+- **GraphQL.** A query reads an entry through the REST controller and decodes its answer to arrays
+  (`StrapiGraphql::dispatch`), so a json field's `{}` is answered `[]`; a mutation's variables are
+  decoded to arrays and sent on as JSON, so it writes `[]`.
+- **The admin's MCP tools** (`StrapiMcpContentManager::create` and `change`) write through
+  `fromWire` with the tool's arguments decoded to arrays.
+- **Data transfer.** The export decodes a json column to arrays (`StrapiExport::json`) and the
+  import decodes each archived record to arrays, so an archive carries `[]` for `{}` both ways.
+- **The Strapi storage layout** answers a json field through its cast and writes it from the body
+  decoded to arrays.
+- **The Laravel API style** validates and stores a json field from the body decoded to arrays and
+  answers it through the model's cast. Its admin and the Strapi API style's keep `{}` (JsonEditor
+  reads the stored text and saves objects as objects), and an admin save now goes through
+  JsonCast's comparison as well.
+
+
+## Phase 106 — an account still to be confirmed signs in as a wrong password while accounts are hidden (`adapter-filament`, `adapter-strapi`)
+
+Issue #140. With `CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE` on and email confirmation on, strapi-php told
+whether an address had an account by registration and sign-in together: registering address X
+with a password of the caller's own answers `{email, sent: true}` whether or not X has an account,
+and an existing account keeps its password; signing in as X with that password then answered 400
+`ApplicationError` "Your account email is not confirmed" when X was new, and 400 `ValidationError`
+"Invalid identifier or password" when it was not. The emitted `AuthController::login`
+(`users-permissions/auth.ts`) checked `confirmed` after the password whatever the setting.
+
+- **Sign-in.** With accounts hidden an account still to be confirmed answers its right password as
+  a wrong password and an unknown name do: 400 `ValidationError` "Invalid identifier or password",
+  the same body byte for byte and the same headers, by address (in any case) or by username, and
+  over GraphQL's `login`, which runs the same controller. With the setting off it answers Strapi's
+  `ApplicationError` "Your account email is not confirmed", as before.
+- **Throttle and time.** The sign-in turn is taken for the name given before any lookup
+  (`StrapiRateLimits::refuseNamed`), so a refused sign-in to an unconfirmed account takes one turn,
+  as a wrong password and an unknown name do, and the first attempt past the rate answers 429
+  for each alike. Every
+  sign-in already checked exactly one hash (`StrapiHashes::matches`, against the stand-in for no
+  account); the unconfirmed one checks the account's own and hashes nothing again, so it takes the
+  time a wrong password takes (the test compares the hash count and, at cost 11, the medians).
+- **The other answers**, checked for the same oracle with the setting on: recovery
+  (`forgot-password`) answers `{"ok":true}` for a registered, unconfirmed, blocked and unknown
+  address alike; the confirmation resend `{"email": ..., "sent": true}` alike; a used confirmation
+  code answers as an unknown one (400 "Invalid token"), and `reset-password` takes only a code; a
+  registered address registered again in another case is the registered one (stored lowercased)
+  and answers as a new address does, keeping its password, and one with spaces around it is
+  refused as an invalid email whether or not it is known. `change-password` and `GET`/`DELETE
+  /api/users/me` need a session that `StrapiActiveUser` refuses for an account still to be
+  confirmed (one is issued by `reset-password` only to whoever holds the mailbox). None needed a
+  change.
+- **Blocked.** A blocked account still answers "Your account has been blocked by an administrator"
+  after its right password, as Strapi does: a registration cannot set the password of an account
+  that exists, and one that makes a new account blocked (a project allowing `blocked` among the
+  register fields) makes it unconfirmed too, which answers first, so only whoever holds the
+  password learns it, and they could sign in were it not blocked. A blocked account still to be
+  confirmed answers as a wrong password.
+- **Confirming.** A refused sign-in no longer says the account waits on its email. The intended
+  flow: the client tells every refused sign-in to look for the confirmation mail and offers to send
+  it again through `send-email-confirmation`, whose answer is the same for every address and which
+  mails only an account still to be confirmed (within `CAMIS_ACCOUNT_MAIL_PER_HOUR`); following its
+  link confirms the account, which then signs in. DEPLOY.md says so, in the setting's section and
+  under Upgrading.
+- **Strapi.** Strapi's users-permissions answers a taken address ("Email or Username are already
+  taken"), an unconfirmed or blocked account after its right password, and a confirmed or blocked
+  account's resend ("Already confirmed", "User blocked") each in its own words, and the generated
+  project keeps them: equalising sign-in alone in the users-permissions extension would hide
+  nothing while registration names a taken address, and hiding that means replacing registration
+  and the resend and mailing a taken address instead, which the plugin does not do. The gap report
+  says so on every project (`accountExistence`, a downgrade). The Strapi storage layout of
+  strapi-php, whose own register and login answer Strapi's errors and do not read the setting,
+  reports `accountExistence` too.
+
+Unchanged: the setting off, the auth vectors CI records with it off, every answer without email
+confirmation (registration cannot be uniform then, as Phase 96's notes say), the blocked error, and
+what DEPLOY.md lists as still distinguishable apart from the unconfirmed error.
+
+Not done:
+
+- **The blocked error** stays told apart for whoever holds the password; hiding it would leave a
+  blocked owner without a reason, and the operator may prefer that. A decision, not a gap.
+- **Timing left as documented**: a new registration's insert, a stored hash of another cost (an
+  imported account until its first sign-in), the first sign-in for no account after the cache is
+  cleared (it makes the stand-in hash once), and account mail under mod_php or `artisan serve`.
+- **The Strapi target and the storage layout** keep Strapi's answers (reported, above).
+
+**Tests:** `scripts/php/AccountExistenceTest.php`, a new step of CI's `strapi-api` job that runs it
+on the job's database (sqlite, mysql and pgsql), covers the issue's sequence (register a new and a
+registered address with a chosen password, then sign in with it, equal to a wrong password and an
+unknown address byte for byte, and the registered account keeps its password), GraphQL's login, the
+setting off, the resend and a confirmed account signing in, the blocked cases, the throttle turns,
+one hash check on every refused sign-in, the timing, recovery, the resend and used codes, and an
+address in another case or with spaces; `users-permissions.test.ts`, `sessions.test.ts`
+(DEPLOY.md), the auth controller's golden (regenerated, a second run unchanged), the Strapi target's
+`account-existence.test.ts` and gap lists, and the storage layout's gap report. SQLite and
+PostgreSQL 16 ran locally (`AuthSecurityTest.php` on SQLite as well); MySQL runs only in CI.
 
 ---
 

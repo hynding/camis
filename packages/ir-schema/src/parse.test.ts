@@ -11,6 +11,33 @@ const doc = (overrides: Record<string, unknown>) => ({
 });
 
 describe("parseDocument", () => {
+  it("locates an endpoint's error by the endpoint's name", () => {
+    const r = parseDocument(
+      doc({
+        endpoints: [
+          {
+            name: "ArticleIngest",
+            contentType: "Article",
+            method: "POST",
+            path: "/articles/ingest",
+            crossOrigin: { headers: [] },
+          },
+        ],
+      }),
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors).toEqual([
+      {
+        code: "cross_origin_not_public",
+        message:
+          'endpoint "ArticleIngest" answers browsers from any origin (crossOrigin), so it must be public',
+        location: { rule: "ArticleIngest" },
+        path: ["endpoints", 0, "crossOrigin"],
+      },
+    ]);
+  });
+
   it("returns ok for a valid document", () => {
     const r = parseDocument(doc({}));
     expect(r.ok).toBe(true);
@@ -63,6 +90,30 @@ describe("parseDocument", () => {
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.errors.some((e) => e.code === "invalid_default_type")).toBe(true);
+  });
+
+  it("locates a decimal's digits a database cannot take at its content type and field", () => {
+    const r = parseDocument(
+      doc({
+        contentTypes: [
+          {
+            name: "Account",
+            kind: "collection",
+            fields: [{ type: "decimal", name: "balance", precision: 70, scale: 6 }],
+          },
+        ],
+      }),
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors).toEqual([
+      {
+        code: "invalid_decimal_digits",
+        message: "precision must be a whole number from 1 to 65",
+        location: { contentType: "Account", field: "balance" },
+        path: ["contentTypes", 0, "fields", 0, "precision"],
+      },
+    ]);
   });
 
   it("emits errors in deterministic (path) order", () => {
