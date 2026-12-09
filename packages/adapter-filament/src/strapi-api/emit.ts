@@ -2,6 +2,7 @@ import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { CapabilityGap, ContentType, Endpoint, IrDocument } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
 import { strapiAdminFiles } from "./admin/admin-api";
+import { emitCamisTokenCommand, TOKEN_COMMAND_PATH } from "./admin/token-command";
 import { adminTokenFiles } from "./admin/admin-tokens";
 import {
   emitStrapiImportTokensCommand,
@@ -711,6 +712,7 @@ const apiTokenFiles = (
     content: emitStrapiApiTokens({ contentTypes, fileModel }),
   },
   { path: "app/Http/Middleware/StrapiApiToken.php", content: emitStrapiApiTokenMiddleware() },
+  { path: TOKEN_COMMAND_PATH, content: emitCamisTokenCommand() },
   { path: "app/Http/Middleware/StrapiPublicRoute.php", content: emitStrapiPublicRoute() },
   ...emitApiTokenResourceFiles(),
 ];

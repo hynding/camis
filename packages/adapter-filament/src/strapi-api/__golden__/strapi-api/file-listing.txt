@@ -3,6 +3,7 @@ overwrite app/Auth/CamisAdminUserProvider.php
 overwrite app/Casts/JsonCast.php
 overwrite app/Console/Commands/CamisAdmin.php
 overwrite app/Console/Commands/CamisSchemaSync.php
+overwrite app/Console/Commands/CamisToken.php
 overwrite app/Console/Commands/StrapiExport.php
 overwrite app/Console/Commands/StrapiImport.php
 overwrite app/Console/Commands/StrapiImportAdmins.php

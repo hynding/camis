@@ -237,7 +237,8 @@ class ProductionSettingsTest extends TestCase
         $this->assertNotSame($old, $new);
         $this->assertSame(1, StrapiApiToken::where('name', 'site')->count());
         $this->fresh()->withToken($new)->getJson('/api/books')->assertOk();
-        $this->fresh()->withToken($old)->getJson('/api/notes')->assertForbidden();
+        // The old key verifies no more: it is answered as a token that does not verify.
+        $this->fresh()->withToken($old)->getJson('/api/notes')->assertUnauthorized();
     }
 
     public function test_camis_token_refuses_what_the_admin_would_not_make(): void
