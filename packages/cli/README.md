@@ -442,6 +442,25 @@ database made before this keeps its string columns until a migration changes the
   needs `trustProxies` (DEPLOY.md),
   and `camis scaffold` leaves Laravel's CORS off a cross-origin endpoint in
   `bootstrap/app.php` (`camis build` warns, with the lines, on an app scaffolded before).
+  Every answer of the `api` middleware group carries `X-Content-Type-Options`, `Referrer-Policy`,
+  `X-Frame-Options`, `Permissions-Policy` and, on JSON answers only (never the admin panel's
+  pages), a `Content-Security-Policy`, each set by its variable in `config/camis-http.php`
+  (`CAMIS_X_CONTENT_TYPE_OPTIONS`, `CAMIS_REFERRER_POLICY`, `CAMIS_X_FRAME_OPTIONS`,
+  `CAMIS_PERMISSIONS_POLICY`, `CAMIS_CONTENT_SECURITY_POLICY`; an empty one sends none), with
+  `Strict-Transport-Security` over https once `CAMIS_HSTS_MAX_AGE` is above 0
+  (`CAMIS_HSTS_INCLUDE_SUBDOMAINS`, `CAMIS_HSTS_PRELOAD` opt in); `CAMIS_FORCE_HTTPS=true`
+  redirects a plain http read with 308, refuses a write in Strapi's error body and makes URLs
+  https, behind a proxy only once `trustProxies` trusts it. `camis scaffold` registers both in
+  `bootstrap/app.php` (`camis build` warns on an app scaffolded before).
+  `CAMIS_REST_THROTTLE_PER_MINUTE` (off by default) bounds the content API per client address,
+  GraphQL included, and `CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE` (off by default) each API token,
+  whose requests the address's bucket does not count; a 429 carries `Retry-After`.
+  `php artisan camis:token <name> --type=read-only|full-access|custom --permissions=<JSON file>
+  --lifespan=7|30|90|unlimited [--description=] [--regenerate]` makes or rotates an API token as
+  the admin does and prints its key alone on stdout. The Strapi target reports
+  `securityHeaders` and `contentApiThrottle`; the Strapi storage layout serves the headers and
+  `CAMIS_FORCE_HTTPS` but not the throttle (`contentApiThrottle`) or API tokens. DEPLOY.md's
+  Production settings list them with the rest of a production `.env`.
   Each controller is a generated base under
   `app/Http/Controllers/Api/Generated/` plus a seed-mode subclass you may override. The Strapi
   API style adds a NOT NULL unique `username` column to `users`; run its migration against an
