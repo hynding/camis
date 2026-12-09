@@ -618,11 +618,13 @@ const productionSection = ({
   restThrottle,
   tokens,
   graphql,
+  adminPanel,
 }: {
   strapiApi: boolean;
   restThrottle: boolean;
   tokens: boolean;
   graphql: boolean;
+  adminPanel: boolean;
 }): string => `## Production settings
 
 Set these in the production \`.env\` before the app takes public traffic, then run
@@ -632,7 +634,7 @@ Set these in the production \`.env\` before the app takes public traffic, then r
 | --- | --- | --- |
 | \`APP_ENV\` | \`production\` | Laravel's production behaviour; \`local\` relaxes checks meant for development |
 | \`APP_DEBUG\` | \`false\` | With \`true\` an error answers with its stack trace, the environment and the queries |
-| \`APP_KEY\` | \`php artisan key:generate\` once, then kept | ${tokens ? "It encrypts sessions and cookies and the copy of each API token's key; a new one signs the admin panel out, loses those copies and, while `API_TOKEN_SALT` / `TRANSFER_TOKEN_SALT` are unset, makes every API and transfer token stop verifying, since the app key salts their hashes." : "It encrypts sessions and cookies; a new one signs the admin panel out."} |${tokens ? "\n| `API_TOKEN_SALT` | a long random value: set once and keep (`TRANSFER_TOKEN_SALT` too) | It salts each API token's hash in place of the app key; a new one makes every API token stop verifying |" : ""}
+| \`APP_KEY\` | \`php artisan key:generate\` once, then kept | ${tokens ? "It encrypts sessions and cookies and the copy of each API token's key; a new one signs the admin panel out, loses those copies and, while `API_TOKEN_SALT` / `TRANSFER_TOKEN_SALT` are unset, makes every API and transfer token stop verifying, since the app key salts their hashes." : adminPanel ? "It encrypts sessions and cookies; a new one signs the admin panel out." : "It encrypts sessions and cookies; a new one makes those already set unreadable."} |${tokens ? "\n| `API_TOKEN_SALT` | a long random value: set once and keep (`TRANSFER_TOKEN_SALT` too) | It salts each API token's hash in place of the app key; a new one makes every API token stop verifying |" : ""}
 | \`APP_URL\` | \`https://\` and the site's own address | Links, mails and redirects are built from it |
 | \`CACHE_STORE\` | \`database\` (Laravel's default), \`redis\` or \`memcached\` | Throttles count in the cache and must count atomically for parallel requests: not \`file\`, which does not, nor \`array\`, which keeps nothing between requests |${strapiApi ? "\n| `CAMIS_CORS_ORIGIN` | the frontends' origins, never `*` | `*` lets any site's pages call the API from a visitor's browser (see CORS) |" : ""}${restThrottle ? "\n| `CAMIS_JWT_LIFESPAN` | seconds a sign-in's token lasts | The Strapi API style signs its own tokens; Sanctum's expiry is not what bounds them |" : ""}
 
@@ -848,7 +850,7 @@ DB_PASSWORD=secret
 
 ${firstDeploy(layout)}
 
-${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
+${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
 
 Build locally (scaffold + \`camis build\` + \`composer install\`), upload the whole app
 directory, and point the document root at \`public/\` (or see Document root at the app directory). Laravel's \`.htaccess\` ships in
