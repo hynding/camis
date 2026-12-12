@@ -47,3 +47,13 @@ describe("formatRecord", () => {
     expect(text.endsWith("}\n")).toBe(true);
   });
 });
+
+describe("strapi-php.json", () => {
+  it("is a valid record in its own formatting, so the watcher can read and rewrite it", async () => {
+    const { readFileSync } = await import("node:fs");
+    const text = readFileSync(new URL("../strapi-php.json", import.meta.url), "utf8");
+    const parsed = parseRecord(JSON.parse(text));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(formatRecord(parsed.value)).toBe(text);
+  });
+});

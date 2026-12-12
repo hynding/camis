@@ -4779,6 +4779,35 @@ GraphqlTest and EmailApiTest; a served app (`php artisan serve`) was checked by 
 the same headers, the 429 with `Retry-After`, the redirect and refusal, HSTS behind a trusted proxy
 and a key captured from `camis:token` reading and refused.
 
+## Phase 109 — camis notices when strapi-php changes (`strapi-php-oracle`)
+
+**Why:** every Strapi vector camis checks was recorded from strapi-php, but nothing said which
+strapi-php commit, and nothing checked them again. strapi-php moved on 2026-11-18 (a missing
+relation target names locale `"null"`, as upstream) and camis did not follow.
+
+**What:**
+
+- `packages/strapi-php-oracle/strapi-php.json` records the strapi-php commit, its version, the day,
+  the toolchain (PHP, the oracle's Composer packages, the newest Laravel 12 and Filament 5) and the
+  suites verified.
+- `scripts/replay.ts` builds the oracle in a strapi-php checkout (the fixture types from
+  `strapiApiBundle`, only `strapi::` middlewares, strict relations) and replays all 31 suites, each on
+  a fresh database set up as it was recorded: locales, role grants, a custom token, an imported
+  archive and token tables, refresh mode, register fields, a mail sink, the webhook receiver and the
+  stand-in OAuth provider with a fresh certificate trusted through a CA bundle. `oracle-hook.mjs`
+  is `strapi-auth-hook.sh`'s strapi-php counterpart. `strapi-mcp-vectors.mjs --oracle` compares
+  against strapi-php without re-recording.
+- `.github/workflows/strapi-php-watch.yml` runs daily: unchanged, nothing; all verified suites pass,
+  a self-merged pull request moves the record; a verified suite differs, a `strapi-php-drift` issue;
+  the oracle cannot run, a `strapi-php-oracle-broken` issue. A failing suite the record never
+  verified needs recording and is not drift.
+- The replay's first run found the locale drift in five vector files; they and
+  `StrapiRelations::resolveEach` now say `"null"`.
+
+**Tests:** `record`, `outcome`, `compare`, `report`, `actions`, `runner-output` and `suites` (every
+`*-vectors.json` is replayed or listed as not replayed). The replay ran locally against strapi-php
+`3e98fbf`: 31 of 31 suites pass after the locale fix.
+
 ---
 
 ## Sequencing rationale (quick reference)

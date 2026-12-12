@@ -3,9 +3,9 @@
 // fresh camis database. With --record the runners write the expected files instead of comparing.
 //
 // usage: pnpm --filter @camis/strapi-php-oracle replay --strapi-php <checkout> [--suites a,b]
-//          [--out summary.json] [--port 1337] [--record]
+//          [--out summary.json] [--logs dir] [--port 1337] [--record]
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,7 @@ const { values } = parseArgs({
     out: { type: "string", default: "strapi-php-replay.json" },
     port: { type: "string", default: "1337" },
     record: { type: "boolean", default: false },
+    logs: { type: "string" },
   },
 });
 if (values["strapi-php"] === undefined) {
@@ -40,7 +41,11 @@ if (values["strapi-php"] === undefined) {
 const strapiPhp = resolve(values["strapi-php"]);
 const wanted = values.suites?.split(",");
 const suites = wanted === undefined ? SUITES : SUITES.filter((s) => wanted.includes(s.name));
-const workDir = mkdtempSync(join(tmpdir(), "strapi-php-oracle-"));
+const workDir =
+  values.logs === undefined
+    ? mkdtempSync(join(tmpdir(), "strapi-php-oracle-"))
+    : resolve(values.logs);
+mkdirSync(workDir, { recursive: true });
 
 const git = (...args: string[]): string =>
   execFileSync("git", args, { cwd: strapiPhp, encoding: "utf8" }).trim();

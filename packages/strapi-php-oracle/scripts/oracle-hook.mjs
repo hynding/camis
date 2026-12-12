@@ -15,7 +15,11 @@ if (origin === undefined || jwt === undefined || database === undefined) {
 const admin = async (method, path, body) => {
   const response = await fetch(`${origin}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json", Accept: "application/json" },
+    headers: {
+      Authorization: `Bearer ${jwt}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const text = await response.text();
@@ -65,14 +69,17 @@ const tokenId = async (path, name) => {
 };
 
 const lookups = {
-  reset: (username) => value("SELECT reset_password_token FROM up_users WHERE username = ?", username),
-  confirmation: (username) => value("SELECT confirmation_token FROM up_users WHERE username = ?", username),
+  reset: (username) =>
+    value("SELECT reset_password_token FROM up_users WHERE username = ?", username),
+  confirmation: (username) =>
+    value("SELECT confirmation_token FROM up_users WHERE username = ?", username),
   user: (username) => value("SELECT id FROM up_users WHERE username = ?", username),
   role: (type) => roleId(type),
 };
 
 // Tables strapi-php keeps expiry in, as Unix milliseconds.
-const expire = (table, name) => sql(`UPDATE ${table} SET expires_at = ? WHERE name = ?`, Date.now() - 60_000, name);
+const expire = (table, name) =>
+  sql(`UPDATE ${table} SET expires_at = ? WHERE name = ?`, Date.now() - 60_000, name);
 
 const hooks = {
   lookup: async (kind, name) => lookups[kind](name),
@@ -85,32 +92,70 @@ const hooks = {
     providers[name] = { ...providers[name], ...JSON.parse(json) };
     await admin("PUT", "/users-permissions/providers", { providers });
   },
-  block: async (username) => void sql("UPDATE up_users SET blocked = 1 WHERE username = ?", username),
+  block: async (username) =>
+    void sql("UPDATE up_users SET blocked = 1 WHERE username = ?", username),
   allow: async (action) => grant("authenticated", [`plugin::users-permissions.user.${action}`]),
   role: async (type, ...actions) => grant(type, actions),
   token: async (name, type, ...permissions) =>
-    (await admin("POST", "/admin/api-tokens", { name, type, permissions, lifespan: null, description: "" })).data
-      .accessKey,
+    (
+      await admin("POST", "/admin/api-tokens", {
+        name,
+        type,
+        permissions,
+        lifespan: null,
+        description: "",
+      })
+    ).data.accessKey,
   expire: async (name) => void expire("strapi_api_tokens", name),
-  revoke: async (name) => void (await admin("DELETE", `/admin/api-tokens/${await tokenId("/admin/api-tokens", name)}`)),
+  revoke: async (name) =>
+    void (await admin("DELETE", `/admin/api-tokens/${await tokenId("/admin/api-tokens", name)}`)),
   regenerate: async (name) =>
-    (await admin("POST", `/admin/api-tokens/${await tokenId("/admin/api-tokens", name)}/regenerate`)).data.accessKey,
+    (
+      await admin(
+        "POST",
+        `/admin/api-tokens/${await tokenId("/admin/api-tokens", name)}/regenerate`,
+      )
+    ).data.accessKey,
   "transfer-token": async (name, ...permissions) =>
-    (await admin("POST", "/admin/transfer/tokens", { name, permissions, lifespan: null, description: "" })).data
-      .accessKey,
+    (
+      await admin("POST", "/admin/transfer/tokens", {
+        name,
+        permissions,
+        lifespan: null,
+        description: "",
+      })
+    ).data.accessKey,
   "transfer-expire": async (name) => void expire("strapi_transfer_tokens", name),
   "transfer-revoke": async (name) =>
-    void (await admin("DELETE", `/admin/transfer/tokens/${await tokenId("/admin/transfer/tokens", name)}`)),
+    void (await admin(
+      "DELETE",
+      `/admin/transfer/tokens/${await tokenId("/admin/transfer/tokens", name)}`,
+    )),
   "transfer-regenerate": async (name) =>
-    (await admin("POST", `/admin/transfer/tokens/${await tokenId("/admin/transfer/tokens", name)}/regenerate`)).data
-      .accessKey,
+    (
+      await admin(
+        "POST",
+        `/admin/transfer/tokens/${await tokenId("/admin/transfer/tokens", name)}/regenerate`,
+      )
+    ).data.accessKey,
   webhook: async (name, url, headers, ...events) =>
-    void (await admin("POST", "/admin/webhooks", { name, url, headers: JSON.parse(headers), events })),
+    void (await admin("POST", "/admin/webhooks", {
+      name,
+      url,
+      headers: JSON.parse(headers),
+      events,
+    })),
   "webhook-disable": async (name) => {
     const { data } = await admin("GET", "/admin/webhooks");
     const hook = data.find((w) => w.name === name);
     const { name: n, url, headers, events } = hook;
-    await admin("PUT", `/admin/webhooks/${hook.id}`, { name: n, url, headers, events, isEnabled: false });
+    await admin("PUT", `/admin/webhooks/${hook.id}`, {
+      name: n,
+      url,
+      headers,
+      events,
+      isEnabled: false,
+    });
   },
 };
 
