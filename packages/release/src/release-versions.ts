@@ -29,9 +29,12 @@ export function checkReleaseVersions(manifests: ReleaseManifests): string[] {
   if (malformed.length > 0) return malformed.map(malformedVersion);
   return [
     ...camisMajorProblems(root),
-    ...workspace.filter((manifest) => manifest.version !== root.version).map((manifest) =>
-      `${manifest.path}: ${manifest.name} is ${manifest.version}, but camis is ${root.version} (${root.path}); every camis package shares one version`,
-    ),
+    ...workspace
+      .filter((manifest) => manifest.version !== root.version)
+      .map(
+        (manifest) =>
+          `${manifest.path}: ${manifest.name} is ${manifest.version}, but camis is ${root.version} (${root.path}); every camis package shares one version`,
+      ),
     ...strapiPluginProblems(strapiPlugin),
   ];
 }

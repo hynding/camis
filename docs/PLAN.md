@@ -4781,6 +4781,31 @@ and a key captured from `camis:token` reading and refused.
 
 ---
 
+## Phase 108 — tagged releases: one camis version at major 0, strapi-plugin-camis on Strapi's major (`release`)
+
+camis had no version (every manifest 0.0.0) and no way to cut a release; strapi-plugin-camis was
+0.1.0 although it plugs into Strapi 5. Rule (Steve, 2026-12-12): camis and every app or package in
+it start at major 0; the one exception is strapi-plugin-camis, whose major is Strapi's.
+
+- **`@camis/release`** (`packages/release`): `checkReleaseVersions` (root, every `packages/*` and
+  `apps/*` manifest share the root's version, at major 0; the plugin's major is the one its
+  `@strapi/strapi` peer range starts from; every version is MAJOR.MINOR.PATCH[-PRERELEASE]),
+  `parseReleaseTag`/`checkReleaseTag` (`vX.Y.Z` is camis, `strapi-plugin-camis@X.Y.Z` the plugin; a
+  tag must name its manifest's version), `changelogSection` (a version's `## [X.Y.Z]` notes),
+  `setManifestVersion` (rewrites the top-level version only, by text).
+- **`pnpm release check [--tag <tag>]`, `notes <tag>`, `version <camis|strapi-plugin-camis>
+  <version>`** (the last also updates the plugin's package-lock). CI's build job runs `check`.
+- **`.github/workflows/release.yml`** on those tags: check, tests, notes from `CHANGELOG.md` (or the
+  plugin's), a GitHub release (pre-release when the version has a `-`), the plugin's `npm pack`
+  attached; `npm publish` only when the repository has an `NPM_TOKEN` secret (`next` for
+  pre-releases). Steps in [`RELEASING.md`](./RELEASING.md).
+- Versions now: camis 0.1.0, strapi-plugin-camis 5.0.0.
+
+**Exit criteria:** `@camis/release` tests green; `pnpm release check` passes on master and fails
+on a package with another version, a camis major above 0 or a plugin off Strapi's major.
+
+---
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

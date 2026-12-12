@@ -1,6 +1,6 @@
 {
   "name": "strapi-plugin-camis",
-  "version": "0.1.0",
+  "version": "5.0.0",
   "description": "Push a Strapi project's content, media and settings to CAMIS, and pull them back.",
   "keywords": [
     "strapi",

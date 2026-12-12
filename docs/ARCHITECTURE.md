@@ -95,7 +95,9 @@ camis/
 │   ├── adapter-express/       # Express + Drizzle + React admin generate
 │   ├── ai-authoring/          # Authoring-time AI: NL → validated IR mutations
 │   ├── ai-runtime-spec/       # IR primitives for runtime AI features (neutral)
-│   └── cli/                   # `camis` CLI: build / import / validate / generate
+│   ├── cli/                   # `camis` CLI: build / import / validate / generate
+│   └── release/               # Release rules: one camis version at major 0, tags, changelog notes
+├── integrations/              # Code that runs inside other products (strapi-plugin-camis), versioned on its own
 ├── vendor/                    # Third-party code we vendor/patch (not pnpm-managed deps)
 ├── docs/
 │   ├── ARCHITECTURE.md        # this file
