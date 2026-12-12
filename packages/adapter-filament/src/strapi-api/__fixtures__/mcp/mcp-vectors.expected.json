@@ -231,10 +231,7 @@
         "event": "message",
         "data": {
           "result": {
-            "names": [
-              "list_tag",
-              "get_tag"
-            ],
+            "names": ["list_tag", "get_tag"],
             "inputs": {}
           },
           "jsonrpc": "2.0",
@@ -447,10 +444,7 @@
                 "default": "en",
                 "description": "Locale code. Available: en, fr. Defaults to \"en\".",
                 "type": "string",
-                "enum": [
-                  "en",
-                  "fr"
-                ]
+                "enum": ["en", "fr"]
               },
               "create_tag.properties.locale": {
                 "description": "This content type is not localized. Locale is ignored.",
@@ -460,10 +454,7 @@
                 "default": "en",
                 "description": "Locale code. Available: en, fr. Defaults to \"en\".",
                 "type": "string",
-                "enum": [
-                  "en",
-                  "fr"
-                ]
+                "enum": ["en", "fr"]
               }
             }
           },
@@ -1891,7 +1882,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "Tool \"update_post\" execution failed: Document with id \"nope\", locale \"\" not found"
+                "text": "Tool \"update_post\" execution failed: Document with id \"nope\", locale \"null\" not found"
               }
             ],
             "isError": true
