@@ -108,6 +108,14 @@ final class CamisSchemaSync
                 foreach ($plan['alters'] as $alter) {
                     $this->applyAlteration($alter['table'], $alter['blueprint'], $alter['callback']);
                 }
+            } elseif ($plan['creates'] === []) {
+                // A recorded migration that alters tables still declares their columns: a table created
+                // since it ran (a new link table, say) gets the columns it adds.
+                foreach ($plan['alters'] as $alter) {
+                    if ($schema->hasTable($alter['table'])) {
+                        $this->addMissingColumns($alter['table'], $alter['blueprint']);
+                    }
+                }
             }
         }
         foreach ($declared as $table => $columns) {
