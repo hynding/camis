@@ -252,6 +252,24 @@ importers:
         specifier: ^3.25.76
         version: 3.25.76
 
+  packages/strapi-php-oracle:
+    dependencies:
+      '@camis/adapter-kernel':
+        specifier: workspace:*
+        version: link:../adapter-kernel
+      '@camis/adapter-strapi':
+        specifier: workspace:*
+        version: link:../adapter-strapi
+      '@camis/expr':
+        specifier: workspace:*
+        version: link:../expr
+      '@camis/permissions':
+        specifier: workspace:*
+        version: link:../permissions
+      tsx:
+        specifier: ^4.22.4
+        version: 4.22.4
+
   packages/strapi-schema:
     dependencies:
       '@camis/adapter-kernel':

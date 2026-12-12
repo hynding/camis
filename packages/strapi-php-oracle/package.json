@@ -1,0 +1,23 @@
+{
+  "name": "@camis/strapi-php-oracle",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "replay": "tsx scripts/replay.ts",
+    "watch-strapi-php": "tsx scripts/watch.ts"
+  },
+  "dependencies": {
+    "@camis/adapter-kernel": "workspace:*",
+    "@camis/adapter-strapi": "workspace:*",
+    "@camis/permissions": "workspace:*",
+    "@camis/expr": "workspace:*",
+    "tsx": "^4.22.4"
+  }
+}
