@@ -1,5 +1,7 @@
 export { changelogSection } from "./changelog-section";
-export { parseReleaseTag, type ReleaseProduct, type ReleaseTag } from "./release-tag";
+export {
+  checkReleaseTag,
+  parseReleaseTag, type ReleaseProduct, type ReleaseTag } from "./release-tag";
 export {
   checkReleaseVersions,
   type PackageManifest,

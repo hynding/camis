@@ -1,3 +1,5 @@
+import type { ReleaseManifests } from "./release-versions";
+
 export type ReleaseProduct = "camis" | "strapi-plugin-camis";
 
 export interface ReleaseTag {
@@ -16,4 +18,13 @@ export function parseReleaseTag(tag: string): ReleaseTag {
   const strapiPlugin = STRAPI_PLUGIN_TAG.exec(tag)?.[1];
   if (strapiPlugin !== undefined) return { product: "strapi-plugin-camis", version: strapiPlugin };
   throw new Error(`Tag "${tag}" is neither vX.Y.Z (camis) nor strapi-plugin-camis@X.Y.Z`);
+}
+
+/** A tag is pushed after the version bump it releases; refuse one that names another version. */
+export function checkReleaseTag(tag: string, manifests: ReleaseManifests): string[] {
+  const { product, version } = parseReleaseTag(tag);
+  const manifest = product === "camis" ? manifests.root : manifests.strapiPlugin;
+  return manifest.version === version
+    ? []
+    : [`Tag ${tag} is ${product} ${version}, but ${manifest.path} says ${manifest.version}`];
 }
