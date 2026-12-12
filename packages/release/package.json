@@ -1,0 +1,18 @@
+{
+  "name": "@camis/release",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "release": "tsx src/bin.ts"
+  },
+  "dependencies": {
+    "tsx": "^4.22.4"
+  }
+}
