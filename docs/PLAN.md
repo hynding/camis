@@ -4808,6 +4808,22 @@ relation target names locale `"null"`, as upstream) and camis did not follow.
 `*-vectors.json` is replayed or listed as not replayed). The replay ran locally against strapi-php
 `3e98fbf`: 31 of 31 suites pass after the locale fix.
 
+## Phase 110 — `camis upgrade`: apps follow camis
+
+**Why:** `camis build` rewrites generated files, but an app scaffolded by an older camis also lacks
+the scaffold's later patches and packages, and only warned about them. Nothing recorded which camis
+built an app (hynding.net is pinned to commit `b55af6c`).
+
+**What:** `packages/cli/src/commands/upgrade.ts`. A clean git tree is required; the changelog
+between the app's version (`.camis/version.json`, or `--from`) and this one is printed; the scaffold
+patch registry (`SCAFFOLD_PATCHES`, per storage layout) is applied to the files that lack it, missing
+Composer packages are required, the project is rebuilt and the version recorded. `--dry` prints the
+patch diff and per-file regenerated line counts; a failure after writes prints the git and
+`migrate:rollback` steps back. Migrations run only with `--migrate`.
+
+**Tests:** `upgrade.test.ts` (patch planning per layout, unrecognised forms, packages, changelog
+range, line diff, dry run, version record, rollback hint, refusals) and `run.test.ts`.
+
 ---
 
 ## Sequencing rationale (quick reference)

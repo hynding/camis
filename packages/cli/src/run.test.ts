@@ -415,3 +415,29 @@ describe("run — new", () => {
     expect(config.targets[1].dialect).toBe("mysql");
   });
 });
+
+describe("run — upgrade", () => {
+  it("is listed in the usage", async () => {
+    const io: Io = { ...realIo("/p"), readFile: () => Promise.resolve("") };
+    await run(["help"], io);
+    expect(lines.join("\n")).toContain("camis upgrade");
+  });
+
+  it("reads --config and refuses an app outside git", async () => {
+    tmp = await mkdtemp(join(tmpdir(), "camis-upgrade-"));
+    await writeFile(
+      join(tmp, "app.config.json"),
+      JSON.stringify({
+        ir: "camis.json",
+        targets: [{ target: "filament", out: "app", apiStyle: "strapi", storageLayout: "strapi" }],
+      }),
+    );
+    const io: Io = {
+      ...realIo(tmp),
+      capture: () => Promise.resolve({ code: 128, stdout: "", stderr: "not a git repository" }),
+    };
+    const code = await run(["upgrade", "--config", join(tmp, "app.config.json"), "--dry"], io);
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain("git");
+  });
+});
