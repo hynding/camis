@@ -13,7 +13,7 @@ const record: OracleRecord = {
     laravel: "12.40.0",
     filament: "5.11.3",
   },
-  suites: ["populate", "i18n"],
+  suites: ["i18n", "populate"],
 };
 
 describe("parseRecord", () => {
