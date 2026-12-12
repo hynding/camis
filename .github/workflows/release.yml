@@ -1,0 +1,68 @@
+name: Release
+
+# Pushing a tag releases what it names (docs/RELEASING.md):
+#   vX.Y.Z                       camis: every workspace package, one version, major 0
+#   strapi-plugin-camis@X.Y.Z    the Strapi plugin, on Strapi's major
+# The tag must match the manifests and have a CHANGELOG section; the GitHub release carries that
+# section as its notes. The plugin's packed tarball is attached, and published to npm only when the
+# repository has an NPM_TOKEN secret.
+
+on:
+  push:
+    tags: ["v*", "strapi-plugin-camis@*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      PUBLISH_TO_NPM: ${{ secrets.NPM_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+          registry-url: "https://registry.npmjs.org"
+      - run: pnpm install --frozen-lockfile
+      - name: The tag matches the manifests
+        run: pnpm -s release check --tag "$TAG"
+      - name: Release notes from the changelog
+        run: pnpm -s release notes "$TAG" > "$RUNNER_TEMP/notes.md"
+      - name: Test camis
+        if: startsWith(github.ref_name, 'v')
+        run: |
+          pnpm lint
+          pnpm -r typecheck
+          pnpm -r test
+      - name: Build and pack strapi-plugin-camis
+        if: startsWith(github.ref_name, 'strapi-plugin-camis@')
+        working-directory: integrations/strapi-plugin-camis
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+          npm run verify
+          npm pack --pack-destination "$RUNNER_TEMP/assets"
+      - name: Create the GitHub release
+        run: |
+          mkdir -p "$RUNNER_TEMP/assets"
+          flags=(--title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag)
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          shopt -s nullglob
+          gh release create "$TAG" "${flags[@]}" "$RUNNER_TEMP"/assets/*
+      - name: Publish strapi-plugin-camis to npm
+        if: startsWith(github.ref_name, 'strapi-plugin-camis@') && env.PUBLISH_TO_NPM == 'true'
+        working-directory: integrations/strapi-plugin-camis
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          tag="latest"
+          case "$TAG" in *-*) tag="next" ;; esac
+          npm publish "$RUNNER_TEMP"/assets/*.tgz --access public --tag "$tag"

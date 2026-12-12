@@ -1,6 +1,6 @@
 {
   "name": "camis",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.13.1",
@@ -13,6 +13,7 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "release": "pnpm --filter @camis/release release",
     "prepare": "husky"
   },
   "devDependencies": {
