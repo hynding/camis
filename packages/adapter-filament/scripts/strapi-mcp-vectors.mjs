@@ -15,7 +15,8 @@
 // content as JSON, as that. Document ids and times differ between runtimes and runs, so a
 // document id compares by the order it first appeared in, and a time by being one.
 //
-// usage: strapi-mcp-vectors.mjs <origin> --hook CMD [--vectors F] [--expected F] [--record]
+// `--oracle` runs against strapi-php itself, as `--record` does, but compares instead of writing.
+// usage: strapi-mcp-vectors.mjs <origin> --hook CMD|--oracle [--vectors F] [--expected F] [--record]
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -31,11 +32,13 @@ const { values, positionals } = parseArgs({
     vectors: { type: "string", default: join(fixtures, "mcp-vectors.json") },
     expected: { type: "string", default: join(fixtures, "mcp-vectors.expected.json") },
     record: { type: "boolean", default: false },
+    oracle: { type: "boolean", default: false },
   },
 });
 const origin = positionals[0]?.replace(/\/$/, "");
-if (origin === undefined || (values.hook === undefined && !values.record)) {
-  console.error("usage: strapi-mcp-vectors.mjs <origin> --hook CMD [--record]");
+const onOracle = values.record || values.oracle;
+if (origin === undefined || (values.hook === undefined && !onOracle)) {
+  console.error("usage: strapi-mcp-vectors.mjs <origin> --hook CMD|--oracle [--record]");
   process.exit(2);
 }
 const { admin, steps } = JSON.parse(readFileSync(values.vectors, "utf8"));
@@ -203,13 +206,13 @@ const runHook = (words) => {
 };
 
 // camis's first admin is made by the hook: its IR may name no admin role to register one into.
-if (!values.record)
+if (!onOracle)
   runHook(["admin", admin.email, admin.password, admin.firstname, admin.lastname]);
 await signIn();
 const outcomes = [];
 for (const step of steps) {
   if (step.hook !== undefined) {
-    if (values.record) await adminCall(step.oracle);
+    if (onOracle) await adminCall(step.oracle);
     else runHook(step.hook);
     continue;
   }

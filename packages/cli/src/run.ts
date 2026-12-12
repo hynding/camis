@@ -5,6 +5,7 @@ import { generateCommand } from "./commands/generate";
 import { importCommand } from "./commands/import";
 import { newCommand } from "./commands/new";
 import { scaffoldCommand } from "./commands/scaffold";
+import { upgradeCommand } from "./commands/upgrade";
 import { validateCommand } from "./commands/validate";
 
 const USAGE = `camis — content-model build tool
@@ -30,7 +31,13 @@ Usage:
   camis develop  [--config camis.config.json] [--no-serve] [--target <out>]
                                                  (build, let every Strapi-style Filament app's
                                                   Content-Type Builder edit the content model, and
-                                                  serve one: --target's, or the first)`;
+                                                  serve one: --target's, or the first)
+  camis upgrade  [--config camis.config.json] [--dry] [--from <version>] [--migrate]
+                                                 (bring an app up to this camis: changelog,
+                                                  scaffold patches, packages, rebuild, version
+                                                  record in .camis/version.json; --dry shows the
+                                                  file diff; --from names the version an app with
+                                                  no record was built by)`;
 
 const flag = (args: string[], name: string, fallback: string): string => {
   const i = args.indexOf(name);
@@ -155,6 +162,14 @@ export const run = async (argv: string[], io: Io): Promise<number> => {
         bin: fileURLToPath(new URL("../bin/camis.mjs", import.meta.url)),
         serve: !rest.includes("--no-serve"),
         ...(target === undefined ? {} : { target }),
+      });
+    }
+    case "upgrade": {
+      const from = optionalFlag(rest, "--from");
+      return upgradeCommand(flag(rest, "--config", "camis.config.json"), io, {
+        dry: rest.includes("--dry"),
+        migrate: rest.includes("--migrate"),
+        ...(from === undefined ? {} : { from }),
       });
     }
     default:

@@ -1,9 +1,10 @@
 import { basename } from "node:path";
+import type { GenerationResult } from "@camis/adapter-kernel";
 import type { CapabilityGap } from "@camis/ir-schema";
 import { validate } from "@camis/ir-core";
 import { parseRolesFile, validateBundle, type Role } from "@camis/permissions";
 import type { Io } from "../io";
-import { loadConfig } from "../config";
+import { loadConfig, type TargetConfig } from "../config";
 import { adapterFor } from "../registry";
 import {
   warnUnlistedAuthProvider,
@@ -24,7 +25,11 @@ export const printGaps = (io: Io, gaps: CapabilityGap[]): boolean => {
 export const generateCommand = async (
   configPath: string,
   io: Io,
-  opts: { write: boolean },
+  opts: {
+    write: boolean;
+    /** Called with each target's generation, before it is written (camis upgrade's preview). */
+    onResult?: (target: TargetConfig, result: GenerationResult) => Promise<void>;
+  },
 ): Promise<number> => {
   const cfg = await loadConfig(io, configPath);
   if (!cfg.ok) {
@@ -96,6 +101,7 @@ export const generateCommand = async (
       exit = 1;
       continue;
     }
+    await opts.onResult?.(t, result);
     if (opts.write) {
       await io.materialize(result, t.out);
       if (cfg.value.protected !== undefined) {
