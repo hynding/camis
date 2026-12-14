@@ -6,6 +6,7 @@ declare(strict_types=1);
 namespace App\Http\Serializers;
 
 use App\Models\ActivitySession;
+use App\Support\StrapiItems;
 
 final class ActivitySessionSerializer
 {
@@ -63,10 +64,14 @@ final class ActivitySessionSerializer
         }
         $children = [];
         if (self::given($data, ['quantities'])) {
-            $children['quantities'] = array_map(fn (array $row) => array_filter([
-                'amount' => self::dig($row, ['amount']),
-                'unit' => self::dig($row, ['unit']),
-            ], fn ($v) => $v !== null), array_filter(is_array(self::dig($data, ['quantities'])) ? self::dig($data, ['quantities']) : [], 'is_array'));
+            $children['quantities'] = array_map(fn (array $row, int|string $i) => [
+                '_position' => (int) $i,
+                ...(is_int($row['id'] ?? null) || is_string($row['id'] ?? null) ? ['id' => $row['id']] : []),
+                ...self::named($row, [
+                    'amount' => [['amount'], self::dig($row, ['amount'])],
+                    'unit' => [['unit'], self::dig($row, ['unit'])],
+                ]),
+            ], array_filter(is_array(self::dig($data, ['quantities'])) ? self::dig($data, ['quantities']) : [], 'is_array'), array_keys(array_filter(is_array(self::dig($data, ['quantities'])) ? self::dig($data, ['quantities']) : [], 'is_array')));
         }
 
         return ['columns' => $columns, 'children' => $children];
@@ -75,8 +80,7 @@ final class ActivitySessionSerializer
     public static function syncChildren(ActivitySession $m, array $children): void
     {
         if (array_key_exists('quantities', $children)) {
-            $m->quantities()->delete();
-            $m->quantities()->createMany($children['quantities']);
+            StrapiItems::sync($m->quantities(), $children['quantities'], false, 'quantities');
         }
     }
 
@@ -122,5 +126,18 @@ final class ActivitySessionSerializer
         }
 
         return true;
+    }
+
+    /** The columns a zone's item names, each given as [its key path, its value]. */
+    private static function named(array $item, array $columns): array
+    {
+        $named = [];
+        foreach ($columns as $column => [$path, $value]) {
+            if (self::given($item, $path)) {
+                $named[$column] = $value;
+            }
+        }
+
+        return $named;
     }
 }

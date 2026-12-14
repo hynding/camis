@@ -43,6 +43,8 @@ export interface WireChild {
   relations: WireComponentRelation[];
   /** Repeatables inside its items, each a table of their own; keyed relative to the item. */
   children: WireChild[];
+  /** Its items keep the order and the ids they were sent with (Laravel's layout). */
+  sequenced?: true;
   private?: true;
 }
 /**
@@ -245,6 +247,7 @@ export const wireShape = (
       fileModel === undefined ? [] : child.media.map((m) => itemMedia(m, t.component, fileModel)),
     relations: child.relations.map((r) => asWireRelation(r)),
     children: t.tables.map((nested, i) => wireChild(nested, child.children[i]!, false)),
+    ...(child.sequenced === true ? { sequenced: true as const } : {}),
     scalars: t.scalars
       .filter((s) => fileModel === undefined || s.field.type !== "media")
       .map((s) => ({

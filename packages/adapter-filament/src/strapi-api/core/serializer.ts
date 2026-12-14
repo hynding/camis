@@ -1,6 +1,7 @@
 import type { StorageLayout } from "@camis/adapter-kernel";
+import { SEQUENCE_COLUMN } from "../../components";
 import { PHP_MARKER } from "../../hooks/names";
-import { itemsLinkAnything } from "./items-runtime";
+import { itemsLinkAnything, writtenByItems } from "./items-runtime";
 import { morphEntry } from "./morphs";
 import type {
   WireChild,
@@ -295,6 +296,7 @@ const itemRows = (
   indent: string,
   at: string,
 ): string => {
+  if (c.sequenced === true) return sequencedRows(c, value, level, indent, at);
   const row = level === 1 ? "$row" : `$row${level}`;
   // An item's index is read only where a decimal in it, which a refusal names by it, needs it.
   const index = statesDigits(c) ? (level === 1 ? "$i" : `$i${level}`) : undefined;
@@ -322,6 +324,63 @@ ${indent}], fn ($v) => $v !== null), ${items})`
 ${parts.join("\n")}
 ${indent}], fn ($v) => $v !== null), ${items}, array_keys(${items}))`;
 };
+
+/**
+ * A repeatable's items that keep the order and ids they were sent with, as Strapi keeps them: each
+ * item's place, its id when sent, the columns it names (an explicit null clears one on an item kept
+ * by its id, and what it leaves out stays), its links as sent, null included, and the items of the
+ * repeatables it names. `StrapiItems::sync` keeps, makes and removes the rows.
+ */
+const sequencedRows = (
+  c: WireChild,
+  value: string,
+  level: number,
+  indent: string,
+  at: string,
+): string => {
+  const row = level === 1 ? "$row" : `$row${level}`;
+  const index = level === 1 ? "$i" : `$i${level}`;
+  const itemAt = `${at}(string) ${index}, `;
+  const l1 = `${indent}${UNIT}`;
+  const l2 = `${l1}${UNIT}`;
+  const links = [...c.media, ...c.relations];
+  const parts = [
+    `${l1}'${SEQUENCE_COLUMN}' => (int) ${index},`,
+    `${l1}...(is_int(${row}['id'] ?? null) || is_string(${row}['id'] ?? null) ? ['id' => ${row}['id']] : []),`,
+    ...(c.scalars.length === 0
+      ? []
+      : [
+          `${l1}...self::named(${row}, [\n${c.scalars
+            .map(
+              (s) => `${l2}'${s.column}' => [[${quoted(s.key)}], ${takenValue(s, row, itemAt)}],`,
+            )
+            .join("\n")}\n${l1}]),`,
+        ]),
+    ...(links.length === 0
+      ? []
+      : [
+          `${l1}'__links' => array_intersect_key(${row}, [${[...new Set(links.map((r) => r.key.split(".")[0]))].map((k) => `'${k}' => true`).join(", ")}]),`,
+        ]),
+    ...(c.children.length === 0
+      ? []
+      : [
+          `${l1}'__children' => array_filter([\n${c.children
+            .map(
+              (n) =>
+                `${l2}'${n.relation}' => self::given(${row}, [${quoted(n.key)}]) ? ${itemRows(n, `self::dig(${row}, [${quoted(n.key)}])`, level + 1, l2, `${itemAt}${quoted(n.key)}, `)} : null,`,
+            )
+            .join("\n")}\n${l1}], fn ($v) => $v !== null),`,
+        ]),
+  ];
+  const items = `array_filter(is_array(${value}) ? ${value} : [], 'is_array')`;
+  return `array_map(fn (array ${row}, int|string ${index}) => [
+${parts.join("\n")}
+${indent}], ${items}, array_keys(${items}))`;
+};
+
+/** Whether a repeatable, or one inside its items, names its items' columns as a zone's do. */
+const namesColumns = (c: WireChild): boolean =>
+  (c.sequenced === true && c.scalars.length > 0) || c.children.some(namesColumns);
 
 /** Whether an item, or an item of a repeatable inside it, writes a decimal stating its digits. */
 const statesDigits = (c: Pick<WireChild, "scalars" | "children">): boolean =>
@@ -446,12 +505,16 @@ const zoneHelper = `
 const syncBody = (children: WireChild[], indent: string): string =>
   children
     .map((c) =>
-      !itemsLinkAnything(c)
+      c.sequenced === true
         ? `${indent}if (array_key_exists('${c.relation}', $children)) {
+${indent}${UNIT}StrapiItems::sync($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)}, '${c.key[c.key.length - 1]}');
+${indent}}`
+        : !itemsLinkAnything(c)
+          ? `${indent}if (array_key_exists('${c.relation}', $children)) {
 ${indent}${UNIT}$m->${c.relation}()->delete();
 ${indent}${UNIT}$m->${c.relation}()->createMany($children['${c.relation}']);
 ${indent}}`
-        : `${indent}if (array_key_exists('${c.relation}', $children)) {
+          : `${indent}if (array_key_exists('${c.relation}', $children)) {
 ${indent}${UNIT}StrapiItems::replace($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)});
 ${indent}}`,
     )
@@ -694,9 +757,12 @@ export const emitSerializer = (shape: WireShape, layout: StorageLayout = "larave
   );
   const givenHelperBody =
     shape.scalars.length === 0 && shape.children.length === 0 && !zoneItemsRead ? "" : givenHelper;
-  const namedHelperBody = zones.some((z) => z.members.some((m) => m.scalars.length > 0))
-    ? namedHelper
-    : "";
+  const namedHelperBody =
+    zones.some((z) =>
+      z.members.some((m) => m.scalars.length > 0 || m.children.some(namesColumns)),
+    ) || shape.children.some(namesColumns)
+      ? namedHelper
+      : "";
   const zoneHelperBody = zones.length === 0 ? "" : zoneHelper;
   const epochHelperBody = hasTimestamp(shape, zones) ? epochHelper : "";
   const decimalHelperBody = writesScalar(shape, zones, (s) => s.digits !== undefined)
@@ -707,7 +773,7 @@ export const emitSerializer = (shape: WireShape, layout: StorageLayout = "larave
     ...(decimalHelperBody === ""
       ? []
       : ["\nuse App\\Support\\DecimalDigits;", "\nuse App\\Support\\StrapiError;"]),
-    ...(shape.children.some(itemsLinkAnything) ? ["\nuse App\\Support\\StrapiItems;"] : []),
+    ...(shape.children.some(writtenByItems) ? ["\nuse App\\Support\\StrapiItems;"] : []),
     ...(json ? ["\nuse App\\Support\\StrapiJson;"] : []),
     ...(zones.length === 0 ? [] : ["\nuse App\\Support\\StrapiZones;"]),
   ].join("");

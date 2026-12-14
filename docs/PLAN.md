@@ -4880,8 +4880,31 @@ Tested by `controller.test.ts` (204 after the grant, inbound unlinks), `populate
 `validation.test.ts` (the assigned check), the regenerated goldens and vectors, and
 `scripts/php/RequestBodyTest.php` (a new step of the boot workflow). `strapi-api-smoke.sh` now
 expects 204 for a cross-owner delete and checks the note is still there. With these, Sitlab passes
-12 of 13 fixtures; the last expects component ids kept in request order on write, which CAMIS
-deliberately does not do (Phase 36) and is left open.
+12 of 13 fixtures; the last expects a repeatable's ids and order kept on write, which Phase 112
+adds.
+
+## Phase 112 — a repeatable keeps its ids and the order it was sent in (`adapter-filament`)
+
+Strapi keeps a repeatable's items by id: an item sent with its id is that item, updated (a field
+left out stays, an explicit null clears it); one sent without an id is new; one not sent is gone;
+the items come back in the order they were sent. An id that is not one of the entry's items answers
+400 `ApplicationError` "Some of the provided components in {key} are not related to the entity".
+camis replaced every item on each write and read them back by id, so ids changed and the order was
+the order of creation. Phase 36's "a write that sends the id back is accepted, the id ignored" no
+longer holds for a repeatable on the Laravel storage layout.
+
+Each repeatable's table (the Laravel layout only; the Strapi layout already has `order` in its join
+table, and a zone member keeps its `position`) gains `_position`, a nullable unsigned integer. It
+starts with `_` so it can never be a field's column (field names match `^[a-z][A-Za-z0-9]*$`), and a
+repeatable may still have a field named `position`. The serializer writes each item's place and
+id; `StrapiItems::sync` keeps the items sent by id, makes the new ones, deletes the rest and throws
+the 400 for an unknown id, nested repeatables included. Reads order by `_position`, then `id`. A
+row made without a place (the admin, a seeder) goes after the items already there; the admin
+Repeater orders by the column. Import writes each item's place from the archive's order and export
+reads it back in that order. `camis:schema-sync` adds the column to a site built before this.
+
+Exit: unit tests and goldens; `ComponentIdTest.php` keeps ids, order, explicit nulls and the 400 in
+the `strapi-api` boot job; Sitlab passes 13 of 13 fixtures.
 
 ---
 

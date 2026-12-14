@@ -13,6 +13,7 @@ class LedgerEntries extends Model
     protected $table = 'ledgers_entries';
 
     protected $fillable = [
+        '_position',
         'memo',
         'amount',
     ];
@@ -22,5 +23,16 @@ class LedgerEntries extends Model
         return [
             'amount' => \App\Casts\DecimalDigitsCast::class.':20,6',
         ];
+    }
+
+    /** A row made without a place goes after the items already there. */
+    protected static function booted(): void
+    {
+        static::creating(function (self $item): void {
+            if ($item->getAttribute('_position') === null) {
+                $last = static::query()->where('ledger_id', $item->getAttribute('ledger_id'))->max('_position');
+                $item->setAttribute('_position', $last === null ? 0 : (int) $last + 1);
+            }
+        });
     }
 }
