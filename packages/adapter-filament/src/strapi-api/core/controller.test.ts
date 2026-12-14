@@ -227,6 +227,44 @@ describe("strapi-api controllers", () => {
     expect(php).toContain("        abort(404);\n    }");
     expect(php).not.toContain("->forUser(");
   });
+
+  // Strapi's core delete answers 204 whether or not the document was there (strapi-php's
+  // collection-type controller does the same); a row the caller may not see is one it cannot find.
+  it("answers the delete of a document it cannot find with 204, after the route's grant", () => {
+    const php = emitGeneratedController({
+      shape: wireShape(doc, ct("Note"), ["owner_id"]),
+      ct: ct("Note"),
+      assigns: ["owner"],
+      secured: true,
+      scoped: true,
+    });
+    const destroy = php.slice(php.indexOf("public function destroy"));
+    expect(destroy.indexOf("$this->authorize('deleteAny', Note::class);")).toBeLessThan(
+      destroy.indexOf("->where(self::KEY, $key)->first();"),
+    );
+    expect(destroy).toContain(
+      "        if ($m === null || ! Gate::allows('view', $m)) {\n            return response()->json(null, 204);\n        }",
+    );
+    expect(destroy).not.toContain("abort(404)");
+  });
+
+  // Strapi keeps a to-one link in a link table that the delete empties; a foreign key here that
+  // has no ON DELETE of its own would refuse the delete instead.
+  it("clears the nullable keys that point at the row before deleting it", () => {
+    const php = emitGeneratedController({
+      shape: wireShape(doc, ct("Tag"), []),
+      ct: ct("Tag"),
+      assigns: [],
+      inbound: [{ model: "Note", column: "tag_id" }],
+      secured: false,
+      scoped: false,
+    });
+    const destroy = php.slice(php.indexOf("public function destroy"));
+    expect(destroy).toContain(
+      "            \\App\\Models\\Note::query()->where('tag_id', $m->getKey())->update(['tag_id' => null]);\n            $m->delete();",
+    );
+    expect(destroy.indexOf("DB::transaction(")).toBeLessThan(destroy.indexOf("$m->delete();"));
+  });
 });
 
 describe("strapi storage layout controllers", () => {

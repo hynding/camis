@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HTTP round trip against a running strapi-style app: register → login → CRUD/upsert → cross-owner 404.
+# HTTP round trip against a running strapi-style app: register → login → CRUD/upsert → cross-owner 404 (delete 204, nothing goes).
 set -euo pipefail
 BASE="${1:?usage: strapi-api-smoke.sh <base-url e.g. http://127.0.0.1:8765/api>}"
 
@@ -87,7 +87,9 @@ APUT=$(req PUT /activities/a1 "$TA" '{"data":{"name":"run harder"}}')
 # Cross-owner: bob cannot see, update, or delete alice's note; PUT on her key is 404, not create
 [[ "$(req GET /notes/n1 "$TB" | status)" == "404" ]] || fail "cross-owner show"
 [[ "$(req PUT /notes/n1 "$TB" '{"data":{"text":"steal"}}' | status)" == "404" ]] || fail "cross-owner put"
-[[ "$(req DELETE /notes/n1 "$TB" | status)" == "404" ]] || fail "cross-owner delete"
+# Strapi answers a delete it cannot find with 204; alice's note must still be there.
+[[ "$(req DELETE /notes/n1 "$TB" | status)" == "204" ]] || fail "cross-owner delete"
+[[ "$(req GET /notes/n1 "$TA" | status)" == "200" ]] || fail "cross-owner delete removed the note"
 [[ "$(req GET /notes "$TB" | body | jq '.data|length')" == "0" ]] || fail "bob list empty"
 
 [[ "$(req DELETE /notes/n1 "$TA" | status)" == "204" ]] || fail "delete"

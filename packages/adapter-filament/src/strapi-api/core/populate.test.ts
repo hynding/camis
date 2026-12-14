@@ -204,9 +204,22 @@ describe("link order", () => {
 });
 
 describe("relations a grant assigns", () => {
-  it("are not read from the body, so a caller cannot hand a row to another user", () => {
+  it("are never linked from the body, so a caller cannot hand a row to another user", () => {
     expect(controller("Note")).toContain(
-      "$links = StrapiRelations::read(array_diff_key((array) $request->input('data', []), ['owner' => true]), NoteSerializer::FIELDS, $request->user());",
+      "$links = StrapiRelations::read((array) $request->input('data', []), NoteSerializer::FIELDS, $request->user(), assigned: ['owner']);",
+    );
+    expect(content("app/Support/StrapiRelations.php")).toContain(
+      "if (in_array((string) $key, $assigned, true)) {\n                continue;",
+    );
+  });
+
+  // Strapi's validator (throwRestrictedRelations) refuses a relation key whose target the caller
+  // may not read before the service fills the owner, so a body naming an owner it cannot read
+  // is a 400, not silently dropped.
+  it("are still refused as an invalid key when the caller may not read their target", () => {
+    const read = content("app/Support/StrapiRelations.php");
+    expect(read.indexOf('throw StrapiError::validation("Invalid key {$key}"')).toBeLessThan(
+      read.indexOf("if (in_array((string) $key, $assigned, true)) {"),
     );
   });
 });

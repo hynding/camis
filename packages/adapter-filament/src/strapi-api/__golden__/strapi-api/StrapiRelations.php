@@ -11,11 +11,14 @@ use Illuminate\Database\Eloquent\Model;
 final class StrapiRelations
 {
     /**
-     * The relation keys of a request's data, resolved to target ids.
+     * The relation keys of a request's data, resolved to target ids. A key a grant assigns
+     * ($assigned) is the caller's whatever the body says: Strapi still refuses it when the caller
+     * may not read its target ("Invalid key"), and otherwise it is left to the grant.
      *
+     * @param list<string> $assigned
      * @return array<string, array{relation: array, set: ?list<int>, connect: list<array{id: int, position: ?array}>, disconnect: list<int>}>
      */
-    public static function read(array $data, array $fields, ?Authenticatable $viewer, ?string $locale = null): array
+    public static function read(array $data, array $fields, ?Authenticatable $viewer, ?string $locale = null, array $assigned = []): array
     {
         $links = [];
         foreach ($fields as $key => $relation) {
@@ -38,6 +41,9 @@ final class StrapiRelations
             }
             if (! StrapiQuery::readable($relation, $viewer)) {
                 throw StrapiError::validation("Invalid key {$key}", ['key' => $key, 'path' => $key, 'source' => 'body']);
+            }
+            if (in_array((string) $key, $assigned, true)) {
+                continue;
             }
             // A target that keeps locales is linked in the writer's locale, else in its default one.
             $relation['locale'] = $relation['localized'] ? ($locale ?? StrapiLocales::default()) : null;

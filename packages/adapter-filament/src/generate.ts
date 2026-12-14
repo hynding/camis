@@ -206,6 +206,7 @@ export const filamentAdapter: GenerateAdapter = {
       bundle: ir,
       emitted,
       fkNames: rel.fkNames,
+      fkColumns: storage === "strapi" ? undefined : rel.fkColumns,
       versioned,
       localized,
       media: media.file,

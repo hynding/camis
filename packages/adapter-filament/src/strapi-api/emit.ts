@@ -32,7 +32,12 @@ import {
   STRAPI_ACCOUNTS_PATH,
   STRAPI_OWNED_ROWS_PATH,
 } from "./users-permissions/account-deletion";
-import { emitGeneratedController, emitProtectedController } from "./core/controller";
+import {
+  emitGeneratedController,
+  emitProtectedController,
+  type InboundLink,
+} from "./core/controller";
+import type { ForeignKeyColumn } from "../relations";
 import { emitHasDraftAndPublish, emitStrapiDocuments } from "./core/draft-publish-runtime";
 import {
   CONFIGURE_VIEW_PATH,
@@ -261,6 +266,11 @@ export interface StrapiApiInput {
   bundle: IrBundle;
   emitted: ContentType[];
   fkNames: Map<string, string[]>;
+  /**
+   * Each type's foreign key columns (`resolveRelations`), so a delete can clear the keys on
+   * other tables that point at the row (Laravel storage only).
+   */
+  fkColumns?: Map<string, ForeignKeyColumn[]> | undefined;
   /** Draft-and-publish content types kept as two rows per document (`draftPublishPlan`). */
   versioned?: ReadonlySet<string>;
   /** Localized content types kept as one row per locale (`localizationPlan`). */
@@ -332,6 +342,20 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   const adminScoped = new Set<string>();
   const fileModel = input.media === undefined ? undefined : filamentNames(input.media).model;
 
+  // A nullable key that would block a delete (one with no ON DELETE of its own) is cleared first.
+  const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
+  const inbound = new Map<string, InboundLink[]>();
+  for (const [holder, keys] of input.fkColumns ?? []) {
+    const holderType = byName.get(holder);
+    if (holderType === undefined) continue;
+    for (const key of keys) {
+      if (key.onDelete !== "" || !key.definition.includes("->nullable()")) continue;
+      inbound.set(key.references, [
+        ...(inbound.get(key.references) ?? []),
+        { model: filamentNames(holderType).model, column: key.column },
+      ]);
+    }
+  }
   const shapes = new Map<string, WireShape>();
   let uniqueDigits = false;
   for (const ct of emitted) {
@@ -358,6 +382,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
         shape,
         ct,
         assigns: perm.assigns.get(ct.name) ?? [],
+        inbound: inbound.get(ct.name) ?? [],
         secured,
         scoped: secured,
         rules: entity.constant,

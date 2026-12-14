@@ -131,7 +131,11 @@ ${reload(NESTED_STMT)}
             return response()->json(['data' => ${S}::toWire($fresh)]);
         }
 ${createBranch}`,
-    destroyBody: `        $m = $this->find($request, $key);
+    destroyBody: `${auth(`$this->authorize('deleteAny', ${M}::class);`)}        $m = $this->scoped($request)->where(self::KEY, $key)->first();
+        // Strapi deletes a document it cannot find as any other: 204, and nothing goes.
+        if ($m === null${secured ? ` || ! Gate::allows('view', $m)` : ""}) {
+            return response()->json(null, 204);
+        }
 ${auth(`$this->authorize('delete', $m);`)}        DB::transaction(function () use ($m): void {
 ${NESTED_STMT}StrapiComponents::deleteAll($m, ${MAP});
 ${unlinks === "" ? "" : `${unlinks}\n`}${NESTED_STMT}$m->delete();

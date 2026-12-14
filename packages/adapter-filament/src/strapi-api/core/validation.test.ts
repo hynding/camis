@@ -120,7 +120,7 @@ describe("entity validation", () => {
         ?.content ?? "";
     expect(profile).toContain("'displayName' => ['type' => 'string', 'required' => true],");
     expect(profile).not.toContain("'owner' => ['type' => 'relation'");
-    expect(profile).toContain("'owner' => true");
+    expect(profile).toContain("assigned: ['owner']");
     const store = profile.slice(profile.indexOf("public function store("));
     expect(store.indexOf("$m->owner_id = $request->user()?->id;")).toBeGreaterThan(
       store.indexOf("new Profile($wire['columns'])"),
