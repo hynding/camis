@@ -350,12 +350,19 @@ class NullClearsTest extends TestCase
     public function test_a_field_the_grant_assigns_cannot_be_cleared_or_changed_by_the_client(): void
     {
         $other = User::factory()->create(['username' => 'other']);
-        $made = $this->api('POST', 'profiles', ['displayName' => 'Me', 'bio' => 'Hi', 'owner' => null])->assertCreated()->json('data.documentId');
+        // The caller may not read accounts, so naming the key at all, even as null, is refused as
+        // strapi-php refuses it.
+        $this->api('POST', 'profiles', ['displayName' => 'Me', 'bio' => 'Hi', 'owner' => null])
+            ->assertStatus(400)->assertJsonPath('error.message', 'Invalid key owner');
+        $this->assertSame(0, Profile::query()->count());
+        $made = $this->api('POST', 'profiles', ['displayName' => 'Me', 'bio' => 'Hi'])->assertCreated()->json('data.documentId');
         $this->assertSame($this->user->getKey(), (int) Profile::query()->where('document_id', $made)->value('owner_id'));
 
-        $this->api('PUT', "profiles/{$made}", ['bio' => null, 'owner' => null])->assertOk()->assertJsonPath('data.bio', null);
-        $this->assertSame($this->user->getKey(), (int) Profile::query()->where('document_id', $made)->value('owner_id'));
-        $this->api('PUT', "profiles/{$made}", ['owner' => $other->getKey()])->assertOk();
+        $this->api('PUT', "profiles/{$made}", ['bio' => null, 'owner' => null])
+            ->assertStatus(400)->assertJsonPath('error.message', 'Invalid key owner');
+        $this->api('PUT', "profiles/{$made}", ['owner' => $other->getKey()])
+            ->assertStatus(400)->assertJsonPath('error.message', 'Invalid key owner');
+        $this->api('PUT', "profiles/{$made}", ['bio' => null])->assertOk()->assertJsonPath('data.bio', null);
         $this->assertSame($this->user->getKey(), (int) Profile::query()->where('document_id', $made)->value('owner_id'));
     }
 }
