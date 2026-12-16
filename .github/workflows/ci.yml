@@ -17,6 +17,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: pnpm -s release check
       - run: pnpm -r typecheck
       - run: pnpm -r test
 
@@ -64,7 +65,8 @@ jobs:
         options: >-
           --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
     env:
-      CAMIS_TEST_MYSQL_URL: mysql://root:camis@127.0.0.1:3306/camis
+      # allowPublicKeyRetrieval: see adapter-express-boot.yml; mysql2 3.26 and later need it here too.
+      CAMIS_TEST_MYSQL_URL: mysql://root:camis@127.0.0.1:3306/camis?allowPublicKeyRetrieval=true
       CAMIS_TEST_POSTGRES_URL: postgres://postgres:camis@127.0.0.1:5432/camis
     steps:
       - uses: actions/checkout@v4

@@ -47,7 +47,7 @@ final class CamisToken extends Command
             $type = $this->type($existing);
             $permissions = $this->permissions($type, $existing);
             $lifespan = $this->lifespan($existing);
-            $description = $this->option('description') ?? $existing?->description ?? '';
+            $description = $this->option('description') ?? $existing->description ?? '';
             self::fits('--description', $description);
             $key = $existing === null
                 ? StrapiApiTokens::create(['name' => $name, 'description' => $description, 'type' => $type, 'lifespan' => $lifespan, 'permissions' => $permissions])['accessKey']
@@ -76,7 +76,7 @@ final class CamisToken extends Command
 
     private function type(?StrapiApiToken $existing): string
     {
-        $type = $this->option('type') ?? $existing?->type ?? 'read-only';
+        $type = $this->option('type') ?? $existing->type ?? 'read-only';
         if (! in_array($type, StrapiApiTokens::TYPES, true)) {
             throw new InvalidArgumentException("--type must be read-only, full-access or custom, not \"{$type}\"");
         }
