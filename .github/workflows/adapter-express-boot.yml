@@ -36,10 +36,13 @@ jobs:
           node-version-file: ".nvmrc"
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # MySQL 8.4 signs root in with caching_sha2_password, which over a connection without TLS needs
+      # the server's RSA key. mysql2 3.26 and later no longer fetch it unless allowPublicKeyRetrieval is
+      # set; the service is on the runner's own loopback, so fetching it here is safe.
       - name: Configure DB env (${{ matrix.dialect }})
         run: |
           case "${{ matrix.dialect }}" in
-            mysql) echo "DATABASE_URL=mysql://root:camis@127.0.0.1:3306/camis" >> "$GITHUB_ENV" ;;
+            mysql) echo "DATABASE_URL=mysql://root:camis@127.0.0.1:3306/camis?allowPublicKeyRetrieval=true" >> "$GITHUB_ENV" ;;
             pgsql) echo "DATABASE_URL=postgres://postgres:camis@127.0.0.1:5432/camis" >> "$GITHUB_ENV" ;;
           esac
       # Both smokes drive the generated API over HTTP, writes included, on every leg; on MySQL and
