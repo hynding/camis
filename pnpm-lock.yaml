@@ -252,6 +252,12 @@ importers:
         specifier: ^3.25.76
         version: 3.25.76
 
+  packages/release:
+    dependencies:
+      tsx:
+        specifier: ^4.22.4
+        version: 4.22.4
+
   packages/strapi-schema:
     dependencies:
       '@camis/adapter-kernel':
