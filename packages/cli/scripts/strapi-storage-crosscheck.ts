@@ -13,6 +13,7 @@ import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { filamentAdapter } from "@camis/adapter-filament";
 import { materialize } from "@camis/adapter-kernel";
 import { strapiAdapter } from "@camis/adapter-strapi";
@@ -453,16 +454,15 @@ const main = async (): Promise<void> => {
     }
 
     // The PHP side reads every row through an owner scope; if Strapi did not write the link row
-    // the later 404 would look like a serializer fault, so prove the link exists here instead.
-    const owned = expectStatus(
-      await request(STRAPI_URL, "GET", "/api/notes?populate[owner]=true", { token: strapiJwt }),
-      200,
-      "strapi note owner",
-    );
-    const ownerId = (
-      (envelope(owned, "strapi note owner") as { owner?: { id?: number } }[])[0]?.owner ?? {}
-    ).id;
-    assertEqual("note owner link written by strapi", userId, ownerId);
+    // the later 404 would look like a serializer fault, so prove the link exists here instead. It
+    // is read from the shared file, not over HTTP: the authenticated role holds no user.find, so
+    // Strapi's sanitizer drops a populated owner from the caller's own response.
+    const linkDb = new DatabaseSync(dbPath, { readOnly: true });
+    const links = linkDb.prepare("SELECT user_id FROM notes_owner_lnk").all() as {
+      user_id: number;
+    }[];
+    linkDb.close();
+    assertEqual("note owner link written by strapi", userId, links[0]?.user_id);
 
     step("Strapi refuses the invalid writes");
     const strapiRefusals: Record<string, { status: number; body: unknown }> = {};
