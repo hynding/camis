@@ -5,6 +5,8 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 
 - `camis upgrade [--dry] [--from <version>] [--migrate]` brings an app built by an older camis up to
@@ -17,8 +19,10 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 - On the Strapi API style, deleting a document the caller may delete but cannot see, or that is
   gone, answers 204 as strapi-php does, and a delete clears nullable links to the document in the
-  same transaction. A relation a role grant assigns is still refused when the caller cannot read
-  its target ("Invalid key").
+  same transaction.
+- A body that names a relation a role grant assigns (an owner), even as null, now answers 400
+  `Invalid key <field>` when the caller cannot read its target, as strapi-php does; it was ignored
+  before.
 - Repeated multipart fields (several files under one key) reach the app whole:
   `CamisRequestBody` middleware, with PHP's own body parsing off in `public/.user.ini`.
 - A repeatable component keeps its ids and the order it was sent in (Laravel storage layout): its
