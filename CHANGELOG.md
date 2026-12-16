@@ -5,6 +5,19 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
+### Added
+
+- `camis upgrade [--dry] [--from <version>] [--migrate]` brings an app built by an older camis up to
+  this one: changelog, missing scaffold patches and Composer packages, rebuild, and a version record
+  in `.camis/version.json`. `--dry` shows the diff; a failure prints the way back.
+- `@camis/strapi-php-oracle` and the daily `strapi-php-watch` workflow replay every recorded Strapi
+  vector against strapi-php's newest commit and open an issue when strapi-php drifts.
+
+### Changed
+
+- A relation to a missing document now answers `Document with id "…", locale "null" not found`, as
+  strapi-php and Strapi do (was `locale ""`). Regenerate with `camis build`.
+
 ## [0.1.0] - 2026-12-12
 
 First tagged release: everything in [docs/PLAN.md](docs/PLAN.md) up to Phase 108. The IR and its
