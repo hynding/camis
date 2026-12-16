@@ -901,14 +901,14 @@
     "status": 400,
     "error": {
       "name": "ValidationError",
-      "message": "Document with id \"nopenopenopenopenopenope\", locale \"\" not found"
+      "message": "Document with id \"nopenopenopenopenopenope\", locale \"null\" not found"
     }
   },
   "a to-one unknown documentId": {
     "status": 400,
     "error": {
       "name": "ValidationError",
-      "message": "Document with id \"nopenopenopenopenopenope\", locale \"\" not found"
+      "message": "Document with id \"nopenopenopenopenopenope\", locale \"null\" not found"
     }
   },
   "connect an unknown numeric id": {

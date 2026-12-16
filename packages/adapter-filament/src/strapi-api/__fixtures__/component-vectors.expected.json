@@ -739,14 +739,14 @@
     "status": 400,
     "error": {
       "name": "ValidationError",
-      "message": "Document with id \"nosuchdocumentidxxxxxxxx\", locale \"\" not found"
+      "message": "Document with id \"nosuchdocumentidxxxxxxxx\", locale \"null\" not found"
     }
   },
   "a nested item's relation to a missing document is refused": {
     "status": 400,
     "error": {
       "name": "ValidationError",
-      "message": "Document with id \"nosuchdocumentidxxxxxxxx\", locale \"\" not found"
+      "message": "Document with id \"nosuchdocumentidxxxxxxxx\", locale \"null\" not found"
     }
   },
   "the refused writes changed nothing": {

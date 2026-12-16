@@ -373,7 +373,9 @@ final class StrapiRelations
         $byDocumentId = self::visibleRows($relation, 'document_id', $documentIds, $viewer);
         foreach ($documentIds as $documentId) {
             if (! array_key_exists($documentId, $byDocumentId)) {
-                throw StrapiError::validation("Document with id \"{$documentId}\", locale \"{$relation['locale']}\" not found");
+                // Upstream interpolates a template literal, where a null locale reads "null".
+                $locale = $relation['locale'] ?? 'null';
+                throw StrapiError::validation("Document with id \"{$documentId}\", locale \"{$locale}\" not found");
             }
         }
         $byId = self::visibleRows($relation, 'id', $ids, $viewer);

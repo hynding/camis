@@ -35,6 +35,19 @@
   (`collection`, its `collectionName`, and `group`, the folder it lives in); the Strapi target
   honors both on regeneration instead of defaulting them.
 
+- `camis upgrade [--config camis.config.json] [--dry] [--from <version>] [--migrate]` — bring an app
+  built by an older camis up to this one. It needs the app in git with a clean tree (the commit
+  before the upgrade is the way back), prints `from → to` and the CHANGELOG.md sections in between,
+  then for each filament target applies the scaffold patches the app's files lack (API routes, error
+  rendering, CORS, security headers, Sentry, transfer, GraphQL, the scheduler, the User model, the
+  admin panel, auth providers; each only for the storage layout it belongs to), `composer require`s
+  the packages a newer scaffold adds, runs `camis build`, and writes `.camis/version.json`. `--dry`
+  changes nothing and shows the file-level diff of every patch and the lines each regenerated file
+  would change. `--from` names the version an app with no record was built by (an app pinned to a
+  commit: use the tag before that commit). Migrations are printed, not run, unless `--migrate`. If a
+  step fails after files were written it prints the rollback: `git checkout -- . && git clean -fd`,
+  and `php artisan migrate:rollback --step=<n>` when migrations ran.
+
 On the relational targets (Filament, Express), `component` fields generate real structure:
 non-repeatable components flatten into prefixed embedded columns (`amount.minor` →
 `amount_minor`), and repeatable components become child tables with a cascade FK — surfaced

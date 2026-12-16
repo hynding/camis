@@ -1,0 +1,75 @@
+name: strapi-php watch
+
+# camis's Strapi vectors were recorded from strapi-php. Each day this checks whether strapi-php's
+# branch has moved past the commit they were last verified against (packages/strapi-php-oracle/
+# strapi-php.json), replays every suite against the new commit, and then either moves the record
+# forward (a pull request it merges itself) or opens one issue: `strapi-php-drift` when strapi-php
+# answers differently, `strapi-php-oracle-broken` when the oracle could not run. See
+# docs/STRAPI-PHP-ORACLE.md.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Replay even if strapi-php has not moved
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: strapi-php-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: check
+        name: Has strapi-php moved past the record?
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm --filter @camis/strapi-php-oracle exec tsx scripts/watch.ts check --out "$RUNNER_TEMP/change.json" ${{ inputs.force && '--force' || '' }}
+      - if: steps.check.outputs.moved == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: hynding/strapi-php
+          ref: ${{ steps.check.outputs.head }}
+          path: strapi-php
+      - if: steps.check.outputs.moved == 'true'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_sqlite, sqlite3, mbstring, intl, gd, zip
+          tools: composer
+      - if: steps.check.outputs.moved == 'true'
+        name: Replay every recorded suite against strapi-php ${{ steps.check.outputs.head }}
+        # A failing suite is a finding, not a failed step: the report step decides what it means.
+        run: pnpm --filter @camis/strapi-php-oracle exec tsx scripts/replay.ts --strapi-php "$GITHUB_WORKSPACE/strapi-php" --out "$RUNNER_TEMP/summary.json" --logs "$RUNNER_TEMP/oracle-logs"
+      - if: always() && steps.check.outputs.moved == 'true'
+        name: Report (issue, or move the record forward)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm --filter @camis/strapi-php-oracle exec tsx scripts/watch.ts report --change "$RUNNER_TEMP/change.json" --summary "$RUNNER_TEMP/summary.json"
+      - if: always() && steps.check.outputs.moved == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: strapi-php-replay
+          path: |
+            ${{ runner.temp }}/summary.json
+            ${{ runner.temp }}/change.json
+            ${{ runner.temp }}/oracle-logs/*.log
+          if-no-files-found: ignore

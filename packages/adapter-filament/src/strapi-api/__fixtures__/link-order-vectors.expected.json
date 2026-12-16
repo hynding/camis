@@ -302,7 +302,7 @@
     "status": 400,
     "error": {
       "name": "ValidationError",
-      "message": "Document with id \"nothing\", locale \"\" not found"
+      "message": "Document with id \"nothing\", locale \"null\" not found"
     }
   },
   "the same relation connected twice is refused": {

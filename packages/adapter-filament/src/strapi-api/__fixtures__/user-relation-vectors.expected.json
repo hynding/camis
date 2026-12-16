@@ -338,7 +338,7 @@
     "status": 400,
     "error": {
       "name": "ValidationError",
-      "message": "Document with id \"missing-user\", locale \"\" not found"
+      "message": "Document with id \"missing-user\", locale \"null\" not found"
     }
   },
   "public: writing a user relation is an invalid key": {

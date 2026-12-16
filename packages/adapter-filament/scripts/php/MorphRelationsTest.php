@@ -168,7 +168,7 @@ class MorphRelationsTest extends TestCase
         $this->assertInvalidKey($this->api('POST', 'notes', ['title' => 'x', 'subjects' => null]), 'subjects', 'body');
         $this->assertInvalidKey($this->api('POST', 'notes', ['title' => 'x', 'pinned_to' => $this->ref($dune, 'book')]), 'pinned_to', 'body');
         $this->api('POST', 'notes', ['title' => 'x', 'subjects' => [$this->ref('nope', 'book')]])->assertStatus(400)
-            ->assertJsonPath('error.message', 'Document with id "nope", locale "" not found');
+            ->assertJsonPath('error.message', 'Document with id "nope", locale "null" not found');
 
         $this->api('POST', 'notes', ['title' => 'n1', 'subjects' => [$this->ref($dune, 'book')]])->assertCreated();
         $this->assertInvalidKey($this->api('GET', 'notes?filters[subjects][title][$eq]=Dune'), 'subjects', 'query', 'filters');
