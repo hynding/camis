@@ -21,12 +21,23 @@ import type { WireShape } from "./wire-shape";
 // re-exported here so a controller caller needs only one import.
 export type { ControllerLink };
 
+/** A nullable foreign key on another model's table that points at a row of this type. */
+export interface InboundLink {
+  model: string;
+  column: string;
+}
+
 export interface ControllerSpec {
   shape: WireShape;
   ct: ContentType;
   assigns: string[];
   secured: boolean;
   scoped: boolean;
+  /**
+   * The nullable to-one foreign keys on other tables that point at this type's rows and would
+   * block their delete (Laravel layout only).
+   */
+  inbound?: InboundLink[];
   /** Defaults to the Laravel layout, whose output this task leaves byte-identical. */
   layout?: StorageLayout;
   /** Strapi layout only: one entry per owning relation, in IR order. */
@@ -118,11 +129,14 @@ const wireData = (shape: WireShape): string =>
     ? `StrapiJson::data($request, ${shape.model}Serializer::JSON)`
     : "(array) $request->input('data', [])";
 
-/** The request's data as relation input, without the relations a grant assigns: those stay the caller's. */
-const linkData = (assigns: string[]): string =>
-  assigns.length === 0
-    ? "(array) $request->input('data', [])"
-    : `array_diff_key((array) $request->input('data', []), [${assigns.map((a) => `'${a}' => true`).join(", ")}])`;
+/**
+ * The relation reader's arguments after the viewer and locale: the relations a grant assigns stay
+ * the caller's, but Strapi still refuses one the caller may not read ("Invalid key").
+ */
+const assignedArg = (assigns: string[]): string =>
+  assigns.length === 0 ? "" : `, assigned: [${assigns.map((a) => `'${a}'`).join(", ")}]`;
+
+const LINK_DATA = "(array) $request->input('data', [])";
 
 // A repeatable component's or a dynamic zone's items link files or other entries, or hold items
 // that do: their references are resolved, or refused, with the entry's own links, before anything
@@ -136,6 +150,35 @@ const itemLinks = (shape: WireShape, viewer: string, locale = ""): string =>
   )
     ? `\n${STMT}$wire['children'] = StrapiRelations::zones($wire['children'], ${shape.model}Serializer::ZONES, ${viewer}${locale});`
     : "");
+
+/**
+ * Strapi deletes a document it cannot find as it deletes any other: 204, and nothing goes. A row
+ * the caller may not see is one it cannot find.
+ */
+const GONE = (
+  secured: boolean,
+): string => `        if ($m === null${secured ? ` || ! Gate::allows('view', $m)` : ""}) {
+            return response()->json(null, 204);
+        }
+`;
+
+/**
+ * The row's delete. Strapi keeps a to-one link in a link table, which the delete empties, so the
+ * entries that pointed at the row keep going without it; here their foreign keys are cleared
+ * first, which a key that blocks the delete would otherwise refuse.
+ */
+const removal = (inbound: readonly InboundLink[]): string =>
+  inbound.length === 0
+    ? `${STMT}$m->delete();`
+    : `${STMT}DB::transaction(function () use ($m): void {
+${inbound
+  .map(
+    (l) =>
+      `${NESTED_STMT}\\App\\Models\\${l.model}::query()->where('${l.column}', $m->getKey())->update(['${l.column}' => null]);`,
+  )
+  .join("\n")}
+${NESTED_STMT}$m->delete();
+${STMT}});`;
 
 const laravelParts = (spec: ControllerSpec): ControllerParts => {
   const { shape, secured, scoped } = spec;
@@ -153,7 +196,7 @@ ${indent}    $m->save();
 ${indent}    ${S}::syncChildren($m, $wire['children']);
 ${indent}    StrapiRelations::link($m, $links);
 ${indent}});`;
-  const readLinks = `${STMT}$links = StrapiRelations::read(${linkData(spec.assigns)}, ${S}::FIELDS, ${viewer});${itemLinks(shape, viewer)}`;
+  const readLinks = `${STMT}$links = StrapiRelations::read(${LINK_DATA}, ${S}::FIELDS, ${viewer}${assignedArg(spec.assigns)});${itemLinks(shape, viewer)}`;
   const auth = authLine(secured);
   const assign = spec.assigns
     .map((name) => `${STMT}$m->${snakeColumn(name)}_id = $request->user()?->id;`)
@@ -207,8 +250,8 @@ ${auth(`$this->authorize('update', $m);`, NESTED_STMT)}${validate(spec, "false",
             return response()->json(['data' => $this->wire($request, $m->fresh()), 'meta' => new \\stdClass()]);
         }
 ${createBranch}`,
-    destroyBody: `        $m = $this->find($request, $key);
-${auth(`$this->authorize('delete', $m);`)}        $m->delete();
+    destroyBody: `${auth(`$this->authorize('deleteAny', ${M}::class);`)}        $m = $this->scoped($request)->where(self::KEY, $key)->first();
+${GONE(secured)}${auth(`$this->authorize('delete', $m);`)}${removal(spec.inbound ?? [])}
 
         return response()->json(null, 204);`,
     helpers: `
@@ -253,7 +296,7 @@ const documentParts = (
   const assignBlock = assign ? `${assign}\n` : "";
   const forWrite = "StrapiLocales::forWrite($request->query())";
   const readLinks = localized
-    ? `${STMT}$links = StrapiRelations::read(${linkData(spec.assigns)}, ${S}::FIELDS, ${viewer}, ${forWrite});${itemLinks(spec.shape, viewer, `, ${forWrite}`)}`
+    ? `${STMT}$links = StrapiRelations::read(${LINK_DATA}, ${S}::FIELDS, ${viewer}, ${forWrite}${assignedArg(spec.assigns)});${itemLinks(spec.shape, viewer, `, ${forWrite}`)}`
     : plainReadLinks;
   const publish = versioned
     ? `${STMT}    if (! StrapiDocuments::draftOnly($request->query())) {
@@ -285,15 +328,15 @@ ${STMT}});`;
             ?? StrapiLocales::localization(${query}->where(self::KEY, $key), ${forWrite})`
     : "";
   const destroyBody = localized
-    ? `        $rows = $this->documents($request)->where(self::KEY, $key)->get()${secured ? `->filter(fn (${M} $m) => Gate::allows('view', $m))` : ""};
+    ? `${auth(`$this->authorize('deleteAny', ${M}::class);`)}        $rows = $this->documents($request)->where(self::KEY, $key)->get()${secured ? `->filter(fn (${M} $m) => Gate::allows('view', $m))` : ""};
         if ($rows->isEmpty()) {
-            abort(404);
+            return response()->json(null, 204);
         }
 ${secured ? `        foreach ($rows as $m) {\n            $this->authorize('delete', $m);\n        }\n` : ""}        DB::transaction(fn () => $rows->each->delete());
 
         return response()->json(null, 204);`
-    : `        $m = ${lookup};
-${notFound}${auth(`$this->authorize('delete', $m);`)}        StrapiDocuments::destroy($m);
+    : `${auth(`$this->authorize('deleteAny', ${M}::class);`)}        $m = ${lookup};
+${GONE(secured)}${auth(`$this->authorize('delete', $m);`)}        StrapiDocuments::destroy($m);
 
         return response()->json(null, 204);`;
   const documents = localized ? `StrapiLocales::narrow(${query}, $request->query())` : query;

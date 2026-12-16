@@ -9,6 +9,19 @@ import { runtimePhp } from "../../runtime-php";
 export const SECURITY_HEADERS_PATH = "app/Http/Middleware/CamisSecurityHeaders.php";
 export const FORCE_HTTPS_PATH = "app/Http/Middleware/CamisForceHttps.php";
 export const HTTP_SECURITY_CONFIG_PATH = "config/camis-http.php";
+export const REQUEST_BODY_PATH = "app/Http/Middleware/CamisRequestBody.php";
+export const USER_INI_PATH = "public/.user.ini";
+
+/**
+ * PHP-FPM and CGI read public/.user.ini: PHP's own multipart parser keeps only the last of a
+ * repeated field, so the body is left to CamisRequestBody, which keeps every file of an upload
+ * that sends several under one name, as Strapi does.
+ */
+export const USER_INI = `; camis: PHP-FPM and CGI read this file. It leaves POST bodies to CamisRequestBody, which keeps
+; every file of an upload that sends several under one name, as Strapi does; PHP's own parser keeps
+; only the last of them.
+enable_post_data_reading = Off
+`;
 
 export const emitCamisSecurityHeaders = (): string =>
   runtimePhp(new URL("./php/app/Http/Middleware/CamisSecurityHeaders.php", import.meta.url));
@@ -23,4 +36,9 @@ export const httpSecurityFiles = (): GeneratedFile[] => [
   { path: SECURITY_HEADERS_PATH, content: emitCamisSecurityHeaders() },
   { path: FORCE_HTTPS_PATH, content: emitCamisForceHttps() },
   { path: HTTP_SECURITY_CONFIG_PATH, content: emitHttpSecurityConfig() },
+  {
+    path: REQUEST_BODY_PATH,
+    content: runtimePhp(new URL("./php/app/Http/Middleware/CamisRequestBody.php", import.meta.url)),
+  },
+  { path: USER_INI_PATH, content: USER_INI },
 ];

@@ -6,6 +6,7 @@ declare(strict_types=1);
 namespace App\Http\Serializers;
 
 use App\Models\Consumable;
+use App\Support\StrapiItems;
 
 final class ConsumableSerializer
 {
@@ -70,10 +71,14 @@ final class ConsumableSerializer
         }
         $children = [];
         if (self::given($data, ['facts', 'additional'])) {
-            $children['factsAdditional'] = array_map(fn (array $row) => array_filter([
-                'slug' => self::dig($row, ['slug']),
-                'amount' => self::dig($row, ['amount']),
-            ], fn ($v) => $v !== null), array_filter(is_array(self::dig($data, ['facts', 'additional'])) ? self::dig($data, ['facts', 'additional']) : [], 'is_array'));
+            $children['factsAdditional'] = array_map(fn (array $row, int|string $i) => [
+                '_position' => (int) $i,
+                ...(is_int($row['id'] ?? null) || is_string($row['id'] ?? null) ? ['id' => $row['id']] : []),
+                ...self::named($row, [
+                    'slug' => [['slug'], self::dig($row, ['slug'])],
+                    'amount' => [['amount'], self::dig($row, ['amount'])],
+                ]),
+            ], array_filter(is_array(self::dig($data, ['facts', 'additional'])) ? self::dig($data, ['facts', 'additional']) : [], 'is_array'), array_keys(array_filter(is_array(self::dig($data, ['facts', 'additional'])) ? self::dig($data, ['facts', 'additional']) : [], 'is_array')));
         }
 
         return ['columns' => $columns, 'children' => $children];
@@ -82,8 +87,7 @@ final class ConsumableSerializer
     public static function syncChildren(Consumable $m, array $children): void
     {
         if (array_key_exists('factsAdditional', $children)) {
-            $m->factsAdditional()->delete();
-            $m->factsAdditional()->createMany($children['factsAdditional']);
+            StrapiItems::sync($m->factsAdditional(), $children['factsAdditional'], false, 'additional');
         }
     }
 
@@ -129,5 +133,18 @@ final class ConsumableSerializer
         }
 
         return true;
+    }
+
+    /** The columns a zone's item names, each given as [its key path, its value]. */
+    private static function named(array $item, array $columns): array
+    {
+        $named = [];
+        foreach ($columns as $column => [$path, $value]) {
+            if (self::given($item, $path)) {
+                $named[$column] = $value;
+            }
+        }
+
+        return $named;
     }
 }

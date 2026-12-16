@@ -103,7 +103,8 @@ const rowColumnNames =
  * The item tables the generator emits on the Laravel storage layout, planned as it plans them: a
  * repeatable component's, nested ones included on the Strapi API style, and on that style a
  * dynamic zone member's (the Laravel API style keeps a zone in one column of the entry's). A row
- * keeps its timestamps, its key to the row holding it and, a zone member's, its place.
+ * keeps its timestamps, its key to the row holding it and, a zone member's, its place (a repeatable's
+ * place, on the Strapi API style, is a column no field can take).
  */
 const itemTables = (doc: IrDocument, apiStyle: ApiStyle, linksMedia: boolean): ItemTable[] => {
   const deep = apiStyle === "strapi";

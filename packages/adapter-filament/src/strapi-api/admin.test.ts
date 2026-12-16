@@ -360,7 +360,7 @@ describe("the Strapi-like admin", () => {
     const form = content("app/Filament/Resources/Menus/Schemas/MenuForm.php");
     expect(form).toContain("'cta' => StrapiContentManager::component('shared.link', [");
     expect(form).toContain(
-      "Repeater::make('items')->relationship()->schema(StrapiContentManager::component('shared.menu-item', [",
+      "Repeater::make('items')->relationship()->orderColumn('_position')->schema(StrapiContentManager::component('shared.menu-item', [",
     );
     expect(form).toContain("'link' => StrapiContentManager::component('shared.link', [");
     expect(form).toContain(

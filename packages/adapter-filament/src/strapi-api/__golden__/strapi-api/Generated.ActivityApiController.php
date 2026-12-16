@@ -71,7 +71,7 @@ class ActivityApiController extends Controller
     {
         $this->authorize('create', Activity::class);
         $wire = ActivitySerializer::fromWire((array) $request->input('data', []));
-        $links = StrapiRelations::read(array_diff_key((array) $request->input('data', []), ['creator' => true]), ActivitySerializer::FIELDS, $request->user());
+        $links = StrapiRelations::read((array) $request->input('data', []), ActivitySerializer::FIELDS, $request->user(), assigned: ['creator']);
         $m = new Activity($wire['columns']);
         $m->creator_id = $request->user()?->id;
         DB::transaction(function () use ($m, $wire, $links): void {
@@ -94,7 +94,7 @@ class ActivityApiController extends Controller
     protected function upsert(Request $request, string $key): JsonResponse
     {
         $wire = ActivitySerializer::fromWire((array) $request->input('data', []));
-        $links = StrapiRelations::read(array_diff_key((array) $request->input('data', []), ['creator' => true]), ActivitySerializer::FIELDS, $request->user());
+        $links = StrapiRelations::read((array) $request->input('data', []), ActivitySerializer::FIELDS, $request->user(), assigned: ['creator']);
         $m = $this->scoped($request)->where(self::KEY, $key)->first();
         if ($m !== null && Gate::allows('view', $m)) {
             $this->authorize('update', $m);
@@ -128,7 +128,11 @@ class ActivityApiController extends Controller
 
     public function destroy(Request $request, string $key): JsonResponse
     {
-        $m = $this->find($request, $key);
+        $this->authorize('deleteAny', Activity::class);
+        $m = $this->scoped($request)->where(self::KEY, $key)->first();
+        if ($m === null || ! Gate::allows('view', $m)) {
+            return response()->json(null, 204);
+        }
         $this->authorize('delete', $m);
         $m->delete();
 

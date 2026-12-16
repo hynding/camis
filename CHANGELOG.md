@@ -15,6 +15,15 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Changed
 
+- On the Strapi API style, deleting a document the caller may delete but cannot see, or that is
+  gone, answers 204 as strapi-php does, and a delete clears nullable links to the document in the
+  same transaction. A relation a role grant assigns is still refused when the caller cannot read
+  its target ("Invalid key").
+- Repeated multipart fields (several files under one key) reach the app whole:
+  `CamisRequestBody` middleware, with PHP's own body parsing off in `public/.user.ini`.
+- A repeatable component keeps its ids and the order it was sent in (Laravel storage layout): its
+  table gains a nullable `_position`, which `camis:schema-sync` adds to an existing database; an id
+  that is not the entry's answers 400 as Strapi does. Regenerate with `camis build`.
 - A relation to a missing document now answers `Document with id "…", locale "null" not found`, as
   strapi-php and Strapi do (was `locale ""`). Regenerate with `camis build`.
 

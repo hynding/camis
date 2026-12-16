@@ -58,7 +58,9 @@ describe("OpenAPI document", () => {
         documentation: true,
         ...options,
       });
-      expect(other.files.map((f) => f.path).filter((p) => p.startsWith("public/"))).toEqual([]);
+      expect(
+        other.files.map((f) => f.path).filter((p) => p.startsWith("public/documentation/")),
+      ).toEqual([]);
       expect(other.gaps.gaps.map((g) => g.feature)).toContain("documentation");
     }
   });

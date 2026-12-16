@@ -88,7 +88,11 @@ class TagApiController extends Controller
 
     public function destroy(Request $request, string $key): JsonResponse
     {
-        $m = $this->find($request, $key);
+        $m = $this->scoped($request)->where(self::KEY, $key)->first();
+        // Strapi deletes a document it cannot find as any other: 204, and nothing goes.
+        if ($m === null) {
+            return response()->json(null, 204);
+        }
         DB::transaction(function () use ($m): void {
             StrapiComponents::deleteAll($m, Tag::COMPONENT_MAP);
             $m->delete();

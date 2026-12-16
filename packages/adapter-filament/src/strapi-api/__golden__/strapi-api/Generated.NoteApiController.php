@@ -72,7 +72,7 @@ class NoteApiController extends Controller
     {
         $this->authorize('create', Note::class);
         $wire = NoteSerializer::fromWire(StrapiJson::data($request, NoteSerializer::JSON));
-        $links = StrapiRelations::read(array_diff_key((array) $request->input('data', []), ['owner' => true]), NoteSerializer::FIELDS, $request->user());
+        $links = StrapiRelations::read((array) $request->input('data', []), NoteSerializer::FIELDS, $request->user(), assigned: ['owner']);
         $m = new Note($wire['columns']);
         $m->owner_id = $request->user()?->id;
         DB::transaction(function () use ($m, $wire, $links): void {
@@ -95,7 +95,7 @@ class NoteApiController extends Controller
     protected function upsert(Request $request, string $key): JsonResponse
     {
         $wire = NoteSerializer::fromWire(StrapiJson::data($request, NoteSerializer::JSON));
-        $links = StrapiRelations::read(array_diff_key((array) $request->input('data', []), ['owner' => true]), NoteSerializer::FIELDS, $request->user());
+        $links = StrapiRelations::read((array) $request->input('data', []), NoteSerializer::FIELDS, $request->user(), assigned: ['owner']);
         $m = $this->scoped($request)->where(self::KEY, $key)->first();
         if ($m !== null && Gate::allows('view', $m)) {
             $this->authorize('update', $m);
@@ -129,7 +129,11 @@ class NoteApiController extends Controller
 
     public function destroy(Request $request, string $key): JsonResponse
     {
-        $m = $this->find($request, $key);
+        $this->authorize('deleteAny', Note::class);
+        $m = $this->scoped($request)->where(self::KEY, $key)->first();
+        if ($m === null || ! Gate::allows('view', $m)) {
+            return response()->json(null, 204);
+        }
         $this->authorize('delete', $m);
         $m->delete();
 

@@ -255,6 +255,7 @@ overwrite app/Http/Controllers/Api/UserController.php
 overwrite app/Http/Controllers/StrapiMcpController.php
 overwrite app/Http/Middleware/AdminLocale.php
 overwrite app/Http/Middleware/CamisForceHttps.php
+overwrite app/Http/Middleware/CamisRequestBody.php
 overwrite app/Http/Middleware/CamisSecurityHeaders.php
 overwrite app/Http/Middleware/StrapiActiveUser.php
 overwrite app/Http/Middleware/StrapiApiToken.php
@@ -500,6 +501,7 @@ overwrite database/migrations/0001_01_03_000001_create_upload_folders_table.php
 overwrite database/migrations/9999_12_31_000000_add_document_id_to_roles_table.php
 overwrite database/migrations/9999_12_31_000001_millisecond_timestamps_on_users_and_roles.php
 overwrite database/seeders/RolePermissionSeeder.php
+overwrite public/.user.ini
 overwrite resources/camis/schema.json
 overwrite resources/strapi/mcp.json
 overwrite resources/strapi/schemas.jsonl

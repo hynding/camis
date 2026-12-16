@@ -629,15 +629,16 @@ final class StrapiImport
     }
 
     /**
-     * A repeatable's items, each with what it links and holds.
+     * A repeatable's items, each with what it links and holds, in the archive's order, each row
+     * keeping its place in the list.
      *
      * @param array<string, mixed> $node
      * @param array<string, mixed> $stamps
      */
     private function items(string $uid, HasOneOrMany $relation, array $node, mixed $items, array $stamps): void
     {
-        foreach (is_array($items) ? array_values($items) : [] as $item) {
-            $this->item($uid, $relation, $node, $item, $stamps);
+        foreach (is_array($items) ? array_values($items) : [] as $position => $item) {
+            $this->item($uid, $relation, $node, $item, $stamps + ['_position' => $position]);
         }
     }
 

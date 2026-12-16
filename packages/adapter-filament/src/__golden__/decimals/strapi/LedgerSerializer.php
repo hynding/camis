@@ -8,6 +8,7 @@ namespace App\Http\Serializers;
 use App\Models\Ledger;
 use App\Support\DecimalDigits;
 use App\Support\StrapiError;
+use App\Support\StrapiItems;
 use App\Support\StrapiZones;
 
 final class LedgerSerializer
@@ -110,10 +111,14 @@ final class LedgerSerializer
         }
         $children = [];
         if (self::given($data, ['entries'])) {
-            $children['entries'] = array_map(fn (array $row, int|string $i) => array_filter([
-                'memo' => self::dig($row, ['memo']),
-                'amount' => self::decimal(self::dig($row, ['amount']), 20, 6, ['entries', (string) $i, 'amount']),
-            ], fn ($v) => $v !== null), array_filter(is_array(self::dig($data, ['entries'])) ? self::dig($data, ['entries']) : [], 'is_array'), array_keys(array_filter(is_array(self::dig($data, ['entries'])) ? self::dig($data, ['entries']) : [], 'is_array')));
+            $children['entries'] = array_map(fn (array $row, int|string $i) => [
+                '_position' => (int) $i,
+                ...(is_int($row['id'] ?? null) || is_string($row['id'] ?? null) ? ['id' => $row['id']] : []),
+                ...self::named($row, [
+                    'memo' => [['memo'], self::dig($row, ['memo'])],
+                    'amount' => [['amount'], self::decimal(self::dig($row, ['amount']), 20, 6, ['entries', (string) $i, 'amount'])],
+                ]),
+            ], array_filter(is_array(self::dig($data, ['entries'])) ? self::dig($data, ['entries']) : [], 'is_array'), array_keys(array_filter(is_array(self::dig($data, ['entries'])) ? self::dig($data, ['entries']) : [], 'is_array')));
         }
         if (array_key_exists('lines', $data)) {
             $children['lines'] = StrapiZones::items($data['lines'], 'lines', self::ZONES['lines'], fn (string $uid, array $item, int $position) => match ($uid) {
@@ -131,8 +136,7 @@ final class LedgerSerializer
     public static function syncChildren(Ledger $m, array $children): void
     {
         if (array_key_exists('entries', $children)) {
-            $m->entries()->delete();
-            $m->entries()->createMany($children['entries']);
+            StrapiItems::sync($m->entries(), $children['entries'], false, 'entries');
         }
         if (array_key_exists('lines', $children)) {
             StrapiZones::sync($m, 'lines', self::ZONES['lines'], $children['lines']);

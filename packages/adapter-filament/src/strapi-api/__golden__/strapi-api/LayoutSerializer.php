@@ -129,20 +129,32 @@ final class LayoutSerializer
         }
         $children = [];
         if (self::given($data, ['frame', 'tabs'])) {
-            $children['frameTabs'] = array_map(fn (array $row) => array_filter([
-                'state' => self::dig($row, ['state']),
-            ], fn ($v) => $v !== null), array_filter(is_array(self::dig($data, ['frame', 'tabs'])) ? self::dig($data, ['frame', 'tabs']) : [], 'is_array'));
+            $children['frameTabs'] = array_map(fn (array $row, int|string $i) => [
+                '_position' => (int) $i,
+                ...(is_int($row['id'] ?? null) || is_string($row['id'] ?? null) ? ['id' => $row['id']] : []),
+                ...self::named($row, [
+                    'state' => [['state'], self::dig($row, ['state'])],
+                ]),
+            ], array_filter(is_array(self::dig($data, ['frame', 'tabs'])) ? self::dig($data, ['frame', 'tabs']) : [], 'is_array'), array_keys(array_filter(is_array(self::dig($data, ['frame', 'tabs'])) ? self::dig($data, ['frame', 'tabs']) : [], 'is_array')));
         }
         if (self::given($data, ['panels'])) {
-            $children['panels'] = array_map(fn (array $row) => array_filter([
-                'label' => self::dig($row, ['label']),
-                'settings' => self::dig($row, ['settings']),
-                '__children' => [
-                    'tabs' => array_map(fn (array $row2) => array_filter([
-                        'state' => self::dig($row2, ['state']),
-                    ], fn ($v) => $v !== null), array_filter(is_array(self::dig($row, ['tabs'])) ? self::dig($row, ['tabs']) : [], 'is_array')),
-                ],
-            ], fn ($v) => $v !== null), array_filter(is_array(self::dig($data, ['panels'])) ? self::dig($data, ['panels']) : [], 'is_array'));
+            $children['panels'] = array_map(fn (array $row, int|string $i) => [
+                '_position' => (int) $i,
+                ...(is_int($row['id'] ?? null) || is_string($row['id'] ?? null) ? ['id' => $row['id']] : []),
+                ...self::named($row, [
+                    'label' => [['label'], self::dig($row, ['label'])],
+                    'settings' => [['settings'], self::dig($row, ['settings'])],
+                ]),
+                '__children' => array_filter([
+                    'tabs' => self::given($row, ['tabs']) ? array_map(fn (array $row2, int|string $i2) => [
+                        '_position' => (int) $i2,
+                        ...(is_int($row2['id'] ?? null) || is_string($row2['id'] ?? null) ? ['id' => $row2['id']] : []),
+                        ...self::named($row2, [
+                            'state' => [['state'], self::dig($row2, ['state'])],
+                        ]),
+                    ], array_filter(is_array(self::dig($row, ['tabs'])) ? self::dig($row, ['tabs']) : [], 'is_array'), array_keys(array_filter(is_array(self::dig($row, ['tabs'])) ? self::dig($row, ['tabs']) : [], 'is_array'))) : null,
+                ], fn ($v) => $v !== null),
+            ], array_filter(is_array(self::dig($data, ['panels'])) ? self::dig($data, ['panels']) : [], 'is_array'), array_keys(array_filter(is_array(self::dig($data, ['panels'])) ? self::dig($data, ['panels']) : [], 'is_array')));
         }
         if (array_key_exists('blocks', $data)) {
             $children['blocks'] = StrapiZones::items($data['blocks'], 'blocks', self::ZONES['blocks'], fn (string $uid, array $item) => match ($uid) {
@@ -152,9 +164,13 @@ final class LayoutSerializer
                         'settings' => [['settings'], self::dig($item, ['settings'])],
                     ]),
                     '__children' => array_filter([
-                        'tabs' => self::given($item, ['tabs']) ? array_map(fn (array $row2) => array_filter([
-                            'state' => self::dig($row2, ['state']),
-                        ], fn ($v) => $v !== null), array_filter(is_array(self::dig($item, ['tabs'])) ? self::dig($item, ['tabs']) : [], 'is_array')) : null,
+                        'tabs' => self::given($item, ['tabs']) ? array_map(fn (array $row2, int|string $i2) => [
+                            '_position' => (int) $i2,
+                            ...(is_int($row2['id'] ?? null) || is_string($row2['id'] ?? null) ? ['id' => $row2['id']] : []),
+                            ...self::named($row2, [
+                                'state' => [['state'], self::dig($row2, ['state'])],
+                            ]),
+                        ], array_filter(is_array(self::dig($item, ['tabs'])) ? self::dig($item, ['tabs']) : [], 'is_array'), array_keys(array_filter(is_array(self::dig($item, ['tabs'])) ? self::dig($item, ['tabs']) : [], 'is_array'))) : null,
                     ], fn ($v) => $v !== null),
                 ],
             });
@@ -166,11 +182,10 @@ final class LayoutSerializer
     public static function syncChildren(Layout $m, array $children): void
     {
         if (array_key_exists('frameTabs', $children)) {
-            $m->frameTabs()->delete();
-            $m->frameTabs()->createMany($children['frameTabs']);
+            StrapiItems::sync($m->frameTabs(), $children['frameTabs'], false, 'tabs');
         }
         if (array_key_exists('panels', $children)) {
-            StrapiItems::replace($m->panels(), $children['panels'], false);
+            StrapiItems::sync($m->panels(), $children['panels'], false, 'panels');
         }
         if (array_key_exists('blocks', $children)) {
             StrapiZones::sync($m, 'blocks', self::ZONES['blocks'], $children['blocks']);

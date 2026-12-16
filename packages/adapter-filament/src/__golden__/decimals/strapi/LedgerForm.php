@@ -44,7 +44,7 @@ class LedgerForm
                 ],
             ]),
             'entries' => [
-                Repeater::make('entries')->relationship()->schema(StrapiContentManager::component('shared.entry', [
+                Repeater::make('entries')->relationship()->orderColumn('_position')->schema(StrapiContentManager::component('shared.entry', [
                     'memo' => [
                         TextInput::make('memo'),
                     ],

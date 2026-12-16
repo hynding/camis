@@ -11,8 +11,8 @@ use Tests\TestCase;
 
 /**
  * Strapi sends every component with an id, embedded ones included, keeps it when a populate
- * narrows the component's fields, and takes it back on a write (the strapi-api fixture's Book:
- * price is embedded, editions repeatable). CI copies this into the scaffolded app's tests/Feature.
+ * narrows the component's fields, and takes it back on a write, a repeatable's items kept by it in
+ * the order sent (the strapi-api fixture's Book: price is embedded, editions repeatable). CI copies this into the scaffolded app's tests/Feature.
  */
 class ComponentIdTest extends TestCase
 {
@@ -65,6 +65,38 @@ class ComponentIdTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.price.minor', '250')
             ->assertJsonPath('data.price.id', $price['id']);
+    }
+
+    public function test_a_repeatable_keeps_the_ids_and_the_order_it_is_sent_with(): void
+    {
+        $made = $this->api('POST', '/api/books?populate=editions', ['data' => [
+            'title' => 'Gamma',
+            'editions' => [['amount' => 1, 'unit' => 'a'], ['amount' => 2, 'unit' => 'b'], ['amount' => 3, 'unit' => 'c']],
+        ]])->assertCreated()->json('data');
+        [$a, $b, $c] = $made['editions'];
+        $this->assertSame([1, 2, 3], array_column($made['editions'], 'amount'));
+
+        // Sent with its id an item is kept where it is sent (what it leaves out stays, a null
+        // clears), one without is made, and one not sent goes, as Strapi writes a repeatable.
+        $this->api('PUT', '/api/books/'.$made['documentId'], ['data' => ['editions' => [
+            ['id' => $c['id']],
+            ['id' => $a['id'], 'amount' => 5, 'unit' => null],
+            ['amount' => 4, 'unit' => 'd'],
+        ]]])->assertOk();
+        $editions = $this->api('GET', '/api/books/'.$made['documentId'].'?populate=editions')->assertOk()->json('data.editions');
+        $this->assertSame([$c['id'], $a['id']], [$editions[0]['id'], $editions[1]['id']]);
+        $this->assertNotContains($b['id'], array_column($editions, 'id'));
+        $this->assertSame([[3, 'c'], [5, null], [4, 'd']], array_map(fn (array $e): array => [$e['amount'], $e['unit']], $editions));
+
+        // An id that is not one of the entry's items is refused, and nothing changes.
+        $other = $this->api('POST', '/api/books?populate=editions', ['data' => [
+            'title' => 'Delta',
+            'editions' => [['amount' => 9, 'unit' => 'z']],
+        ]])->assertCreated()->json('data');
+        $this->api('PUT', '/api/books/'.$made['documentId'], ['data' => ['editions' => [['id' => $other['editions'][0]['id']]]]])
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'Some of the provided components in editions are not related to the entity');
+        $this->assertCount(3, $this->api('GET', '/api/books/'.$made['documentId'].'?populate=editions')->json('data.editions'));
     }
 
     public function test_graphql_answers_an_embedded_components_id(): void

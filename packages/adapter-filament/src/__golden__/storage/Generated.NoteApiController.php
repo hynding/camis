@@ -138,7 +138,12 @@ class NoteApiController extends Controller
 
     public function destroy(Request $request, string $key): JsonResponse
     {
-        $m = $this->find($request, $key);
+        $this->authorize('deleteAny', Note::class);
+        $m = $this->scoped($request)->where(self::KEY, $key)->first();
+        // Strapi deletes a document it cannot find as any other: 204, and nothing goes.
+        if ($m === null || ! Gate::allows('view', $m)) {
+            return response()->json(null, 204);
+        }
         $this->authorize('delete', $m);
         DB::transaction(function () use ($m): void {
             StrapiComponents::deleteAll($m, Note::COMPONENT_MAP);

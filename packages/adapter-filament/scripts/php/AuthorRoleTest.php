@@ -239,8 +239,9 @@ class AuthorRoleTest extends TestCase
 
     /**
      * A required relation the grant assigns from the session is the grant's to fill: a create that
-     * leaves it out is made, and neither a create naming another account nor an update moving the
-     * entry to one changes whose it is.
+     * leaves it out is made. A body naming another account is refused as strapi-php refuses it,
+     * "Invalid key owner", since the caller may not read accounts, so nothing changes whose any
+     * entry is.
      */
     public function test_a_field_the_grant_assigns_is_the_callers_whatever_the_body_says(): void
     {
@@ -252,14 +253,13 @@ class AuthorRoleTest extends TestCase
         $made = $this->withToken($token)->postJson('/api/profiles', ['data' => ['displayName' => 'Ada', 'bio' => null, 'marketingOptIn' => false]])
             ->assertCreated()->json('data.documentId');
         $this->app['auth']->forgetGuards();
-        $other = $this->withToken($token)->postJson('/api/profiles', ['data' => ['displayName' => 'Not Bob', 'owner' => $bob->getKey()]])
-            ->assertCreated()->json('data.documentId');
+        $this->withToken($token)->postJson('/api/profiles', ['data' => ['displayName' => 'Not Bob', 'owner' => $bob->getKey()]])
+            ->assertStatus(400)->assertJsonPath('error.message', 'Invalid key owner');
         $this->app['auth']->forgetGuards();
         $this->withToken($token)->putJson("/api/profiles/{$made}", ['data' => ['displayName' => 'Ada L.', 'owner' => ['connect' => [$bob->getKey()]]]])
-            ->assertOk()->assertJsonPath('data.displayName', 'Ada L.');
+            ->assertStatus(400)->assertJsonPath('error.message', 'Invalid key owner');
 
-        foreach ([$made, $other] as $documentId) {
-            $this->assertSame($ada->getKey(), (int) \App\Models\Profile::query()->where('document_id', $documentId)->value('owner_id'));
-        }
+        $this->assertSame(1, \App\Models\Profile::query()->count());
+        $this->assertSame($ada->getKey(), (int) \App\Models\Profile::query()->where('document_id', $made)->value('owner_id'));
     }
 }

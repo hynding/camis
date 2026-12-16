@@ -23,4 +23,19 @@ final class CamisAuthServiceProvider extends ServiceProvider
             $auth->provider('camis-admin', fn ($app, array $config): CamisAdminUserProvider => new CamisAdminUserProvider($app['hash'], $config['model']));
         });
     }
+
+    /**
+     * Reads the POST bodies PHP leaves unread under public/.user.ini (CamisRequestBody), first on
+     * every request; registered here rather than in bootstrap/app.php so an app scaffolded before
+     * it gets it too. An app generated without it boots as before.
+     */
+    public function boot(): void
+    {
+        if (! class_exists(\App\Http\Middleware\CamisRequestBody::class)) {
+            return;
+        }
+        /** @var \Illuminate\Foundation\Http\Kernel $kernel */
+        $kernel = $this->app->make(\Illuminate\Contracts\Http\Kernel::class);
+        $kernel->prependMiddleware(\App\Http\Middleware\CamisRequestBody::class);
+    }
 }

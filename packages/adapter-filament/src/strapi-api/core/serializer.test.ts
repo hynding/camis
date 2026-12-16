@@ -308,7 +308,7 @@ describe("private fields", () => {
     const fromWire = php.slice(php.indexOf("function fromWire"));
     expect(fromWire).toContain("$columns['moderator_note'] = self::dig($data, ['moderatorNote']);");
     expect(fromWire).toContain("$columns['score_reason'] = self::dig($data, ['score', 'reason']);");
-    expect(fromWire).toContain("'reason' => self::dig($row, ['reason'])");
+    expect(fromWire).toContain("'reason' => [['reason'], self::dig($row, ['reason'])],");
   });
 
   it("marks them private where filters, sort, fields and populate look keys up", () => {

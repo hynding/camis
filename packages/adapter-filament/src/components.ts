@@ -25,6 +25,27 @@ export const camelPath = (path: string[]): string =>
 /** The column a dynamic zone member's row keeps its place in the zone by. */
 export const ITEM_POSITION_COLUMN = "position";
 
+/**
+ * The column a repeatable's row keeps its place in the list by, on the Strapi API style. A field's
+ * column never starts with an underscore (a field name starts with a letter), so no field of the
+ * component can take it, as a field named `position` takes a zone member's.
+ */
+export const SEQUENCE_COLUMN = "_position";
+
+/** The column the item's rows keep their place by, if they keep one. */
+export const placeColumn = (
+  child: Pick<ChildTableEmit, "ordered" | "sequenced">,
+): string | undefined =>
+  child.ordered === true
+    ? ITEM_POSITION_COLUMN
+    : child.sequenced === true
+      ? SEQUENCE_COLUMN
+      : undefined;
+
+/** A repeatable's place, kept only when it is not a zone member's. */
+const sequencedOnly = (child: Pick<ChildTableEmit, "ordered" | "sequenced">): boolean =>
+  child.ordered !== true && child.sequenced === true;
+
 export interface ChildTableEmit {
   table: string;
   model: string;
@@ -40,6 +61,12 @@ export interface ChildTableEmit {
   emitPaths: string[][];
   /** A dynamic zone member's rows: they keep the item's place in the zone. */
   ordered?: boolean;
+  /**
+   * A repeatable's rows on the Strapi API style: they keep the order they were sent in, as Strapi
+   * does, in a nullable place (a row written without one goes last). A zone member's `ordered`
+   * place wins over it.
+   */
+  sequenced?: boolean;
   /** Its media fields, when the project has a media library: links to its files, not columns. */
   media: ChildMedia[];
   /** Relations inside the item, held by its row. */
@@ -109,7 +136,13 @@ export const childTableEmit = (
     context === undefined
       ? []
       : componentRelations(context.doc, self.table, holderKey, table.relations);
-  const emit: ChildTableEmit = { ...self, relations, children: [] };
+  // The Strapi API style keeps a repeatable's items in the order they were sent.
+  const emit: ChildTableEmit = {
+    ...self,
+    ...(context === undefined ? {} : { sequenced: true }),
+    relations,
+    children: [],
+  };
   emit.children =
     context === undefined
       ? []
@@ -176,7 +209,7 @@ return new class extends Migration
     {
         Schema::create('${child.table}', function (Blueprint $table): void {
             $table->id();
-            $table->foreignId('${child.fk}')${constrainedTo(child.table, child.fk, child.parentTable)}->cascadeOnDelete();${child.ordered === true ? `\n            $table->unsignedInteger('${ITEM_POSITION_COLUMN}');` : ""}
+            $table->foreignId('${child.fk}')${constrainedTo(child.table, child.fk, child.parentTable)}->cascadeOnDelete();${child.ordered === true ? `\n            $table->unsignedInteger('${ITEM_POSITION_COLUMN}');` : sequencedOnly(child) ? `\n            $table->unsignedInteger('${SEQUENCE_COLUMN}')->nullable();` : ""}
 ${columns}
             $table->timestamps(${milliseconds ? "3" : ""});
         });
@@ -198,7 +231,7 @@ export const emitChildModel = (
   milliseconds = false,
 ): string => {
   const fillable = [
-    ...(child.ordered === true ? [ITEM_POSITION_COLUMN] : []),
+    ...(placeColumn(child) === undefined ? [] : [placeColumn(child)!]),
     ...child.emits.map((e) => e.column),
     ...child.relations.flatMap((r) => (r.foreignKey === null ? [] : [r.foreignKey.column])),
   ]
@@ -252,15 +285,32 @@ class ${child.model} extends Model
     protected $fillable = [
 ${fillable}
     ];
-${attributesProperty(child.emits)}${mediaComponents}${castsMethod}${media.join("")}${links.join("")}}
+${attributesProperty(child.emits)}${mediaComponents}${castsMethod}${sequencedOnly(child) ? placeHook(child) : ""}${media.join("")}${links.join("")}}
 `;
 };
+
+/**
+ * A repeatable's row written without a place (an admin save, an import, a writer that does not
+ * know of it) goes after the items already there, so the list keeps the order rows were made in.
+ */
+const placeHook = (child: ChildTableEmit): string => `
+    /** A row made without a place goes after the items already there. */
+    protected static function booted(): void
+    {
+        static::creating(function (self $item): void {
+            if ($item->getAttribute('${SEQUENCE_COLUMN}') === null) {
+                $last = static::query()->where('${child.fk}', $item->getAttribute('${child.fk}'))->max('${SEQUENCE_COLUMN}');
+                $item->setAttribute('${SEQUENCE_COLUMN}', $last === null ? 0 : (int) $last + 1);
+            }
+        });
+    }
+`;
 
 // Ordered by the column that keeps the items' order, as PostgreSQL returns a row an update moved
 // (a link a deleted target nulled) after the others.
 export const childRelationMethod = (child: ChildTableEmit): RelationMethod => ({
   import: "Illuminate\\Database\\Eloquent\\Relations\\HasMany",
-  php: `    public function ${child.relationName}(): HasMany\n    {\n        return $this->hasMany(${child.model}::class, '${child.fk}')->orderBy('${child.ordered === true ? ITEM_POSITION_COLUMN : "id"}');\n    }`,
+  php: `    public function ${child.relationName}(): HasMany\n    {\n        return $this->hasMany(${child.model}::class, '${child.fk}')${child.ordered === true ? `->orderBy('${ITEM_POSITION_COLUMN}')` : sequencedOnly(child) ? `->orderBy('${SEQUENCE_COLUMN}')->orderBy('id')` : "->orderBy('id')"};\n    }`,
 });
 
 export interface RepeaterEmit {
@@ -293,7 +343,8 @@ export const repeaterComponent = (
       ? `[\n${fields.map((f) => `${pad}                ${f.code},`).join("\n")}\n${pad}            ]`
       : componentLayout(child.component, fields, components, `${pad}            `);
   return {
-    component: `Repeater::make('${child.relationName}')->relationship()->schema(${schema})`,
+    // A repeatable's place is kept as the admin orders its items.
+    component: `Repeater::make('${child.relationName}')->relationship()${sequencedOnly(child) ? `->orderColumn('${SEQUENCE_COLUMN}')` : ""}->schema(${schema})`,
     imports: [
       "Filament\\Forms\\Components\\Repeater",
       ...(components === undefined ? [] : ["App\\Support\\StrapiContentManager"]),

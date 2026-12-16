@@ -470,14 +470,15 @@ final class StrapiExport
     }
 
     /** @return list<array<string, mixed>> */
-    private function children(Model $model, int $id, string $relation, bool $positioned = false): array
+    private function children(Model $model, int $id, string $relation, ?string $place = null): array
     {
         $model->setAttribute($model->getKeyName(), $id);
         $children = $model->{$relation}();
         assert($children instanceof HasOneOrMany);
         $query = DB::table($children->getRelated()->getTable())->where($children->getForeignKeyName(), $id);
-        if ($positioned) {
-            $query->orderBy('position');
+        // A zone member's rows by their place in the zone, a repeatable's by their place in the list.
+        if ($place !== null) {
+            $query->orderBy($place);
         }
 
         return array_map(fn (object $row): array => (array) $row, $query->orderBy('id')->get()->all());
@@ -493,7 +494,7 @@ final class StrapiExport
     {
         $items = [];
         foreach ($members as $component => $member) {
-            foreach ($this->children($model, $id, $member['relation'], true) as $child) {
+            foreach ($this->children($model, $id, $member['relation'], 'position') as $child) {
                 $items[] = [(int) ($child['position'] ?? 0), $component, $member, $child];
             }
         }
@@ -548,7 +549,7 @@ final class StrapiExport
     {
         return array_map(
             fn (array $row): array => $this->item($model->{$node['repeatable']}()->getRelated(), $node, $row, $versioned),
-            $this->children($model, $id, $node['repeatable']),
+            $this->children($model, $id, $node['repeatable'], '_position'),
         );
     }
 

@@ -4849,6 +4849,63 @@ patch diff and per-file regenerated line counts; a failure after writes prints t
 **Tests:** `upgrade.test.ts` (patch planning per layout, unrecognised forms, packages, changelog
 range, line diff, dry run, version record, rollback hint, refusals) and `run.test.ts`.
 
+## Phase 111 — Sitlab conformance: delete, owned links, the null locale and repeated file fields (`adapter-filament`)
+
+Sitlab's conformance suite (13 fixtures recorded from strapi-php) ran against its CAMIS build and
+found five places where the Strapi API style answered differently from strapi-php:
+
+- **Delete of a document the caller cannot find answers 204.** strapi-php's collection-type
+  controller deletes nothing and answers 204 when the document is missing or not the caller's.
+  `destroy` now authorizes `deleteAny` on the model first (so a route without the grant still
+  answers 403), looks the row up in the caller's scope, and answers 204 when there is none or the
+  caller may not `view` it; only then `delete` is authorized and the row removed. Both storage
+  layouts and both localized and plain documents follow it.
+- **A delete clears the nullable keys that point at the row.** A foreign key with no `onDelete`
+  that is nullable (`story_id` on scenes, arcs) is a RESTRICT in the database, and a delete failed
+  as a 400. The generated controller now sets those columns to null and deletes in one
+  transaction, as Strapi unlinks a relation when its target goes.
+- **A relation the grant assigns is still checked for readability.** A body that names `owner`
+  when the caller cannot read users answers `Invalid key owner`, as strapi-php's
+  ThrowRestrictedRelations does; the assigned value is skipped only after that check.
+- **The missing-target message prints `locale "null"`.** Strapi interpolates the locale into a
+  template literal, so a null locale reads `null`, not an empty string. The vectors were updated.
+- **A repeated multipart field keeps every value.** PHP's own body parser keeps only the last of
+  repeated `files` fields; Strapi (koa-body) keeps a list. Apps now ship `public/.user.ini` with
+  `enable_post_data_reading = Off` and a global `CamisRequestBody` middleware that parses
+  urlencoded and multipart bodies itself (temp files cleaned at shutdown), and leaves a body PHP
+  already read alone. Serve with `php -d enable_post_data_reading=0 -S` where `.user.ini` is not
+  read (the built-in server reads it from the docroot only under CGI/FPM).
+
+Tested by `controller.test.ts` (204 after the grant, inbound unlinks), `populate.test.ts` and
+`validation.test.ts` (the assigned check), the regenerated goldens and vectors, and
+`scripts/php/RequestBodyTest.php` (a new step of the boot workflow). `strapi-api-smoke.sh` now
+expects 204 for a cross-owner delete and checks the note is still there. With these, Sitlab passes
+12 of 13 fixtures; the last expects a repeatable's ids and order kept on write, which Phase 112
+adds.
+
+## Phase 112 — a repeatable keeps its ids and the order it was sent in (`adapter-filament`)
+
+Strapi keeps a repeatable's items by id: an item sent with its id is that item, updated (a field
+left out stays, an explicit null clears it); one sent without an id is new; one not sent is gone;
+the items come back in the order they were sent. An id that is not one of the entry's items answers
+400 `ApplicationError` "Some of the provided components in {key} are not related to the entity".
+camis replaced every item on each write and read them back by id, so ids changed and the order was
+the order of creation. Phase 36's "a write that sends the id back is accepted, the id ignored" no
+longer holds for a repeatable on the Laravel storage layout.
+
+Each repeatable's table (the Laravel layout only; the Strapi layout already has `order` in its join
+table, and a zone member keeps its `position`) gains `_position`, a nullable unsigned integer. It
+starts with `_` so it can never be a field's column (field names match `^[a-z][A-Za-z0-9]*$`), and a
+repeatable may still have a field named `position`. The serializer writes each item's place and
+id; `StrapiItems::sync` keeps the items sent by id, makes the new ones, deletes the rest and throws
+the 400 for an unknown id, nested repeatables included. Reads order by `_position`, then `id`. A
+row made without a place (the admin, a seeder) goes after the items already there; the admin
+Repeater orders by the column. Import writes each item's place from the archive's order and export
+reads it back in that order. `camis:schema-sync` adds the column to a site built before this.
+
+Exit: unit tests and goldens; `ComponentIdTest.php` keeps ids, order, explicit nulls and the 400 in
+the `strapi-api` boot job; Sitlab passes 13 of 13 fixtures.
+
 ---
 
 ## Sequencing rationale (quick reference)

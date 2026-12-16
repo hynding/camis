@@ -49,7 +49,7 @@ class Ledger extends Model
 
     public function entries(): HasMany
     {
-        return $this->hasMany(LedgerEntries::class, 'ledger_id')->orderBy('id');
+        return $this->hasMany(LedgerEntries::class, 'ledger_id')->orderBy('_position')->orderBy('id');
     }
 
     public function linesLimit(): HasMany
