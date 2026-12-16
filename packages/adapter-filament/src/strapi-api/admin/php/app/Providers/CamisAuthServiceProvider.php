@@ -31,9 +31,11 @@ final class CamisAuthServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        $kernel = $this->app->make(\Illuminate\Contracts\Http\Kernel::class);
-        if (class_exists(\App\Http\Middleware\CamisRequestBody::class) && $kernel instanceof \Illuminate\Foundation\Http\Kernel) {
-            $kernel->prependMiddleware(\App\Http\Middleware\CamisRequestBody::class);
+        if (! class_exists(\App\Http\Middleware\CamisRequestBody::class)) {
+            return;
         }
+        /** @var \Illuminate\Foundation\Http\Kernel $kernel */
+        $kernel = $this->app->make(\Illuminate\Contracts\Http\Kernel::class);
+        $kernel->prependMiddleware(\App\Http\Middleware\CamisRequestBody::class);
     }
 }
