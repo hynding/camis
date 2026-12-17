@@ -34,6 +34,49 @@ const bundle = (secured: boolean): IrBundle => ({
         fields: [{ type: "string", name: "name" }],
       },
       { name: "Post", kind: "collection", fields: [...fields] },
+      // A relation's onDelete (#100): a shelf's boxes go with it (their links too), a lock keeps
+      // it, a label is left without it.
+      { name: "Shelf", kind: "collection", fields: [{ type: "string", name: "name" }] },
+      {
+        name: "Box",
+        kind: "collection",
+        fields: [
+          {
+            type: "relation",
+            name: "shelf",
+            relationKind: "manyToOne",
+            target: "Shelf",
+            onDelete: "cascade",
+          },
+          { type: "polymorphicRelation", name: "refs", many: true },
+        ],
+      },
+      {
+        name: "Lock",
+        kind: "collection",
+        fields: [
+          {
+            type: "relation",
+            name: "shelf",
+            relationKind: "manyToOne",
+            target: "Shelf",
+            onDelete: "restrict",
+          },
+        ],
+      },
+      {
+        name: "Label",
+        kind: "collection",
+        fields: [
+          {
+            type: "relation",
+            name: "shelf",
+            relationKind: "manyToOne",
+            target: "Shelf",
+            onDelete: "setNull",
+          },
+        ],
+      },
     ],
     components: [],
   } as IrBundle["document"],
@@ -43,6 +86,10 @@ const bundle = (secured: boolean): IrBundle => ({
           name: "public",
           grants: [
             { contentType: "Author", actions: ["create", "read", "update", "delete"] },
+            ...["Shelf", "Box", "Lock", "Label"].map((contentType) => ({
+              contentType,
+              actions: ["create", "read", "update", "delete"] as const,
+            })),
             { contentType: "Post", actions: ["create", "read", "update", "delete"] },
           ],
         },
@@ -146,6 +193,28 @@ const run = async (dialect: Dialect, secured: boolean): Promise<void> => {
     const deleted = await send("DELETE", `/authors/${authorId}`);
     if (deleted.status !== (secured ? 200 : 204))
       fail(`${label}: delete of an unlinked author → ${deleted.status}`);
+    const shelf = (await send("POST", "/shelfs", { name: "S" })).body as { id: number };
+    const box = (
+      await send("POST", "/boxes", { shelf_id: shelf.id, refs: [{ type: "Shelf", id: shelf.id }] })
+    ).body as { id: number };
+    const lock = (await send("POST", "/locks", { shelf_id: shelf.id })).body as { id: number };
+    const tag = (await send("POST", "/labels", { shelf_id: shelf.id })).body as { id: number };
+    const locked = await send("DELETE", `/shelfs/${shelf.id}`);
+    if (locked.status !== 409) fail(`${label}: delete of a locked shelf → ${locked.status}`);
+    if ((await send("GET", `/boxes/${box.id}`)).status !== 200)
+      fail(`${label}: the refused delete removed the box`);
+    if ((await send("DELETE", `/locks/${lock.id}`)).status >= 300)
+      fail(`${label}: delete of the lock failed`);
+    const emptied = await send("DELETE", `/shelfs/${shelf.id}`);
+    if (emptied.status >= 300)
+      fail(
+        `${label}: delete of an unlocked shelf → ${emptied.status} ${JSON.stringify(emptied.body)}`,
+      );
+    if ((await send("GET", `/boxes/${box.id}`)).status !== 404)
+      fail(`${label}: the cascade left the box`);
+    const left = (await send("GET", `/labels/${tag.id}`)).body as { shelf_id?: unknown };
+    if (left.shelf_id !== null)
+      fail(`${label}: the label still names the shelf: ${JSON.stringify(left)}`);
     console.log(`value smoke (${dialect}, ${label}): OK`);
   } finally {
     await project.stop();
