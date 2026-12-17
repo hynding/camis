@@ -105,8 +105,26 @@ export const generateCommand = async (
     if (opts.write) {
       await io.materialize(result, t.out);
       if (cfg.value.protected !== undefined) {
-        await io.copyDir(cfg.value.protected, t.out);
-        io.out(`✓ ${t.target}: mirrored ${cfg.value.protected} → ${t.out}`);
+        const protectedDir = cfg.value.protected;
+        const mirrored = await io.mirror(protectedDir, t.out, result.manifest.files);
+        io.out(
+          `✓ ${t.target}: mirrored ${protectedDir} → ${t.out} (${mirrored.copied.length} files)`,
+        );
+        for (const path of mirrored.removed) {
+          io.out(
+            `✓ ${t.target}: removed ${path}, mirrored before and no longer in ${protectedDir}`,
+          );
+        }
+        for (const path of mirrored.keptChanged) {
+          io.out(
+            `⚠ ${t.target}: kept ${path}, mirrored before and no longer in ${protectedDir}, since it changed in ${t.out}; delete it by hand if it is not needed`,
+          );
+        }
+        for (const path of mirrored.replacedGenerated) {
+          io.out(
+            `⚠ ${t.target}: ${protectedDir}/${path} replaces the file camis generates at ${path}; compare the two after each camis upgrade`,
+          );
+        }
       }
       io.out(`✓ ${t.target}: wrote ${result.files.length} files → ${t.out}`);
     } else {
