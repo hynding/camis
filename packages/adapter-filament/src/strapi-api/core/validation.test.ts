@@ -176,6 +176,9 @@ $out = [];
 foreach (json_decode($argv[1], true) as [$pattern, $value]) {
     $out[] = $matches->invoke(null, $pattern, $value);
 }
+$email = (new ReflectionClassConstant(App\\Support\\StrapiValidator::class, 'EMAIL'))->getValue();
+$out[] = preg_match($email, 'someone@example.com') === 1;
+$out[] = preg_match($email, "someone@example.com\\n") === 1;
 echo json_encode($out);
 `,
       );
@@ -189,8 +192,11 @@ echo json_encode($out);
       const seen = JSON.parse(
         execFileSync("php", [join(dir, "run.php"), JSON.stringify(cases)], { encoding: "utf8" }),
       ) as boolean[];
-      expect(seen).toEqual(cases.map(([pattern, value]) => new RegExp(pattern, "u").test(value)));
-      expect(seen).toEqual([true, false, false, false, true]);
+      expect(seen.slice(0, cases.length)).toEqual(
+        cases.map(([pattern, value]) => new RegExp(pattern, "u").test(value)),
+      );
+      // The email check too, as yup's regex reads it.
+      expect(seen).toEqual([true, false, false, false, true, true, false]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
