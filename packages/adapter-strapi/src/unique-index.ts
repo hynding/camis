@@ -40,7 +40,7 @@ const gap = (location: CapabilityGap["location"], why: string): CapabilityGap =>
  * A notice per column given a unique index: Strapi's schema sync creates it as Strapi starts, and
  * fails (Strapi with it) while rows already repeat a value, which an existing project must fix first.
  */
-export const uniqueIndexNotices = (doc: IrDocument): string[] =>
+export const uniqueIndexNotices = (doc: IrDocument): readonly string[] =>
   doc.contentTypes
     .filter(oneRowPerEntry)
     .flatMap((ct) =>

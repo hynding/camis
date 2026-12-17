@@ -180,6 +180,7 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitScheduleFiles(doc),
       ...aiGenFiles,
     ];
+    const notices = uniqueIndexNotices(doc);
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),
@@ -204,7 +205,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...aiGaps,
         ],
       },
-      ...(uniqueIndexNotices(doc).length > 0 ? { notices: uniqueIndexNotices(doc) } : {}),
+      ...(notices.length > 0 ? { notices } : {}),
     };
   },
 };
