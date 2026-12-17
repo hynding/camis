@@ -49,9 +49,11 @@ const common = {
   /**
    * `false`: the server alone writes the field (an API key it issues, say), through a hook or a
    * default. No API takes a client's value for it and no admin form lets an editor change it. Only a
-   * content type's own scalar field may be one (ir-core's invariants).
+   * content type's own scalar field may be one (ir-core's invariants). `"create"`: a client gives
+   * the value when it creates the entry, and no API or admin form changes it after (a serial
+   * number, a reference issued elsewhere); held to the same fields as `false`.
    */
-  writable: z.boolean().optional(),
+  writable: z.union([z.boolean(), z.literal("create")]).optional(),
   /**
    * The editor the source project chose for the field (a plugin's input over this type), kept so
    * the field exports back as it came; a target that has no such editor shows its own.
