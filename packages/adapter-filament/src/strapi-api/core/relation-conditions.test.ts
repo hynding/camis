@@ -168,3 +168,22 @@ describe("toWhereNode over a relation path", () => {
     }
   });
 });
+
+// The Laravel API style lists a type's rows unscoped and creates without a record to check, so a
+// read or create condition there is reported rather than silently left out, whatever it reads.
+describe("a condition the Laravel API style does not enforce", () => {
+  it("is reported for each role reading or creating under one", () => {
+    const { gaps } = filamentAdapter.generate(relationConditionsBundle, { projectName: "estates" });
+    const reported = gaps.gaps
+      .filter((g) => g.feature === "laravelApiCondition")
+      .map((g) => [g.location.contentType, g.location.rule, g.severity]);
+    expect(reported).toEqual([
+      ["Event", "authenticated", "error"],
+      ["Event", "authenticated", "error"],
+      ["Property", "authenticated", "error"],
+    ]);
+    expect(gaps.gaps.find((g) => g.feature === "laravelApiCondition")?.message).toBe(
+      'role "authenticated" creates "Event" under a condition, which the Laravel API style does not check (it creates without an entry to check it on); use apiStyle "strapi"',
+    );
+  });
+});
