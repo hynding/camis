@@ -39,11 +39,15 @@ describe("json fields on the Strapi API style", () => {
     const serializer = content("app/Http/Serializers/LayoutSerializer.php");
     expect(serializer).toContain(`    public const JSON = [
         ['value'],
+        ['limits'],
         ['frame', 'settings'],
+        ['frame', 'caps'],
         ['frame', 'tabs', '*', 'state'],
         ['panels', '*', 'settings'],
+        ['panels', '*', 'caps'],
         ['panels', '*', 'tabs', '*', 'state'],
         ['blocks', ['__component' => 'shared.panel'], 'settings'],
+        ['blocks', ['__component' => 'shared.panel'], 'caps'],
         ['blocks', ['__component' => 'shared.panel'], 'tabs', '*', 'state'],
     ];`);
   });

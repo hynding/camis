@@ -18,14 +18,17 @@ final class LayoutSerializer
         'documentId' => ['column' => 'document_id', 'type' => 'string'],
         'title' => ['column' => 'title', 'type' => 'string'],
         'value' => ['column' => 'value', 'type' => 'json'],
+        'limits' => ['column' => 'limits', 'type' => 'json'],
         'frame.label' => ['column' => 'frame_label', 'type' => 'string'],
         'frame.settings' => ['column' => 'frame_settings', 'type' => 'json'],
+        'frame.caps' => ['column' => 'frame_caps', 'type' => 'json'],
         'frame.tabs' => ['component' => 'frameTabs', 'fields' => [
             'state' => ['column' => 'state', 'type' => 'json'],
         ]],
         'panels' => ['component' => 'panels', 'fields' => [
             'label' => ['column' => 'label', 'type' => 'string'],
             'settings' => ['column' => 'settings', 'type' => 'json'],
+            'caps' => ['column' => 'caps', 'type' => 'json'],
             'tabs' => ['component' => 'tabs', 'fields' => [
                 'state' => ['column' => 'state', 'type' => 'json'],
             ]],
@@ -59,11 +62,15 @@ final class LayoutSerializer
     /** Each json field's path in a write, which StrapiJson reads from the body as sent: '*' is each item of a list, ['__component' => uid] each item of a dynamic zone that is that component. */
     public const JSON = [
         ['value'],
+        ['limits'],
         ['frame', 'settings'],
+        ['frame', 'caps'],
         ['frame', 'tabs', '*', 'state'],
         ['panels', '*', 'settings'],
+        ['panels', '*', 'caps'],
         ['panels', '*', 'tabs', '*', 'state'],
         ['blocks', ['__component' => 'shared.panel'], 'settings'],
+        ['blocks', ['__component' => 'shared.panel'], 'caps'],
         ['blocks', ['__component' => 'shared.panel'], 'tabs', '*', 'state'],
     ];
 
@@ -75,10 +82,12 @@ final class LayoutSerializer
             'documentId' => $m->document_id,
             'title' => $m->title,
             'value' => StrapiJson::read($m, 'value'),
+            'limits' => StrapiJson::read($m, 'limits'),
             'panels' => $m->panels->map(fn ($c) => [
                 'id' => $c->id,
                 'label' => $c->label,
                 'settings' => StrapiJson::read($c, 'settings'),
+                'caps' => StrapiJson::read($c, 'caps'),
                 'tabs' => $c->tabs->map(fn ($c2) => [
                     'id' => $c2->id,
                     'state' => StrapiJson::read($c2, 'state'),
@@ -90,6 +99,7 @@ final class LayoutSerializer
                     'id' => $c->id,
                     'label' => $c->label,
                     'settings' => StrapiJson::read($c, 'settings'),
+                    'caps' => StrapiJson::read($c, 'caps'),
                     'tabs' => $c->tabs->map(fn ($c2) => [
                         'id' => $c2->id,
                         'state' => StrapiJson::read($c2, 'state'),
@@ -103,6 +113,7 @@ final class LayoutSerializer
                 'id' => $m->id,
                 'label' => $m->frame_label,
                 'settings' => StrapiJson::read($m, 'frame_settings'),
+                'caps' => StrapiJson::read($m, 'frame_caps'),
                 'tabs' => $m->frameTabs->map(fn ($c) => [
                     'id' => $c->id,
                     'state' => StrapiJson::read($c, 'state'),
@@ -121,11 +132,17 @@ final class LayoutSerializer
         if (self::given($data, ['value'])) {
             $columns['value'] = self::dig($data, ['value']);
         }
+        if (self::given($data, ['limits'])) {
+            $columns['limits'] = self::dig($data, ['limits']);
+        }
         if (self::given($data, ['frame', 'label'])) {
             $columns['frame_label'] = self::dig($data, ['frame', 'label']);
         }
         if (self::given($data, ['frame', 'settings'])) {
             $columns['frame_settings'] = self::dig($data, ['frame', 'settings']);
+        }
+        if (self::given($data, ['frame', 'caps'])) {
+            $columns['frame_caps'] = self::dig($data, ['frame', 'caps']);
         }
         $children = [];
         if (self::given($data, ['frame', 'tabs'])) {
@@ -144,6 +161,7 @@ final class LayoutSerializer
                 ...self::named($row, [
                     'label' => [['label'], self::dig($row, ['label'])],
                     'settings' => [['settings'], self::dig($row, ['settings'])],
+                    'caps' => [['caps'], self::dig($row, ['caps'])],
                 ]),
                 '__children' => array_filter([
                     'tabs' => self::given($row, ['tabs']) ? array_map(fn (array $row2, int|string $i2) => [
@@ -162,6 +180,7 @@ final class LayoutSerializer
                     ...self::named($item, [
                         'label' => [['label'], self::dig($item, ['label'])],
                         'settings' => [['settings'], self::dig($item, ['settings'])],
+                        'caps' => [['caps'], self::dig($item, ['caps'])],
                     ]),
                     '__children' => array_filter([
                         'tabs' => self::given($item, ['tabs']) ? array_map(fn (array $row2, int|string $i2) => [
