@@ -111,6 +111,14 @@ describe("the media library", () => {
     );
     expect(content("app/Models/File.php")).toContain("protected $table = 'files';");
   });
+  // The admin's media picker selects distinct files (Filament's relationship join), which
+  // PostgreSQL cannot compare by a json column; jsonb it can, and Strapi keeps these as jsonb too.
+  it("keeps a file's JSON as jsonb, which PostgreSQL can compare", () => {
+    const migration = content("_create_files_table.php");
+    for (const column of ["focal_point", "formats", "provider_metadata"])
+      expect(migration).toContain(`$table->jsonb('${column}')->nullable();`);
+    expect(migration).not.toContain("$table->json(");
+  });
   it("is served at Strapi's upload routes, behind the caller's grants", () => {
     const routes = content("routes/api.php");
     for (const route of [
