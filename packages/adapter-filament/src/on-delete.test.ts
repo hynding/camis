@@ -40,6 +40,17 @@ describe("onDelete on the Filament target", () => {
       expect(content(files, "app/Models/Event.php")).not.toContain("GuardsDependents");
       expect(gaps.gaps.filter((g) => g.feature === "onDelete")).toEqual([]);
     });
+
+    // A cascade back to the type itself, or round through another type, is a cycle the trait
+    // walks once (OnDeleteTest deletes both).
+    it(`guards each type of a cycle of cascades (${apiStyle} API style)`, () => {
+      expect(content(files, "app/Models/Task.php")).toContain(
+        "            [\\App\\Models\\Task::class, 'parent_id', 'cascade'],\n            [\\App\\Models\\Milestone::class, 'task_id', 'cascade'],",
+      );
+      expect(content(files, "app/Models/Milestone.php")).toContain(
+        "            [\\App\\Models\\Task::class, 'milestone_id', 'cascade'],",
+      );
+    });
   }
 
   it("leaves a project that states none as it was", () => {
@@ -76,9 +87,12 @@ describe("onDelete on the Filament target", () => {
     const storage = generate(onDeleteBundle, { storageLayout: "strapi" }).gaps.gaps.filter(
       (g) => g.feature === "onDelete",
     );
-    expect(storage.map((g) => [g.severity, g.location.contentType])).toEqual([
-      ["error", "Event"],
-      ["error", "Contract"],
+    expect(storage.map((g) => [g.severity, g.location.contentType, g.location.field])).toEqual([
+      ["error", "Event", "property"],
+      ["error", "Contract", "property"],
+      ["error", "Task", "parent"],
+      ["error", "Milestone", "task"],
+      ["error", "Task", "milestone"],
     ]);
   });
 });
