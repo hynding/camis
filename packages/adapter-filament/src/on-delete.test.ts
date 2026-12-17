@@ -53,6 +53,44 @@ describe("onDelete on the Filament target", () => {
     });
   }
 
+  // The built-in user's model is the app's own, which camis does not generate: it would neither
+  // refuse an account's delete with 409 nor delete a dependent through its model (#100).
+  it("is an error on a relation to the built-in user that restricts or cascades, on both API styles", () => {
+    const toUser = (apiStyle: "strapi" | "laravel") =>
+      generate(
+        {
+          ...onDeleteBundle,
+          document: {
+            ...onDeleteBundle.document,
+            contentTypes: [
+              ...onDeleteBundle.document.contentTypes,
+              {
+                name: "Note",
+                kind: "collection",
+                fields: (["restrict", "cascade", "setNull"] as const).map((onDelete) => ({
+                  type: "relation" as const,
+                  name: `by${onDelete}`,
+                  relationKind: "manyToOne" as const,
+                  target: "User",
+                  onDelete,
+                })),
+              },
+            ],
+          },
+        },
+        { apiStyle },
+      ).gaps.gaps.filter((g) => g.feature === "onDelete");
+    for (const apiStyle of ["strapi", "laravel"] as const)
+      expect(toUser(apiStyle)).toEqual(
+        (["restrict", "cascade"] as const).map((onDelete) => ({
+          feature: "onDelete",
+          location: { contentType: "Note", field: `by${onDelete}` },
+          severity: "error",
+          message: `"by${onDelete}" states onDelete: ${onDelete} on the built-in user, whose model is the app's own (app/Models/User.php), which camis does not generate: an account's delete would neither be refused with 409 nor delete its dependents through their models (state setNull, or delete them first in a hook)`,
+        })),
+      );
+  });
+
   it("leaves a project that states none as it was", () => {
     const plain = generate({
       ...onDeleteBundle,
