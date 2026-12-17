@@ -14,6 +14,11 @@ import {
 } from "./scaffold";
 import { locStr } from "./validate";
 
+/** Each notice a target gives, which is no gap: a step before a project takes the output. */
+export const printNotices = (io: Io, target: string, notices: readonly string[]): void => {
+  for (const notice of notices) io.out(`⚠ ${target}: ${notice}`);
+};
+
 export const printGaps = (io: Io, gaps: CapabilityGap[]): boolean => {
   let hasError = false;
   for (const g of gaps) {
@@ -97,6 +102,7 @@ export const generateCommand = async (
       },
     );
     const errorGap = printGaps(io, result.gaps.gaps);
+    printNotices(io, t.target, result.notices ?? []);
     if (errorGap) {
       io.out(`✗ ${t.target}: aborted — unrepresentable feature (error gap)`);
       exit = 1;

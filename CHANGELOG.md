@@ -51,7 +51,7 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - The Strapi target gives a unique field a unique index on its column where one row holds each
   entry (no draft and publish, not localized). Strapi creates it as it starts and fails to start
   while rows already repeat a value: on an existing project, find and fix them first
-  (`uniqueIndexExistingRows` in the build's report).
+  (`camis build` warns of each indexed column).
 - Filament's export and import download routes answer 404 instead of 500.
 - A pattern's `$` and the email check no longer pass a value with a newline after it on PHP.
 - A guarded endpoint refuses a body sent with a `Content-Encoding` (415).

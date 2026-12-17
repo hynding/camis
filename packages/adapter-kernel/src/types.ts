@@ -50,6 +50,11 @@ export interface GenerationResult {
   files: GeneratedFile[];
   manifest: Manifest;
   gaps: CapabilityGapReport;
+  /**
+   * What the build tells a project to do that is no gap in the target (a step before an existing
+   * project takes the output), each a sentence; `camis build` prints each as a warning.
+   */
+  notices?: string[];
 }
 
 export interface GenerateAdapter {

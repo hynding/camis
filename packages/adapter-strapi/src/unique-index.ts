@@ -37,24 +37,23 @@ const gap = (location: CapabilityGap["location"], why: string): CapabilityGap =>
 });
 
 /**
- * One entry per column given a unique index: Strapi's schema sync creates it as Strapi starts, and
+ * A notice per column given a unique index: Strapi's schema sync creates it as Strapi starts, and
  * fails (Strapi with it) while rows already repeat a value, which an existing project must fix first.
  */
-const existingRows = (doc: IrDocument): CapabilityGap[] =>
-  doc.contentTypes.filter(oneRowPerEntry).flatMap((ct) =>
-    ct.fields.filter(isUnique).map(
-      (field): CapabilityGap => ({
-        feature: "uniqueIndexExistingRows",
-        location: { contentType: ct.name, field: field.name },
-        severity: "downgrade",
-        message: `Strapi creates a unique index on "${field.name}" of ${ct.name} as it starts, which fails, and stops Strapi starting, while rows already repeat a value: on an existing project, find and fix them first`,
-      }),
-    ),
-  );
+export const uniqueIndexNotices = (doc: IrDocument): string[] =>
+  doc.contentTypes
+    .filter(oneRowPerEntry)
+    .flatMap((ct) =>
+      ct.fields
+        .filter(isUnique)
+        .map(
+          (field) =>
+            `Strapi creates a unique index on "${field.name}" of ${ct.name} as it starts, which fails, and stops Strapi starting, while rows already repeat a value: on an existing project, find and fix them first`,
+        ),
+    );
 
-/** One gap per unique field that gets no unique index, and one per column that gets one. */
+/** One gap per unique field that gets no unique index. */
 export const uniqueIndexGaps = (doc: IrDocument): CapabilityGap[] => [
-  ...existingRows(doc),
   ...doc.contentTypes
     .filter((ct) => !oneRowPerEntry(ct))
     .flatMap((ct) =>

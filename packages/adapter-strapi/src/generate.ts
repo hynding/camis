@@ -22,7 +22,7 @@ import {
 import { emitScheduleFiles } from "./hooks/schedules";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
-import { uniqueIndexGaps, withUniqueIndexes } from "./unique-index";
+import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique-index";
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
@@ -204,6 +204,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...aiGaps,
         ],
       },
+      ...(uniqueIndexNotices(doc).length > 0 ? { notices: uniqueIndexNotices(doc) } : {}),
     };
   },
 };
