@@ -128,13 +128,14 @@ export default ({ env }) => {
 };
 `;
 
-export const API_TS = `export default {
+/** The REST limits from the variables the Strapi API style reads, with the same defaults. */
+export const API_TS = `export default ({ env }) => ({
   rest: {
-    defaultLimit: 25,
-    maxLimit: 100,
+    defaultLimit: env.int('CAMIS_REST_DEFAULT_LIMIT', 25),
+    maxLimit: env.int('CAMIS_REST_MAX_LIMIT', 100),
     withCount: true,
   },
-};
+});
 `;
 
 /**
