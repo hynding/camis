@@ -8,8 +8,10 @@
 # since camis rewrites this file.
 
 # A file Apache serves itself goes to no handler, whatever extension a host maps to one (a type
-# map, an image map, a handler added later): only index.php runs.
-<If "-f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} !~ m#/index\.php$#">
+# map, an image map, a handler added later): only the front controller runs, the index.php at the
+# site's root (or an alias's) or, for an app installed in a folder of a site, the one beside which
+# Laravel's artisan sits a folder up. No other index.php runs, whatever folder holds it.
+<If "-f %{REQUEST_FILENAME} && !(%{REQUEST_FILENAME} == '%{CONTEXT_DOCUMENT_ROOT}/index.php' || %{REQUEST_FILENAME} =~ m#^(.*)/index\.php$# && -f '$1/../artisan')">
     SetHandler default-handler
 </If>
 
@@ -21,6 +23,10 @@ Options -Indexes
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
+
+    # A folder under the uploads is missing, as a folder: never answered with an index file in it.
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^(?:uploads|storage)(?:/|$) - [R=404,L]
 
     # A name that begins with a dot, in any folder but .well-known (where a host proves it holds the
     # domain), is the deployment's: missing.

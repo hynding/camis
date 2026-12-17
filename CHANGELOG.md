@@ -18,7 +18,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   `CamisEndpoints`), seeded once; the Strapi import reads `global::` ones back.
 - camis writes `public/.htaccess` for Apache on every Filament app: no dot-file, no script but
   `index.php`, every upload as a fixed type (only images, videos and sounds inline, anything else
-  downloaded), and no file Apache serves but `index.php` handed to a handler. `.var`, `.map` and
+  downloaded), no folder under the uploads answered (404, never its index file), and no file
+  Apache serves but the front controller (`index.php` at the site's root, or beside the app's
+  `artisan` for an app in a folder of a site) handed to a handler. `.var`, `.map` and
   `.asis` files (type maps, image maps, send-as-is) are not served, source maps included, nor
   stored by the upload API. Edits made to it by hand are lost on the next build: keep your own in
   `protected/public/.htaccess`, which replaces camis's whole file (`camis build` says so).
