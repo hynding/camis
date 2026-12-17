@@ -6,7 +6,9 @@ namespace Tests\Feature;
 
 use App\Models\Contract;
 use App\Models\Event;
+use App\Models\Milestone;
 use App\Models\Property;
+use App\Models\Task;
 use App\Models\User;
 use App\Models\Visit;
 use App\Support\StrapiUpload;
@@ -21,7 +23,9 @@ use Tests\TestCase;
  * A relation's onDelete (the on-delete fixture, issue #100): deleting a property deletes its events
  * (cascade) with their file links, is refused with 409 while a contract links to it (restrict), and
  * leaves a visit without it (setNull). A cascade deletes the events of a caller whose role may
- * delete properties and nothing else, as the option states. A refused delete changes nothing. CI's
+ * delete properties and nothing else, as the option states. A refused delete changes nothing. A
+ * cycle of cascades (a task's parent, a task and its milestone) is walked once, each entry of it
+ * deleted, and nothing outside it. CI's
  * on-delete job copies this into the scaffolded app's tests/Feature, once per database.
  */
 class OnDeleteTest extends TestCase
@@ -105,5 +109,48 @@ class OnDeleteTest extends TestCase
         $this->as($maker, 'DELETE', "contracts/{$contract->document_id}")->assertSuccessful();
         $this->as($maker, 'DELETE', "properties/{$this->property->document_id}")->assertSuccessful();
         $this->assertSame(0, Property::query()->count());
+    }
+
+    public function test_a_task_in_a_cycle_of_parents_is_deleted_with_the_cycle_and_what_hangs_from_it_once(): void
+    {
+        $first = Task::forceCreate(['title' => 'first']);
+        $second = Task::forceCreate(['title' => 'second', 'parent_id' => $first->id]);
+        $first->forceFill(['parent_id' => $second->id])->save();
+        $child = Task::forceCreate(['title' => 'child', 'parent_id' => $first->id]);
+        $apart = Task::forceCreate(['title' => 'apart']);
+
+        $this->as($this->account('authenticated'), 'DELETE', "tasks/{$first->document_id}")->assertSuccessful();
+
+        $this->assertSame([$apart->id], Task::query()->pluck('id')->all());
+        $this->assertSame(0, Task::query()->whereKey([$second->id, $child->id])->count());
+    }
+
+    public function test_a_task_and_its_milestone_each_cascading_from_the_other_are_both_deleted_from_either(): void
+    {
+        $maker = $this->account('authenticated');
+        foreach (['task', 'milestone'] as $deleted) {
+            $task = Task::forceCreate(['title' => 'launch']);
+            $milestone = Milestone::forceCreate(['name' => 'v1', 'task_id' => $task->id]);
+            $task->forceFill(['milestone_id' => $milestone->id])->save();
+            $kept = Milestone::forceCreate(['name' => 'v2']);
+
+            $uri = $deleted === 'task' ? "tasks/{$task->document_id}" : "milestones/{$milestone->document_id}";
+            $this->as($maker, 'DELETE', $uri)->assertSuccessful();
+
+            $this->assertSame(0, Task::query()->count(), $deleted);
+            $this->assertSame([$kept->id], Milestone::query()->pluck('id')->all(), $deleted);
+            $kept->delete();
+        }
+    }
+
+    public function test_a_model_delete_in_a_cycle_ends_too(): void
+    {
+        $first = Task::forceCreate(['title' => 'first']);
+        $second = Task::forceCreate(['title' => 'second', 'parent_id' => $first->id]);
+        $first->forceFill(['parent_id' => $second->id])->save();
+
+        $second->delete();
+
+        $this->assertSame(0, Task::query()->count());
     }
 }

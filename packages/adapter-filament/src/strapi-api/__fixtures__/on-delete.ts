@@ -5,8 +5,10 @@ import type { IrBundle } from "@camis/permissions";
  * (cascade), a contract keeps it from being deleted (restrict), and a visit is left without it
  * (setNull). An event holds a file, which goes with it. The `owner` role may delete properties and
  * nothing else: a cascade deletes the property's events whatever the caller's grants on events,
- * as the option states. CI's on-delete job overlays it (scripts/overlay.ts --bundle on-delete) and
- * runs OnDeleteTest on SQLite, MySQL and PostgreSQL.
+ * as the option states. Cascades may form a cycle: a task goes with its parent task, and a task and
+ * its milestone each go with the other, so a delete must reach each entry once. CI's on-delete job
+ * overlays it (scripts/overlay.ts --bundle on-delete) and runs OnDeleteTest on SQLite, MySQL and
+ * PostgreSQL.
  */
 export const onDeleteBundle: IrBundle = {
   document: {
@@ -73,6 +75,43 @@ export const onDeleteBundle: IrBundle = {
           },
         ],
       },
+      {
+        name: "Task",
+        kind: "collection",
+        names: { plural: "Tasks" },
+        fields: [
+          { type: "string", name: "title" },
+          {
+            type: "relation",
+            name: "parent",
+            relationKind: "manyToOne",
+            target: "Task",
+            onDelete: "cascade",
+          },
+          {
+            type: "relation",
+            name: "milestone",
+            relationKind: "manyToOne",
+            target: "Milestone",
+            onDelete: "cascade",
+          },
+        ],
+      },
+      {
+        name: "Milestone",
+        kind: "collection",
+        names: { plural: "Milestones" },
+        fields: [
+          { type: "string", name: "name" },
+          {
+            type: "relation",
+            name: "task",
+            relationKind: "manyToOne",
+            target: "Task",
+            onDelete: "cascade",
+          },
+        ],
+      },
     ],
     components: [],
   },
@@ -84,6 +123,8 @@ export const onDeleteBundle: IrBundle = {
         { contentType: "Event", actions: ["create", "read", "update", "delete"] },
         { contentType: "Contract", actions: ["create", "read", "update", "delete"] },
         { contentType: "Visit", actions: ["create", "read", "update", "delete"] },
+        { contentType: "Task", actions: ["create", "read", "update", "delete"] },
+        { contentType: "Milestone", actions: ["create", "read", "update", "delete"] },
       ],
     },
     { name: "owner", grants: [{ contentType: "Property", actions: ["read", "delete"] }] },
