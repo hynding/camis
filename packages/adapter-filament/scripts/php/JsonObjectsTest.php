@@ -203,4 +203,25 @@ class JsonObjectsTest extends TestCase
         $this->assertJsonAt('{}', $this->send('PUT', "boards/{$id}", '{"value":{}}')->assertOk(), ['data', 'value'], 'updated and published');
         $this->assertJsonAt('{}', $this->send('GET', "boards/{$id}")->assertOk(), ['data', 'value'], 'published again');
     }
+
+    /** A json field stating maxBytes (32) refuses a value whose UTF-8 JSON is longer, and keeps the value it had. */
+    public function test_a_json_value_over_its_max_bytes_is_refused_and_nothing_is_written(): void
+    {
+        $fits = '{"a":"éééééééééééé"}';
+        $made = $this->send('POST', 'layouts', '{"title":"T","limits":'.$fits.'}')->assertCreated();
+        $id = self::at($made, ['data', 'documentId']);
+        $over = '{"a":"ééééééééééééé"}';
+
+        $this->send('POST', 'layouts', '{"title":"U","limits":'.$over.'}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.name', 'ValidationError')
+            ->assertJsonPath('error.message', 'limits must be at most 32 bytes as JSON');
+        $this->send('PUT', "layouts/{$id}", '{"limits":'.$over.'}')->assertStatus(400);
+        $this->send('PUT', "layouts/{$id}", '{"frame":{"caps":'.$over.'}}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'frame.caps must be at most 32 bytes as JSON');
+
+        $this->assertSame(1, DB::table('layouts')->count());
+        $this->assertJsonAt($fits, $this->send('GET', "layouts/{$id}")->assertOk(), ['data', 'limits'], 'kept');
+    }
 }
