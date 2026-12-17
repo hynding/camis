@@ -18,7 +18,7 @@ describe("emitRoutes", () => {
     expect(ts).toContain("export const articlesRouter = Router();");
     expect(ts).toContain("await db.select().from(articles).orderBy(asc(articles.id))");
     expect(ts).toContain(
-      "const [{ id }] = await db.insert(articles).values(data).returning({ id: articles.id });",
+      "const [{ id }] = await db.insert(articles).values(data as typeof articles.$inferInsert).returning({ id: articles.id });",
     );
     expect(ts).toContain(
       'const read = readValues(pick(req.body, ["title", "published"]), VALUES);',
