@@ -1,6 +1,16 @@
-import type { ContentType, IrDocument, RelationKind } from "@camis/ir-schema";
+import type { ContentType, IrDocument, OnDelete, RelationKind } from "@camis/ir-schema";
 import type { Dialect } from "./dialect";
 import { expressNames, snakeColumn } from "./names";
+
+const FOREIGN_KEY_ACTION: Record<OnDelete, string> = {
+  restrict: "restrict",
+  cascade: "cascade",
+  setNull: "set null",
+};
+
+/** A relation's onDelete as its foreign key states it; unset, the database's own (a refusal). */
+const onDeleteOption = (onDelete: OnDelete | undefined): string =>
+  onDelete === undefined ? "" : `, { onDelete: "${FOREIGN_KEY_ACTION[onDelete]}" }`;
 
 export interface ResolvedRelations {
   fkColumns: Map<string, string[]>; // content type name (or "__pivot__<name>") → drizzle FK column lines
@@ -37,7 +47,7 @@ export const resolveRelations = (doc: IrDocument, dialect: Dialect): ResolvedRel
         push(
           out.fkColumns,
           owner,
-          `  ${fk}: ${fkType(dialect, fk)}${uniq}.references(() => ${targetT}.id),`,
+          `  ${fk}: ${fkType(dialect, fk)}${uniq}.references(() => ${targetT}.id${onDeleteOption(f.onDelete)}),`,
         );
         push(
           out.relationBlocks,

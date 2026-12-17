@@ -33,7 +33,7 @@ export const secrets = sqliteTable("secrets", {
 
 export const notes_subjects = sqliteTable("notes_subjects", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  note_id: integer('note_id').notNull().references(() => notes.id),
+  note_id: integer('note_id').notNull().references(() => notes.id, { onDelete: "cascade" }),
   target_id: integer('target_id').notNull(),
   target_type: text('target_type').notNull(),
   position: integer('position').notNull(),

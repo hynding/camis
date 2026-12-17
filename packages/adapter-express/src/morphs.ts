@@ -106,7 +106,7 @@ export const linkTable = (
   return {
     block: `export const ${link.table} = ${tableFn}("${link.table}", {
   ${idColumnExpr},
-  ${link.ownerColumn}: ${owner.expr}.notNull().references(() => ${ownerTable}.id),
+  ${link.ownerColumn}: ${owner.expr}.notNull().references(() => ${ownerTable}.id, { onDelete: "cascade" }),
   target_id: ${target.expr}.notNull(),
   target_type: ${type.expr}.notNull(),
   position: ${position.expr}.notNull(),
