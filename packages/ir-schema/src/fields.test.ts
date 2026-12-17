@@ -312,16 +312,13 @@ describe("ai annotation on fields", () => {
       }).success,
     ).toBe(true);
   });
-  it("strips ai on an email field (email is not an AI field)", () => {
+  it("rejects ai on an email field (email is not an AI field) rather than dropping it", () => {
     const r = field.safeParse({
       type: "email",
       name: "contact",
       ai: { prompt: "{{x}}", trigger: "onCreate" },
     });
-    expect(r.success).toBe(true);
-    expect((r.success ? r.data : ({} as never)) as Record<string, unknown>).not.toHaveProperty(
-      "ai",
-    );
+    expect(r.success).toBe(false);
   });
 });
 
