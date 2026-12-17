@@ -8,6 +8,9 @@ export default {
       const existing = await strapi.query("admin::role").findOne({ where: { name: role.name } });
       const record = existing ?? (await strapi.query("admin::role").create({ data: { name: role.name, description: role.description } }));
       for (const p of role.permissions) {
+        // Strapi keeps the rows between boots: one an earlier boot seeded is not seeded again.
+        const where = { action: p.action, subject: p.subject ?? null, role: record.id };
+        if (await strapi.query("admin::permission").findOne({ where })) continue;
         // Explicit even when empty: Strapi 5's query engine binds the json default unserialised,
         // which sqlite refuses.
         await strapi.query("admin::permission").create({ data: { conditions: [], ...p, role: record.id } });
