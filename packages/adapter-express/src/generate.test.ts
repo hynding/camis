@@ -434,7 +434,7 @@ describe("private fields", () => {
 });
 
 describe("a field the server owns", () => {
-  it("is reported, since the Express target takes a client's value for it", () => {
+  it("is not reported, since the Express target refuses a client's value for it", () => {
     const result = expressAdapter.generate(
       {
         document: {
