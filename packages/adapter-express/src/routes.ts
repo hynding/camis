@@ -25,7 +25,8 @@ export const emitRoutes = (
   const n = expressNames(ct);
   const t = n.table;
   const typeName = ct.name;
-  // A row with the relation paths its conditions read (permissions/related.ts), or the row itself.
+  // A row with the relation paths its conditions and field rules' when read (permissions/related.ts),
+  // or the row itself.
   const related = (row: string, executor = "db"): string =>
     options.relationPaths === true ? `await withRelated(${executor}, "${typeName}", ${row})` : row;
   const aiSet = new Set(options.aiColumns ?? []);
@@ -315,8 +316,8 @@ ${route(
   }`;
   const securedCreate = own
     ? `
-  const permitted = assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", proposed, proposed));${refusal("permitted", "allowed(req)")}${readData(`linkColumns("${typeName}", permitted)`)}${createRefusal}${permittedLengthCheck}${createPop}${insert("permitted")}`
-    : `${readData(`assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", proposed, proposed))`)}${createRefusal}${permittedLengthCheck}${createPop}${insert("")}`;
+  const permitted = assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", ${related("proposed")}, proposed));${refusal("permitted", "allowed(req)")}${readData(`linkColumns("${typeName}", permitted)`)}${createRefusal}${permittedLengthCheck}${createPop}${insert("permitted")}`
+    : `${readData(`assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", ${related("proposed")}, proposed))`)}${createRefusal}${permittedLengthCheck}${createPop}${insert("")}`;
 
   const refusalOf = (condition: string, status: number, error: string) =>
     `  if (${condition}) return { status: ${status}, error: ${error} };`;
@@ -335,7 +336,7 @@ const permittedUpdate = async (
   incoming: Row,
 ): Promise<Refusal | { data: Row; permitted: Row }> => {
 ${refusalOf(`!recordAllowed(req, "${typeName}", "update", ${related("existing", "executor")})`, 404, `"not found"`)}
-  const permitted = stripWrites(req, "${typeName}", { ...existing, ...incoming }, incoming);${
+  const permitted = stripWrites(req, "${typeName}", ${related("{ ...existing, ...incoming }", "executor")}, incoming);${
     own
       ? `
   const refused = await checkLinks(executor, "${typeName}", permitted, allowed(req));
