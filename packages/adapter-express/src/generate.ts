@@ -6,7 +6,6 @@ import {
   buildManifest,
   expandComponents,
   privateFieldGaps,
-  serverOwnedFieldGaps,
   type ExpandedContentType,
   type GenerateAdapter,
   type GeneratedFile,
@@ -93,7 +92,6 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     const gaps: CapabilityGap[] = [
       ...expressReservedNameGaps(doc),
       ...privateFieldGaps(doc, "the Express target"),
-      ...serverOwnedFieldGaps(doc, "the Express target takes a client's value for it"),
       ...customCodeGaps(doc),
       ...apiActionGaps(doc),
       ...publicApiActionGaps(doc),

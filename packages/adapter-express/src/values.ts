@@ -161,6 +161,15 @@ const read = (column: string, kind: ValueKind, value: unknown): { value: unknown
 };
 
 /**
+ * The first of the keys a write may not send that the body holds, or null: a field the server
+ * alone writes, or in an update one a client gives only when creating its entry.
+ */
+export const invalidKey = (body: unknown, keys: readonly string[]): string | null =>
+  body !== null && typeof body === "object"
+    ? (keys.find((key) => Object.prototype.hasOwnProperty.call(body, key)) ?? null)
+    : null;
+
+/**
  * The body with each value as its column takes it, or the error for the first value that is not
  * of its column's kind: a write checks it before the database sees it, so a wrong value is the
  * client's error (400) on every database rather than a failure or a value stored as another.

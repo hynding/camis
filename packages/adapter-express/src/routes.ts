@@ -89,8 +89,28 @@ export const emitRoutes = (
   const lengthCheck = checkLengths("req.body");
   // Every value a write keeps is checked against its column's kind first (src/values.ts).
   const kinds = valueKinds(ct, fkColumns, options.aiColumns);
+  // A key the server alone writes is refused in any write, one given only on create in an update.
+  const serverOwned = ct.fields.filter((f) => f.writable === false).map((f) => snakeColumn(f.name));
+  const createOnly = ct.fields
+    .filter((f) => f.writable === "create")
+    .map((f) => snakeColumn(f.name));
+  const refuseKeys = (keys: readonly string[]): string =>
+    keys.length === 0
+      ? ""
+      : `
+  const invalid = invalidKey(req.body, [${keys.map((k) => `"${k}"`).join(", ")}]);
+  if (invalid !== null) {
+    res.status(400).json({ error: \`Invalid key \${invalid}\` });
+    return;
+  }`;
+  const createKeyRefusal = refuseKeys(serverOwned);
+  const updateKeyRefusal = refuseKeys([...serverOwned, ...createOnly]);
+  const valuesNames = [
+    ...(serverOwned.length + createOnly.length > 0 ? ["invalidKey"] : []),
+    ...(kinds.length > 0 ? ["readValues", "type ValueKind"] : []),
+  ];
   const valuesImport =
-    kinds.length === 0 ? "" : `\nimport { readValues, type ValueKind } from "../values";`;
+    valuesNames.length === 0 ? "" : `\nimport { ${valuesNames.join(", ")} } from "../values";`;
   const valuesDeclaration = kinds.length === 0 ? "" : valuesConstant(kinds);
   const readData = (expression: string) =>
     kinds.length === 0
@@ -233,16 +253,16 @@ ${t}Router.param("id", routeId);`;
   const rows = ${listAll};
   res.json(await Promise.all(rows.map((row) => readLinks(db, "${typeName}", row, allowed))));`;
     const create = own
-      ? `
+      ? `${createKeyRefusal}
   const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}${readData(`linkColumns("${typeName}", body)`)}${createPop}${insert("body")}`
-      : `${readData(`pick(req.body, [${cols}])`)}${createPop}${insert("")}`;
+      : `${createKeyRefusal}${readData(`pick(req.body, [${cols}])`)}${createPop}${insert("")}`;
     // The find answers a missing row before its links are checked or anything is generated; the
     // locked read inside the transaction decides.
     const patch = own
-      ? `
+      ? `${updateKeyRefusal}
   const id = Number(req.params.id);${notFound("!(await find(id))")}
   const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}${readData(`linkColumns("${typeName}", body)`)}${updatePop}${write("body")}`
-      : `
+      : `${updateKeyRefusal}
   const id = Number(req.params.id);${readData(`pick(req.body, [${cols}])`)}${updatePop}${write("")}`;
     return withMarker(`import { Router } from "express";
 ${header}${aiImport}${linksImport}${lengthsImport}${valuesImport}
@@ -439,7 +459,7 @@ ${route(
   "post",
   `"/"`,
   "req",
-  `${denied("create")}
+  `${denied("create")}${createKeyRefusal}
   const proposed = pick(req.body, [${writable}]);${securedCreate}${createdReadBack}
   res.status(201).json(${shown("row")});`,
 )}
@@ -448,7 +468,7 @@ ${route(
   "patch",
   `"/:id"`,
   "req",
-  `${denied("update")}
+  `${denied("update")}${updateKeyRefusal}
   const id = Number(req.params.id);
   const incoming = keepOwners(req, "${typeName}", pick(req.body, [${writable}]));${securedPatch}${readBack}
   res.json(${shown("row")});`,
