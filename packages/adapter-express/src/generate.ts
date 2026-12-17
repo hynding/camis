@@ -5,6 +5,7 @@ import { apiActionGaps, customCodeGaps, publicApiActionGaps } from "./custom-cod
 import {
   buildManifest,
   expandComponents,
+  mediaMimeTypesGaps,
   privateFieldGaps,
   type ExpandedContentType,
   type GenerateAdapter,
@@ -99,6 +100,10 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       ...(dialect === "mysql" ? expressTextLengthGaps(doc) : []),
       ...expressStringLengthGaps(doc, dialect),
       ...expressTextDefaultGaps(doc, dialect),
+      ...mediaMimeTypesGaps(
+        doc,
+        "the Express target keeps a media field as text naming a file, which it does not check",
+      ),
     ];
     const files: GeneratedFile[] = [
       ...skeletonFiles(doc, options.projectName, dialect, { secured }),

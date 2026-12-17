@@ -2,6 +2,7 @@ import {
   buildManifest,
   createOnlyFieldGaps,
   jsonMaxBytesGaps,
+  mediaMimeTypesGaps,
   serverOwnedFieldGaps,
   stableJson,
   type GenerateAdapter,
@@ -198,6 +199,10 @@ export const strapiAdapter: GenerateAdapter = {
           ...uniqueIndexGaps(doc),
           ...strapiOnDeleteGaps(doc),
           ...jsonMaxBytesGaps(doc, "Strapi's API and Content Manager take a longer value"),
+          ...mediaMimeTypesGaps(
+            doc,
+            "Strapi narrows a media field by kind alone, so its API and Content Manager link a file of any type of its kinds",
+          ),
           ...createOnlyFieldGaps(
             doc,
             "Strapi's content API and Content Manager take a new value for it on an update",
