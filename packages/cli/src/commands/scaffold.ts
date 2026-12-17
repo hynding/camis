@@ -428,10 +428,78 @@ const patchConsole = async (appDir: string, io: Io): Promise<void> => {
   io.out("✓ patched routes/console.php to load routes/schedule.php");
 };
 
+export type BootstrapPatch = { ok: true; source: string } | { ok: false; error: string };
+
+/** A patch, the text that shows it applied, and what to say when it did not. */
+type BootstrapStep = readonly [apply: (source: string) => string, applied: string, error: string];
+
 /**
- * One read and one write of bootstrap/app.php: the api routes entry on the Strapi storage layout
- * (which skips `install:api`), and StrapiErrors first on the api group on both layouts.
+ * Every patch camis scaffold makes to bootstrap/app.php, in order: the api routes entry on the
+ * Strapi storage layout (which skips `install:api`), StrapiErrors first on the api group, the
+ * endpoint CORS skip, the security headers, CamisBootstrap before any provider registers, Sentry,
+ * and the transfer and (when asked) GraphQL routes. Idempotent. A hand-written scaffold (CI's jobs)
+ * calls this rather than a list of its own, so none misses one. A patch that does not apply is named,
+ * and no part-patched source is returned.
  */
+export const patchBootstrapForCamis = (
+  source: string,
+  options: { storage: StorageLayout; graphql: boolean },
+): BootstrapPatch => {
+  const steps: readonly BootstrapStep[] = [
+    ...(options.storage === "strapi"
+      ? [
+          [
+            patchBootstrapApp,
+            "routes/api.php",
+            "no recognised `commands: …/routes/console.php` routing line",
+          ] satisfies BootstrapStep,
+        ]
+      : []),
+    [
+      patchBootstrapMiddleware,
+      "StrapiErrors::class",
+      "`->withMiddleware(...)` is not the stock Laravel 12 form",
+    ],
+    [
+      patchBootstrapEndpointCors,
+      "StrapiEndpointCors",
+      "camis's middleware block is not the form it wrote",
+    ],
+    [
+      patchBootstrapHttpSecurity,
+      "CamisSecurityHeaders",
+      "camis's middleware block is not the form it wrote",
+    ],
+    [
+      patchBootstrapEarly,
+      "CamisBootstrap",
+      "no single `return Application::configure(` … `->create();`",
+    ],
+    [
+      patchBootstrapExceptions,
+      "Integration::handles(",
+      "`->withExceptions(...)` is not the stock Laravel 12 form",
+    ],
+    [patchBootstrapTransfer, "routes/transfer.php", "no stock `health: '/up',` routing line"],
+    ...(options.graphql
+      ? [
+          [
+            patchBootstrapGraphql,
+            "routes/graphql.php",
+            "no stock `health: '/up',` routing line",
+          ] satisfies BootstrapStep,
+        ]
+      : []),
+  ];
+  let patched = source;
+  for (const [apply, applied, error] of steps) {
+    patched = apply(patched);
+    if (!patched.includes(applied)) return { ok: false, error };
+  }
+  return { ok: true, source: patched };
+};
+
+/** One read and one write of bootstrap/app.php, with every patch patchBootstrapForCamis makes. */
 const patchBootstrap = async (
   appDir: string,
   io: Io,
@@ -440,65 +508,12 @@ const patchBootstrap = async (
 ): Promise<boolean> => {
   const bootstrapPath = join(appDir, "bootstrap/app.php");
   try {
-    const source = await io.readFile(bootstrapPath);
-    let patched = source;
-    if (storage === "strapi") {
-      patched = patchBootstrapApp(patched);
-      if (!patched.includes("routes/api.php")) {
-        io.out(
-          "✗ could not patch bootstrap/app.php: no recognised `commands: …/routes/console.php` routing line",
-        );
-        return false;
-      }
-    }
-    patched = patchBootstrapMiddleware(patched);
-    if (!patched.includes("StrapiErrors::class")) {
-      io.out(
-        "✗ could not patch bootstrap/app.php: `->withMiddleware(...)` is not the stock Laravel 12 form",
-      );
+    const result = patchBootstrapForCamis(await io.readFile(bootstrapPath), { storage, graphql });
+    if (!result.ok) {
+      io.out(`✗ could not patch bootstrap/app.php: ${result.error}`);
       return false;
     }
-    patched = patchBootstrapEndpointCors(patched);
-    if (!patched.includes("StrapiEndpointCors")) {
-      io.out(
-        "✗ could not patch bootstrap/app.php: camis's middleware block is not the form it wrote",
-      );
-      return false;
-    }
-    patched = patchBootstrapHttpSecurity(patched);
-    if (!patched.includes("CamisSecurityHeaders")) {
-      io.out(
-        "✗ could not patch bootstrap/app.php: camis's middleware block is not the form it wrote",
-      );
-      return false;
-    }
-    patched = patchBootstrapEarly(patched);
-    if (!patched.includes("CamisBootstrap")) {
-      io.out(
-        "✗ could not patch bootstrap/app.php: no single `return Application::configure(` … `->create();`",
-      );
-      return false;
-    }
-    patched = patchBootstrapExceptions(patched);
-    if (!patched.includes("Integration::handles(")) {
-      io.out(
-        "✗ could not patch bootstrap/app.php: `->withExceptions(...)` is not the stock Laravel 12 form",
-      );
-      return false;
-    }
-    patched = patchBootstrapTransfer(patched);
-    if (!patched.includes("routes/transfer.php")) {
-      io.out("✗ could not patch bootstrap/app.php: no stock `health: '/up',` routing line");
-      return false;
-    }
-    if (graphql) {
-      patched = patchBootstrapGraphql(patched);
-      if (!patched.includes("routes/graphql.php")) {
-        io.out("✗ could not patch bootstrap/app.php: no stock `health: '/up',` routing line");
-        return false;
-      }
-    }
-    await io.writeFile(bootstrapPath, patched);
+    await io.writeFile(bootstrapPath, result.source);
     if (storage === "strapi") io.out("✓ patched bootstrap/app.php to route routes/api.php");
     if (graphql) io.out("✓ patched bootstrap/app.php to route routes/graphql.php");
     io.out("✓ patched bootstrap/app.php to route routes/transfer.php");
