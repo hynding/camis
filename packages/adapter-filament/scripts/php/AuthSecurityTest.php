@@ -494,6 +494,24 @@ class AuthSecurityTest extends TestCase
         self::assertNotSame('https://evil.example.test', $other->headers->get('Access-Control-Allow-Origin'));
     }
 
+    // HandleCors answers a lone listed origin to every request, so a cache in front would keep
+    // one answer for all origins: each answer names the origin only when it asked, and varies by it.
+    public function test_a_lone_listed_origin_is_named_only_to_itself_and_every_answer_varies_by_origin(): void
+    {
+        $this->bootWith(['CAMIS_CORS_ORIGIN' => 'https://app.example.test']);
+
+        foreach ([$this->preflight('https://evil.example.test'), $this->call('GET', '/api/_health', server: ['HTTP_ORIGIN' => 'https://evil.example.test'])] as $other) {
+            self::assertNull($other->headers->get('Access-Control-Allow-Origin'));
+            self::assertNull($other->headers->get('Access-Control-Allow-Credentials'));
+            self::assertContains('Origin', $other->getVary());
+        }
+
+        $listed = $this->call('GET', '/api/_health', server: ['HTTP_ORIGIN' => 'https://app.example.test']);
+        self::assertSame('https://app.example.test', $listed->headers->get('Access-Control-Allow-Origin'));
+        self::assertContains('Origin', $listed->getVary());
+        self::assertContains('Origin', $this->get('/api/_health')->getVary());
+    }
+
     public function test_a_cross_origin_client_can_read_retry_after(): void
     {
         $response = $this->call('GET', '/api/_health', server: ['HTTP_ORIGIN' => 'https://app.example.test']);
