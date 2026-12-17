@@ -6,6 +6,7 @@ import {
   DATABASE_TS,
   ENV,
   middlewaresTs,
+  PLUGINS_TS,
   serverTs,
   SRC_INDEX_TS,
   TSCONFIG_JSON,
@@ -32,6 +33,7 @@ export const skeletonFiles = (
   { path: "config/api.ts", content: API_TS },
   { path: "config/middlewares.ts", content: middlewaresTs(endpointGuards) },
   { path: "config/database.ts", content: DATABASE_TS },
+  { path: "config/plugins.ts", content: PLUGINS_TS },
   { path: "src/index.ts", content: SRC_INDEX_TS },
   { path: ".env", content: ENV, mode: "seed" },
   // Strapi's local upload provider fails to register if public/uploads is absent; the folder is

@@ -2,6 +2,7 @@ overwrite config/admin.ts
 overwrite config/api.ts
 overwrite config/database.ts
 overwrite config/middlewares.ts
+overwrite config/plugins.ts
 overwrite config/server.ts
 overwrite package.json
 overwrite src/api/article/content-types/article/schema.json

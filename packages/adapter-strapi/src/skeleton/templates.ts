@@ -103,6 +103,31 @@ export const ADMIN_TS = `export default ({ env }) => ({
 });
 `;
 
+/**
+ * The upload plugin's security (plugin::upload's, which Strapi checks each upload's MIME type
+ * against) from the CAMIS_UPLOAD_* variables the Filament target reads too: a comma-separated list
+ * of types or patterns (image/*). Unset leaves the list out, as Strapi's default; set but empty
+ * allows no type at all.
+ */
+export const PLUGINS_TS = `const types = (value) =>
+  value === undefined ? undefined : value.split(',').map((type) => type.trim()).filter((type) => type !== '');
+
+export default ({ env }) => {
+  const allowedTypes = types(env('CAMIS_UPLOAD_ALLOWED_TYPES'));
+  const deniedTypes = types(env('CAMIS_UPLOAD_DENIED_TYPES'));
+  return {
+    upload: {
+      config: {
+        security: {
+          ...(allowedTypes === undefined ? {} : { allowedTypes }),
+          ...(deniedTypes === undefined ? {} : { deniedTypes }),
+        },
+      },
+    },
+  };
+};
+`;
+
 export const API_TS = `export default {
   rest: {
     defaultLimit: 25,
