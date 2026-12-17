@@ -8,10 +8,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { freePort } from "./free-port";
 import { emitPublicHtaccess } from "./htaccess";
 
 // Apache itself reading the generated public/.htaccess, where one is installed (GitHub's Ubuntu
@@ -20,16 +20,6 @@ import { emitPublicHtaccess } from "./htaccess";
 // it was served instead).
 const APACHE = process.env.CAMIS_APACHE2 ?? "/usr/sbin/apache2";
 const MODULES = process.env.CAMIS_APACHE2_MODULES ?? "/usr/lib/apache2/modules";
-// A port no other process holds, unless CAMIS_APACHE_PORT names one.
-const freePort = async (): Promise<number> => {
-  if (process.env.CAMIS_APACHE_PORT !== undefined) return Number(process.env.CAMIS_APACHE_PORT);
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-  if (address === null || typeof address === "string") throw new Error("no free port");
-  return address.port;
-};
 const PNG = Buffer.from(
   "89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
     "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
@@ -55,7 +45,7 @@ describe.runIf(available)("public/.htaccess under Apache", () => {
   const url = (path: string) => `http://127.0.0.1:${port}${path}`;
 
   beforeAll(async () => {
-    port = await freePort();
+    port = await freePort("CAMIS_APACHE_PORT");
     root = mkdtempSync(join(tmpdir(), "camis-apache-"));
     const pub = join(root, "public");
     // The same app installed in a folder of a site (reached by an alias of the site's folder): its
