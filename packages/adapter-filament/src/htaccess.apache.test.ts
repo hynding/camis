@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { freePort } from "./free-port";
+import { freePort } from "./test-support/free-port";
 import { emitPublicHtaccess } from "./htaccess";
 
 // Apache itself reading the generated public/.htaccess, where one is installed (GitHub's Ubuntu

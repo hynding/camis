@@ -1,8 +1,9 @@
 import { createServer } from "node:net";
 
 /**
- * A port for a server a test starts: the one the named variable gives (CAMIS_PHP_SERVE_PORT for
- * PHP's own server, CAMIS_APACHE_PORT for Apache), else one no other process holds.
+ * For tests only, never imported by the generator. A port for a server a test starts: the one the
+ * named variable gives (CAMIS_PHP_SERVE_PORT for PHP's own server, CAMIS_APACHE_PORT for Apache),
+ * else one no other process holds.
  */
 export const freePort = async (variable: string): Promise<number> => {
   const named = process.env[variable];

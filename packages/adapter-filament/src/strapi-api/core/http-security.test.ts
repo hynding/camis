@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { filamentAdapter } from "../../generate";
 import { catalog } from "../../__fixtures__/catalog";
-import { freePort } from "../../free-port";
+import { freePort } from "../../test-support/free-port";
 import { strapiApiBundle } from "../__fixtures__/strapi-api";
 import { storageBundle } from "../storage/__fixtures__/storage";
 import {
