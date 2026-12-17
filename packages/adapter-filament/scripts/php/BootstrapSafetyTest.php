@@ -13,8 +13,9 @@ use Tests\TestCase;
 /**
  * What bootstrap/app.php sets up before any provider registers (CamisBootstrap, which camis
  * scaffold's patchBootstrapEarly hands the app): debug only in a development environment, whatever
- * APP_DEBUG says, so a provider that fails to register never answers with Laravel's debug page; and
- * the listener that puts the security headers on every answer. CI copies this into the scaffolded
+ * APP_DEBUG says, so a provider that fails to register never answers with Laravel's debug page;
+ * the listener that puts the security headers on every answer; and Filament's export and import
+ * downloads, whose tables a camis app has none of, answering 404. CI copies this into the scaffolded
  * app's tests/Feature (the strapi-api fixture).
  */
 class BootstrapSafetyTest extends TestCase
@@ -83,6 +84,17 @@ class BootstrapSafetyTest extends TestCase
         }
         $this->bootWith(['APP_ENV' => 'local', 'APP_DEBUG' => 'false']);
         self::assertFalse(config('app.debug'));
+    }
+
+    // Filament's export and import downloads look their row up in tables a camis app never makes,
+    // which answered 500 to anyone; the app has no export or import, so each is not found.
+    public function test_filament_s_export_and_import_downloads_are_not_found_rather_than_failing(): void
+    {
+        foreach (['/filament/exports/1/download?format=csv', '/filament/imports/1/failed-rows/download'] as $path) {
+            $this->get($path)->assertNotFound()->assertHeader('X-Content-Type-Options', 'nosniff');
+        }
+        self::assertSame(url('/filament/exports/7/download'), route('filament.exports.download', ['export' => 7]));
+        self::assertSame(url('/filament/imports/7/failed-rows/download'), route('filament.imports.failed-rows.download', ['import' => 7]));
     }
 
     // Before any provider registers, a failure while one registers or boots still gets the headers.
