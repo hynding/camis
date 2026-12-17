@@ -408,10 +408,12 @@ return new class extends Migration
             $table->string('name');
             $table->string('alternative_text')->nullable();
             $table->text('caption')->nullable();
-            $table->json('focal_point')->nullable();
+            // jsonb on PostgreSQL, as Strapi keeps them: the admin's picker selects distinct files,
+            // which PostgreSQL cannot do by a json column.
+            $table->jsonb('focal_point')->nullable();
             $table->integer('width')->nullable();
             $table->integer('height')->nullable();
-            $table->json('formats')->nullable();
+            $table->jsonb('formats')->nullable();
             $table->string('hash')->index();
             $table->string('ext')->nullable();
             $table->string('mime')->index();
@@ -419,7 +421,7 @@ return new class extends Migration
             $table->text('url');
             $table->text('preview_url')->nullable();
             $table->string('provider');
-            $table->json('provider_metadata')->nullable();
+            $table->jsonb('provider_metadata')->nullable();
             $table->string('folder_path')->default('/')->index();
             // Strapi's createdBy and updatedBy: the admin accounts that uploaded and last changed it.
             $table->foreignId('created_by_id')->nullable()->constrained('admin_users')->nullOnDelete();
