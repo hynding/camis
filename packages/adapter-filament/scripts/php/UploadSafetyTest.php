@@ -126,16 +126,70 @@ class UploadSafetyTest extends TestCase
         $this->assertStringEndsWith('.png', $stored);
     }
 
+    /** A disk that throws on a write it cannot make, as the default public/uploads disk does. */
+    private function throwingDisk(): string
+    {
+        $root = sys_get_temp_dir().'/camis-uploads-'.bin2hex(random_bytes(4));
+        config([
+            'filesystems.disks.camis-throwing' => ['driver' => 'local', 'root' => $root, 'throw' => true],
+            'camis.upload.disk' => 'camis-throwing',
+        ]);
+
+        return $root;
+    }
+
+    /** The stored names under the disk's root, each checked to be one a file system holds. */
+    private function storedNames(string $root): array
+    {
+        $names = array_values(array_diff(scandir($root) ?: [], ['.', '..']));
+        foreach ($names as $name) {
+            $this->assertLessThanOrEqual(255, strlen($name), $name);
+            $this->assertMatchesRegularExpression('/^[A-Za-z0-9_]+(\.[a-z0-9]{1,16})?$/D', $name);
+        }
+
+        return $names;
+    }
+
+    /**
+     * The stored extension is the type the bytes are, where they show one; else the client's only
+     * when it is a short plain one: never one the disk cannot hold or a host could misread.
+     */
+    public function test_the_stored_extension_is_the_content_s_or_a_short_plain_one(): void
+    {
+        $root = $this->throwingDisk();
+        $long = 'a.'.str_repeat('x', 250);
+        $zip = "PK\x05\x06".str_repeat("\0", 18);
+        $this->upload($long, "plain words\n")->assertCreated()->assertJsonPath('0.ext', '.txt')->assertJsonPath('0.name', $long);
+        $this->upload('a.'.str_repeat('é', 200), $zip)->assertCreated()->assertJsonPath('0.ext', '.zip');
+        $this->upload('report.pdf', $zip)->assertCreated()->assertJsonPath('0.ext', '.zip');
+        $this->upload('notes.docx', $zip)->assertCreated()->assertJsonPath('0.ext', '.docx');
+        $this->upload('scan.pdf', "not a pdf\n")->assertCreated()->assertJsonPath('0.ext', '.txt');
+        $this->upload('model.stl', random_bytes(64)."\0\x01\x02")->assertCreated()->assertJsonPath('0.ext', '.stl');
+        $this->assertRefused($this->upload('blob.'.str_repeat('y', 40), "\0\x01\x02".random_bytes(64)), 'File extension is not allowed');
+        $this->assertRefused($this->upload('x.php ', '<?php echo 1;'), "File extension '.php' is not allowed");
+        $this->assertRefused($this->upload('x.php.', '<?php echo 1;'), "File extension '.php' is not allowed");
+        $names = $this->storedNames($root);
+        $this->assertCount(7, $names);
+        $this->assertSame(7, File::query()->count());
+        // An image is never stored under another name: one named as anything else is refused.
+        $this->assertRefused($this->upload('a.'.str_repeat('x', 40), self::png()));
+        foreach (File::query()->get() as $file) {
+            $this->assertContains($file->hash.$file->ext, $names);
+        }
+    }
+
     /** A replaced file keeps its name, so what replaces it must be the kind that name says. */
     public function test_a_file_is_replaced_only_by_content_its_name_names(): void
     {
         $file = StrapiUpload::store(UploadedFile::fake()->createWithContent('photo.png', self::png()), []);
-        try {
-            StrapiUpload::update($file, [], UploadedFile::fake()->createWithContent('photo.png', self::jpeg()));
-            $this->fail('A JPEG replaced a file kept as .png');
-        } catch (StrapiError $error) {
-            $this->assertSame(400, $error->status);
-            $this->assertSame("File extension '.png' does not match the file's content", $error->getMessage());
+        foreach (['photo.png' => self::jpeg(), 'photo.jpg' => self::jpeg(), 'notes.txt' => "notes\n"] as $name => $content) {
+            try {
+                StrapiUpload::update($file->refresh(), [], UploadedFile::fake()->createWithContent($name, $content));
+                $this->fail("{$name} replaced a file kept as .png");
+            } catch (StrapiError $error) {
+                $this->assertSame(400, $error->status);
+                $this->assertSame("File extension '.png' does not match the file's content", $error->getMessage());
+            }
         }
         StrapiUpload::update($file->refresh(), [], UploadedFile::fake()->createWithContent('other.png', self::png()));
         $this->assertSame('.png', $file->refresh()->ext);
