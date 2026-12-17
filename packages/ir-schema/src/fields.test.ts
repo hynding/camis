@@ -372,6 +372,17 @@ describe("writable", () => {
     });
     expect(parse({ type: "string", name: "apiKey", writable: "no" }).success).toBe(false);
   });
+
+  // #100: a value the client gives once, when the entry is created, and never changes after.
+  it('keeps writable: "create", which says a client writes the field only when creating the entry', () => {
+    const parsed = parse({ type: "string", name: "serial", writable: "create" });
+    expect(parsed.success && parsed.data).toEqual({
+      type: "string",
+      name: "serial",
+      writable: "create",
+    });
+    expect(parse({ type: "string", name: "serial", writable: "update" }).success).toBe(false);
+  });
 });
 
 describe("private fields and patterns", () => {

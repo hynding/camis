@@ -386,6 +386,37 @@ describe("writable invariants", () => {
     ]);
   });
 
+  it('holds writable: "create" to the same fields: a content type\'s own scalar, no upsert key', () => {
+    expect(located(doc([{ type: "string", name: "serial", writable: "create" }]))).toEqual([]);
+    expect(
+      located(
+        doc(
+          [{ type: "media", name: "logo", writable: "create" }],
+          [{ name: "Seo", fields: [{ type: "string", name: "token", writable: "create" }] }],
+        ),
+      ),
+    ).toEqual([
+      ["unwritable_field", "logo"],
+      ["unwritable_field", "token"],
+    ]);
+    expect(
+      validateInvariants({
+        version: 1,
+        contentTypes: [
+          {
+            name: "Client",
+            kind: "collection",
+            options: { upsertBy: "serial" },
+            fields: [{ type: "string", name: "serial", unique: true, writable: "create" }],
+          },
+        ],
+        components: [],
+      } as never).map((e) => e.message),
+    ).toEqual([
+      'field "serial" keys the upsert, which sends it on every update, so it cannot be writable: "create"',
+    ]);
+  });
+
   it("refuses it on the field an upsert is keyed by, which the client sends", () => {
     expect(
       validateInvariants({
