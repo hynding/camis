@@ -414,3 +414,19 @@ describe("private fields and patterns", () => {
     expect(r.success ? [] : r.error.issues.map((i) => i.path.join("."))).toContain("pattern");
   });
 });
+
+// #100: what deleting a linked entry does to the entries whose relation holds it.
+describe("onDelete", () => {
+  it("takes restrict, cascade or setNull on a relation, and nothing else", () => {
+    const relation = {
+      type: "relation",
+      name: "property",
+      relationKind: "manyToOne",
+      target: "Property",
+    };
+    for (const onDelete of ["restrict", "cascade", "setNull"])
+      expect(parse({ ...relation, onDelete }).success).toBe(true);
+    expect(parse({ ...relation, onDelete: "nullify" }).success).toBe(false);
+    expect(parse({ type: "string", name: "title", onDelete: "cascade" }).success).toBe(false);
+  });
+});

@@ -434,3 +434,66 @@ describe("writable invariants", () => {
     ).toContain("unwritable_field");
   });
 });
+
+// #100: what deleting a linked entry does to the entries whose relation holds it.
+describe("onDelete invariants", () => {
+  const doc = (relation: object, components: object[] = []) =>
+    validateInvariants({
+      version: 1,
+      contentTypes: [
+        { name: "Property", kind: "collection", fields: [{ type: "string", name: "name" }] },
+        {
+          name: "Event",
+          kind: "collection",
+          fields: [{ type: "relation", name: "property", target: "Property", ...relation }],
+        },
+      ],
+      components,
+    } as never).map((e) => [e.code, e.location.field, e.message]);
+
+  it("takes restrict, cascade and setNull on a content type's own manyToOne or oneToOne", () => {
+    for (const onDelete of ["restrict", "cascade", "setNull"])
+      for (const relationKind of ["manyToOne", "oneToOne"])
+        expect(doc({ relationKind, onDelete })).toEqual([]);
+  });
+
+  it("refuses it on a relation whose entry does not hold the link, and setNull on a required one", () => {
+    expect(doc({ relationKind: "oneToMany", onDelete: "cascade" })).toEqual([
+      [
+        "invalid_on_delete",
+        "property",
+        'relation "property" is oneToMany: only a manyToOne or oneToOne relation, whose entry holds the link, states onDelete',
+      ],
+    ]);
+    expect(doc({ relationKind: "manyToOne", required: true, onDelete: "setNull" })).toEqual([
+      [
+        "invalid_on_delete",
+        "property",
+        'relation "property" is required, so deleting its entry cannot leave it empty (onDelete: setNull)',
+      ],
+    ]);
+  });
+
+  it("refuses it in a component", () => {
+    expect(
+      validateInvariants({
+        version: 1,
+        contentTypes: [{ name: "Property", kind: "collection", fields: [] }],
+        components: [
+          {
+            name: "Stay",
+            fields: [
+              {
+                type: "relation",
+                name: "property",
+                relationKind: "manyToOne",
+                target: "Property",
+                onDelete: "cascade",
+              },
+            ],
+          },
+        ],
+      } as never).map((e) => [e.code, e.location.component]),
+    ).toEqual([["invalid_on_delete", "Stay"]]);
+  });
+});
