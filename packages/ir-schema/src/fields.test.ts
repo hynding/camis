@@ -430,3 +430,26 @@ describe("onDelete", () => {
     expect(parse({ type: "string", name: "title", onDelete: "cascade" }).success).toBe(false);
   });
 });
+
+describe("a media field's MIME types", () => {
+  it("takes a list of MIME types, a whole kind as type/*, also in a component", () => {
+    const media = { type: "media", name: "scan", mimeTypes: ["application/pdf", "image/*"] };
+    expect(parse(media).success).toBe(true);
+    expect(componentField.safeParse(media).success).toBe(true);
+  });
+
+  it("refuses an empty list, a bare extension, any type at all and a pattern within a name", () => {
+    for (const mimeTypes of [
+      [],
+      ["pdf"],
+      [".pdf"],
+      ["*/*"],
+      ["image/p*"],
+      ["Image/PNG"],
+      ["image/"],
+    ])
+      expect(parse({ type: "media", name: "scan", mimeTypes }).success, String(mimeTypes)).toBe(
+        false,
+      );
+  });
+});
