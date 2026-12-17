@@ -18,6 +18,7 @@ const fields = [
   { type: "enumeration", name: "kind", values: ["a", "b"] },
   { type: "date", name: "day" },
   { type: "json", name: "meta" },
+  { type: "json", name: "settings", maxBytes: 32 },
   { type: "relation", name: "author", relationKind: "manyToOne", target: "Author" },
 ] as const;
 
@@ -58,6 +59,7 @@ const WRONG: [string, Record<string, unknown>][] = [
   ["a fraction for an integer", { count: 1.5 }],
   ["a string for a float", { ratio: "0.5" }],
   ["a string for a boolean", { open: "yes" }],
+  ["a json value over its maxBytes", { settings: { note: "x".repeat(40) } }],
   ["a value outside an enumeration", { kind: "c" }],
   ["a number for a date", { day: 5 }],
   ["a NUL in a json string", { meta: { note: "a\u0000b" } }],
