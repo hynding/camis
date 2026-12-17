@@ -303,6 +303,7 @@ final class StrapiValidator
             $type === 'biginteger' => self::bigInteger($value, $path, $unique),
             $type === 'boolean' => self::boolean($value, $path),
             $type === 'blocks' => self::blocks($value, $path),
+            $type === 'json' => self::json($value, $rule, $path),
             in_array($type, ['date', 'time', 'datetime', 'timestamp'], true) => $unique($value),
             default => [],
         });
@@ -424,6 +425,24 @@ final class StrapiValidator
         $cast = is_bool($value) || (is_scalar($value) && preg_match('/^(true|1|false|0)$/i', (string) $value) === 1);
 
         return $cast ? [] : [self::notType($path, 'boolean', $value)];
+    }
+
+    /**
+     * A json field's maxBytes (camis's, which Strapi has no counterpart of): the bytes of the value's
+     * JSON in UTF-8, written as JavaScript's JSON.stringify writes it, so the Express target counts
+     * the same: no slash, non-ASCII character or line terminator escaped, and a whole float without
+     * its ".0". The value was decoded from the request's JSON, so it encodes.
+     */
+    private static function json(mixed $value, array $rule, array $path): array
+    {
+        if (! isset($rule['maxBytes'])) {
+            return [];
+        }
+        $encoded = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR);
+
+        return strlen($encoded) > $rule['maxBytes']
+            ? [self::error($path, "{path} must be at most {$rule['maxBytes']} bytes as JSON", $value)]
+            : [];
     }
 
     /**
