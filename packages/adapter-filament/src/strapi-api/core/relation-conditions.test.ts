@@ -69,6 +69,26 @@ describe("a relation path condition on the Filament target", () => {
     expect(property).toContain("$this->authorize('store', $m);");
   });
 
+  // An admin role's condition holds in the admin panel too: its create and edit pages check the
+  // entry as written, inside their transaction, and keep nothing of a refused write.
+  it("checks the admin's create and edit on the entry as written, in a transaction", () => {
+    const { file } = generated();
+    for (const [page, hook, ability] of [
+      ["CreateEvent", "afterCreate", "store"],
+      ["EditEvent", "afterSave", "update"],
+    ] as const) {
+      const php = file(`app/Filament/Resources/Events/Pages/${page}.php`);
+      expect(php).toContain("protected ?bool $hasDatabaseTransactions = true;");
+      expect(php).toContain(`protected function ${hook}(): void`);
+      expect(php).toContain(
+        `if (Gate::forUser(Filament::auth()->user())->denies('${ability}', $this->getRecord())) {`,
+      );
+      expect(php).toContain("$this->halt(true);");
+    }
+    // A type no condition holds writes as before.
+    expect(file("app/Filament/Resources/Tasks/Pages/CreateTask.php")).not.toContain("afterCreate");
+  });
+
   it("checks a create's condition on the written row inside its transaction on Strapi's storage too", () => {
     const result = filamentAdapter.generate(relationConditionsBundle, {
       apiStyle: "strapi",
