@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { IrDocument } from "@camis/ir-schema";
 import { runtimeSchemas, type RuntimeSchema } from "@camis/strapi-schema";
 import { z } from "zod/v4";
@@ -36,6 +37,11 @@ export interface McpTool {
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
+  /**
+   * The schema the server checks a call's arguments against, where it is stricter than the listed
+   * one: a dynamic zone's items, which Strapi lists as any, stated component by component.
+   */
+  argumentsSchema?: Record<string, unknown>;
   /** Every one must be held for the tool to be listed or called. */
   policies: McpPolicy[];
   /** True when the input's `locale` is the installed locales' enum, filled in at runtime. */
@@ -401,6 +407,15 @@ const relationInput = (attribute: Attribute): z.ZodType => {
 
 type Components = ReadonlyMap<string, RuntimeSchema>;
 
+/**
+ * What an input schema is built for: the listed one, which states a zone's items as Strapi's does
+ * (any), or the one the server checks a call against, which states each component's fields.
+ */
+interface InputContext {
+  components: Components;
+  zones: "listed" | "checked";
+}
+
 const sized = <T extends z.ZodArray<z.ZodType>>(schema: T, attribute: Attribute): T => {
   let s = schema;
   if (typeof attribute.min === "number") s = s.min(attribute.min) as T;
@@ -408,22 +423,53 @@ const sized = <T extends z.ZodArray<z.ZodType>>(schema: T, attribute: Attribute)
   return s;
 };
 
+/** A component's fields, each as its attribute takes it; none for a component met on the way in. */
+const componentShape = (
+  context: InputContext,
+  uid: string,
+  visited: ReadonlySet<string>,
+): z.ZodRawShape | undefined => {
+  const component = context.components.get(uid);
+  if (visited.has(uid) || component === undefined) return undefined;
+  const inside = new Set([...visited, uid]);
+  const attributes = component.attributes as Attributes;
+  return Object.fromEntries(
+    Object.entries(attributes)
+      .filter(([key]) => key !== "id")
+      .map(([key, a]) => [key, attributeInput(context, a, inside)]),
+  );
+};
+
 const componentInput = (
-  components: Components,
+  context: InputContext,
   uid: string,
   visited: ReadonlySet<string>,
 ): z.ZodType => {
-  const component = components.get(uid);
-  if (visited.has(uid) || component === undefined) return z.record(z.string(), z.unknown());
-  const inside = new Set([...visited, uid]);
-  const attributes = component.attributes as Attributes;
-  return z.strictObject(
-    Object.fromEntries(
-      Object.entries(attributes)
-        .filter(([key]) => key !== "id")
-        .map(([key, a]) => [key, attributeInput(components, a, inside)]),
-    ),
+  const shape = componentShape(context, uid, visited);
+  return shape === undefined ? z.record(z.string(), z.unknown()) : z.strictObject(shape);
+};
+
+/**
+ * A zone's item: one of its components' fields beside `__component` naming it, where the server
+ * checks a call. Strapi's own schema takes any item, which left an item's strings unchecked; each
+ * is checked as a component's is.
+ */
+const zoneItemInput = (
+  context: InputContext,
+  attribute: Attribute,
+  visited: ReadonlySet<string>,
+): z.ZodType => {
+  if (context.zones === "listed") return z.any();
+  const uids = Array.isArray(attribute.components) ? attribute.components.map(String) : [];
+  const items = uids.map((uid) =>
+    z.strictObject({
+      __component: z.literal(uid),
+      ...(componentShape(context, uid, visited) ?? {}),
+    }),
   );
+  const [first, second, ...rest] = items;
+  if (first === undefined) return z.never();
+  return second === undefined ? first : z.union([first, second, ...rest]);
 };
 
 /**
@@ -454,7 +500,7 @@ const checked = (s: z.ZodString, attribute: Attribute): z.ZodString => {
 };
 
 const attributeInput = (
-  components: Components,
+  context: InputContext,
   attribute: Attribute,
   visited: ReadonlySet<string> = new Set(),
 ): z.ZodType => {
@@ -508,12 +554,12 @@ const attributeInput = (
     case "component": {
       const schema =
         typeof attribute.component === "string"
-          ? componentInput(components, attribute.component, visited)
+          ? componentInput(context, attribute.component, visited)
           : z.record(z.string(), z.unknown());
       return finish(attribute.repeatable === true ? sized(z.array(schema), attribute) : schema);
     }
     case "dynamiczone":
-      return finish(sized(z.array(z.any()), attribute));
+      return finish(sized(z.array(zoneItemInput(context, attribute, visited)), attribute));
     case "media":
       return finish(attribute.multiple === true ? z.array(z.any()) : z.any());
     case "relation":
@@ -524,7 +570,7 @@ const attributeInput = (
 };
 
 const dataSchema = (
-  components: Components,
+  context: InputContext,
   attributes: Attributes,
   permitted: ReadonlySet<string>,
 ): z.ZodType =>
@@ -539,7 +585,7 @@ const dataSchema = (
               a.writable !== false &&
               a.private !== true,
           )
-          .map(([key, a]) => [key, attributeInput(components, a)]),
+          .map(([key, a]) => [key, attributeInput(context, a)]),
       ),
     )
     .describe("Document field values to write.");
@@ -659,24 +705,33 @@ const contentTypeTools = (schema: RuntimeSchema, components: Components): McpToo
   const permitted = new Set(Object.keys(attributes).filter((k) => !SYSTEM_FIELDS.has(k)));
   const locale = localeSchema(localized);
   const readOutput = documentOutput(attributes, permitted);
-  const write = dataSchema(components, attributes, permitted);
+  const write = dataSchema({ components, zones: "listed" }, attributes, permitted);
+  const checkedWrite = dataSchema({ components, zones: "checked" }, attributes, permitted);
   const tool = (
     name: string,
     operation: string,
     actions: ActionName[],
     input: z.ZodType,
     output: z.ZodType,
-  ): McpTool => ({
-    name,
-    title: `Content: ${apiID} — ${operation}`,
-    description: `Content-manager ${operation} for ${uid}.${OPERATION_NOTES[operation] ?? ""}`,
-    inputSchema: mcpJsonSchema(input, "input"),
-    outputSchema: mcpJsonSchema(output, "output"),
-    policies: actions.map((a) => ({ action: ACTIONS[a], subject: uid })),
-    localized,
-    uid,
-    operation,
-  });
+    checked?: z.ZodType,
+  ): McpTool => {
+    const inputSchema = mcpJsonSchema(input, "input");
+    const argumentsSchema = checked === undefined ? undefined : mcpJsonSchema(checked, "input");
+    return {
+      name,
+      title: `Content: ${apiID} — ${operation}`,
+      description: `Content-manager ${operation} for ${uid}.${OPERATION_NOTES[operation] ?? ""}`,
+      inputSchema,
+      outputSchema: mcpJsonSchema(output, "output"),
+      ...(argumentsSchema === undefined || isDeepStrictEqual(argumentsSchema, inputSchema)
+        ? {}
+        : { argumentsSchema }),
+      policies: actions.map((a) => ({ action: ACTIONS[a], subject: uid })),
+      localized,
+      uid,
+      operation,
+    };
+  };
   const documentLocale = z.object({ documentId: documentIdSchema(), locale });
   const unpublishInput = (shape: Record<string, z.ZodType>) =>
     z.object({
@@ -701,6 +756,7 @@ const contentTypeTools = (schema: RuntimeSchema, components: Components): McpToo
         ["create", "update"],
         z.object({ data: write, locale }),
         readOutput,
+        z.object({ data: checkedWrite, locale }),
       ),
       tool(`delete_${slug}`, "delete", ["delete"], localeOnly, deleteOutput()),
       ...(draftAndPublish
@@ -734,13 +790,21 @@ const contentTypeTools = (schema: RuntimeSchema, components: Components): McpToo
       z.object({ documentId: documentIdSchema(), locale, status: statusSchema() }),
       readOutput,
     ),
-    tool(`create_${slug}`, "create", ["create"], z.object({ data: write, locale }), readOutput),
+    tool(
+      `create_${slug}`,
+      "create",
+      ["create"],
+      z.object({ data: write, locale }),
+      readOutput,
+      z.object({ data: checkedWrite, locale }),
+    ),
     tool(
       `update_${slug}`,
       "update",
       ["update"],
       z.object({ documentId: documentIdSchema(), data: write, locale }),
       readOutput,
+      z.object({ documentId: documentIdSchema(), data: checkedWrite, locale }),
     ),
     tool(`delete_${slug}`, "delete", ["delete"], documentLocale, deleteOutput()),
     ...(draftAndPublish
