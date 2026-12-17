@@ -36,10 +36,11 @@ const sqliteAdminPermissionCreate = async ({ data }: { data: Record<string, unkn
 const matches = (row: Record<string, unknown>, where: Record<string, unknown>): boolean =>
   Object.entries(where).every(([key, value]) => row[key] === value);
 
-/** The admin roles and permissions a database keeps between boots. */
+/** The admin roles and permissions a database keeps between boots, and Strapi's core store. */
 interface Stored {
   roles: Map<string, number>;
   permissions: Record<string, unknown>[];
+  store?: Map<string, unknown>;
 }
 
 /** Runs the bootstrap once against `stored`, which keeps what it creates for a later boot. */
@@ -58,7 +59,7 @@ const runBootstrap = async (
     bootstrap: (p: { strapi: unknown }) => Promise<void>;
   };
   const created: Record<string, unknown>[] = [];
-  let rows = 0;
+  const store = (stored.store ??= new Map());
   const query = (uid: string) => ({
     findOne: async ({ where }: { where: Record<string, unknown> }) => {
       if (uid === "admin::permission")
@@ -66,21 +67,35 @@ const runBootstrap = async (
       const id = uid === "admin::role" ? stored.roles.get(where.name as string) : undefined;
       return id === undefined ? null : { id };
     },
-    findMany: async () => [],
-    delete: async () => undefined,
+    findMany: async ({ where }: { where: Record<string, unknown> }) =>
+      uid === "admin::permission" ? stored.permissions.filter((row) => matches(row, where)) : [],
+    delete: async ({ where }: { where: Record<string, unknown> }) => {
+      if (uid === "admin::permission")
+        stored.permissions = stored.permissions.filter((row) => !matches(row, where));
+    },
     create: async ({ data }: { data: Record<string, unknown> }) => {
       // Each role created is a row of its own, which its permissions name.
-      if (uid === "admin::role") stored.roles.set(data.name as string, ++rows);
-      if (uid !== "admin::permission") return { id: rows };
-      const row = await sqliteAdminPermissionCreate({ data });
+      if (uid === "admin::role") {
+        const id = stored.roles.size + 1;
+        stored.roles.set(data.name as string, id);
+        return { id };
+      }
+      if (uid !== "admin::permission") return { id: 0 };
+      await sqliteAdminPermissionCreate({ data });
+      const row = { ...data, id: stored.permissions.length + 1000 };
       created.push(data);
-      stored.permissions.push(data);
+      stored.permissions.push(row);
       return row;
     },
   });
   const strapi = {
     query,
-    store: () => ({ get: async () => null, set: async () => undefined }),
+    store: ({ name }: { name: string }) => ({
+      get: async ({ key }: { key: string }) => store.get(`${name}:${key}`) ?? null,
+      set: async ({ key, value }: { key: string; value: unknown }) => {
+        store.set(`${name}:${key}`, value);
+      },
+    }),
     admin: { services: { permission: { conditionProvider: { registerMany: async () => {} } } } },
   };
   const conditions = bundle.roles.some((r) => r.grants.some((g) => g.condition !== undefined))
@@ -119,6 +134,58 @@ describe("generated bootstrap boots", () => {
     expect(first.length).toBeGreaterThan(0);
     expect(await runBootstrap(someConditionsBundle, stored)).toEqual([]);
     expect(stored.permissions).toHaveLength(first.length);
+  });
+
+  // Two grants on one type under different conditions are two permissions of one action and
+  // subject: each is seeded, and a second boot seeds neither again.
+  const twoConditions = (left: number, right: number): IrBundle => ({
+    document: someConditionsBundle.document,
+    roles: [
+      {
+        name: "editor",
+        grants: [left, right].map((value) => ({
+          contentType: "Note",
+          actions: ["read" as const],
+          condition: {
+            kind: "eq" as const,
+            left: { kind: "var" as const, name: "user.id" },
+            right: { kind: "lit" as const, value },
+          },
+        })),
+      },
+    ],
+  });
+  const readsOf = (stored: Stored) =>
+    stored.permissions
+      .filter((p) => p.action === "plugin::content-manager.explorer.read")
+      .map((p) => (p.conditions as string[]).join());
+  it("seeds every permission sharing an action and subject, each once", async () => {
+    const stored: Stored = { roles: new Map(), permissions: [] };
+    await runBootstrap(twoConditions(1, 2), stored);
+    expect(readsOf(stored)).toHaveLength(2);
+    expect(new Set(readsOf(stored)).size).toBe(2);
+    expect(await runBootstrap(twoConditions(1, 2), stored)).toEqual([]);
+  });
+  // A condition changed in the IR replaces the permission an earlier boot seeded, and a row an
+  // administrator added to the role is left as it is.
+  it("revokes a permission an earlier boot seeded that the role no longer holds, and only that", async () => {
+    const stored: Stored = { roles: new Map(), permissions: [] };
+    await runBootstrap(twoConditions(1, 2), stored);
+    const [before] = readsOf(stored);
+    const role = stored.roles.get("editor");
+    stored.permissions.push({
+      id: 1,
+      action: "plugin::content-manager.explorer.read",
+      subject: "api::note.note",
+      role,
+      conditions: ["admin::is-creator"],
+    });
+    await runBootstrap(twoConditions(1, 3), stored);
+    const after = readsOf(stored);
+    expect(after).toHaveLength(3);
+    expect(after).toContain(before);
+    expect(after).toContain("admin::is-creator");
+    expect(await runBootstrap(twoConditions(1, 3), stored)).toEqual([]);
   });
 
   it("keeps a grant's condition on its admin permission", async () => {
