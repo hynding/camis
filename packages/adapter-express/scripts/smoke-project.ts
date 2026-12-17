@@ -117,6 +117,8 @@ export const smokeProject = async (
   try {
     await materialize(expressAdapterFor(dialect).generate(bundle, { projectName: name }), dir);
     run("npm", ["install", "--no-audit", "--no-fund"], dir, env);
+    // Every smoke's project typechecks under its own tsconfig first, as its author's would.
+    run("npm", ["run", "typecheck"], dir, env);
     if (dialect !== "sqlite") {
       const own = ownDatabase(env.DATABASE_URL ?? fail("DATABASE_URL is not set"), name);
       await writeFile(join(dir, "create-database.mjs"), CREATE_DATABASE[dialect](own.database));
