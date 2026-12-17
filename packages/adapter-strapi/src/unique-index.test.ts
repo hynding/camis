@@ -69,14 +69,11 @@ describe("a unique field on Strapi", () => {
   });
 
   // Strapi creates the index as it starts; an existing project whose rows already repeat a value
-  // would not start, so the build says which columns it indexes and what to do first.
+  // would not start. That is a step of the upgrade, not a gap: a notice of the build says it.
   it("says, for each column it indexes, that rows repeating a value must be fixed first", () => {
-    const notes = result.gaps.gaps.filter((g) => g.feature === "uniqueIndexExistingRows");
-    expect(notes.map((g) => [g.location, g.severity])).toEqual([
-      [{ contentType: "Client", field: "apiKey" }, "downgrade"],
-    ]);
-    expect(notes[0]!.message).toBe(
+    expect(result.gaps.gaps.filter((g) => g.feature === "uniqueIndexExistingRows")).toEqual([]);
+    expect(result.notices).toEqual([
       'Strapi creates a unique index on "apiKey" of Client as it starts, which fails, and stops Strapi starting, while rows already repeat a value: on an existing project, find and fix them first',
-    );
+    ]);
   });
 });

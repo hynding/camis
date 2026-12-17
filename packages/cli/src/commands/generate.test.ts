@@ -267,6 +267,15 @@ describe("generateCommand strapi style", () => {
       "⚠ filament: /p/laravel/.camis/protected.json names ../outside.txt, which no mirror writes (outside the output, not a plain path, or through a link): not deleted",
     );
   });
+  it("prints each notice a target gives, which is no gap, as a warning", async () => {
+    const { printNotices } = await import("./generate");
+    const said: string[] = [];
+    printNotices({ ...mk([]), out: (line: string) => said.push(line) }, "strapi", [
+      "fix rows first",
+    ]);
+    expect(said).toEqual(["⚠ strapi: fix rows first"]);
+  });
+
   it("passes alwaysPopulateComponents through to the Filament target", async () => {
     const spy = vi.fn(() => Promise.resolve()) as MockedFunction<
       (r: GenerationResult, d: string) => Promise<void>
