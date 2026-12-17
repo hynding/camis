@@ -1,7 +1,10 @@
 // A condition one owning relation deep (issue #99), record.property.ownerId == user.id, driven
 // over HTTP on the given dialect: each account lists, counts, reads, changes, moves, creates and
 // deletes only the events of properties it owns; an event at another's property, at a property
-// nobody owns or at none is denied on every path, and a refused write writes nothing. CI's
+// nobody owns or at none is denied on every path, and a refused write writes nothing. An event's
+// note is written only at the open house (a field rule's when reading the path); a flyer is read
+// only at a property nobody owns, so one at none is denied; a task is read under its parent's
+// owner, a relation back to its own type. CI's
 // adapter-express-boot workflow runs it as a step of its own on every leg:
 // `pnpm --filter @camis/adapter-express smoke:relations <dialect>`.
 import type { Expression } from "@camis/expr";
@@ -14,12 +17,40 @@ const ownsProperty: Expression = {
   left: { kind: "var", name: "record.property.ownerId" },
   right: { kind: "var", name: "user.id" },
 };
+const v = (name: string): Expression => ({ kind: "var", name });
 const grants = [
   { contentType: "Property", actions: ["create", "read", "update", "delete"] },
   {
     contentType: "Event",
     actions: ["create", "read", "update", "delete"],
     condition: ownsProperty,
+    fieldRules: [
+      {
+        field: "note",
+        access: "write",
+        when: {
+          kind: "eq",
+          left: v("record.property.name"),
+          right: { kind: "lit", value: "Open House" },
+        },
+      },
+    ],
+  },
+  { contentType: "Flyer", actions: ["create"] },
+  {
+    contentType: "Flyer",
+    actions: ["read"],
+    condition: {
+      kind: "eq",
+      left: v("record.property.ownerId"),
+      right: { kind: "lit", value: null },
+    },
+  },
+  { contentType: "Task", actions: ["create"] },
+  {
+    contentType: "Task",
+    actions: ["read"],
+    condition: { kind: "eq", left: v("record.parent.ownerId"), right: v("user.id") },
   },
 ];
 
@@ -41,7 +72,25 @@ const bundle: IrBundle = {
         kind: "collection",
         fields: [
           { type: "string", name: "title" },
+          { type: "string", name: "note" },
           { type: "relation", name: "property", relationKind: "manyToOne", target: "Property" },
+        ],
+      },
+      {
+        name: "Flyer",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          { type: "relation", name: "property", relationKind: "manyToOne", target: "Property" },
+        ],
+      },
+      {
+        name: "Task",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          { type: "integer", name: "ownerId" },
+          { type: "relation", name: "parent", relationKind: "manyToOne", target: "Task" },
         ],
       },
     ],
@@ -147,6 +196,53 @@ const run = async (dialect: Dialect): Promise<void> => {
     )
       fail("alice does not list the events of the property she now owns");
     if ((await bob("GET", `/events/${bobEvent}`)).status !== 404) fail("bob still reads the event");
+
+    // An update of the caller's own event, checked again on the entry as written, is kept.
+    const renamed = await alice("PATCH", `/events/${aliceEvent}`, { title: "alice renamed" });
+    if (renamed.status !== 200) fail(`alice renames her event → ${renamed.status}`);
+    if ((renamed.body as { title?: string }).title !== "alice renamed")
+      fail(`the rename was not kept: ${JSON.stringify(renamed.body)}`);
+
+    // A field rule's when reads the path too: the note is written only at the open house.
+    const openHouse = id(await alice("POST", "/properties", { name: "Open House", owner_id: 1 }));
+    const atOpen = id(
+      await alice("POST", "/events", { title: "open", note: "first", property_id: openHouse }),
+    );
+    const noted = await alice("PATCH", `/events/${atOpen}`, { note: "second" });
+    if ((noted.body as { note?: string }).note !== "second")
+      fail(`the note at the open house was not written: ${JSON.stringify(noted.body)}`);
+    const created = (await alice("GET", `/events/${atOpen}`)).body as { note?: string };
+    if (created.note !== "second") fail(`the note reads ${JSON.stringify(created)}`);
+    const stripped = await alice("PATCH", `/events/${aliceEvent}`, { note: "planted" });
+    if ((stripped.body as { note?: string | null }).note === "planted")
+      fail("a note was written away from the open house");
+
+    // A path equal to null holds where the relation holds an entry whose value is null, never
+    // where it holds none.
+    const atNobody = id(
+      await alice("POST", "/flyers", { title: "nobody's", property_id: nobodys }),
+    );
+    const atNone = id(await alice("POST", "/flyers", { title: "none's" }));
+    if (JSON.stringify(titles(await alice("GET", "/flyers"))) !== JSON.stringify(["nobody's"]))
+      fail("a flyer at no property is listed");
+    if ((await alice("GET", `/flyers/${atNone}`)).status !== 404)
+      fail("a flyer at no property is read");
+    if ((await alice("GET", `/flyers/${atNobody}`)).status !== 200)
+      fail("a flyer at nobody's property is not read");
+
+    // A path back to the same type reads the parent's row, not the task's own.
+    const bobRoot = id(await bob("POST", "/tasks", { title: "bob root", owner_id: 2 }));
+    const aliceRoot = id(await alice("POST", "/tasks", { title: "alice root", owner_id: 1 }));
+    const aliceUnderBob = id(
+      await alice("POST", "/tasks", { title: "alice under bob", owner_id: 1, parent_id: bobRoot }),
+    );
+    await bob("POST", "/tasks", { title: "bob under alice", owner_id: 2, parent_id: aliceRoot });
+    if (
+      JSON.stringify(titles(await alice("GET", "/tasks"))) !== JSON.stringify(["bob under alice"])
+    )
+      fail("alice lists tasks whose parent she does not own");
+    if ((await alice("GET", `/tasks/${aliceUnderBob}`)).status !== 404)
+      fail("alice reads her task under bob's");
 
     if ((await alice("DELETE", `/events/${aliceEvent}`)).status !== 200)
       fail("alice deletes her event");

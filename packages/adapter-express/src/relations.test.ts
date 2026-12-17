@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { IrDocument } from "@camis/ir-schema";
+import type { ContentType, IrDocument } from "@camis/ir-schema";
 import { resolveRelations } from "./relations";
+import { emitSchemaFile } from "./schema";
 
 const doc: IrDocument = {
   version: 1,
@@ -61,6 +62,33 @@ describe("onDelete on the Express target", () => {
   ])("states onDelete: %s on the foreign key", (onDelete, action) => {
     expect(stating(onDelete)).toContain(
       `  author_id: integer('author_id').references(() => authors.id, { onDelete: "${action}" }),`,
+    );
+  });
+});
+
+// A relation back to its own type (a task's parent): Drizzle needs the reference's type stated, or
+// the table's type refers to itself and the project does not typecheck.
+describe("a relation to the type itself on the Express target", () => {
+  const task = {
+    name: "Task",
+    kind: "collection",
+    fields: [
+      { type: "string", name: "title" },
+      { type: "relation", name: "parent", relationKind: "manyToOne", target: "Task" },
+    ],
+  } as ContentType;
+  const selfDoc = { version: 1, contentTypes: [task], components: [] } as IrDocument;
+  it.each([
+    ["sqlite", "AnySQLiteColumn", "integer"],
+    ["pgsql", "AnyPgColumn", "integer"],
+    ["mysql", "AnyMySqlColumn", "int"],
+  ] as const)("states the reference's type (%s)", (dialect, any, column) => {
+    const rel = resolveRelations(selfDoc, dialect);
+    expect(rel.fkColumns.get("Task")).toEqual([
+      `  parent_id: ${column}('parent_id').references((): ${any} => tasks.id),`,
+    ]);
+    expect(emitSchemaFile([task], dialect, rel)).toMatch(
+      new RegExp(`^import \\{[^}]*\\btype ${any}\\b[^}]*\\} from "drizzle-orm/`, "m"),
     );
   });
 });
