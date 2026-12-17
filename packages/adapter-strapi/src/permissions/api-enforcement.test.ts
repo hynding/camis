@@ -1394,17 +1394,19 @@ describe("projectApiEnforcement: a relation path", () => {
   it("is enforced on a list, a read, an update and a delete, read through the relation", () => {
     const out = projectApiEnforcement(estates, holding(["read", "update", "delete"]));
     expect(out.gaps.filter((g) => g.severity === "error")).toEqual([]);
-    // As Strapi's own conditions, an update's is checked on the entry before it is written.
+    // As Strapi's own conditions, an update's is checked on the entry before it is written, so
+    // the role's update may not write the relation the path runs through.
     expect(out.gaps.filter((g) => g.feature === "apiRelationPathMove")).toEqual([
       {
         feature: "apiRelationPathMove",
         location: { contentType: "Event", rule: "member" },
         severity: "downgrade",
         message:
-          'role "member" may update "Event" under a condition that reads record.property.ownerId, which the Strapi content API checks on the entry before the write: an update may move it to another entry of "Property" the role may read',
+          'role "member" may update "Event" under a condition that reads record.property.ownerId, which the Strapi content API checks on the entry before the write: its update may not write "property" (refused with 403), so only a role no condition restricts moves an entry to another "Property"',
       },
     ]);
     const event = out.types.find((t) => t.contentType === "Event")!;
+    expect(event.roles.member!.pathRelations).toEqual(["property"]);
     expect(event.variables).toEqual({
       "record.property.ownerId": {
         field: "property",
