@@ -346,6 +346,33 @@ describe("the generated error handler", () => {
     });
   }
 
+  // SQLite enforces a foreign key's ON DELETE RESTRICT as it deletes, not at the statement's end,
+  // and better-sqlite3 names that refusal SQLITE_CONSTRAINT_TRIGGER (#100): a conflict too, while
+  // a trigger of the schema's own that refuses stays the server's error.
+  it("answers SQLite's refusal of a restricted delete 409 and any other trigger's 500 (better-sqlite3)", () => {
+    const restricted = response();
+    errorHandler(
+      Object.assign(new Error("FOREIGN KEY constraint failed"), {
+        code: "SQLITE_CONSTRAINT_TRIGGER",
+      }),
+      { method: "DELETE" },
+      restricted,
+      vi.fn(),
+    );
+    expect(restricted.statusCode).toBe(409);
+    expect(restricted.body).toEqual({ error: "other entries link to this entry" });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const other = response();
+    errorHandler(
+      Object.assign(new Error("no shelf may be emptied"), { code: "SQLITE_CONSTRAINT_TRIGGER" }),
+      { method: "DELETE" },
+      other,
+      vi.fn(),
+    );
+    logged.mockRestore();
+    expect(other.statusCode).toBe(500);
+  });
+
   it("leaves an error after the answer began to Express", () => {
     const res = response();
     res.headersSent = true;
