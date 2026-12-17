@@ -129,7 +129,7 @@ export const emitRoutes = (
   // RETURNING, so drizzle answers the id from the insert's result there. No write returns its row on
   // MySQL, so each write reads it back on every database, which keeps the answers the same.
   const insertedId = (executor: string) =>
-    `const [{ id }] = await ${executor}.insert(${t}).values(data)${
+    `const [{ id }] = await ${executor}.insert(${t}).values(data as typeof ${t}.$inferInsert)${
       options.dialect === "mysql" ? ".$returningId()" : `.returning({ id: ${t}.id })`
     };`;
   const update = (executor: string, data: string, indent: string) =>
@@ -203,6 +203,10 @@ import { routeId } from "../ids";`;
 
 const find = async (id: number) =>
   (await db.select().from(${t}).where(eq(${t}.id, id)).limit(1))[0];
+`;
+  // JavaScript's > on two column values, which may be null: a list's order.
+  const above = `
+const above = (x: unknown, y: unknown): boolean => (x as number | string) > (y as number | string);
 `;
   const listAll = `await db.select().from(${t}).orderBy(asc(${t}.id))`;
   const route = (method: string, path: string, req: string, body: string) =>
@@ -381,7 +385,7 @@ import {
   stripWrites,
 } from "../permissions/enforce";${aiImport}${linksImport}${lengthsImport}${valuesImport}
 
-${helpers}${lockRow}${boundsConstant}${valuesDeclaration}${
+${helpers}${above}${lockRow}${boundsConstant}${valuesDeclaration}${
     links === "none"
       ? ""
       : `
@@ -406,7 +410,7 @@ ${route(
   const all = rows.filter((row) => recordAllowed(req, "${typeName}", "read", row));
   const sort = sortColumn(req, "${typeName}", req.query._sort);
   const order = String(req.query._order ?? "ASC").toUpperCase() === "DESC" ? -1 : 1;
-  all.sort((a, b) => (a[sort as keyof typeof a] > b[sort as keyof typeof b] ? order : -order));
+  all.sort((a, b) => (above(a[sort as keyof typeof a], b[sort as keyof typeof b]) ? order : -order));
   const start = Number(req.query._start ?? 0);
   const end = Number(req.query._end ?? all.length);
   const page = ${shownAll("all.slice(start, end)")};

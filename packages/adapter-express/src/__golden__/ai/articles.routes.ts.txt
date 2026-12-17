@@ -44,7 +44,7 @@ articlesRouter.post("/", asyncRoute(async (req, res) => {
   }
   let data = read.values;
   data = await populateAiFields("Article", data, "create");
-  const [{ id }] = await db.insert(articles).values(data).returning({ id: articles.id });
+  const [{ id }] = await db.insert(articles).values(data as typeof articles.$inferInsert).returning({ id: articles.id });
   const row = await find(id);
   if (!row) throw new Error(`articles ${id} was written but could not be read back`);
   res.status(201).json(row);

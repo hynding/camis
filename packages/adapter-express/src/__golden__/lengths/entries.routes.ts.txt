@@ -51,7 +51,7 @@ entriesRouter.post("/", asyncRoute(async (req, res) => {
     return;
   }
   const data = read.values;
-  const [{ id }] = await db.insert(entries).values(data).returning({ id: entries.id });
+  const [{ id }] = await db.insert(entries).values(data as typeof entries.$inferInsert).returning({ id: entries.id });
   const row = await find(id);
   if (!row) throw new Error(`entries ${id} was written but could not be read back`);
   res.status(201).json(row);

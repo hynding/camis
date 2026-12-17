@@ -15,6 +15,7 @@ const PACKAGE_JSON = (projectName: string, spec: DialectSpec, secured: boolean):
         dev: "tsx watch src/index.ts",
         start: "tsx src/index.ts",
         "db:push": "drizzle-kit push",
+        typecheck: "tsc --noEmit",
       },
       dependencies: {
         ...spec.driverDep,
@@ -41,12 +42,13 @@ const TSCONFIG =
     {
       compilerOptions: {
         target: "ESNext",
-        module: "NodeNext",
-        moduleResolution: "NodeNext",
+        // tsx runs the project, resolving an import without its extension as a bundler does.
+        module: "ESNext",
+        moduleResolution: "Bundler",
         strict: true,
         esModuleInterop: true,
         skipLibCheck: true,
-        outDir: "dist",
+        noEmit: true,
       },
       include: ["src"],
     },

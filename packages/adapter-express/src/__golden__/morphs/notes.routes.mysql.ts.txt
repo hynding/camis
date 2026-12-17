@@ -28,6 +28,8 @@ function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unkn
 const find = async (id: number) =>
   (await db.select().from(notes).where(eq(notes.id, id)).limit(1))[0];
 
+const above = (x: unknown, y: unknown): boolean => (x as number | string) > (y as number | string);
+
 /** The row, read inside a transaction, so that the checks on it and the write see the same row. */
 const lockRow = async (tx: Executor, id: number) =>
   (await tx.select().from(notes).where(eq(notes.id, id)).limit(1).for("update"))[0];
@@ -80,7 +82,7 @@ notesRouter.get("/", asyncRoute(async (req, res) => {
   const all = rows.filter((row) => recordAllowed(req, "Note", "read", row));
   const sort = sortColumn(req, "Note", req.query._sort);
   const order = String(req.query._order ?? "ASC").toUpperCase() === "DESC" ? -1 : 1;
-  all.sort((a, b) => (a[sort as keyof typeof a] > b[sort as keyof typeof b] ? order : -order));
+  all.sort((a, b) => (above(a[sort as keyof typeof a], b[sort as keyof typeof b]) ? order : -order));
   const start = Number(req.query._start ?? 0);
   const end = Number(req.query._end ?? all.length);
   const page = await Promise.all(all.slice(start, end).map((row) => view(req, row)));
@@ -124,7 +126,7 @@ notesRouter.post("/", asyncRoute(async (req, res) => {
     return;
   }
   const id = await atomic(async (tx) => {
-    const [{ id }] = await tx.insert(notes).values(data).$returningId();
+    const [{ id }] = await tx.insert(notes).values(data as typeof notes.$inferInsert).$returningId();
     await writeLinks(tx, "Note", id, permitted);
     return id;
   });
