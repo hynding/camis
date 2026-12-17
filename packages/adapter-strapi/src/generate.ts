@@ -23,14 +23,6 @@ import { emitScheduleFiles } from "./hooks/schedules";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
 import { uniqueIndexGaps, withUniqueIndexes } from "./unique-index";
-
-const withSchemaIndexes = (
-  ct: ContentType,
-  schema: Record<string, unknown>,
-): Record<string, unknown> => ({
-  ...schema,
-  attributes: withUniqueIndexes(ct, schema.attributes as Record<string, Record<string, unknown>>),
-});
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
@@ -46,6 +38,15 @@ import {
   strapiReservedNameGaps,
   synthesizedInverses,
 } from "@camis/strapi-schema";
+
+// A type's schema.json, with a unique index on each unique column where one row holds each entry.
+const withSchemaIndexes = (
+  ct: ContentType,
+  schema: Record<string, unknown>,
+): Record<string, unknown> => ({
+  ...schema,
+  attributes: withUniqueIndexes(ct, schema.attributes as Record<string, Record<string, unknown>>),
+});
 
 const typeFiles = (
   ct: ContentType,

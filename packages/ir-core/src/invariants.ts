@@ -35,8 +35,11 @@ const hasCycle = (edges: Map<string, string[]>): boolean => {
   return [...edges.keys()].some(visit);
 };
 
-// The fields a server can own outright: a value of the entry's own, not a link or a nested shape.
-const SERVER_OWNABLE: ReadonlySet<string> = new Set([
+/**
+ * The field types a server can own outright (writable: false): a value of the entry's own, not a
+ * link or a nested shape.
+ */
+export const SERVER_OWNABLE: ReadonlySet<string> = new Set([
   "string",
   "text",
   "richText",

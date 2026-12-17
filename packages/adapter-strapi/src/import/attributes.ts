@@ -1,5 +1,6 @@
 import { FIELD_TYPES, componentField, type CapabilityGap, type Field } from "@camis/ir-schema";
 import { COLOR_PICKER_UID, fromStrapiMediaKinds } from "@camis/strapi-schema";
+import { SERVER_OWNABLE } from "@camis/ir-core";
 import { fieldNameOf, irName } from "./names";
 
 export interface IrFieldResult {
@@ -132,28 +133,6 @@ const customField = (
   };
   return { ...r, field: { ...r.field, editor } };
 };
-
-// What the IR lets the server alone write: a content type's own value, not a link or a shape.
-const SERVER_OWNABLE = new Set([
-  "string",
-  "text",
-  "richText",
-  "email",
-  "uid",
-  "integer",
-  "bigInteger",
-  "float",
-  "decimal",
-  "boolean",
-  "enumeration",
-  "date",
-  "time",
-  "dateTime",
-  "timestamp",
-  "json",
-  "blocks",
-  "color",
-]);
 
 /**
  * Strapi sets a non-writable attribute itself and refuses it in a content API body: the IR keeps
