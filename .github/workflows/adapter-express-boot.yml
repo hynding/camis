@@ -49,5 +49,7 @@ jobs:
       # PostgreSQL each project gets a database of its own next to DATABASE_URL's.
       - name: Length smoke (${{ matrix.dialect }})
         run: pnpm --filter @camis/adapter-express smoke:lengths ${{ matrix.dialect }}
+      - name: Value smoke (${{ matrix.dialect }})
+        run: pnpm --filter @camis/adapter-express smoke:values ${{ matrix.dialect }}
       - name: Boot smoke (${{ matrix.dialect }})
         run: pnpm --filter @camis/adapter-express smoke ${{ matrix.dialect }}
