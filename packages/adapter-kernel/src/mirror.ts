@@ -39,16 +39,22 @@ const hashOf = (content: Buffer): string => createHash("sha256").update(content)
 
 const toPosix = (dir: string, at: string): string => relative(dir, at).split(sep).join("/");
 
-/** The protected folder's files, and its links, which are not followed. */
+/**
+ * The protected folder's files, and its links, which are not followed. Walked one folder at a time,
+ * not with a recursive `readdir`: some Node releases follow a linked folder when asked to recurse.
+ */
 const entriesUnder = async (dir: string): Promise<{ files: string[]; links: string[] }> => {
-  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
   const files: string[] = [];
   const links: string[] = [];
-  for (const e of entries) {
-    const path = toPosix(dir, join(e.parentPath, e.name));
-    if (e.isSymbolicLink()) links.push(path);
-    else if (e.isFile()) files.push(path);
-  }
+  const walk = async (folder: string): Promise<void> => {
+    for (const e of await readdir(folder, { withFileTypes: true })) {
+      const at = join(folder, e.name);
+      if (e.isSymbolicLink()) links.push(toPosix(dir, at));
+      else if (e.isDirectory()) await walk(at);
+      else if (e.isFile()) files.push(toPosix(dir, at));
+    }
+  };
+  await walk(dir);
   return { files: files.sort(byPath), links: links.sort(byPath) };
 };
 
