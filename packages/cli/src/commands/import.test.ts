@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { NOTHING_MIRRORED } from "../io";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +20,7 @@ const memIo = (
   },
   materialize: () => Promise.resolve(),
   makeDir: () => Promise.resolve(),
+  mirror: () => Promise.resolve(NOTHING_MIRRORED),
   copyDir: () => Promise.resolve(),
   exec: () => Promise.resolve(0),
   out: (l) => lines.push(l),

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NOTHING_MIRRORED } from "../io";
 import type { Io } from "../io";
 import {
   patchBootstrapApp,
@@ -60,6 +61,7 @@ const fakeIo = (opts: {
       return Promise.resolve();
     },
     materialize: () => Promise.resolve(),
+    mirror: () => Promise.resolve(NOTHING_MIRRORED),
     copyDir: () => Promise.resolve(),
     makeDir: (p) => {
       madeDirs.push(p);

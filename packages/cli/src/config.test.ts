@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NOTHING_MIRRORED } from "./io";
 import { loadConfig } from "./config";
 import type { Io } from "./io";
 
@@ -8,6 +9,7 @@ const fakeIo = (files: Record<string, string>): Io => ({
   writeFile: () => Promise.resolve(),
   materialize: () => Promise.resolve(),
   makeDir: () => Promise.resolve(),
+  mirror: () => Promise.resolve(NOTHING_MIRRORED),
   copyDir: () => Promise.resolve(),
   exec: () => Promise.resolve(0),
   out: () => {},

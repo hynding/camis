@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { NOTHING_MIRRORED } from "../io";
 import type { GenerateAdapter, GenerateOptions, GenerationResult } from "@camis/adapter-kernel";
 import type { Io } from "../io";
 
@@ -37,6 +38,7 @@ const makeIo = (config: string): Io => ({
   writeFile: () => Promise.resolve(),
   materialize: () => Promise.resolve(),
   makeDir: () => Promise.resolve(),
+  mirror: () => Promise.resolve(NOTHING_MIRRORED),
   copyDir: () => Promise.resolve(),
   exec: () => Promise.resolve(0),
   out: () => {},

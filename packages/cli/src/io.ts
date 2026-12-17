@@ -1,4 +1,4 @@
-import type { GenerationResult } from "@camis/adapter-kernel";
+import type { GenerationResult, ManifestEntry, MirrorReport } from "@camis/adapter-kernel";
 
 export interface Io {
   readFile(path: string): Promise<string>;
@@ -7,6 +7,11 @@ export interface Io {
   materialize(result: GenerationResult, destDir: string): Promise<void>;
   /** Recursively copy a directory tree, overwriting files that already exist. */
   copyDir(src: string, dest: string): Promise<void>;
+  /**
+   * Mirror the protected folder over an output the generator has written (`mirrorProtected`):
+   * removes what an earlier mirror copied and is gone, names what replaces a generated file.
+   */
+  mirror(src: string, dest: string, generated: readonly ManifestEntry[]): Promise<MirrorReport>;
   /** Create a directory and its parents; an existing directory is not an error. */
   makeDir(path: string): Promise<void>;
   /** Run a child process (stdio inherited); resolves with its exit code. */
@@ -16,3 +21,11 @@ export interface Io {
   out(line: string): void;
   cwd: string;
 }
+
+/** A mirror that copied nothing: a test double's answer. */
+export const NOTHING_MIRRORED: MirrorReport = {
+  copied: [],
+  removed: [],
+  keptChanged: [],
+  replacedGenerated: [],
+};

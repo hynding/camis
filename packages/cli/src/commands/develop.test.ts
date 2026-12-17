@@ -1,4 +1,5 @@
 import { delimiter } from "node:path";
+import { NOTHING_MIRRORED } from "../io";
 import { describe, expect, it } from "vitest";
 import type { Io } from "../io";
 import { developCommand, developEnv, patchDevelopEnv } from "./develop";
@@ -38,6 +39,7 @@ const fakeIo = (
   },
   materialize: () => Promise.resolve(),
   makeDir: () => Promise.resolve(),
+  mirror: () => Promise.resolve(NOTHING_MIRRORED),
   copyDir: () => Promise.resolve(),
   exec: (cmd, args, cwd) => {
     ran.push({ cmd, args, cwd });

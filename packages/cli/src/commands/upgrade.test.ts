@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NOTHING_MIRRORED } from "../io";
 import type { Io } from "../io";
 import {
   changelogBetween,
@@ -164,6 +165,7 @@ const fakeIo = (files: Record<string, string>, porcelain = "") => {
       return Promise.resolve();
     },
     materialize: () => Promise.resolve(),
+    mirror: () => Promise.resolve(NOTHING_MIRRORED),
     copyDir: () => Promise.resolve(),
     makeDir: () => Promise.resolve(),
     exec: (cmd, args) => {
