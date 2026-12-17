@@ -7,6 +7,8 @@ import {
   holdsTextColumn,
   stringColumn,
   stringsBeyondColumns,
+  uniqueTextColumn,
+  uniqueTextsBeyondIndex,
 } from "./string-size";
 
 type StringLike = Parameters<typeof stringColumn>[0];
@@ -122,6 +124,73 @@ describe("stringsBeyondColumns", () => {
         maxLength: 1000,
         column: { kind: "string", length: 673 },
       },
+    ]);
+  });
+});
+
+// MySQL refuses a key on a TEXT column without a prefix length (ER 1170), and PostgreSQL a value
+// larger than a btree entry holds: a unique text is kept in a string column an index holds (#128).
+describe("uniqueTextColumn", () => {
+  const text = (field: Record<string, unknown>) =>
+    ({ type: "text", name: "body", ...field }) as never;
+
+  it("is none for a text that is not unique, or a field that is not a text", () => {
+    expect(uniqueTextColumn(text({}))).toBeUndefined();
+    expect(uniqueTextColumn(text({ maxLength: 40 }))).toBeUndefined();
+    expect(uniqueTextColumn({ type: "string", name: "a", unique: true } as never)).toBeUndefined();
+  });
+
+  it("is a string column of the bound for a unique text or rich text an index holds", () => {
+    expect(uniqueTextColumn(text({ unique: true, maxLength: 40 }))).toEqual({
+      kind: "string",
+      length: 40,
+    });
+    expect(uniqueTextColumn(text({ unique: true, maxLength: 673 }))).toEqual({
+      kind: "string",
+      length: 673,
+    });
+    expect(uniqueTextColumn(text({ type: "richText", unique: true }))).toEqual({
+      kind: "string",
+      length: 673,
+    });
+  });
+
+  it("caps an unbounded unique text, or one bounded past an index entry, at what it holds", () => {
+    expect(uniqueTextColumn(text({ unique: true }))).toEqual({ kind: "string", length: 673 });
+    expect(uniqueTextColumn(text({ unique: true, maxLength: 674 }))).toEqual({
+      kind: "string",
+      length: 673,
+    });
+  });
+
+  it("keeps such a text out of a text column", () => {
+    expect(holdsTextColumn(text({ unique: true }))).toBe(false);
+    expect(holdsTextColumn(text({ type: "richText", unique: true }))).toBe(false);
+  });
+});
+
+describe("uniqueTextsBeyondIndex", () => {
+  it("lists, located, each unique text whose values an index cannot hold whole, a component's included", () => {
+    const doc = {
+      version: 1,
+      contentTypes: [
+        {
+          name: "Note",
+          kind: "collection",
+          fields: [
+            { type: "text", name: "short", unique: true, maxLength: 673 },
+            { type: "text", name: "body", unique: true },
+            { type: "richText", name: "long", unique: true, maxLength: 5000 },
+            { type: "text", name: "free" },
+          ],
+        },
+      ],
+      components: [{ name: "Part", fields: [{ type: "richText", name: "note", unique: true }] }],
+    } as IrDocument;
+    expect(uniqueTextsBeyondIndex(doc)).toEqual([
+      { location: { contentType: "Note", field: "body" }, length: 673 },
+      { location: { contentType: "Note", field: "long" }, maxLength: 5000, length: 673 },
+      { location: { component: "Part", field: "note" }, length: 673 },
     ]);
   });
 });
