@@ -15,7 +15,7 @@ import type { Dialect } from "./dialect";
 // against its column's kind first, answering 400, and hands a date to Drizzle as the column takes it.
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 
-type ValueKind = string | readonly string[];
+type ValueKind = string | readonly string[] | { readonly maxBytes: number };
 type ReadValues = (
   body: Record<string, unknown>,
   kinds: Record<string, ValueKind>,
@@ -58,6 +58,7 @@ const KINDS: Record<string, ValueKind> = {
   at: "time",
   when: "instant",
   meta: "json",
+  settings: { maxBytes: 16 },
   author_id: "id",
 };
 
@@ -81,6 +82,9 @@ describe("readValues, the generated check of a body's values", () => {
     [{ at: "25:00" }, "at must be a time written HH:MM or HH:MM:SS"],
     [{ when: "yesterday" }, "when must be a date and time in ISO 8601"],
     [{ meta: { note: "a\u0000b" } }, "meta must not hold a NUL character"],
+    [{ settings: { a: "a\u0000b" } }, "settings must not hold a NUL character"],
+    // {"note":"éééééééé"}: 10 bytes of syntax and key, 16 of two-byte characters.
+    [{ settings: { note: "é".repeat(8) } }, "settings must be at most 16 bytes as JSON"],
     [{ author_id: 999_999_999_999 }, "author_id must be the id of an entry"],
     [{ author_id: "1" }, "author_id must be the id of an entry"],
   ] as const)("refuses %j: %s", (body, error) => {
@@ -127,6 +131,18 @@ describe("readValues, the generated check of a body's values", () => {
     });
   });
 
+  it("takes a bounded json value whose UTF-8 JSON is within its bound, counting bytes, not characters", () => {
+    for (const dialect of ["sqlite", "pgsql", "mysql"] as const) {
+      // {"a":"éééé"}: 8 bytes of syntax and key, 8 of two-byte characters.
+      expect(readValues[dialect]!({ settings: { a: "éééé" } }, KINDS)).toEqual({
+        values: { settings: { a: "éééé" } },
+      });
+      expect(readValues[dialect]!({ settings: { a: "ééééé" } }, KINDS)).toEqual({
+        error: "settings must be at most 16 bytes as JSON",
+      });
+    }
+  });
+
   it("leaves a key it has no kind for as it is", () => {
     expect(readValues.sqlite!({ other: { a: 1 } }, KINDS)).toEqual({ values: { other: { a: 1 } } });
   });
@@ -149,6 +165,7 @@ describe("each write path checks the values it writes", () => {
       { type: "dateTime", name: "when" },
       { type: "timestamp", name: "stamp" },
       { type: "json", name: "meta" },
+      { type: "json", name: "settings", maxBytes: 4096 },
       { type: "media", name: "cover" },
       { type: "text", name: "body" },
     ],
@@ -156,7 +173,7 @@ describe("each write path checks the values it writes", () => {
 
   it("states each writable column's kind", () => {
     expect(emitRoutes(post, ["author_id"])).toContain(
-      `const VALUES: Record<string, ValueKind> = { title: "string", count: "integer", big: "bigInteger", ratio: "number", price: "decimal", open: "boolean", kind: ["a", "b"], day: "date", at: "time", when: "instant", stamp: "instant", meta: "json", cover: "string", body: "string", author_id: "id" };`,
+      `const VALUES: Record<string, ValueKind> = { title: "string", count: "integer", big: "bigInteger", ratio: "number", price: "decimal", open: "boolean", kind: ["a", "b"], day: "date", at: "time", when: "instant", stamp: "instant", meta: "json", settings: { maxBytes: 4096 }, cover: "string", body: "string", author_id: "id" };`,
     );
   });
 
