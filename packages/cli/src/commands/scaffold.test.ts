@@ -1069,7 +1069,32 @@ describe("scaffoldCommand — pinned and locked versions", () => {
     const { io, lines } = fakeIo({ files: appFiles });
     expect(await scaffoldCommand("filament", "app", io)).toBe(0);
     expect(lines).toContain(
-      "  keep app/composer.lock: camis scaffold filament <dir> --lock app/composer.lock installs the same versions again",
+      "  keep app/composer.lock and the Laravel skeleton's version (composer create-project took the newest of ^12): camis scaffold filament <dir> --laravel <that exact version> --lock app/composer.lock installs the same versions again",
     );
+  });
+
+  it("names an exact Laravel skeleton version in that line when one was given", async () => {
+    const { io, lines } = fakeIo({ files: appFiles });
+    expect(await scaffoldCommand("filament", "app", io, { versions: { laravel: "12.4.1" } })).toBe(
+      0,
+    );
+    expect(lines).toContain(
+      "  keep app/composer.lock: camis scaffold filament <dir> --laravel 12.4.1 --lock app/composer.lock installs the same versions again",
+    );
+  });
+
+  // The Strapi storage layout installs no Filament, so a Filament version would be dropped unsaid.
+  it("says a Filament version does nothing on the Strapi storage layout", async () => {
+    const { io, lines, calls } = fakeIo({ files: appFiles });
+    expect(
+      await scaffoldCommand("filament", "app", io, {
+        storage: "strapi",
+        versions: { filament: "5.0.3" },
+      }),
+    ).toBe(0);
+    expect(lines).toContain(
+      "⚠ --filament 5.0.3 is not used: the Strapi storage layout installs no Filament",
+    );
+    expect(calls.some((c) => c.args.some((a) => a.startsWith("filament/filament")))).toBe(false);
   });
 });
