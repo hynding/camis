@@ -140,6 +140,7 @@ const constraints = (field: Field, locate: Locate, ctx: RuleContext, path: strin
   const rule: Rule = { type: STRAPI_TYPE[field.type] ?? field.type };
   // Strapi refuses it in a body, whatever it holds, and requires nothing of it: the server writes it.
   if (field.writable === false) return { ...rule, writable: false };
+
   for (const key of [
     "required",
     "minLength",
@@ -154,6 +155,8 @@ const constraints = (field: Field, locate: Locate, ctx: RuleContext, path: strin
   if (checked !== undefined) rule.maxLength = checked;
   if (f.pattern !== undefined) rule.regex = f.pattern;
   if (field.type === "enumeration") rule.enum = field.values;
+  // A client gives it on a creation only; an update's body may not hold it (StrapiValidator).
+  if (field.writable === "create") rule.writable = "create";
   if (isUnique(field)) {
     const target = locate(fieldApiName(field));
     if (target === undefined) ctx.gaps.push(uncheckedUnique(ctx, [...path, fieldApiName(field)]));

@@ -29,7 +29,7 @@ export { endpointLeftOut, endpointOnlyMiddlewares } from "./endpoint-middlewares
 export { fieldEditorGaps } from "./field-editors";
 export { jsonMaxBytesGaps } from "./json-max-bytes";
 export { privateFieldGaps } from "./private-fields";
-export { serverOwnedFieldGaps } from "./server-owned-fields";
+export { createOnlyFieldGaps, serverOwnedFieldGaps } from "./server-owned-fields";
 export { stableJson } from "./stable-json";
 export { TS_MARKER, withMarker } from "./marker";
 export { buildManifest, MANIFEST_PATH, sha256 } from "./manifest";

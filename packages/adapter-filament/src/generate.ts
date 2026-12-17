@@ -5,6 +5,7 @@ import {
   buildManifest,
   columnField,
   expandComponents,
+  createOnlyFieldGaps,
   fieldEditorGaps,
   jsonMaxBytesGaps,
   privateFieldGaps,
@@ -144,6 +145,9 @@ export const filamentAdapter: GenerateAdapter = {
       // The Strapi API style keeps private fields out of its answers; the Laravel one cannot.
       ...(apiStyle === "strapi" ? [] : privateFieldGaps(doc, "the Laravel API style")),
       ...(apiStyle === "strapi" ? [] : laravelApiConditionGaps(doc, ir.roles)),
+      ...(apiStyle === "strapi" && storage !== "strapi"
+        ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
+        : []),
       ...jsonMaxBytesGaps(
         doc,
         apiStyle === "strapi"
@@ -504,6 +508,9 @@ export const filamentAdapter: GenerateAdapter = {
             ],
             {
               secured: ir.roles.length > 0,
+              createOnly: ct.fields
+                .filter((f) => f.writable === "create")
+                .map((f) => snakeColumn(f.name)),
               decimals: [...ownEmits, ...embeddedEmits].flatMap((e) =>
                 e.decimalDigits === undefined ? [] : [{ column: e.column, ...e.decimalDigits }],
               ),

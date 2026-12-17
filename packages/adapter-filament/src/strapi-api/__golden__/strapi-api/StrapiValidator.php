@@ -37,9 +37,9 @@ final class StrapiValidator
             throw StrapiError::validation('Missing "data" payload in the request body');
         }
         // Strapi's validateInput, before any check: a field the server alone writes is no key a
-        // client may send.
+        // client may send, nor one a client gives only on a creation ('create') in an update.
         foreach ($rules as $key => $rule) {
-            if (($rule['writable'] ?? true) === false && array_key_exists($key, $data)) {
+            if (! self::writable($rule, $creating) && array_key_exists($key, $data)) {
                 throw StrapiError::validation("Invalid key {$key}", ['key' => (string) $key, 'path' => (string) $key, 'source' => 'body']);
             }
         }
@@ -58,6 +58,14 @@ final class StrapiValidator
         }
     }
 
+    /** Whether a client may send the field in this write: never when the server owns it, only on a creation when it is fixed after. */
+    private static function writable(array $rule, bool $creating): bool
+    {
+        $writable = $rule['writable'] ?? true;
+
+        return $writable === true || ($writable === 'create' && $creating);
+    }
+
     /**
      * $siblings holds the items a unique value must be the only one of (a repeatable on the entry,
      * or a dynamic zone's items of one component) and the path to these fields within an item.
@@ -67,8 +75,8 @@ final class StrapiValidator
     private static function object(array $data, array $rules, array $path, array $context, ?array $siblings, array &$errors): void
     {
         foreach ($rules as $key => $rule) {
-            // Refused above when sent; the server writes it, so nothing is asked of the client.
-            if (($rule['writable'] ?? true) === false) {
+            // Refused above when sent; nothing is asked of the client.
+            if (! self::writable($rule, $context['creating'])) {
                 continue;
             }
             $at = [...$path, (string) $key];

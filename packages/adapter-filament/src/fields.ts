@@ -354,13 +354,22 @@ export const emitField = (field: Field, columnOverride?: string): FieldEmit => {
   const maxLength = boundOf(field);
   // The server alone writes it: shown, never taken from the form, so never asked for there.
   const serverOwned = field.writable === false;
+  // Given when the entry is created: asked for then, shown but neither changed nor saved after.
+  const createOnly = field.writable === "create";
   const formComponent = serverOwned
     ? `${input}->disabled()->dehydrated(false)`
     : input +
-      (required ? "->required()" : "") +
+      (required
+        ? createOnly
+          ? "->required(fn (string $operation): bool => $operation === 'create')"
+          : "->required()"
+        : "") +
       (formUnique ?? "") +
       pattern +
-      maxLengthRule(maxLength);
+      maxLengthRule(maxLength) +
+      (createOnly
+        ? "->disabled(fn (string $operation): bool => $operation !== 'create')->dehydrated(fn (string $operation): bool => $operation === 'create')"
+        : "");
   return {
     column,
     migration,
