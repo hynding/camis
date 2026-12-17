@@ -90,19 +90,22 @@ describe("strapi-api auth", () => {
   });
   // A missing required column reaches the handler as a QueryException (a NOT NULL violation from
   // the driver), which without an arm falls into `default` and becomes a 500 — the caller sent a
-  // bad request, so it must be a 400. A database that fails on its own (unreachable, locked, out of
-  // room) is not the caller's mistake: 503, so a client retries rather than dropping what it sent
-  // (#131). The messages are fixed so raw SQL never reaches the wire.
-  it("maps a QueryException the request caused to a 400 and any other database failure to a 503, with no SQL text on the wire", () => {
+  // bad request, so it must be a 400. Only a database that cannot be reached or a deployment left
+  // unfinished (a listed state) is a 503, so a client retries rather than dropping what it sent
+  // (#131); no input can make one, so any state no list names stays the caller's 400. The messages
+  // are fixed so raw SQL never reaches the wire.
+  it("maps a database unreachable or unfinished to a 503 and any other QueryException to a 400, with no SQL text on the wire", () => {
     const php = emitStrapiErrorsMiddleware();
     expect(php).toContain("use Illuminate\\Database\\QueryException;");
-    expect(php).toMatch(
-      /QueryException && self::refusesTheRequest\(\$e\)\s*=>\s*\$this->error\(400, 'ValidationError', 'Validation failed'\)/,
+    const unavailable = php.search(
+      /PDOException && self::databaseIsUnavailable\(\$e\)\s*=>\s*\$this->error\(503, 'ServiceUnavailableError', 'Service Unavailable'\)/,
     );
-    expect(php).toMatch(
-      /PDOException\s*=>\s*\$this->error\(503, 'ServiceUnavailableError', 'Service Unavailable'\)/,
+    const refused = php.search(
+      /QueryException\s*=>\s*\$this->error\(400, 'ValidationError', 'Validation failed'\)/,
     );
-    expect(php).toContain("['21', '22', '23', '42', '44']");
+    expect(unavailable).toBeGreaterThan(-1);
+    // A QueryException is a PDOException: the listed failures are picked out first.
+    expect(refused).toBeGreaterThan(unavailable);
     const arms = php
       .split("\n")
       .filter(
