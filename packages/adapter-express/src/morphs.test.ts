@@ -19,7 +19,10 @@ describe("polymorphic relations on the Express target", () => {
       "  pinned_to_id: integer('pinned_to_id'),\n  pinned_to_type: text('pinned_to_type'),",
     );
     expect(schema).toContain('export const notes_subjects = sqliteTable("notes_subjects", {');
-    expect(schema).toContain("  note_id: integer('note_id').notNull().references(() => notes.id),");
+    // The links go with their row, also when the database deletes it for a cascade (#100).
+    expect(schema).toContain(
+      "  note_id: integer('note_id').notNull().references(() => notes.id, { onDelete: \"cascade\" }),",
+    );
     await expect(schema).toMatchFileSnapshot("./__golden__/morphs/schema.ts.txt");
   });
 
