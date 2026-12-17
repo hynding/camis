@@ -78,12 +78,16 @@ PidFile ${root}/httpd.pid
 ErrorLog ${root}/error.log
 DocumentRoot "${pub}"
 <Directory "${pub}">
-    AllowOverride FileInfo Options
+    AllowOverride FileInfo Options=Indexes,MultiViews
     Require all granted
 </Directory>
 `,
     );
-    server = spawn(APACHE, ["-f", join(root, "httpd.conf"), "-DFOREGROUND"], { stdio: "ignore" });
+    // Its own process group: Apache's prefork signals its whole group as it stops.
+    server = spawn(APACHE, ["-f", join(root, "httpd.conf"), "-DFOREGROUND"], {
+      stdio: "ignore",
+      detached: true,
+    });
     for (let attempt = 0; attempt < 50; attempt++) {
       try {
         await fetch(url("/robots.txt"));
@@ -95,7 +99,7 @@ DocumentRoot "${pub}"
     throw new Error(`Apache did not start: ${readFileSync(join(root, "error.log"), "utf8")}`);
   });
   afterAll(() => {
-    server?.kill();
+    if (server?.pid !== undefined) process.kill(-server.pid, "SIGTERM");
     rmSync(root, { recursive: true, force: true });
   });
 

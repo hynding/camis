@@ -76,7 +76,7 @@ describe("public/.htaccess", () => {
     expect(images).not.toContain("video/mp4");
     // Never a kind a browser runs, whatever the model accepts.
     const everything = emitPublicHtaccess(["image", "video", "audio", "file"]);
-    for (const type of ["image/svg", "text/html", "xml", "javascript"])
+    for (const type of ["image/svg", "text/html", "/xml", "+xml", "javascript"])
       expect(everything).not.toContain(type);
     expect(everything).toContain("[T=application/pdf]");
     expect(everything).toContain("[T=video/mp4]");

@@ -19,5 +19,6 @@ overwrite config/auth.php
 overwrite config/camis-admin.php
 overwrite database/migrations/0001_01_01_000003_create_admin_users_table.php
 overwrite database/migrations/0001_01_02_000001_create_articles_table.php
+overwrite public/.htaccess
 overwrite routes/api.php
 seed routes/api-custom.php

@@ -45,6 +45,7 @@ import { emitBlocksFiles, hasBlocksFields } from "./blocks";
 import { emitJsonEditorFiles, hasJsonFields } from "./json-editor";
 import { jsonCastFiles } from "./json-cast";
 import { deployFile } from "./deploy";
+import { publicHtaccessFile } from "./htaccess";
 import { emitField, isSupportedField, type FieldEmit } from "./fields";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
@@ -610,6 +611,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...emitScheduleFiles(doc),
       ...perm.files,
       ...aiGenFiles,
+      publicHtaccessFile(doc),
       deployFile(storage, {
         graphql: options.graphql === true && apiStyle === "strapi" && storage !== "strapi",
         documentation:

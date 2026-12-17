@@ -677,8 +677,8 @@ the rest are never served; without mod_rewrite it refuses everything rather than
 </IfModule>
 \`\`\`
 
-It assumes the app answers at the root of its domain; \`public/.htaccess\`, Laravel's own, takes it
-from there. Apache reads an \`.htaccess\` file only where \`AllowOverride\` lets it (\`All\`, or
+It assumes the app answers at the root of its domain; \`public/.htaccess\`, which camis writes, takes
+it from there. Apache reads an \`.htaccess\` file only where \`AllowOverride\` lets it (\`All\`, or
 \`FileInfo\` and \`AuthConfig\` for these lines): under \`AllowOverride None\`, Apache's default, the
 file is ignored and the app directory is served as it is, \`.env\` included. So check after
 uploading that \`/.env\` answers 404.
@@ -865,8 +865,14 @@ ${firstDeploy(layout)}
 ${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
 
 Build locally (scaffold + \`camis build\` + \`composer install\`), upload the whole app
-directory, and point the document root at \`public/\` (or see Document root at the app directory). Laravel's \`.htaccess\` ships in
-\`public/\` for Apache. ${offlineStep(layout)}
+directory, and point the document root at \`public/\` (or see Document root at the app directory). camis
+writes \`public/.htaccess\` for Apache: Laravel's own rules, and refusals so that Apache runs no
+script but \`index.php\` (not \`/uploads/x.php\`, nor \`/uploads/x.php/a.png\`), serves no dot-file
+but \`.well-known/\`, serves only the kinds of file the app ships, and serves an upload only as a
+kind the content model's media fields accept, as one fixed type (a document as a download, never
+an SVG or an HTML page). It needs what Laravel's own needs: \`AllowOverride All\`, or \`FileInfo\`
+and \`Options=Indexes,MultiViews\`. Rules of your own belong in the server's configuration: a
+\`protected/public/.htaccess\` replaces camis's whole file, which \`camis build\` warns of. ${offlineStep(layout)}
 
 ${documentRootSection}## Regeneration
 

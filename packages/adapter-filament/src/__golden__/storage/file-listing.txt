@@ -41,6 +41,7 @@ overwrite app/Support/StrapiValidator.php
 overwrite config/camis-http.php
 overwrite config/camis.php
 overwrite config/cors.php
+overwrite public/.htaccess
 overwrite public/.user.ini
 overwrite routes/api.php
 seed app/Http/Controllers/Api/ActivitySessionApiController.php
