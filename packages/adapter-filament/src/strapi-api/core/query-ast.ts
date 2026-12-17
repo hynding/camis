@@ -52,7 +52,9 @@ export type WhereNode =
   | { kind: "eq"; column: string; value: WhereValue; link?: LinkInfo }
   /**
    * The row's `relation` holds an entry `node` holds for: a relation path, which a row whose
-   * relation holds none never meets, as Ring 1 denies its unbound path.
+   * relation holds none never meets, as Ring 1 denies its unbound path. `node` names the related
+   * entry's columns bare (and its link's owner by the related table), each read through the
+   * relation's query.
    */
   | { kind: "has"; relation: string; join?: HasJoin; node: WhereNode }
   /** The row's creating admin account holds one of the user's roles (has-same-role-as-creator). */
@@ -137,7 +139,10 @@ export const whereContext = (
   return creators ? { columns, creators } : { columns };
 };
 
-/** A target's column as a relation path reads it, qualified by its table on the laravel layout. */
+/**
+ * A target's column as a relation path reads it: bare, named through the relation's own query by
+ * the renderers, since Laravel aliases the table of a relation to the type itself there.
+ */
 const throughRelation = (
   ct: ContentType,
   target: ContentType,
@@ -146,14 +151,10 @@ const throughRelation = (
   layout: StorageLayout,
 ): WhereColumn => {
   // The strapi layout's relation joins its link table into the subquery, beside the target's.
-  if (layout === "strapi")
-    return own.link !== undefined
-      ? { ...own, through: { relation } }
-      : { ...own, column: `${strapiTable(target)}.${own.column}`, through: { relation } };
+  if (layout === "strapi") return { ...own, through: { relation } };
   const table = filamentNames(target).table;
   return {
     ...own,
-    column: `${table}.${own.column}`,
     through: {
       relation,
       join: { table, owner: filamentNames(ct).table, column: `${snakeColumn(relation)}_id` },
