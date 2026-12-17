@@ -4,6 +4,7 @@ import type { Io } from "../io";
 import {
   patchBootstrapApp,
   patchBootstrapEarly,
+  patchBootstrapForCamis,
   patchBootstrapGraphql,
   patchBootstrapExceptions,
   patchBootstrapEndpointCors,
@@ -497,6 +498,62 @@ describe("patchBootstrapHttpSecurity", () => {
 // provider that fails to register never answers with Laravel's debug page, and every answer gets the
 // headers: the admin panel's, Laravel's own, its failures'. bootstrap/app.php is the one file every
 // request runs before the providers.
+// What camis scaffold writes into bootstrap/app.php, as one function a hand-written scaffold (CI's
+// jobs) calls too, so none misses a patch the CLI applies (the early one was missed: #147).
+describe("patchBootstrapForCamis", () => {
+  const WHOLE = [
+    "routes/api.php",
+    "StrapiErrors::class",
+    "StrapiEndpointCors::answers",
+    "CamisSecurityHeaders::class",
+    "CamisBootstrap::register($app)",
+    "Integration::handles(",
+    "routes/transfer.php",
+    "routes/graphql.php",
+  ];
+  it("applies every patch camis scaffold applies, once", () => {
+    const patched = patchBootstrapForCamis(STOCK_BOOTSTRAP, { storage: "strapi", graphql: true });
+    if (!patched.ok) throw new Error(patched.error);
+    for (const part of WHOLE) expect(patched.source, part).toContain(part);
+    expect(patchBootstrapForCamis(patched.source, { storage: "strapi", graphql: true })).toEqual(
+      patched,
+    );
+  });
+  it("leaves the api routes to install:api on the laravel layout, and GraphQL's out unless asked", () => {
+    const patched = patchBootstrapForCamis(STOCK_BOOTSTRAP, { storage: "laravel", graphql: false });
+    if (!patched.ok) throw new Error(patched.error);
+    expect(patched.source).not.toContain("routes/api.php");
+    expect(patched.source).not.toContain("routes/graphql.php");
+    expect(patched.source).toContain("CamisBootstrap::register($app)");
+  });
+  it("says which patch did not apply, rather than writing a part-patched file", () => {
+    expect(
+      patchBootstrapForCamis(
+        STOCK_BOOTSTRAP.replace(
+          "        //\n    })\n    ->withExceptions",
+          "    })\n    ->withExceptions",
+        ),
+        {
+          storage: "laravel",
+          graphql: true,
+        },
+      ),
+    ).toEqual({
+      ok: false,
+      error: "`->withMiddleware(...)` is not the stock Laravel 12 form",
+    });
+    expect(
+      patchBootstrapForCamis(
+        STOCK_BOOTSTRAP.replace("})->create();", "})\n    ->create();\n// ->create();"),
+        {
+          storage: "laravel",
+          graphql: true,
+        },
+      ),
+    ).toEqual({ ok: false, error: "no single `return Application::configure(` … `->create();`" });
+  });
+});
+
 describe("patchBootstrapEarly", () => {
   const HOOK = "\\App\\Support\\CamisBootstrap::register($app);";
   it("hands the application to CamisBootstrap once it exists, before it is returned", () => {
