@@ -106,4 +106,60 @@ class BootstrapSafetyTest extends TestCase
         self::assertFalse($app->hasBeenBootstrapped());
         self::assertTrue($app['events']->hasListeners(RequestHandled::class));
     }
+
+    // X-Powered-By names PHP's version: an answer never carries it, even one whose code set it.
+    public function test_no_answer_carries_x_powered_by_even_one_that_set_it(): void
+    {
+        Route::get('/powered', static fn () => response('x')->header('X-Powered-By', 'PHP/8.3'));
+
+        $this->get('/powered')->assertOk()->assertHeaderMissing('X-Powered-By');
+    }
+
+    /**
+     * The app served as a host serves it, through PHP's own server, where the headers sent before
+     * the app are real: each security header reaches the client once (the app's value, not the one
+     * sent before it as well), and PHP's X-Powered-By not at all.
+     */
+    public function test_a_served_answer_carries_each_security_header_once_and_no_x_powered_by(): void
+    {
+        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertNotFalse($socket);
+        $port = (int) substr((string) strrchr((string) stream_socket_get_name($socket, false), ':'), 1);
+        fclose($socket);
+        $server = proc_open(
+            [PHP_BINARY, '-d', 'expose_php=On', '-S', "127.0.0.1:{$port}", '-t', public_path(), public_path('index.php')],
+            [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']],
+            $pipes,
+            base_path(),
+        );
+        self::assertIsResource($server);
+        try {
+            $headers = null;
+            for ($attempt = 0; $attempt < 50 && $headers === null; $attempt++) {
+                usleep(100000);
+                $headers = self::headersOf("http://127.0.0.1:{$port}/admin/login");
+            }
+            self::assertNotNull($headers, 'the app was not served');
+            self::assertSame(200, (int) explode(' ', $headers[0])[1]);
+            foreach (['Content-Security-Policy', 'X-Frame-Options', 'X-Content-Type-Options', 'Referrer-Policy'] as $name) {
+                $sent = array_values(array_filter($headers, static fn (string $line): bool => stripos($line, "{$name}:") === 0));
+                self::assertCount(1, $sent, "{$name}: ".implode(' | ', $sent));
+            }
+            $policy = array_values(array_filter($headers, static fn (string $line): bool => stripos($line, 'Content-Security-Policy:') === 0));
+            self::assertStringContainsString("form-action 'self'", $policy[0]);
+            self::assertSame([], array_filter($headers, static fn (string $line): bool => stripos($line, 'X-Powered-By:') === 0));
+        } finally {
+            proc_terminate($server);
+            proc_close($server);
+        }
+    }
+
+    /** @return list<string>|null the answer's status line and headers, or null when nothing answers */
+    private static function headersOf(string $url): ?array
+    {
+        $context = stream_context_create(['http' => ['ignore_errors' => true, 'follow_location' => 0, 'timeout' => 5]]);
+        $body = @file_get_contents($url, false, $context);
+
+        return $body === false ? null : $http_response_header;
+    }
 }
