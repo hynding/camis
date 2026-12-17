@@ -452,7 +452,8 @@ describe("a field the server owns", () => {
       },
       { projectName: "blog" },
     );
-    expect(result.gaps.gaps.filter((g) => g.feature === "serverOwnedField")).toHaveLength(1);
+    // Refused in a body since #100 (writable.test.ts), so no longer reported.
+    expect(result.gaps.gaps.filter((g) => g.feature === "serverOwnedField")).toEqual([]);
   });
 });
 
