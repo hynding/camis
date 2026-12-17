@@ -1,0 +1,155 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { emitPublicHtaccess } from "./htaccess";
+
+// Apache itself reading the generated public/.htaccess, where one is installed (GitHub's Ubuntu
+// runners have it; CAMIS_APACHE2 and CAMIS_APACHE2_MODULES name another). No PHP handler is loaded:
+// a request routed to index.php is answered with that file as it lies, which shows where it went.
+const APACHE = process.env.CAMIS_APACHE2 ?? "/usr/sbin/apache2";
+const MODULES = process.env.CAMIS_APACHE2_MODULES ?? "/usr/lib/apache2/modules";
+const PORT = 7483;
+const PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
+  "hex",
+);
+
+const available = existsSync(APACHE) && existsSync(join(MODULES, "mod_rewrite.so"));
+
+describe.runIf(available)("public/.htaccess under Apache", () => {
+  let root = "";
+  let server: ChildProcess | undefined;
+  const url = (path: string) => `http://127.0.0.1:${PORT}${path}`;
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), "camis-apache-"));
+    const pub = join(root, "public");
+    const files: Record<string, string | Buffer> = {
+      ".htaccess": emitPublicHtaccess(["image", "file"]),
+      "index.php": "<?php // the front controller\n",
+      ".env.backup": "APP_KEY=secret",
+      ".user.ini": "enable_post_data_reading = Off",
+      "backup.sql": "dump",
+      "robots.txt": "User-agent: *",
+      "css/app.css": "body{}",
+      "uploads/photo.png": PNG,
+      "uploads/PHOTO.JPG": PNG,
+      "uploads/report.pdf": "%PDF-1.4",
+      "uploads/shell.php": "<?php echo 1;",
+      "uploads/shell.php.png": PNG,
+      "uploads/x.php": "<?php echo 1;",
+      "uploads/page.html": "<script>alert(1)</script>",
+      "uploads/drawing.svg": "<svg/>",
+      "uploads/clip.mp4": "mp4",
+      "uploads/sub/.htaccess": "# left by an archive",
+      ".well-known/security.txt": "Contact: x",
+    };
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(join(pub, path, ".."), { recursive: true });
+      writeFileSync(join(pub, path), content);
+    }
+    chmodSync(root, 0o755);
+    const user = process.getuid?.() === 0 ? "User nobody\nGroup nogroup\n" : "";
+    writeFileSync(
+      join(root, "httpd.conf"),
+      `ServerRoot "${root}"
+ServerName localhost
+Listen 127.0.0.1:${PORT}
+${user}LoadModule mpm_prefork_module ${MODULES}/mod_mpm_prefork.so
+LoadModule authz_core_module ${MODULES}/mod_authz_core.so
+LoadModule mime_module ${MODULES}/mod_mime.so
+LoadModule dir_module ${MODULES}/mod_dir.so
+LoadModule rewrite_module ${MODULES}/mod_rewrite.so
+LoadModule headers_module ${MODULES}/mod_headers.so
+LoadModule negotiation_module ${MODULES}/mod_negotiation.so
+TypesConfig /etc/mime.types
+PidFile ${root}/httpd.pid
+ErrorLog ${root}/error.log
+DocumentRoot "${pub}"
+<Directory "${pub}">
+    AllowOverride FileInfo Options
+    Require all granted
+</Directory>
+`,
+    );
+    server = spawn(APACHE, ["-f", join(root, "httpd.conf"), "-DFOREGROUND"], { stdio: "ignore" });
+    for (let attempt = 0; attempt < 50; attempt++) {
+      try {
+        await fetch(url("/robots.txt"));
+        return;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    throw new Error(`Apache did not start: ${readFileSync(join(root, "error.log"), "utf8")}`);
+  });
+  afterAll(() => {
+    server?.kill();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const status = async (path: string) => (await fetch(url(path))).status;
+
+  it("runs no script but index.php, by its path or by the file it resolves to", async () => {
+    for (const path of [
+      "/uploads/shell.php",
+      "/uploads/SHELL.PHP",
+      "/uploads/shell.php.png",
+      "/uploads/x.php/a.png",
+      "/index.php/a.png",
+    ])
+      expect(await status(path), path).toBe(404);
+  });
+
+  it("serves no dot-file, but .well-known", async () => {
+    for (const path of ["/.env.backup", "/.user.ini", "/.htaccess", "/uploads/sub/.htaccess"])
+      expect(await status(path), path).toBe(404);
+    expect(await status("/.well-known/security.txt")).toBe(200);
+  });
+
+  it("serves an upload only as an accepted kind, with its fixed type, and a document as a download", async () => {
+    const png = await fetch(url("/uploads/photo.png"));
+    expect(png.status).toBe(200);
+    expect(png.headers.get("content-type")).toBe("image/png");
+    expect(png.headers.get("x-content-type-options")).toBe("nosniff");
+    expect((await fetch(url("/uploads/PHOTO.JPG"))).headers.get("content-type")).toBe("image/jpeg");
+    const pdf = await fetch(url("/uploads/report.pdf"));
+    expect(pdf.headers.get("content-type")).toBe("application/pdf");
+    expect(pdf.headers.get("content-disposition")).toBe("attachment");
+    expect(png.headers.get("content-disposition")).toBeNull();
+    for (const path of ["/uploads/page.html", "/uploads/drawing.svg", "/uploads/clip.mp4"])
+      expect(await status(path), path).toBe(404);
+  });
+
+  it("serves only the kinds of file the app ships, and sends the rest to Laravel", async () => {
+    expect(await status("/backup.sql")).toBe(404);
+    expect(await status("/robots.txt")).toBe(200);
+    const css = await fetch(url("/css/app.css"));
+    expect(css.status).toBe(200);
+    expect(css.headers.get("x-frame-options")).toBe("DENY");
+    expect(css.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; frame-ancestors 'none'",
+    );
+    // A path no file answers reaches the front controller, whose answer is left to the app.
+    const routed = await fetch(url("/api/articles"));
+    expect(await routed.text()).toContain("the front controller");
+    expect(routed.headers.get("x-frame-options")).toBeNull();
+  });
+
+  it("gives a refusal the security headers", async () => {
+    const refused = await fetch(url("/uploads/shell.php"));
+    expect(refused.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(refused.headers.get("referrer-policy")).toBe("no-referrer");
+  });
+});
