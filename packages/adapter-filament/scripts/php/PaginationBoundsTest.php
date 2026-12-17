@@ -12,7 +12,9 @@ use Tests\TestCase;
 /**
  * A page, a page size, a start or a limit past what an integer holds (the relation-conditions
  * fixture's properties): the offset a page asks for saturates at the largest integer, as a start
- * past it already does, so the list answers an empty page, never a 500, on every database. CI's
+ * past it already does, so the list answers an empty page, never a 500, on every database. A
+ * default or largest page size the environment sets that no page could use (zero, negative or no
+ * number) is Strapi's own default instead, and a default above the largest is held to it. CI's
  * relation-conditions job copies this into the scaffolded app's tests/Feature, once per database.
  */
 class PaginationBoundsTest extends TestCase
@@ -58,5 +60,26 @@ class PaginationBoundsTest extends TestCase
         $this->assertCount(1, $this->page('pagination[page]=1')['data']);
         // A page below the first is the first, however far below.
         $this->assertCount(1, $this->page('pagination[page]=-99999999999999999999')['data']);
+    }
+
+    public function test_a_default_or_largest_page_size_no_page_could_use_is_strapis_own_default(): void
+    {
+        foreach ([0, -1, 'none', '2.5', ''] as $set) {
+            config(['camis.rest.default_limit' => $set, 'camis.rest.max_limit' => 100]);
+            $this->assertSame(25, $this->page('')['meta']['pagination']['pageSize'], var_export($set, true));
+            $this->assertSame(25, $this->page('pagination[page]=2')['meta']['pagination']['pageSize'], var_export($set, true));
+            $this->assertSame([], $this->page('pagination[page]=2')['data'], var_export($set, true));
+        }
+        foreach ([-3, 'none', '2.5', ''] as $set) {
+            config(['camis.rest.default_limit' => 25, 'camis.rest.max_limit' => $set]);
+            $this->assertSame(100, $this->page('pagination[pageSize]=1000')['meta']['pagination']['pageSize'], var_export($set, true));
+        }
+        // 0 is no cap, as Strapi reads it.
+        config(['camis.rest.default_limit' => 25, 'camis.rest.max_limit' => 0]);
+        $this->assertSame(1000, $this->page('pagination[pageSize]=1000')['meta']['pagination']['pageSize']);
+        // A default above the largest is held to it.
+        config(['camis.rest.default_limit' => 50, 'camis.rest.max_limit' => 10]);
+        $this->assertSame(10, $this->page('')['meta']['pagination']['pageSize']);
+        $this->assertSame(10, $this->page('pagination[page]=3')['meta']['pagination']['pageSize']);
     }
 }
