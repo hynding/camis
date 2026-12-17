@@ -91,6 +91,13 @@ describe.runIf(available)("public/.htaccess under Apache", () => {
       "storage/x/index.php": script("a script in a storage folder"),
       "uploads/z/index.html": "<script>alert(1)</script>",
       "vendor/w/index.php": script("a script in another folder"),
+      "uploads/a/b/index.php": script("a script deeper in an upload folder"),
+      // A folder the app ships with an index.php, one with artisan a folder up (no app's
+      // front controller for all that), and a folder whose index file is a page.
+      "sub/index.php": script("a script in a shipped folder"),
+      "sub3/artisan": "#!/usr/bin/env php",
+      "sub3/x/index.php": script("a script beside an artisan"),
+      "docs/index.html": "<p>docs</p>",
     };
     const siteFiles: Record<string, string> = {
       artisan: "#!/usr/bin/env php",
@@ -279,9 +286,33 @@ Alias /site "${join(root, "site")}"
       expect(await status(path), path).toBe(404);
   });
 
-  it("runs no index.php but the front controller, in whatever folder", async () => {
-    const other = await fetch(url("/vendor/w/"));
-    expect(await other.text()).not.toContain("ran 42");
+  it("answers a folder holding an index.php 404, neither running it nor serving its source", async () => {
+    for (const path of ["/vendor/w/", "/sub/", "/sub", "/sub3/x/", "/sub3/x", "/uploads/a/b/"]) {
+      const answer = await fetch(url(path));
+      expect(answer.status, path).toBe(404);
+      const body = await answer.text();
+      expect(body, path).not.toContain("ran 42");
+      expect(body, path).not.toContain("#!/bin/sh");
+      expect(answer.headers.get("x-content-type-options"), path).toBe("nosniff");
+    }
+  });
+
+  it("still serves a folder whose index file is a page", async () => {
+    for (const path of ["/docs/", "/docs"]) {
+      const answer = await fetch(url(path));
+      expect(answer.status, path).toBe(200);
+      expect(await answer.text(), path).toBe("<p>docs</p>");
+    }
+  });
+
+  it("gives any index.php but the front controller the security headers of a file Apache serves", async () => {
+    const refused = await fetch(url("/sub/index.php"));
+    expect(refused.status).toBe(404);
+    expect(refused.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(refused.headers.get("x-frame-options")).toBe("DENY");
+    expect(refused.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; frame-ancestors 'none'",
+    );
   });
 
   it("gives a refusal the security headers", async () => {

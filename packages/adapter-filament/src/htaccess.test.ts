@@ -148,10 +148,10 @@ describe("public/.htaccess", () => {
 
   // PHP's answers carry the headers config/camis-http.php sets (an emptied one included); Apache's
   // own answers and the files it serves get the defaults.
-  it("gives Apache's own answers the security headers, leaving index.php's to the app", () => {
+  it("gives Apache's own answers the security headers, leaving the front controller's to the app", () => {
     const htaccess = emitPublicHtaccess();
     expect(htaccess).toContain(
-      `Header always set X-Content-Type-Options "nosniff" "expr=%{REQUEST_FILENAME} !~ m#/index\\.php$#"`,
+      `Header always set X-Content-Type-Options "nosniff" "expr=!(%{REQUEST_FILENAME} == '%{CONTEXT_DOCUMENT_ROOT}/index.php' || %{REQUEST_FILENAME} =~ m#^(.*)/index\\.php$# && -f '$1/../artisan')"`,
     );
     expect(htaccess).toContain("Header always unset X-Powered-By");
   });
@@ -174,6 +174,18 @@ describe("public/.htaccess", () => {
     # A folder under the uploads is missing, as a folder: never answered with an index file in it.
     RewriteCond %{REQUEST_FILENAME} -d
     RewriteRule ^(?:uploads|storage)(?:/|$) - [R=404,L]
+`,
+    );
+  });
+
+  // The front controller is the site's folder's own index file; any other folder holding an
+  // index.php is missing, so mod_dir never hands that file to a handler or serves its source.
+  it("answers any folder but the site's own that holds an index.php 404", () => {
+    expect(emitPublicHtaccess()).toContain(
+      `    # Any other folder holding an index.php, but the site's own (the empty path), is missing too.
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteCond %{REQUEST_FILENAME}/index.php -f
+    RewriteRule ^. - [R=404,L]
 `,
     );
   });
