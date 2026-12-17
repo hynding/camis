@@ -69,6 +69,21 @@ describe("a relation path condition on the Filament target", () => {
     expect(property).toContain("$this->authorize('store', $m);");
   });
 
+  it("checks a create's condition on the written row inside its transaction on Strapi's storage too", () => {
+    const result = filamentAdapter.generate(relationConditionsBundle, {
+      apiStyle: "strapi",
+      storageLayout: "strapi",
+      projectName: "estates",
+    });
+    const controller =
+      result.files.find(
+        (f) => f.path === "app/Http/Controllers/Api/Generated/EventApiController.php",
+      )?.content ?? "";
+    expect(controller).toContain(
+      "            StrapiComponents::apply($m, Event::COMPONENT_MAP, $wire);\n            $this->authorize('store', $m);\n        });",
+    );
+  });
+
   it("checks an update's condition again on the entry as written, so it cannot be moved away", () => {
     const controller = generated().file(
       "app/Http/Controllers/Api/Generated/EventApiController.php",
