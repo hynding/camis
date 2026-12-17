@@ -154,4 +154,24 @@ class ImportSafetyTest extends TestCase
         $this->assertSame("File extension '.png/../../y' is not a plain extension", $skipped['file 902']);
         $this->assertSame("File hash '../thumbnail' is not a plain name", $skipped['file 903']);
     }
+
+    /**
+     * Strapi's export writes every file in assets/uploads itself, where the disk keeps them by name:
+     * one in a folder would be stored by its name alone, over another of the same name.
+     */
+    public function test_an_archive_s_file_in_a_folder_is_not_stored_over_another_of_its_name(): void
+    {
+        $import = StrapiImport::open($this->archive([
+            'a/same_1234567890.png' => self::png(),
+            'b/same_1234567890.png' => self::png(),
+        ]), null);
+
+        $import->run(StrapiImport::STAGES);
+
+        $this->assertNotContains('same_1234567890.png', Storage::disk('camis-test-uploads')->allFiles());
+        $skipped = $import->skipped();
+        foreach (['a', 'b'] as $folder) {
+            $this->assertSame('An archive\'s file lies in assets/uploads itself, not in a folder', $skipped["asset {$folder}/same_1234567890.png"] ?? null);
+        }
+    }
 }
