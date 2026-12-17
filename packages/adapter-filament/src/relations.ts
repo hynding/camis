@@ -1,3 +1,4 @@
+import { foreignKeyOnDelete } from "./on-delete";
 import {
   fieldApiName,
   type ContentType,
@@ -294,7 +295,9 @@ export const resolveRelations = (
           references: target,
           table: targetN.table,
           definition: `$table->foreignId('${fk}')${required ? "" : "->nullable()"}${unique}`,
-          onDelete: !required && removable(target) ? "->nullOnDelete()" : "",
+          onDelete:
+            foreignKeyOnDelete(f.onDelete) ??
+            (!required && removable(target) ? "->nullOnDelete()" : ""),
         });
         push(out.fkNames, owner, fk);
         push(

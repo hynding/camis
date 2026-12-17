@@ -54,6 +54,7 @@ import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
 import { emitPermissions } from "./permissions/emit";
 import { laravelApiConditionGaps } from "./laravel-api-conditions";
+import { guardedModel, guardsDependentsFiles, onDeleteGaps } from "./on-delete";
 import {
   emitForeignKeysMigration,
   emitMigration,
@@ -148,6 +149,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...(apiStyle === "strapi" && storage !== "strapi"
         ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
         : []),
+      ...onDeleteGaps(doc, storage, (type) => versioned.has(type) || localized.has(type)),
       ...jsonMaxBytesGaps(
         doc,
         apiStyle === "strapi"
@@ -334,6 +336,7 @@ export const filamentAdapter: GenerateAdapter = {
       if (ownKeys.length > 0) componentKeys.set(ct.name, ownKeys);
       const pickers = relationPickers(ct, versioned, localized);
       const linkOrders = strapi?.linkOrders?.get(ct.name);
+      const guarded = guardedModel(doc, ct.name);
       // With a media library a media field is a link to its files, not a column; a dynamic zone
       // lives in its members' tables.
       const mediaOf = fileModel === undefined ? [] : mediaFields(ct);
@@ -379,8 +382,10 @@ export const filamentAdapter: GenerateAdapter = {
               ? ["App\\Models\\Concerns\\HasMedia"]
               : []),
             ...(linkOrders === undefined ? [] : ["App\\Models\\Concerns\\HasLinkOrder"]),
+            ...(guarded === undefined ? [] : [guarded.trait]),
           ],
           [
+            ...(guarded === undefined ? [] : [guarded.member]),
             ...(linkOrders === undefined ? [] : [linkOrdersConstant(linkOrders)]),
             ...(localized.has(ct.name) ? [sharedAcrossLocalesMethod(ct)] : []),
             ...mediaOf.map((f) => mediaRelationMethod(f.name, f.name, fileModel)),
@@ -629,6 +634,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...perm.files,
       ...aiGenFiles,
       publicHtaccessFile(),
+      ...guardsDependentsFiles(doc),
       deployFile(storage, {
         graphql: options.graphql === true && apiStyle === "strapi" && storage !== "strapi",
         documentation:

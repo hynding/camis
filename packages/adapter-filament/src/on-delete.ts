@@ -1,0 +1,97 @@
+import type { GeneratedFile, StorageLayout } from "@camis/adapter-kernel";
+import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
+import { filamentNames, snakeColumn } from "./names";
+import { runtimePhp } from "./runtime-php";
+
+export const GUARDS_DEPENDENTS_PATH = "app/Models/Concerns/GuardsDependents.php";
+const GUARDS_DEPENDENTS = "App\\Models\\Concerns\\GuardsDependents";
+
+/** A relation into a type whose delete it restricts or cascades: the dependent's model and key. */
+interface Dependent {
+  model: string;
+  column: string;
+  onDelete: "restrict" | "cascade";
+  location: { contentType: string; field: string };
+}
+
+/** The relations stating restrict or cascade, by the type they link to. */
+const dependentsByTarget = (doc: IrDocument): Map<string, Dependent[]> => {
+  const out = new Map<string, Dependent[]>();
+  for (const ct of doc.contentTypes)
+    for (const f of ct.fields) {
+      if (f.type !== "relation" || (f.onDelete !== "restrict" && f.onDelete !== "cascade"))
+        continue;
+      const list = out.get(f.target) ?? [];
+      list.push({
+        model: filamentNames(ct).model,
+        column: `${snakeColumn(f.name)}_id`,
+        onDelete: f.onDelete,
+        location: { contentType: ct.name, field: f.name },
+      });
+      out.set(f.target, list);
+    }
+  return out;
+};
+
+/**
+ * The relations whose restrict or cascade the Filament target cannot honour: on Strapi's storage
+ * layout links are rows of a link table, and where the linked type keeps a row per version or locale
+ * (`removable`) a row is deleted whenever a draft is published or discarded, which is no delete of
+ * the entry.
+ */
+export const onDeleteGaps = (
+  doc: IrDocument,
+  storage: StorageLayout,
+  removable: (type: string) => boolean,
+): CapabilityGap[] =>
+  [...dependentsByTarget(doc)].flatMap(([target, dependents]) =>
+    storage === "strapi" || removable(target)
+      ? dependents.map(
+          (d): CapabilityGap => ({
+            feature: "onDelete",
+            location: d.location,
+            severity: "error",
+            message:
+              storage === "strapi"
+                ? `"${d.location.field}" states onDelete: ${d.onDelete}, which Strapi's storage layout, linking entries through a link table, cannot apply`
+                : `"${d.location.field}" states onDelete: ${d.onDelete}, but "${target}" keeps a row per version or locale, deleted on publishing or discarding a draft, so a row's delete is not its entry's`,
+          }),
+        )
+      : [],
+  );
+
+/** The trait and `dependents()` the linked type's model takes, if any relation restricts or cascades it. */
+export const guardedModel = (
+  doc: IrDocument,
+  type: string,
+): { trait: string; member: string } | undefined => {
+  const dependents = dependentsByTarget(doc).get(type);
+  if (dependents === undefined) return undefined;
+  const rows = dependents
+    .map((d) => `            [\\App\\Models\\${d.model}::class, '${d.column}', '${d.onDelete}'],`)
+    .join("\n");
+  return {
+    trait: GUARDS_DEPENDENTS,
+    member: `    protected static function dependents(): array\n    {\n        return [\n${rows}\n        ];\n    }`,
+  };
+};
+
+export const guardsDependentsFiles = (doc: IrDocument): GeneratedFile[] =>
+  dependentsByTarget(doc).size === 0
+    ? []
+    : [
+        {
+          path: GUARDS_DEPENDENTS_PATH,
+          content: runtimePhp(new URL(`./php/${GUARDS_DEPENDENTS_PATH}`, import.meta.url)),
+        },
+      ];
+
+/** The foreign key's own clause for a relation's onDelete, if it states one. */
+export const foreignKeyOnDelete = (onDelete: string | undefined): string | undefined =>
+  onDelete === "restrict"
+    ? "->restrictOnDelete()"
+    : onDelete === "cascade"
+      ? "->cascadeOnDelete()"
+      : onDelete === "setNull"
+        ? "->nullOnDelete()"
+        : undefined;
