@@ -4938,7 +4938,8 @@ failing test exercising the refused path.
   Apache where one is installed.
 - **Protected code (147.11, 131.8).** `camis build` records what it mirrors from `protected/`,
   deletes what it mirrored before and a project removed, and says when a protected file replaces a
-  generated one.
+  generated one. The record is not trusted: a path outside the output, not in plain form, or
+  reached through a link is never deleted; links in `protected/` are named, not copied.
 - **Scaffold versions (147.12).** `camis scaffold --laravel --filament --lock` pins the framework.
 - **Errors (131.1)** a database that is down answers 503, not 400; **131.2** a guarded endpoint
   refuses a `Content-Encoding` body with 415; **131.6** throttle keys hold an HMAC of the address;
