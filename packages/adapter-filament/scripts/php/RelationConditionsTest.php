@@ -80,8 +80,10 @@ class RelationConditionsTest extends TestCase
 
     public function test_a_filter_through_the_relation_is_no_oracle_for_another_owners_events(): void
     {
+        // As Strapi, the content API refuses a filter into the users-permissions user at all.
+        $this->as($this->alice, 'GET', 'events?filters[property][owner][id][$eq]='.$this->bob->id)
+            ->assertStatus(400)->assertJsonPath('error.message', 'Invalid key owner at property.owner');
         foreach ([
-            'events?filters[property][owner][id][$eq]='.$this->bob->id,
             'events?filters[property][name][$eq]=Bob%20House',
             'events?filters[property][id][$null]=true',
         ] as $uri) {
