@@ -51,6 +51,7 @@ import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
 import { emitPermissions } from "./permissions/emit";
+import { laravelApiConditionGaps } from "./laravel-api-conditions";
 import {
   emitForeignKeysMigration,
   emitMigration,
@@ -141,6 +142,7 @@ export const filamentAdapter: GenerateAdapter = {
         : fieldEditorGaps(doc, "the Filament admin", CUSTOM_FIELD_REGISTRATIONS_PATH)),
       // The Strapi API style keeps private fields out of its answers; the Laravel one cannot.
       ...(apiStyle === "strapi" ? [] : privateFieldGaps(doc, "the Laravel API style")),
+      ...(apiStyle === "strapi" ? [] : laravelApiConditionGaps(doc, ir.roles)),
       ...filamentDecimalGaps(doc, apiStyle, storage),
       ...filamentTextLengthGaps(doc, storage),
       ...filamentStringLengthGaps(doc, storage),
