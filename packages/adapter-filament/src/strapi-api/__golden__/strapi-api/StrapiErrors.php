@@ -60,9 +60,10 @@ class StrapiErrors
             return match (true) {
                 $e instanceof StrapiError => $this->error($e->status, $e->name, $e->getMessage(), $e->details),
                 $e instanceof ValidationException => $this->error(400, 'ValidationError', collect($e->errors())->flatten()->first() ?? 'Validation failed'),
-                $e instanceof QueryException && self::refusesTheRequest($e) => $this->error(400, 'ValidationError', 'Validation failed'),
-                // The database is down, locked or out of room: the client may try again, and is told nothing more.
-                $e instanceof PDOException => $this->error(503, 'ServiceUnavailableError', 'Service Unavailable'),
+                // The database cannot be reached or the deployment is unfinished: the client may try
+                // again, and is told nothing more. No input can cause one of these.
+                $e instanceof PDOException && self::databaseIsUnavailable($e) => $this->error(503, 'ServiceUnavailableError', 'Service Unavailable'),
+                $e instanceof QueryException => $this->error(400, 'ValidationError', 'Validation failed'),
                 // Without credentials Strapi answers with the public role's verdict, and the public
                 // role is granted nothing here; a token that does not verify is a 401.
                 $e instanceof AuthenticationException && $request->bearerToken() === null => $this->error(403, 'ForbiddenError', 'Forbidden'),
@@ -74,25 +75,79 @@ class StrapiErrors
         });
     }
 
+    private const SQLSTATE_CLASSES_OF_AN_UNREACHABLE_DATABASE = [
+        'CONNECTION_EXCEPTION' => '08',
+        'INVALID_AUTHORIZATION' => '28',
+        'INSUFFICIENT_RESOURCES' => '53',
+    ];
+
+    private const SQLSTATES_OF_A_DATABASE_SHUTTING_DOWN = [
+        'POSTGRESQL_ADMIN_SHUTDOWN' => '57P01',
+        'POSTGRESQL_CRASH_SHUTDOWN' => '57P02',
+        'POSTGRESQL_CANNOT_CONNECT_NOW' => '57P03',
+        'POSTGRESQL_DATABASE_DROPPED' => '57P04',
+    ];
+
+    private const SQLSTATES_OF_A_SCHEMA_NOT_MIGRATED = [
+        'MYSQL_TABLE_NOT_FOUND' => '42S02',
+        'MYSQL_COLUMN_NOT_FOUND' => '42S22',
+        'POSTGRESQL_UNDEFINED_TABLE' => '42P01',
+        'POSTGRESQL_UNDEFINED_COLUMN' => '42703',
+    ];
+
+    private const MYSQL_CLIENT_CODES_OF_A_LOST_CONNECTION = [
+        'CR_CONNECTION_ERROR' => 2002,
+        'CR_CONN_HOST_ERROR' => 2003,
+        'CR_SERVER_GONE_ERROR' => 2006,
+        'CR_SERVER_LOST' => 2013,
+    ];
+
+    private const SQLITE_CODES_OF_AN_UNAVAILABLE_FILE = [
+        'SQLITE_BUSY' => 5,
+        'SQLITE_LOCKED' => 6,
+        'SQLITE_READONLY' => 8,
+        'SQLITE_IOERR' => 10,
+        'SQLITE_FULL' => 13,
+        'SQLITE_CANTOPEN' => 14,
+    ];
+
+    private const SQLITE_MESSAGES_OF_A_SCHEMA_NOT_MIGRATED = ['no such table:', 'no such column:'];
+
     /**
-     * Whether the database refused what the request asked for, which is the client's to fix, rather
-     * than failed on its own: SQLSTATE class 21 (cardinality), 22 (a value that does not fit), 23 (a
-     * constraint), 42 (a query the input made invalid, such as PostgreSQL comparing text with a
-     * number) or 44 (a view's check). Any other (08 a lost connection, 40 a deadlock, 53 no room,
-     * 57 a shutdown, HY000 a locked SQLite file, a driver's own code) is the database failing, as is
-     * a table or column the schema lacks (SCHEMA_BEHIND), the deployment's to fix by migrating, as
-     * SQLite's "no such table" (HY000) already says.
+     * Whether the database could not be reached or the deployment left it unfinished, which is never
+     * the request's doing: only these listed failures. Any other, whatever its state (a value that
+     * does not fit, a constraint, a statement cancelled or a transaction aborted because of one, a
+     * state no list here names), is the request's to answer for, as a 400.
      */
-    private static function refusesTheRequest(QueryException $e): bool
+    private static function databaseIsUnavailable(PDOException $e): bool
     {
-        $state = (string) ($e->errorInfo[0] ?? $e->getCode());
+        $errorInfo = $e->errorInfo ?? [];
+        $state = strtoupper((string) ($errorInfo[0] ?? $e->getCode()));
+        $driverCode = $errorInfo[1] ?? (is_int($e->getCode()) ? $e->getCode() : null);
+        $driverMessage = (string) ($errorInfo[2] ?? '');
 
-        return in_array(substr($state, 0, 2), ['21', '22', '23', '42', '44'], true) && strlen($state) === 5
-            && ! in_array(strtoupper($state), self::SCHEMA_BEHIND, true);
+        if (in_array(substr($state, 0, 2), self::SQLSTATE_CLASSES_OF_AN_UNREACHABLE_DATABASE, true)
+            || in_array($state, self::SQLSTATES_OF_A_DATABASE_SHUTTING_DOWN, true)
+            || in_array($state, self::SQLSTATES_OF_A_SCHEMA_NOT_MIGRATED, true)) {
+            return true;
+        }
+        if (in_array($driverCode, self::MYSQL_CLIENT_CODES_OF_A_LOST_CONNECTION, true)) {
+            return true;
+        }
+        if ($state !== 'HY000') {
+            return false;
+        }
+        if (in_array($driverCode, self::SQLITE_CODES_OF_AN_UNAVAILABLE_FILE, true)) {
+            return true;
+        }
+        foreach (self::SQLITE_MESSAGES_OF_A_SCHEMA_NOT_MIGRATED as $prefix) {
+            if (str_starts_with($driverMessage, $prefix)) {
+                return true;
+            }
+        }
+
+        return false;
     }
-
-    /** A missing table or column: MySQL's 42S02 and 42S22, PostgreSQL's 42P01 and 42703. */
-    private const SCHEMA_BEHIND = ['42S02', '42S22', '42P01', '42703'];
 
     /**
      * Handler::render() rewrites certain framework exceptions (a missing Eloquent model, a failed

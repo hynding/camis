@@ -42,9 +42,11 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   Laravel's own 404, 405 and 500, preflights), each once, and no `X-Powered-By`.
   `Strict-Transport-Security` is sent over http too once `CAMIS_HSTS_MAX_AGE` is set, so it reaches
   browsers behind a TLS-terminating proxy (browsers ignore it over http).
-- A database that fails (down, locked, out of room, a table or column the schema lacks) answers 503
-  `ServiceUnavailableError` on the Strapi API style instead of 400; a constraint or a value that
-  does not fit is still 400.
+- A database that cannot be reached or a deployment left unfinished (a lost connection, refused
+  credentials, no room, a shutdown, a locked or unwritable SQLite file, a table or column the schema
+  lacks) answers 503 `ServiceUnavailableError` on the Strapi API style instead of 400. Only those
+  listed failures do: any other the database reports (a constraint, a value that does not fit, a
+  statement cancelled or a transaction aborted because of one) is still 400, so no input makes a 503.
 - The credential and content API throttles key each address, name and mail address by an HMAC
   under `APP_KEY`: counts in progress start again after the upgrade. Without an `APP_KEY` a
   throttled route answers 500, as Laravel's sessions and encryption already fail without one.
