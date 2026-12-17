@@ -53,6 +53,8 @@ export const toAttribute = (
   const attr: Attribute = { type: TYPE_MAP[field.type] ?? field.type };
   const withPrivate = (a: Attribute): Attribute => {
     put(a, "private", field.private);
+    // Strapi refuses a non-writable attribute in a content API body and sets it itself.
+    if (field.writable === false) a.writable = false;
     return a;
   };
 

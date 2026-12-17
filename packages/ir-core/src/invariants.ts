@@ -35,12 +35,38 @@ const hasCycle = (edges: Map<string, string[]>): boolean => {
   return [...edges.keys()].some(visit);
 };
 
+// The fields a server can own outright: a value of the entry's own, not a link or a nested shape.
+const SERVER_OWNABLE: ReadonlySet<string> = new Set([
+  "string",
+  "text",
+  "richText",
+  "email",
+  "uid",
+  "integer",
+  "bigInteger",
+  "float",
+  "decimal",
+  "boolean",
+  "enumeration",
+  "date",
+  "time",
+  "dateTime",
+  "timestamp",
+  "json",
+  "blocks",
+  "color",
+]);
+
 export const validateInvariants = (doc: IrDocument): IrError[] => {
   const errors: IrError[] = [];
   const typeByName = new Map(doc.contentTypes.map((t) => [t.name, t] as const));
   const componentNames = new Set(doc.components.map((c) => c.name));
 
-  const checkFields = (fields: ContentType["fields"], location: IrError["location"]) => {
+  const checkFields = (
+    fields: ContentType["fields"],
+    location: IrError["location"],
+    upsertBy?: string,
+  ) => {
     for (const f of fields) {
       if (f.type === "relation") {
         if (typeByName.get(f.target)?.builtin === "file") {
@@ -111,6 +137,23 @@ export const validateInvariants = (doc: IrDocument): IrError[] => {
           }
         }
       }
+      const unwritable = (f as { writable?: boolean }).writable === false;
+      if (unwritable && (location.component !== undefined || !SERVER_OWNABLE.has(f.type))) {
+        errors.push({
+          code: "unwritable_field",
+          message: `field "${f.name}" cannot be writable: false: only a content type's own scalar field is written by the server alone`,
+          location: { ...location, field: f.name },
+          path: [],
+        });
+      }
+      if (unwritable && upsertBy === f.name) {
+        errors.push({
+          code: "unwritable_field",
+          message: `field "${f.name}" keys the upsert, which the client sends, so it cannot be writable: false`,
+          location: { ...location, field: f.name },
+          path: [],
+        });
+      }
       const af = f as { ai?: { prompt: string }; computed?: unknown };
       if (af.ai) {
         if (af.computed !== undefined) {
@@ -143,7 +186,7 @@ export const validateInvariants = (doc: IrDocument): IrError[] => {
   };
 
   for (const ct of doc.contentTypes) {
-    checkFields(ct.fields, { contentType: ct.name });
+    checkFields(ct.fields, { contentType: ct.name }, ct.options?.upsertBy);
     if (ct.builtin === "file" && ct.fields.length > 0) {
       errors.push({
         code: "builtin_file_fields",

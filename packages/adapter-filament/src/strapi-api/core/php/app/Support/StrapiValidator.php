@@ -35,6 +35,13 @@ final class StrapiValidator
         if (! is_array($data) || ($data !== [] && array_is_list($data))) {
             throw StrapiError::validation('Missing "data" payload in the request body');
         }
+        // Strapi's validateInput, before any check: a field the server alone writes is no key a
+        // client may send.
+        foreach ($rules as $key => $rule) {
+            if (($rule['writable'] ?? true) === false && array_key_exists($key, $data)) {
+                throw StrapiError::validation("Invalid key {$key}", ['key' => (string) $key, 'path' => (string) $key, 'source' => 'body']);
+            }
+        }
         $data = array_replace($data, $given);
         $context = [
             'creating' => $creating,
@@ -59,6 +66,10 @@ final class StrapiValidator
     private static function object(array $data, array $rules, array $path, array $context, ?array $siblings, array &$errors): void
     {
         foreach ($rules as $key => $rule) {
+            // Refused above when sent; the server writes it, so nothing is asked of the client.
+            if (($rule['writable'] ?? true) === false) {
+                continue;
+            }
             $at = [...$path, (string) $key];
             if (in_array($rule['type'], self::LINKS, true)) {
                 self::link($data, (string) $key, $rule, $at, $context, $errors);

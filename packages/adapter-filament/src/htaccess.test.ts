@@ -12,19 +12,20 @@ const htaccessOf = (result: ReturnType<typeof filamentAdapter.generate>): string
 type Kind = "image" | "video" | "audio" | "file";
 
 /** The catalog with its media fields accepting the kinds given, or without any when `null`. */
-const withMedia = (allowedTypes: Kind[] | undefined | null): IrDocument => ({
-  ...catalog.document,
-  contentTypes: catalog.document.contentTypes.map((contentType) => ({
-    ...contentType,
-    fields: contentType.fields.flatMap((field) =>
-      field.type !== "media"
-        ? [field]
-        : allowedTypes === null
-          ? []
-          : [{ ...field, ...(allowedTypes === undefined ? {} : { allowedTypes }) }],
-    ),
-  })),
-});
+const withMedia = (allowedTypes: Kind[] | undefined | null): IrDocument =>
+  ({
+    ...catalog.document,
+    contentTypes: catalog.document.contentTypes.map((contentType) => ({
+      ...contentType,
+      fields: contentType.fields.flatMap((field): unknown[] =>
+        field.type !== "media"
+          ? [field]
+          : allowedTypes === null
+            ? []
+            : [{ ...field, ...(allowedTypes === undefined ? {} : { allowedTypes }) }],
+      ),
+    })),
+  }) as unknown as IrDocument;
 
 // Laravel's skeleton .htaccess serves whatever lies under public/ and hands any script a host runs
 // to its handler: an upload named x.php, or x.php/a.png. camis writes its own, on every project.
@@ -105,7 +106,7 @@ describe("public/.htaccess", () => {
   it("accepts the kinds the media fields accept, every kind for a field that names none", () => {
     expect(uploadKinds(withMedia(["image"]))).toEqual(["image"]);
     expect(uploadKinds(withMedia(["image", "file"]))).toEqual(["image", "file"]);
-    expect(uploadKinds(withMedia())).toEqual(["image", "video", "audio", "file"]);
+    expect(uploadKinds(withMedia(undefined))).toEqual(["image", "video", "audio", "file"]);
     // The upload API takes a file whatever the model holds: no media field accepts every kind.
     expect(uploadKinds(withMedia(null))).toEqual(["image", "video", "audio", "file"]);
     expect(

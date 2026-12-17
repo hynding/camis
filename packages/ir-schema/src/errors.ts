@@ -36,6 +36,7 @@ export type IrErrorCode =
   | "hook_output_not_written"
   | "unknown_ai_source"
   | "ai_computed_conflict"
+  | "unwritable_field"
   | "builtin_file_fields"
   | "duplicate_builtin_file"
   | "relation_to_builtin_file";

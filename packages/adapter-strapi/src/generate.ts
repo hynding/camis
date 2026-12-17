@@ -1,5 +1,6 @@
 import {
   buildManifest,
+  serverOwnedFieldGaps,
   stableJson,
   type GenerateAdapter,
   type GeneratedFile,
@@ -178,6 +179,10 @@ export const strapiAdapter: GenerateAdapter = {
           ...strapiStringLengthGaps(doc),
           ...softDeleteGaps(doc),
           ...endpointGuardGaps(doc),
+          ...serverOwnedFieldGaps(
+            doc,
+            "Strapi's content API refuses a client's value for it, but its admin panel (the Content Manager) still lets an editor change it",
+          ),
           ...perm.gaps,
           ...accountDeletion.gaps,
           ACCOUNT_EXISTENCE_GAP,

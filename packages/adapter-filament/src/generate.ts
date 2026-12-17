@@ -480,8 +480,9 @@ export const filamentAdapter: GenerateAdapter = {
         });
       });
       if (apiStyle === "laravel") {
+        // A field the server alone writes is never taken from a request.
         const ownEmits = ct.fields
-          .filter((f) => f.type !== "relation" && f.type !== "component")
+          .filter((f) => f.type !== "relation" && f.type !== "component" && f.writable !== false)
           .map((f) => emitField(f));
         files.push({
           path: `app/Http/Controllers/Api/${names.model}ApiController.php`,
