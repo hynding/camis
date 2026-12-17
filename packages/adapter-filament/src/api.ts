@@ -113,10 +113,12 @@ ${auth(`$this->authorize('delete', $${param});`)}        $${param}->delete();
 
 // Laravel's max rule counts a string's characters with mb_strlen, as the Strapi API style's
 // validator counts a maxLength; a value too long is refused as Laravel refuses an invalid field.
+// Its size of an array is the count of its items, so `string` comes first: a value that is not a
+// string (or null, which its column takes) is refused rather than reaching Eloquent.
 const rulesConstant = (lengths: BoundedColumn[]): string =>
   lengths.length === 0
     ? ""
-    : `\n    /** Each bounded field's rule: Laravel's max counts a string's characters, as mb_strlen does. */\n    private const RULES = [${lengths.map((l) => `'${l.column}' => ['max:${l.maxLength}']`).join(", ")}];\n`;
+    : `\n    /** Each bounded field's rule: Laravel's max counts a string's characters, as mb_strlen does. */\n    private const RULES = [${lengths.map((l) => `'${l.column}' => ['nullable', 'string', 'max:${l.maxLength}']`).join(", ")}];\n`;
 
 const decimalsConstant = (decimals: DecimalColumn[]): string =>
   decimals.length === 0

@@ -17,7 +17,7 @@ class EntryApiController extends Controller
     private const FIELDS = ['title', 'code', 'headline', 'abstract', 'contact', 'slug', 'handle', 'unbounded', 'label', 'tagline', 'summary', 'reply', 'key'];
 
     /** Each bounded field's rule: Laravel's max counts a string's characters, as mb_strlen does. */
-    private const RULES = ['code' => ['max:40'], 'headline' => ['max:1000'], 'abstract' => ['max:20000'], 'contact' => ['max:320'], 'slug' => ['max:300'], 'handle' => ['max:673'], 'unbounded' => ['max:1073741824'], 'label' => ['max:100'], 'tagline' => ['max:500'], 'reply' => ['max:100'], 'key' => ['max:100']];
+    private const RULES = ['code' => ['nullable', 'string', 'max:40'], 'headline' => ['nullable', 'string', 'max:1000'], 'abstract' => ['nullable', 'string', 'max:20000'], 'contact' => ['nullable', 'string', 'max:320'], 'slug' => ['nullable', 'string', 'max:300'], 'handle' => ['nullable', 'string', 'max:673'], 'unbounded' => ['nullable', 'string', 'max:1073741824'], 'label' => ['nullable', 'string', 'max:100'], 'tagline' => ['nullable', 'string', 'max:500'], 'reply' => ['nullable', 'string', 'max:100'], 'key' => ['nullable', 'string', 'max:100']];
 
     public function index(): JsonResponse
     {
