@@ -228,6 +228,19 @@ class EndpointGuardsTest extends TestCase
         $this->assertSame([str_repeat('x', 64)], self::$handled);
     }
 
+    /** An encoded body's size on the wire says nothing of its size once decoded: none is taken where a limit is set. */
+    public function test_a_body_sent_with_a_content_encoding_is_refused_with_415(): void
+    {
+        foreach (['gzip', 'deflate', 'br', 'GZIP', 'identity, gzip'] as $encoding) {
+            $response = $this->ingest((string) gzencode('{}'), 'application/json', ['HTTP_CONTENT_ENCODING' => $encoding]);
+            $this->assertRefused($response, 415, 'UnsupportedMediaTypeError');
+            $response->assertJsonPath('error.message', 'The request body must not be encoded (Content-Encoding)');
+        }
+        $this->assertSame([], self::$handled);
+        $this->ingest('"x"', 'application/json', ['HTTP_CONTENT_ENCODING' => 'identity'])->assertOk();
+        $this->assertSame(['"x"'], self::$handled);
+    }
+
     public function test_every_other_route_keeps_the_app_s_cors(): void
     {
         $count = $this->fromBrowser('GET', '/api/memos/count')->assertOk();

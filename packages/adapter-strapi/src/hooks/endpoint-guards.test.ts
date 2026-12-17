@@ -909,6 +909,24 @@ describe("strapi endpoint guards: the generated middlewares at work", () => {
     refused((await run(untyped)).ctx, 415, "UnsupportedMediaTypeError");
   });
 
+  // strapi::body inflates gzip, deflate and br, so a body small on the wire can be any size once
+  // read: an endpoint with a size limit takes no encoded body at all (#131).
+  it("refuses with 415 a body sent with any Content-Encoding but identity, unread, on an endpoint with a size limit", async () => {
+    for (const encoding of ["gzip", "deflate", "br", "GZIP", "identity, gzip", "x-unknown"]) {
+      const { ctx, reached } = await run(post("{}", { "Content-Encoding": encoding }));
+      expect(reached).toBe(false);
+      refused(ctx, 415, "UnsupportedMediaTypeError");
+      expect((ctx.body as { error: { message: string } }).error.message).toBe(
+        "The request body must not be encoded (Content-Encoding)",
+      );
+      closes(ctx);
+    }
+    for (const encoding of ["identity", " Identity "]) {
+      const { reached } = await run(post("{}", { "Content-Encoding": encoding }));
+      expect(reached).toBe(true);
+    }
+  });
+
   it("refuses with 413 a body declared too large, unread, and closes the connection", async () => {
     const { ctx, reached } = await run(post("{}", { "Content-Length": "100000" }));
     expect(reached).toBe(false);
