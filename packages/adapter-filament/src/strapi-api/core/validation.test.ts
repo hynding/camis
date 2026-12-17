@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { filamentAdapter } from "../../generate";
 import { authorRoleBundle } from "../__fixtures__/author-role";
@@ -144,5 +148,51 @@ describe("entity validation", () => {
     await expect(content("app/Support/StrapiValidator.php")).toMatchFileSnapshot(
       "../__golden__/strapi-api/StrapiValidator.php",
     );
+  });
+});
+
+const hasPhp = (): boolean => {
+  try {
+    execFileSync("php", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// PCRE's `$` matches before a final newline unless the pattern is anchored with D; JavaScript's
+// does not, so without it a value the Strapi target refuses passes on strapi-php (#131).
+describe.runIf(hasPhp())("a pattern under PHP, as JavaScript reads it", () => {
+  it("refuses a value that ends with a newline after what the pattern matches", () => {
+    const dir = mkdtempSync(join(tmpdir(), "camis-pattern-"));
+    try {
+      writeFileSync(join(dir, "StrapiValidator.php"), content("app/Support/StrapiValidator.php"));
+      writeFileSync(
+        join(dir, "run.php"),
+        `<?php
+require __DIR__.'/StrapiValidator.php';
+$matches = new ReflectionMethod(App\\Support\\StrapiValidator::class, 'matches');
+$out = [];
+foreach (json_decode($argv[1], true) as [$pattern, $value]) {
+    $out[] = $matches->invoke(null, $pattern, $value);
+}
+echo json_encode($out);
+`,
+      );
+      const cases: [string, string][] = [
+        ["^https://[a-z.]+$", "https://a.example.com"],
+        ["^https://[a-z.]+$", "https://a.example.com\n"],
+        ["^[A-Z]{3}-\\d+$", "ABC-12\n"],
+        ["[0-9]$", "a1\n"],
+        ["^a$", "a"],
+      ];
+      const seen = JSON.parse(
+        execFileSync("php", [join(dir, "run.php"), JSON.stringify(cases)], { encoding: "utf8" }),
+      ) as boolean[];
+      expect(seen).toEqual(cases.map(([pattern, value]) => new RegExp(pattern, "u").test(value)));
+      expect(seen).toEqual([true, false, false, false, true]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

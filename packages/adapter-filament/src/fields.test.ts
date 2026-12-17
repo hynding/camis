@@ -1,6 +1,16 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import type { Field } from "@camis/ir-schema";
 import { emitField, isSupportedField } from "./fields";
+
+const hasPhp = (): boolean => {
+  try {
+    execFileSync("php", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 describe("emitField", () => {
   it("maps a required string", () => {
@@ -179,9 +189,32 @@ describe("emitField", () => {
   it("checks a pattern in the admin form, as a PCRE whose delimiter cannot clash", () => {
     expect(
       emitField({ type: "string", name: "code", pattern: "^[A-Z]{3}$" } as Field).formComponent,
-    ).toBe("TextInput::make('code')->regex('~^[A-Z]{3}$~')");
+    ).toBe("TextInput::make('code')->regex('~^[A-Z]{3}$~D')");
     expect(
       emitField({ type: "text", name: "path", pattern: "^a~b\\~c/d'$" } as Field).formComponent,
-    ).toBe("Textarea::make('path')->regex('~^a\\\\~b\\\\~c/d\\'$~')");
+    ).toBe("Textarea::make('path')->regex('~^a\\\\~b\\\\~c/d\\'$~D')");
   });
+  // Without D, PCRE's `$` matches before a final newline, which JavaScript's never does (#131).
+  it.runIf(hasPhp())(
+    "checks a pattern in the admin form as JavaScript does: no newline after the end",
+    () => {
+      const component = emitField({
+        type: "string",
+        name: "site",
+        pattern: "^https://[a-z.]+$",
+      } as Field).formComponent;
+      const regex = /->regex\((.*)\)$/.exec(component)?.[1] ?? "";
+      const seen = execFileSync(
+        "php",
+        [
+          "-r",
+          `echo json_encode([preg_match(${regex}, $argv[1]), preg_match(${regex}, $argv[2])]);`,
+          "https://a.example.com",
+          "https://a.example.com\n",
+        ],
+        { encoding: "utf8" },
+      );
+      expect(JSON.parse(seen)).toEqual([1, 0]);
+    },
+  );
 });
