@@ -67,4 +67,16 @@ describe("a unique field on Strapi", () => {
     ]);
     expect(gaps[0]!.message).toContain("two requests at once");
   });
+
+  // Strapi creates the index as it starts; an existing project whose rows already repeat a value
+  // would not start, so the build says which columns it indexes and what to do first.
+  it("says, for each column it indexes, that rows repeating a value must be fixed first", () => {
+    const notes = result.gaps.gaps.filter((g) => g.feature === "uniqueIndexExistingRows");
+    expect(notes.map((g) => [g.location, g.severity])).toEqual([
+      [{ contentType: "Client", field: "apiKey" }, "downgrade"],
+    ]);
+    expect(notes[0]!.message).toBe(
+      'Strapi creates a unique index on "apiKey" of Client as it starts, which fails, and stops Strapi starting, while rows already repeat a value: on an existing project, find and fix them first',
+    );
+  });
 });
