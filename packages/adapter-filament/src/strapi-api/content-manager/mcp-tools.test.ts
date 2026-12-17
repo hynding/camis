@@ -133,9 +133,10 @@ describe("the content-manager's MCP tools check the length a column holds", () =
     expect(byline.properties.credit!.maxLength).toBe(673);
   });
 
-  // Strapi's own schema types a zone's items `any` (#128): camis states each component's fields,
-  // so an item's string is checked at the length REST checks, and an item of no listed component
-  // or with a field its component lacks is refused.
+  // Strapi's own schema types a zone's items `any` (#128). The listed schema stays Strapi's; the
+  // server checks a call against one stating each component's fields, so an item's string is
+  // checked at the length REST checks, and an item of no listed component or with a field its
+  // component lacks is refused.
   it.each(["create_entry", "update_entry"])("in a dynamic zone's items, in %s", (name) => {
     const zoned = {
       version: 1,
@@ -144,7 +145,7 @@ describe("the content-manager's MCP tools check the length a column holds", () =
           name: "Entry",
           kind: "collection",
           names: { plural: "Entries" },
-          fields: [{ type: "dynamicZone", name: "body", components: ["Quote", "Byline"], max: 3 }],
+          fields: [{ type: "dynamicZone", name: "body", components: ["Quote", "Byline"] }],
         },
       ],
       components: [
@@ -156,11 +157,12 @@ describe("the content-manager's MCP tools check the length a column holds", () =
       ],
     } as unknown as IrDocument;
     const tool = contentManagerMcpTools(zoned).find((t) => t.name === name)!;
-    const body = (
-      tool.inputSchema as {
-        properties: { data: { properties: Record<string, Record<string, unknown>> } };
-      }
-    ).properties.data.properties.body as {
+    type Data = { properties: { data: { properties: Record<string, Record<string, unknown>> } } };
+    expect((tool.inputSchema as Data).properties.data.properties.body).toEqual({
+      type: "array",
+      items: {},
+    });
+    const body = (tool.argumentsSchema as Data).properties.data.properties.body as {
       items: { anyOf: { properties: Record<string, Record<string, unknown>> }[] };
     };
     const items = body.items.anyOf;
@@ -175,6 +177,10 @@ describe("the content-manager's MCP tools check the length a column holds", () =
         (item) => (item as { additionalProperties?: unknown }).additionalProperties === false,
       ),
     ).toBe(true);
+  });
+
+  it("checks a call against the listed schema where that states every field", () => {
+    expect(contentManagerMcpTools(doc).every((t) => t.argumentsSchema === undefined)).toBe(true);
   });
 
   it("as the string-sizes fixture's create_entry states it", async () => {
