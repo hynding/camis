@@ -128,8 +128,10 @@ const run = async (dialect: Dialect, secured: boolean): Promise<void> => {
     // Once no row links to it, the author is deleted.
     if ((await send("PATCH", `/posts/${postId}`, { author_id: null })).status !== 200)
       fail(`${label}: unlinking the author failed`);
-    if ((await send("DELETE", `/authors/${authorId}`)).status !== 204)
-      fail(`${label}: delete of an unlinked author failed`);
+    // A secured delete answers the deleted id, an unsecured one nothing.
+    const deleted = await send("DELETE", `/authors/${authorId}`);
+    if (deleted.status !== (secured ? 200 : 204))
+      fail(`${label}: delete of an unlinked author → ${deleted.status}`);
     console.log(`value smoke (${dialect}, ${label}): OK`);
   } finally {
     await project.stop();
