@@ -1,5 +1,6 @@
 import {
   buildManifest,
+  jsonMaxBytesGaps,
   serverOwnedFieldGaps,
   stableJson,
   type GenerateAdapter,
@@ -193,6 +194,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...softDeleteGaps(doc),
           ...endpointGuardGaps(doc),
           ...uniqueIndexGaps(doc),
+          ...jsonMaxBytesGaps(doc, "Strapi's API and Content Manager take a longer value"),
           ...serverOwnedFieldGaps(
             doc,
             "Strapi's content API refuses a client's value for it, but its admin panel (the Content Manager) still lets an editor change it",

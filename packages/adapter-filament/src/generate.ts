@@ -6,6 +6,7 @@ import {
   columnField,
   expandComponents,
   fieldEditorGaps,
+  jsonMaxBytesGaps,
   privateFieldGaps,
   type GenerateAdapter,
   type GeneratedFile,
@@ -143,6 +144,12 @@ export const filamentAdapter: GenerateAdapter = {
       // The Strapi API style keeps private fields out of its answers; the Laravel one cannot.
       ...(apiStyle === "strapi" ? [] : privateFieldGaps(doc, "the Laravel API style")),
       ...(apiStyle === "strapi" ? [] : laravelApiConditionGaps(doc, ir.roles)),
+      ...jsonMaxBytesGaps(
+        doc,
+        apiStyle === "strapi"
+          ? "the Filament admin's form takes a longer value"
+          : "the Laravel API style and the Filament admin's form take a longer value",
+      ),
       ...filamentDecimalGaps(doc, apiStyle, storage),
       ...filamentTextLengthGaps(doc, storage),
       ...filamentStringLengthGaps(doc, storage),
