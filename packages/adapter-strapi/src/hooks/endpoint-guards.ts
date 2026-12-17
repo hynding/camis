@@ -176,6 +176,14 @@ const TOO_MANY: Refusal = {
   message: "Too many requests, please try again later.",
 };
 const TOO_LARGE: Refusal = { status: 413, name: "PayloadTooLargeError", message: "Entity too large" };
+const ENCODED: Refusal = {
+  status: 415,
+  name: "UnsupportedMediaTypeError",
+  message: "The request body must not be encoded (Content-Encoding)",
+};
+/** A body sent as it is: no Content-Encoding, or only identity. */
+const unencoded = (header: string): boolean =>
+  header.split(",").every((coding) => ["", "identity"].includes(coding.trim().toLowerCase()));
 ${MATCHING}${CLOSING}
 // A deployment's own number, read as the Filament target reads a rate: a whole number in ASCII
 // digits, never less than one; any other value (empty, signed, 1e3, words) keeps the default, and
@@ -401,9 +409,10 @@ const counter = (cap: number) => {
  * The IR endpoints' declared guards, after strapi::cors (so a refusal carries the app's CORS
  * headers, or an endpoint's own, which camis_endpoint_cors writes on the way out) and ahead of
  * strapi::body and the route, in this order: a caller over the throttle (refused requests count
- * too), a body of another media type (parameters ignored) and a body over its size (by its
- * Content-Length, or by the bytes read when it has none: Node reads no more than a declared length)
- * are refused, each in Strapi's error body. The throttle counts per caller, keyed by an HMAC of the
+ * too), a body of another media type (parameters ignored), and where a size is set an encoded body
+ * (strapi::body would inflate it) and a body over its size (by its Content-Length, or by the bytes
+ * read when it has none: Node reads no more than a declared length) are refused, each in Strapi's
+ * error body. The throttle counts per caller, keyed by an HMAC of the
  * caller under the app's keys (server.app.keys), so no address is kept.
  */
 export default (_config: unknown, { strapi }: { strapi: Core.Strapi }) => {
@@ -446,6 +455,8 @@ export default (_config: unknown, { strapi }: { strapi: Core.Strapi }) => {
       }
     }
     if (guard.maxBodyBytes !== undefined) {
+      // strapi::body inflates gzip, deflate and br: the size on the wire bounds nothing once read.
+      if (!unencoded(ctx.get("Content-Encoding"))) return refuse(ctx, ENCODED);
       const declared = ctx.get("Content-Length");
       if (/^\\d+$/.test(declared)) {
         if (declared.replace(/^0+/, "").length > 15 || Number(declared) > guard.maxBodyBytes) return refuse(ctx, TOO_LARGE);
@@ -556,8 +567,9 @@ answers browsers on any origin for an endpoint with cross-origin request headers
 credentials, and \`global::${ENDPOINT_GUARDS_MIDDLEWARE}\` (after \`strapi::cors\`, ahead of
 \`strapi::body\`) refuses, in this order, a caller over the throttle (429 \`RateLimitError\` with
 \`Retry-After\`, refused requests counted too), a body of a media type not listed (415
-\`UnsupportedMediaTypeError\`) and a body larger than the limit, declared or sent (413
-\`PayloadTooLargeError\`). Both run before Strapi authenticates the caller and asks its role, on
+\`UnsupportedMediaTypeError\`) and, where a size limit is set, a body sent with any
+\`Content-Encoding\` but \`identity\` (415 too, since \`strapi::body\` would inflate it past
+any limit) or larger than the limit, declared or sent (413 \`PayloadTooLargeError\`). Both run before Strapi authenticates the caller and asks its role, on
 every endpoint; a public endpoint asks neither, so its handler is its only authorization.
 
 ${endpointGuardsTable(guarded, REST_PREFIX)}

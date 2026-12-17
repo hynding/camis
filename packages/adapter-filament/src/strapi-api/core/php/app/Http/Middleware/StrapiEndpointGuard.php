@@ -26,6 +26,9 @@ use Symfony\Component\HttpFoundation\Response;
  * all pass one check. Behind a proxy Laravel does not trust every client shares the proxy's address
  * (DEPLOY.md says how to trust it).
  *
+ * Where a size is set, a body sent with any Content-Encoding but identity is refused (415): its size
+ * on the wire says nothing of its size once a proxy or a handler inflates it.
+ *
  * The body's size is checked against the declared Content-Length and against the bytes actually
  * read, up to one past the limit, since the header is the client's to state. Laravel decodes a JSON
  * body as it captures the request, before any middleware, so for JSON the limit refuses the request
@@ -112,12 +115,28 @@ final class StrapiEndpointGuard
 
     private static function size(Request $request, int $max): void
     {
+        // A body's size on the wire bounds nothing once a layer in front inflates it.
+        if (! self::unencoded((string) $request->headers->get('Content-Encoding', ''))) {
+            throw new StrapiError(415, 'UnsupportedMediaTypeError', 'The request body must not be encoded (Content-Encoding)');
+        }
         $declared = trim((string) $request->headers->get('Content-Length', ''));
         $tooLarge = (ctype_digit($declared) && (strlen(ltrim($declared, '0')) > 18 || (int) $declared > $max))
             || strlen(self::read($request, $max + 1)) > $max;
         if ($tooLarge) {
             throw new StrapiError(413, 'PayloadTooLargeError', 'Entity too large');
         }
+    }
+
+    /** A body sent as it is: no Content-Encoding, or only identity. */
+    private static function unencoded(string $header): bool
+    {
+        foreach (explode(',', $header) as $coding) {
+            if (! in_array(strtolower(trim($coding)), ['', 'identity'], true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** At most $bytes of the raw body, read from its stream, so a large body is never read whole. */

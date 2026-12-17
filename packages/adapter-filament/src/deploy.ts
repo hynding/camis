@@ -709,8 +709,10 @@ These endpoints' routes check the guards the IR declares before the hand-written
 this order: a cross-origin preflight is answered; a caller over the throttle answers 429
 \`RateLimitError\` with \`Retry-After\` (refused requests count too); a body whose \`Content-Type\`,
 without its parameters, is not listed answers 415 \`UnsupportedMediaTypeError\`, as does a body
-sent with no \`Content-Type\`; a body larger than the limit, by its \`Content-Length\` or by the
-bytes actually sent, answers 413 \`PayloadTooLargeError\`. Laravel decodes a JSON body when it
+sent with no \`Content-Type\`; where a size limit is set, a body sent with any
+\`Content-Encoding\` but \`identity\` answers 415 too (its size on the wire says nothing of its
+size once inflated), and a body larger than the limit, by its \`Content-Length\` or by the bytes
+actually sent, answers 413 \`PayloadTooLargeError\`. Laravel decodes a JSON body when it
 receives the request, before any route runs, so for JSON the size limit keeps the body from the
 handler, not from that decoding; PHP's \`post_max_size\` bounds it there.
 
