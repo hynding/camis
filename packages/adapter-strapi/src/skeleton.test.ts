@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { skeletonFiles } from "./skeleton";
 
@@ -12,6 +15,7 @@ describe("skeletonFiles", () => {
       "config/api.ts",
       "config/database.ts",
       "config/middlewares.ts",
+      "config/plugins.ts",
       "config/server.ts",
       "package.json",
       "public/uploads/.gitkeep",
@@ -63,5 +67,44 @@ describe("skeletonFiles", () => {
       "path.resolve(__dirname, '..', '..', env('DATABASE_FILENAME', '.tmp/data.db'))",
     );
     expect(db.content).not.toContain("path.join(");
+  });
+
+  // #100: the Strapi target set no upload security, so Strapi let any MIME type through while the
+  // Filament target refused what CAMIS_UPLOAD_ALLOWED_TYPES and CAMIS_UPLOAD_DENIED_TYPES did not
+  // allow. Strapi reads them from plugin::upload's security (mime-validation, @strapi/upload 5.48).
+  it("sets the upload plugin's security from the CAMIS_UPLOAD_* variables the Filament target reads", async () => {
+    const plugins = skeletonFiles("blog").find((f) => f.path === "config/plugins.ts")!;
+    const dir = await mkdtemp(join(tmpdir(), "camis-plugins-"));
+    try {
+      await writeFile(join(dir, "plugins.mjs"), plugins.content);
+      const config = (
+        (await import(join(dir, "plugins.mjs"))) as {
+          default: (helpers: { env: (name: string) => string | undefined }) => unknown;
+        }
+      ).default;
+      const withEnv = (vars: Record<string, string>) => config({ env: (name) => vars[name] });
+      expect(withEnv({})).toEqual({ upload: { config: { security: {} } } });
+      expect(
+        withEnv({
+          CAMIS_UPLOAD_ALLOWED_TYPES: "image/*, application/pdf,,",
+          CAMIS_UPLOAD_DENIED_TYPES: "image/svg+xml",
+        }),
+      ).toEqual({
+        upload: {
+          config: {
+            security: {
+              allowedTypes: ["image/*", "application/pdf"],
+              deniedTypes: ["image/svg+xml"],
+            },
+          },
+        },
+      });
+      // Set but empty allows no type at all, as Strapi's empty allowedTypes and the Filament target do.
+      expect(withEnv({ CAMIS_UPLOAD_ALLOWED_TYPES: "" })).toEqual({
+        upload: { config: { security: { allowedTypes: [] } } },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
