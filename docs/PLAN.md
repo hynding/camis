@@ -4961,6 +4961,54 @@ Exit: unit tests and goldens in each package; `BootstrapSafetyTest`, `UploadSafe
 `ImportSafetyTest`, `DatabaseFailureTest` and the extended `AuthSecurityTest`,
 `ProductionSettingsTest`, `EndpointsTest` and `EndpointGuardsTest` in the boot workflow.
 
+## Phase 114 — relation conditions and modelling leftovers (#99, #100, #128) (`ir-schema`, `expr`, `permissions`, `adapter-kernel`, `adapter-filament`, `adapter-express`, `adapter-strapi`, `cli`)
+
+Gaps found while building a real project on camis (Identgineer). Each fix started from a failing
+test; what is not fixed is reported as a gap or left to its own issue.
+
+- **Relation conditions (#99).** A condition reads `record.<relation>.<field>`: one hop, through an
+  owning manyToOne or oneToOne, to a depth-0 field of the target (`MAX_RELATION_HOPS`,
+  `relationPathVariables` in `@camis/permissions`). Ring 1 is unchanged: the path is one variable
+  name, bound from the linked entry, left unbound when nothing is linked, so every operator denies
+  (conformance vectors in `expr`). Validation refuses deeper paths (`relation_path_too_deep`) and
+  unknown ones (`unknown_relation_path`). SQL scopes only take a path in the last operand of an
+  `or`: Ring 1's `or` keeps an unbound left operand's error, SQL's `OR` would not. Filament (Strapi
+  API style) scopes with `whereHas` and checks a policy on data read fresh from the relation; a
+  create is checked by the new `store` ability on the written entry and an update re-checked after
+  its write, in the write's transaction (`RelationConditionsTest` on SQLite, MySQL and
+  PostgreSQL). Express reads linked entries per relation (`src/permissions/related.ts`,
+  `smoke:relations`). Strapi filters through the relation and populates it for reads; a create
+  condition reading a path is an error gap, an update that may move it the `apiRelationPathMove`
+  downgrade. The Laravel API style reports `laravelApiCondition`.
+- **Unknown field keys and `json` bounds (100.1).** Field variants are strict: an unknown key is
+  `unknown_field_key`. `maxBytes` bounds a json value's UTF-8 JSON (JSON.stringify's form; PHP
+  encodes it with unescaped slashes, unicode and line terminators). Express (`src/values.ts`) and
+  `StrapiValidator::json` refuse it, cross-checked under PHP against Node's count; Strapi, the
+  Laravel API style and the Filament admin form report `jsonMaxBytes`.
+- **Upload security on Strapi (100.2, in part).** `config/plugins.ts` sets `plugin::upload`'s
+  `security` from `CAMIS_UPLOAD_ALLOWED_TYPES`/`CAMIS_UPLOAD_DENIED_TYPES`. A media field's own
+  MIME types or extensions (beyond `allowedTypes`' kinds) are not in the IR yet.
+- **Per-target protected folders (100.5).** `targets[].protected` replaces the project's folder for
+  that target (one mirror record per output, so the two are not merged).
+- **Strapi bootstrap (100.6)** seeds an admin permission only where its role lacks it.
+  **Unreadable relation writes (100.7)**: `unreadableRelationWrite` for any target type, as Strapi's
+  `removeRestrictedRelations` drops them.
+- **Strapi API style leftovers.** `pagination[page]` saturates instead of overflowing PHP's int;
+  deadlocks and serialization failures stay 400.
+- **Express and Filament values (#128).** Express checks each value against its column's kind
+  (`readValues`, `smoke:values` on all three databases) and maps foreign key failures to 400/409;
+  unique texts are indexable string columns; the Laravel style's bound check requires a string;
+  MCP `argumentsSchema` covers typed zones; generated Express projects typecheck.
+
+Not done here, each for its own issue: a relation's `onDelete` (100.3), a create-only field and
+field rules on Filament (100.4, still the `fieldRule` gap), per-field MIME types (100.2), and admin
+roles named after the API's `public`/`authenticated` (100.6, by design every role has its admin
+copy).
+
+Exit: unit tests and goldens in each package; `RelationConditionsTest`, `PaginationBoundsTest`
+and `JsonObjectsTest` on all three databases; `smoke:relations` and `smoke:values` in the Express
+boot workflow.
+
 ---
 
 ## Sequencing rationale (quick reference)

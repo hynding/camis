@@ -32,6 +32,33 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   from `protected/` before then by hand.
 - `camis scaffold --laravel <constraint> --filament <constraint> --lock <composer.lock>` pins the
   framework or installs exactly a lock's versions.
+- A grant's condition may read the entry a relation links to: `record.<relation>.<field>` (one
+  hop, an owning manyToOne or oneToOne, a field of the target's own), so `record.property.ownerId
+  == user.id` grants an event's owner without copying the owner onto it (#99). An entry whose
+  relation links nothing is denied under every operator. Deeper paths are refused
+  (`relation_path_too_deep`), as is a path naming no such relation or field
+  (`unknown_relation_path`), in a condition and a field rule's `when`. Filament (Strapi API style):
+  lists and counts scoped with `whereHas`, each read, update and delete checked on the linked
+  entry as it is now, a create checked on the entry as written, and an update checked again after
+  its write, both inside the write's transaction (403, nothing kept). Express: the same, the linked
+  entries read in one query per relation. Strapi: lists filtered through the relation, reads
+  checked on the populated entry; a create condition reading a path is an error gap (Strapi cannot
+  look before the entry is written) and an update moving the relation is `apiRelationPathMove`.
+  The Laravel API style reports any condition as `laravelApiCondition`.
+- IR `maxBytes` on a json field: the most bytes its value's JSON takes in UTF-8. Express and the
+  Strapi API style refuse a longer value with 400 (`<field> must be at most <n> bytes as JSON`), a
+  component's too; Strapi, the Laravel API style and the Filament admin form report
+  `jsonMaxBytes` (#100).
+- A target in `camis.config.json` may name its own `protected` folder, mirrored into it in place
+  of the project's, so PHP seams stay out of the Strapi project and TypeScript ones out of the PHP
+  one (#100).
+- The Strapi target writes `config/plugins.ts`, setting the upload plugin's `security`
+  (`allowedTypes`, `deniedTypes`) from `CAMIS_UPLOAD_ALLOWED_TYPES` and
+  `CAMIS_UPLOAD_DENIED_TYPES`, as the Filament target reads them (#100). A project that keeps its
+  own `config/plugins.ts` in `protected/` replaces it (`camis build` says so).
+- The Strapi and Filament targets report `unreadableRelationWrite` for each relation a role writes
+  to a type it cannot read, whatever the type: Strapi's sanitizer drops such a relation from the
+  write (#100).
 
 ### Changed
 
@@ -60,6 +87,26 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - Filament's export and import download routes answer 404 instead of 500.
 - A pattern's `$` and the email check no longer pass a value with a newline after it on PHP.
 - A guarded endpoint refuses a body sent with a `Content-Encoding` (415).
+- The IR validator refuses a key a field's type does not take (`unknown_field_key`, located at
+  the field) instead of dropping it: a misspelt bound, `ai` on an email field (#100).
+- `pagination[page]` far past the last page answers an empty page on the Strapi API style instead
+  of 500 on every database (the offset overflowed PHP's int); a page below 1 reads as the first.
+- A deadlock or serialization failure (PostgreSQL 40P01, 40001; MySQL 1213, 1205) stays a 400 on
+  the Strapi API style, not a 503: concurrent requests a client sends can cause one, and no input
+  may cause a 503 (pinned in `DatabaseFailureTest`).
+- The Strapi bootstrap seeds each admin permission once per role, action and subject: a restart
+  no longer adds rows (#100).
+- Express answers a wrong value for a column's kind (an object for a string, a NUL, a string for a
+  number, a date not written `YYYY-MM-DD`, ...) with 400 on every write instead of a database
+  failure or a value stored as another; a foreign key no row holds is 400, a delete another row
+  still links to 409. Dates and times are handed to the database as its column takes them (#128).
+- A unique text or rich text is a string column its index can hold on Filament and Express
+  (`uniqueText` past it); the Strapi target reports `uniqueIndex` for it (#128).
+- The Laravel API style's bound check refuses a value that is not a string (`nullable`, `string`,
+  `max:<n>`) rather than taking an array's count (#128).
+- The MCP server's tool `argumentsSchema` describes a dynamic zone's typed members (#128).
+- A generated Express project typechecks with its own `typecheck` script (`tsc --noEmit`, Bundler
+  resolution) (#128).
 
 ### Security
 
