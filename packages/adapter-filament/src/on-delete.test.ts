@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import type { IrBundle } from "@camis/permissions";
+import { filamentAdapter } from "./generate";
+import { onDeleteBundle } from "./strapi-api/__fixtures__/on-delete";
+
+// #100: a relation's onDelete. The foreign key states it, and the linked entry's model applies
+// restrict and cascade itself (GuardsDependents) so a refused delete answers 409 on every path, and
+// a cascade deletes each dependent through its own model, its files and links with it.
+const generate = (bundle: IrBundle, options: Record<string, unknown> = {}) =>
+  filamentAdapter.generate(bundle, { projectName: "estates", apiStyle: "strapi", ...options });
+const content = (files: { path: string; content: string }[], path: string) =>
+  files.find((f) => f.path === path)?.content ?? "";
+const migrations = (files: { path: string; content: string }[]) =>
+  files
+    .filter((f) => f.path.startsWith("database/migrations/"))
+    .map((f) => f.content)
+    .join("\n");
+
+describe("onDelete on the Filament target", () => {
+  for (const apiStyle of ["strapi", "laravel"] as const) {
+    const { files, gaps } = generate(onDeleteBundle, { apiStyle });
+
+    it(`states it on each foreign key (${apiStyle} API style)`, () => {
+      const all = migrations(files);
+      for (const clause of ["cascadeOnDelete", "restrictOnDelete", "nullOnDelete"])
+        expect(all).toContain(
+          `$table->foreignId('property_id')->nullable()->constrained('properties')->${clause}();`,
+        );
+    });
+
+    it(`has the linked entry's model refuse or cascade its delete (${apiStyle} API style)`, () => {
+      const property = content(files, "app/Models/Property.php");
+      expect(property).toContain("use GuardsDependents;");
+      expect(property).toContain(
+        "    protected static function dependents(): array\n    {\n        return [\n            [\\App\\Models\\Event::class, 'property_id', 'cascade'],\n            [\\App\\Models\\Contract::class, 'property_id', 'restrict'],\n        ];\n    }",
+      );
+      expect(content(files, "app/Models/Concerns/GuardsDependents.php")).toContain(
+        "trait GuardsDependents",
+      );
+      expect(content(files, "app/Models/Event.php")).not.toContain("GuardsDependents");
+      expect(gaps.gaps.filter((g) => g.feature === "onDelete")).toEqual([]);
+    });
+  }
+
+  it("leaves a project that states none as it was", () => {
+    const plain = generate({
+      ...onDeleteBundle,
+      document: {
+        ...onDeleteBundle.document,
+        contentTypes: onDeleteBundle.document.contentTypes.map((ct) => ({
+          ...ct,
+          fields: ct.fields.map((f) => (f.type === "relation" ? { ...f, onDelete: undefined } : f)),
+        })),
+      },
+    }).files;
+    expect(content(plain, "app/Models/Concerns/GuardsDependents.php")).toBe("");
+    expect(migrations(plain)).toContain(
+      "$table->foreignId('property_id')->nullable()->constrained('properties');",
+    );
+  });
+
+  it("is an error where a delete of a row is not the delete of its entry, or on Strapi's storage", () => {
+    const versioned = generate({
+      ...onDeleteBundle,
+      document: {
+        ...onDeleteBundle.document,
+        contentTypes: onDeleteBundle.document.contentTypes.map((ct) =>
+          ct.name === "Property" ? { ...ct, options: { draftPublish: true } } : ct,
+        ),
+      },
+    }).gaps.gaps.filter((g) => g.feature === "onDelete");
+    expect(versioned.map((g) => [g.severity, g.location.contentType, g.location.field])).toEqual([
+      ["error", "Event", "property"],
+      ["error", "Contract", "property"],
+    ]);
+    const storage = generate(onDeleteBundle, { storageLayout: "strapi" }).gaps.gaps.filter(
+      (g) => g.feature === "onDelete",
+    );
+    expect(storage.map((g) => [g.severity, g.location.contentType])).toEqual([
+      ["error", "Event"],
+      ["error", "Contract"],
+    ]);
+  });
+});
