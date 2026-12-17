@@ -13,6 +13,8 @@ export interface RouteOptions {
   links?: "own" | "inverse" | "none";
   /** The project's database, whose columns decide the length each bounded field is checked at. */
   dialect?: Dialect;
+  /** The type's conditions read relation paths, loaded onto each row before it is checked. */
+  relationPaths?: boolean;
 }
 
 export const emitRoutes = (
@@ -23,6 +25,9 @@ export const emitRoutes = (
   const n = expressNames(ct);
   const t = n.table;
   const typeName = ct.name;
+  // A row with the relation paths its conditions read (permissions/related.ts), or the row itself.
+  const related = (row: string, executor = "db"): string =>
+    options.relationPaths === true ? `await withRelated(${executor}, "${typeName}", ${row})` : row;
   const aiSet = new Set(options.aiColumns ?? []);
   const cols = [
     ...ct.fields
@@ -112,7 +117,7 @@ export const emitRoutes = (
   // A write must leave a row the role's condition for it holds on: a create may not make, and an
   // update may not turn its row into, one the role could not have written.
   const createRefusal = `
-  if (!recordAllowed(req, "${typeName}", "create", data)) {
+  if (!recordAllowed(req, "${typeName}", "create", ${related("data")})) {
     res.status(403).json({ error: "forbidden" });
     return;
   }`;
@@ -184,17 +189,21 @@ const lockRow = async (tx: Executor, id: number) =>
     : `
   await db.delete(${t}).where(eq(${t}.id, id));`;
   const readBack = `
-  const row = await find(id);${notFound("!row")}`;
+  const row = ${related("await find(id)")};${notFound("!row")}`;
   // The write succeeded, so a row that is not there to read back is the server's failure, not a 404.
   const createdReadBack = `
-  const row = await find(id);
+  const row = ${related("await find(id)")};
   if (!row) throw new Error(\`${t} \${id} was written but could not be read back\`);`;
 
   const header = `import { asc, eq } from "drizzle-orm";
 import { asyncRoute } from "../async-route";
 import { db } from "../db/client";${atomicImport}
 import { ${t} } from "../db/schema";
-import { routeId } from "../ids";`;
+import { routeId } from "../ids";${
+    options.relationPaths === true
+      ? `\nimport { withRelated, withRelatedAll } from "../permissions/related";`
+      : ""
+  }`;
   const helpers = `function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of keys) if (k in obj) out[k] = obj[k];
@@ -306,7 +315,7 @@ const permittedUpdate = async (
   existing: Row,
   incoming: Row,
 ): Promise<Refusal | { data: Row; permitted: Row }> => {
-${refusalOf(`!recordAllowed(req, "${typeName}", "update", existing)`, 404, `"not found"`)}
+${refusalOf(`!recordAllowed(req, "${typeName}", "update", ${related("existing", "executor")})`, 404, `"not found"`)}
   const permitted = stripWrites(req, "${typeName}", { ...existing, ...incoming }, incoming);${
     own
       ? `
@@ -321,7 +330,7 @@ ${
   if ("error" in read) return { status: 400, error: read.error };
   const data = read.values;`
 }
-${refusalOf(`!recordAllowed(req, "${typeName}", "update", { ...existing, ...data })`, 403, `"forbidden"`)}${
+${refusalOf(`!recordAllowed(req, "${typeName}", "update", ${related("{ ...existing, ...data }", "executor")})`, 403, `"forbidden"`)}${
     bounds.length === 0
       ? ""
       : `
@@ -406,7 +415,7 @@ ${route(
   `"/"`,
   "req",
   `${denied("read")}
-  const rows = ${listAll};
+  const rows = ${options.relationPaths === true ? `await withRelatedAll(db, "${typeName}", ${listAll})` : listAll};
   const all = rows.filter((row) => recordAllowed(req, "${typeName}", "read", row));
   const sort = sortColumn(req, "${typeName}", req.query._sort);
   const order = String(req.query._order ?? "ASC").toUpperCase() === "DESC" ? -1 : 1;
@@ -423,7 +432,7 @@ ${route(
   `"/:id"`,
   "req",
   `${denied("read")}
-  const row = await find(Number(req.params.id));${notFound(`!row || !recordAllowed(req, "${typeName}", "read", row)`)}
+  const row = ${related("await find(Number(req.params.id))")};${notFound(`!row || !recordAllowed(req, "${typeName}", "read", row)`)}
   res.json(${shown("row")});`,
 )}
 
@@ -454,7 +463,7 @@ ${route(
   const id = Number(req.params.id);
   const deleted = await atomic(async (tx) => {
     const existing = await lockRow(tx, id);
-    if (!existing || !recordAllowed(req, "${typeName}", "delete", existing)) return false;${
+    if (!existing || !recordAllowed(req, "${typeName}", "delete", ${related("existing", "tx")})) return false;${
       own
         ? `
     await dropLinks(tx, "${typeName}", id);`

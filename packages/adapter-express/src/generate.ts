@@ -24,6 +24,7 @@ import { isSupportedField } from "./fields";
 import { camisSchemaFile } from "./import";
 import { expressNames } from "./names";
 import { emitEnforce } from "./permissions/enforce";
+import { emitRelated, readsRelationPaths } from "./permissions/related";
 import { projectExpressPermissions, type ExpressPermissions } from "./permissions/project";
 import {
   conditionKey,
@@ -85,6 +86,10 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     const rel = resolveRelations(doc, dialect);
     const links = morphLinks(doc);
     const secured = ir.roles.length > 0;
+    // The types whose conditions read a relation path load each row's related entries first.
+    const relationPathTypes = new Set(
+      secured ? Object.keys(projectExpressPermissions(doc, ir.roles).paths ?? {}) : [],
+    );
     const gaps: CapabilityGap[] = [
       ...expressReservedNameGaps(doc),
       ...privateFieldGaps(doc, "the Express target"),
@@ -142,6 +147,7 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
           aiColumns: aiColumnsOf(ct),
           links: links.own.has(ct.name) ? "own" : links.inverses.has(ct.name) ? "inverse" : "none",
           dialect,
+          relationPaths: secured && relationPathTypes.has(ct.name),
         }),
       });
     });
@@ -169,6 +175,8 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
         content: emitConditionsFile(namedConditions(perms)),
       });
       files.push({ path: "src/permissions/enforce.ts", content: emitEnforce(perms, doc) });
+      if (readsRelationPaths(perms))
+        files.push({ path: "src/permissions/related.ts", content: emitRelated(perms, doc) });
       files.push(...adminStaticFiles());
       files.push(...adminResourceFiles(doc));
     }

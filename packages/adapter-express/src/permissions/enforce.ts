@@ -3,6 +3,7 @@ import type { IrDocument } from "@camis/ir-schema";
 import { snakeColumn } from "../names";
 import { conditionKey, fieldRuleKey } from "./ring1";
 import type { ExpressPermissions } from "./project";
+import { readsRelationPaths } from "./related";
 
 const columnToField = (doc: IrDocument): Record<string, Record<string, string>> => {
   const out: Record<string, Record<string, string>> = {};
@@ -61,9 +62,10 @@ const REGISTRY: Record<string, (data: Record<string, Value>) => EvalResult> = {
 ${registryEntries.sort().join("\n")}
 };`;
 
+  const related = readsRelationPaths(perms);
   return withMarker(`import type { Request } from "express";
 import type { EvalResult, Value } from "../ring1/runtime";
-import * as C from "./conditions";
+import * as C from "./conditions";${related ? `\nimport { RELATED } from "./related";` : ""}
 
 ${data}
 
@@ -85,6 +87,12 @@ const flattenRecord = (ct: string, row: Record<string, unknown>): Record<string,
   for (const [col, val] of Object.entries(row)) {
     const field = map[col];
     if (field) out[\`record.\${field}\`] = val as Value;
+  }${
+    related
+      ? `
+  // The relation paths withRelated loaded; absent where the relation holds no entry.
+  Object.assign(out, (row as { [RELATED]?: Record<string, Value> })[RELATED] ?? {});`
+      : ""
   }
   return out;
 };
