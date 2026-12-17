@@ -33,6 +33,31 @@ describe("scalar fields", () => {
     expect(parse({ type: "integer", name: "rating", editor: { name: "" } }).success).toBe(false);
   });
 
+  it("rejects a key its field type does not take, also in a component", () => {
+    expect(parse({ type: "string", name: "title", maxBytes: 10 }).success).toBe(false);
+    expect(
+      parse({
+        type: "relation",
+        name: "owner",
+        relationKind: "manyToOne",
+        target: "User",
+        onDelete: "cascade",
+      }).success,
+    ).toBe(false);
+    expect(componentField.safeParse({ type: "boolean", name: "on", maxLength: 1 }).success).toBe(
+      false,
+    );
+  });
+
+  it("bounds a json field's encoded size in bytes", () => {
+    expect(parse({ type: "json", name: "settings", maxBytes: 4096 }).success).toBe(true);
+    expect(componentField.safeParse({ type: "json", name: "settings", maxBytes: 1 }).success).toBe(
+      true,
+    );
+    expect(parse({ type: "json", name: "settings", maxBytes: 0 }).success).toBe(false);
+    expect(parse({ type: "json", name: "settings", maxBytes: 1.5 }).success).toBe(false);
+  });
+
   it("accepts a string field with constraints", () => {
     expect(parse({ type: "string", name: "title", required: true, maxLength: 200 }).success).toBe(
       true,
