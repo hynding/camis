@@ -11,5 +11,6 @@ overwrite src/routes/articles.ts
 overwrite src/routes/authors.ts
 overwrite src/routes/tags.ts
 overwrite src/server.ts
+overwrite src/values.ts
 overwrite tsconfig.json
 seed .env

@@ -36,6 +36,7 @@ import { emitMorphsFile, morphLinks } from "./morphs";
 import { resolveRelations } from "./relations";
 import { emitRoutes } from "./routes";
 import { hasMaxLengths, lengthsFile } from "./lengths";
+import { valuesFile } from "./values";
 import { emitSchemaFile } from "./schema";
 import { skeletonFiles } from "./skeleton";
 import { expressReservedNameGaps } from "./reserved-names";
@@ -153,6 +154,7 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       files.push({ path: "src/morphs.ts", content: emitMorphsFile(doc, links) });
     if (secured || links.own.size > 0) files.push(atomicFile(dialect));
     if (hasMaxLengths(doc.contentTypes)) files.push(lengthsFile());
+    files.push(valuesFile(dialect));
     files.push(camisSchemaFile(doc));
 
     if (hasAiField(doc)) files.push(...aiFiles(doc));

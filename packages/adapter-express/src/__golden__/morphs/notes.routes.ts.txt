@@ -17,6 +17,7 @@ import {
   stripWrites,
 } from "../permissions/enforce";
 import { checkLinks, dropLinks, linkColumns, readLinks, writeLinks, type Allowed } from "../morphs";
+import { readValues, type ValueKind } from "../values";
 
 function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -30,6 +31,9 @@ const find = async (id: number) =>
 /** The row, read inside a transaction, so that the checks on it and the write see the same row. */
 const lockRow = async (tx: Executor, id: number) =>
   (await tx.select().from(notes).where(eq(notes.id, id)).limit(1))[0];
+
+/** Each writable column's kind, which every write checks its value against (`src/values.ts`). */
+const VALUES: Record<string, ValueKind> = { title: "string" };
 
 // A link names an entry the caller may read: its type's read grant, and its record condition.
 const allowed =
@@ -57,7 +61,9 @@ const permittedUpdate = async (
   const permitted = stripWrites(req, "Note", { ...existing, ...incoming }, incoming);
   const refused = await checkLinks(executor, "Note", permitted, allowed(req));
   if (refused !== null) return { status: 400, error: refused };
-  const data = linkColumns("Note", permitted);
+  const read = readValues(linkColumns("Note", permitted), VALUES);
+  if ("error" in read) return { status: 400, error: read.error };
+  const data = read.values;
   if (!recordAllowed(req, "Note", "update", { ...existing, ...data })) return { status: 403, error: "forbidden" };
   return { data, permitted };
 };
@@ -107,7 +113,12 @@ notesRouter.post("/", asyncRoute(async (req, res) => {
     res.status(400).json({ error: refused });
     return;
   }
-  const data = linkColumns("Note", permitted);
+  const read = readValues(linkColumns("Note", permitted), VALUES);
+  if ("error" in read) {
+    res.status(400).json({ error: read.error });
+    return;
+  }
+  const data = read.values;
   if (!recordAllowed(req, "Note", "create", data)) {
     res.status(403).json({ error: "forbidden" });
     return;

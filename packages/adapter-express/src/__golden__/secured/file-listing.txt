@@ -26,6 +26,7 @@ overwrite src/ring1/runtime.ts
 overwrite src/routes/articles.ts
 overwrite src/routes/authors.ts
 overwrite src/server.ts
+overwrite src/values.ts
 overwrite tsconfig.json
 seed .env
 seed src/auth/store.ts

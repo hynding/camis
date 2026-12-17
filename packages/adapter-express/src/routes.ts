@@ -3,6 +3,7 @@ import type { ContentType } from "@camis/ir-schema";
 import type { Dialect } from "./dialect";
 import { isSupportedField } from "./fields";
 import { maxLengths } from "./lengths";
+import { valueKinds, valuesConstant } from "./values";
 import { expressNames, snakeColumn } from "./names";
 
 export interface RouteOptions {
@@ -82,6 +83,22 @@ export const emitRoutes = (
     return;
   }`;
   const lengthCheck = checkLengths("req.body");
+  // Every value a write keeps is checked against its column's kind first (src/values.ts).
+  const kinds = valueKinds(ct, fkColumns, options.aiColumns);
+  const valuesImport =
+    kinds.length === 0 ? "" : `\nimport { readValues, type ValueKind } from "../values";`;
+  const valuesDeclaration = kinds.length === 0 ? "" : valuesConstant(kinds);
+  const readData = (expression: string) =>
+    kinds.length === 0
+      ? `
+  ${dataDecl} data = ${expression};`
+      : `
+  const read = readValues(${expression}, VALUES);
+  if ("error" in read) {
+    res.status(400).json({ error: read.error });
+    return;
+  }
+  ${dataDecl} data = read.values;`;
   // After the record condition refuses a row the role could not have written (403) and the field
   // rules strip what it may not write, so a stripped field past its bound is no 400.
   const permittedLengthCheck = checkLengths("data");
@@ -205,24 +222,20 @@ ${t}Router.param("id", routeId);`;
   res.json(await Promise.all(rows.map((row) => readLinks(db, "${typeName}", row, allowed))));`;
     const create = own
       ? `
-  const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}
-  ${dataDecl} data = linkColumns("${typeName}", body);${createPop}${insert("body")}`
-      : `
-  ${dataDecl} data = pick(req.body, [${cols}]);${createPop}${insert("")}`;
+  const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}${readData(`linkColumns("${typeName}", body)`)}${createPop}${insert("body")}`
+      : `${readData(`pick(req.body, [${cols}])`)}${createPop}${insert("")}`;
     // The find answers a missing row before its links are checked or anything is generated; the
     // locked read inside the transaction decides.
     const patch = own
       ? `
   const id = Number(req.params.id);${notFound("!(await find(id))")}
-  const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}
-  ${dataDecl} data = linkColumns("${typeName}", body);${updatePop}${write("body")}`
+  const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}${readData(`linkColumns("${typeName}", body)`)}${updatePop}${write("body")}`
       : `
-  const id = Number(req.params.id);
-  ${dataDecl} data = pick(req.body, [${cols}]);${updatePop}${write("")}`;
+  const id = Number(req.params.id);${readData(`pick(req.body, [${cols}])`)}${updatePop}${write("")}`;
     return withMarker(`import { Router } from "express";
-${header}${aiImport}${linksImport}${lengthsImport}
+${header}${aiImport}${linksImport}${lengthsImport}${valuesImport}
 
-${helpers}${own ? lockRow : ""}${boundsConstant}${links === "none" ? "" : `\n// Without grants every caller reads every entry a link names.\nconst allowed: Allowed = () => true;\n`}
+${helpers}${own ? lockRow : ""}${boundsConstant}${valuesDeclaration}${links === "none" ? "" : `\n// Without grants every caller reads every entry a link names.\nconst allowed: Allowed = () => true;\n`}
 ${routerDeclaration}
 
 ${route("get", `"/"`, "_req", list)}
@@ -270,10 +283,8 @@ ${route(
   }`;
   const securedCreate = own
     ? `
-  const permitted = assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", proposed, proposed));${refusal("permitted", "allowed(req)")}
-  ${dataDecl} data = linkColumns("${typeName}", permitted);${createRefusal}${permittedLengthCheck}${createPop}${insert("permitted")}`
-    : `
-  ${dataDecl} data = assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", proposed, proposed));${createRefusal}${permittedLengthCheck}${createPop}${insert("")}`;
+  const permitted = assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", proposed, proposed));${refusal("permitted", "allowed(req)")}${readData(`linkColumns("${typeName}", permitted)`)}${createRefusal}${permittedLengthCheck}${createPop}${insert("permitted")}`
+    : `${readData(`assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", proposed, proposed))`)}${createRefusal}${permittedLengthCheck}${createPop}${insert("")}`;
 
   const refusalOf = (condition: string, status: number, error: string) =>
     `  if (${condition}) return { status: ${status}, error: ${error} };`;
@@ -299,7 +310,13 @@ ${refusalOf(`!recordAllowed(req, "${typeName}", "update", existing)`, 404, `"not
   if (refused !== null) return { status: 400, error: refused };`
       : ""
   }
-  const data = ${own ? `linkColumns("${typeName}", permitted)` : "permitted"};
+${
+  kinds.length === 0
+    ? `  const data = ${own ? `linkColumns("${typeName}", permitted)` : "permitted"};`
+    : `  const read = readValues(${own ? `linkColumns("${typeName}", permitted)` : "permitted"}, VALUES);
+  if ("error" in read) return { status: 400, error: read.error };
+  const data = read.values;`
+}
 ${refusalOf(`!recordAllowed(req, "${typeName}", "update", { ...existing, ...data })`, 403, `"forbidden"`)}${
     bounds.length === 0
       ? ""
@@ -362,9 +379,9 @@ import {
   roleOf,
   sortColumn,
   stripWrites,
-} from "../permissions/enforce";${aiImport}${linksImport}${lengthsImport}
+} from "../permissions/enforce";${aiImport}${linksImport}${lengthsImport}${valuesImport}
 
-${helpers}${lockRow}${boundsConstant}${
+${helpers}${lockRow}${boundsConstant}${valuesDeclaration}${
     links === "none"
       ? ""
       : `
