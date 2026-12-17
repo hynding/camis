@@ -1,0 +1,159 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Models\Event;
+use App\Models\Property;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
+use Tests\TestCase;
+
+/**
+ * A condition one owning relation deep (the relation-conditions fixture, issue #99): an account
+ * reads, edits and deletes only the events of the properties it owns, and creates or moves one
+ * only to a property it owns. An event at another's property, at a property nobody owns or at none
+ * is neither listed, counted, filtered on, populated, read, changed nor deleted. CI's
+ * relation-conditions job copies this into the scaffolded app's tests/Feature, once per database.
+ */
+class RelationConditionsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $alice;
+
+    private User $bob;
+
+    /** @var array<string, Property> */
+    private array $properties = [];
+
+    /** @var array<string, Event> */
+    private array $events = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $this->alice = $this->account('alice');
+        $this->bob = $this->account('bob');
+        $this->properties = [
+            'alice' => Property::forceCreate(['name' => 'Alice House', 'owner_id' => $this->alice->id]),
+            'bob' => Property::forceCreate(['name' => 'Bob House', 'owner_id' => $this->bob->id]),
+            'nobody' => Property::forceCreate(['name' => 'Empty House', 'owner_id' => null]),
+        ];
+        foreach ($this->properties as $who => $property) {
+            $this->events[$who] = Event::forceCreate(['title' => "{$who} open day", 'property_id' => $property->id]);
+        }
+        $this->events['none'] = Event::forceCreate(['title' => 'nowhere', 'property_id' => null]);
+    }
+
+    private function account(string $username): User
+    {
+        $user = User::factory()->create(['username' => $username, 'email' => "{$username}@example.test"]);
+        $user->assignRole('authenticated');
+
+        return $user;
+    }
+
+    /** @param array<string, mixed> $body */
+    private function as(User $user, string $method, string $uri, array $body = []): TestResponse
+    {
+        $this->app['auth']->forgetGuards();
+
+        return $this->withToken($user->createToken('api')->plainTextToken)->json($method, '/api/'.$uri, $body);
+    }
+
+    private function title(string $who): string
+    {
+        return (string) Event::query()->whereKey($this->events[$who]->id)->value('title');
+    }
+
+    public function test_a_list_holds_and_counts_only_the_events_of_the_callers_properties(): void
+    {
+        $page = $this->as($this->alice, 'GET', 'events')->assertOk();
+        $this->assertSame(['alice open day'], array_column($page->json('data'), 'title'));
+        $this->assertSame(1, $page->json('meta.pagination.total'));
+        $this->assertSame(['bob open day'], array_column($this->as($this->bob, 'GET', 'events')->json('data'), 'title'));
+    }
+
+    public function test_a_filter_through_the_relation_is_no_oracle_for_another_owners_events(): void
+    {
+        foreach ([
+            'events?filters[property][owner][id][$eq]='.$this->bob->id,
+            'events?filters[property][name][$eq]=Bob%20House',
+            'events?filters[property][id][$null]=true',
+        ] as $uri) {
+            $page = $this->as($this->alice, 'GET', $uri)->assertOk();
+            $this->assertSame([], $page->json('data'), $uri);
+            $this->assertSame(0, $page->json('meta.pagination.total'), $uri);
+        }
+    }
+
+    public function test_an_event_of_another_owner_of_nobody_or_of_no_property_is_not_found(): void
+    {
+        $this->as($this->alice, 'GET', 'events/'.$this->events['alice']->document_id)->assertOk();
+        foreach (['bob', 'nobody', 'none'] as $who) {
+            $this->as($this->alice, 'GET', 'events/'.$this->events[$who]->document_id)->assertNotFound();
+        }
+    }
+
+    public function test_a_populated_property_holds_only_the_events_the_caller_reads(): void
+    {
+        $mine = $this->as($this->alice, 'GET', 'properties/'.$this->properties['alice']->document_id.'?populate=events')->assertOk();
+        $this->assertSame(['alice open day'], array_column($mine->json('data.events'), 'title'));
+        $theirs = $this->as($this->alice, 'GET', 'properties/'.$this->properties['bob']->document_id.'?populate=events')->assertOk();
+        $this->assertSame([], $theirs->json('data.events'));
+    }
+
+    public function test_another_owners_event_can_be_neither_changed_nor_moved_to_the_callers_property(): void
+    {
+        $bobs = 'events/'.$this->events['bob']->document_id;
+        $this->as($this->alice, 'PUT', $bobs, ['data' => ['title' => 'taken']])->assertNotFound();
+        $this->as($this->alice, 'PUT', $bobs, ['data' => ['property' => $this->properties['alice']->document_id]])->assertNotFound();
+        $this->assertSame('bob open day', $this->title('bob'));
+        $this->assertSame($this->properties['bob']->id, Event::query()->whereKey($this->events['bob']->id)->value('property_id'));
+    }
+
+    public function test_an_event_moved_away_from_the_callers_property_is_refused_and_left_as_it_was(): void
+    {
+        $mine = 'events/'.$this->events['alice']->document_id;
+        foreach ([$this->properties['bob']->document_id, $this->properties['nobody']->document_id, null] as $to) {
+            $this->as($this->alice, 'PUT', $mine, ['data' => ['title' => 'moved', 'property' => $to]])->assertForbidden();
+            $this->assertSame('alice open day', $this->title('alice'));
+            $this->assertSame($this->properties['alice']->id, Event::query()->whereKey($this->events['alice']->id)->value('property_id'));
+        }
+        $this->as($this->alice, 'PUT', $mine, ['data' => ['title' => 'renamed']])->assertOk();
+        $this->assertSame('renamed', $this->title('alice'));
+    }
+
+    public function test_an_event_is_created_only_at_a_property_the_caller_owns(): void
+    {
+        $before = Event::query()->count();
+        foreach ([$this->properties['bob']->document_id, $this->properties['nobody']->document_id] as $at) {
+            $this->as($this->alice, 'POST', 'events', ['data' => ['title' => 'planted', 'property' => $at]])->assertForbidden();
+        }
+        $this->as($this->alice, 'POST', 'events', ['data' => ['title' => 'nowhere']])->assertForbidden();
+        $this->assertSame($before, Event::query()->count());
+        $made = $this->as($this->alice, 'POST', 'events', ['data' => ['title' => 'mine', 'property' => $this->properties['alice']->document_id]])->assertCreated();
+        $this->assertSame('mine', $made->json('data.title'));
+        $this->assertSame($before + 1, Event::query()->count());
+    }
+
+    public function test_another_owners_event_is_not_deleted(): void
+    {
+        $this->as($this->alice, 'DELETE', 'events/'.$this->events['bob']->document_id)->assertNoContent();
+        $this->assertTrue(Event::query()->whereKey($this->events['bob']->id)->exists());
+        $this->as($this->alice, 'DELETE', 'events/'.$this->events['alice']->document_id)->assertNoContent();
+        $this->assertFalse(Event::query()->whereKey($this->events['alice']->id)->exists());
+    }
+
+    public function test_a_property_changing_hands_takes_its_events_with_it(): void
+    {
+        $this->properties['bob']->forceFill(['owner_id' => $this->alice->id])->save();
+        $page = $this->as($this->alice, 'GET', 'events')->assertOk();
+        $this->assertSame(['alice open day', 'bob open day'], array_column($page->json('data'), 'title'));
+        $this->assertSame([], $this->as($this->bob, 'GET', 'events')->json('data'));
+    }
+}

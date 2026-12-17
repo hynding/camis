@@ -1,0 +1,170 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { Expression } from "@camis/expr";
+import { evaluate } from "@camis/expr-ts";
+import type { GeneratedFile } from "@camis/adapter-kernel";
+import { filamentAdapter } from "../../generate";
+import { ownsEventProperty, relationConditionsBundle } from "../__fixtures__/relation-conditions";
+import { renderEloquent, renderSql, toWhereNode, whereContext } from "./query-ast";
+
+const types = relationConditionsBundle.document.contentTypes;
+const event = types.find((c) => c.name === "Event")!;
+const v = (name: string): Expression => ({ kind: "var", name });
+const lit = (value: string | number | null): Expression => ({ kind: "lit", value });
+const titled: Expression = { kind: "eq", left: v("record.title"), right: lit("open day") };
+
+const generated = () => {
+  const result = filamentAdapter.generate(relationConditionsBundle, {
+    apiStyle: "strapi",
+    projectName: "estates",
+  });
+  const file = (path: string): string =>
+    result.files.find((f: GeneratedFile) => f.path === path)?.content ?? "";
+  return { result, file };
+};
+
+const hasPhp = (): boolean => {
+  try {
+    execFileSync("php", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Issue #99: a condition one owning relation deep, record.<relation>.<field>.
+describe("a relation path condition on the Filament target", () => {
+  it("is enforced, with no gap, where the target reads the related row", () => {
+    const { result } = generated();
+    expect(result.gaps.gaps.filter((g) => g.feature === "conditionContext")).toEqual([]);
+    expect(result.gaps.gaps.filter((g) => g.feature === "listScopeFallback")).toEqual([]);
+  });
+
+  it("binds the path in the policy only where the relation holds an entry, read fresh", () => {
+    const policy = generated().file("app/Policies/EventPolicy.php");
+    expect(policy).toContain(
+      "            ...(($viaProperty = $record->property()->first()) === null ? [] : ['record.property.ownerId' => $viaProperty->owner_id]),",
+    );
+  });
+
+  it("checks a create's condition on the entry it made, before the write commits", () => {
+    const { file } = generated();
+    const policy = file("app/Policies/EventPolicy.php");
+    expect(policy).toContain("public function store(User|AdminUser $user, Event $record): bool");
+    const controller = file("app/Http/Controllers/Api/Generated/EventApiController.php");
+    const store = controller.slice(controller.indexOf("public function store"));
+    expect(store.slice(0, store.indexOf("return response()"))).toContain(
+      "$this->authorize('store', $m);",
+    );
+    // The property's own create holds under a condition too, met by the owner it assigns.
+    const property = file("app/Http/Controllers/Api/Generated/PropertyApiController.php");
+    expect(file("app/Policies/PropertyPolicy.php")).toContain("public function store(");
+    expect(property).toContain("$this->authorize('store', $m);");
+  });
+
+  it("checks an update's condition again on the entry as written, so it cannot be moved away", () => {
+    const controller = generated().file(
+      "app/Http/Controllers/Api/Generated/EventApiController.php",
+    );
+    const update = controller.slice(controller.indexOf("public function update"));
+    const body = update.slice(0, update.indexOf("public function", 10));
+    const written = body.indexOf("StrapiRelations::link($m, $links);");
+    expect(written).toBeGreaterThan(-1);
+    expect(body.indexOf("$this->authorize('update', $m);", written)).toBeGreaterThan(written);
+  });
+
+  it("lists through whereHas, exactly, so a page counts only the caller's rows", () => {
+    const model = generated().file("app/Models/Event.php");
+    expect(model).toContain(
+      "$q->orWhere(function (Builder $q) use ($user): void { $q->whereHas('property', function ($q) use ($user) { $q->where('properties.owner_id', '=', $user->id); }); });",
+    );
+  });
+});
+
+describe("toWhereNode over a relation path", () => {
+  const ctx = whereContext(event, "laravel", false, types);
+
+  it("compiles to a whereHas on the relation, its column qualified by the target's table", () => {
+    const node = toWhereNode(ownsEventProperty, ctx);
+    expect(node).toEqual({
+      kind: "has",
+      relation: "property",
+      join: { table: "properties", owner: "events", column: "property_id" },
+      node: { kind: "eq", column: "properties.owner_id", value: { kind: "userId" } },
+    });
+    expect(renderEloquent(node!, "$q", "$user")).toBe(
+      "$q->whereHas('property', function ($q) use ($user) { $q->where('properties.owner_id', '=', $user->id); });",
+    );
+  });
+
+  it("is null without the document's types, and before another part of an or", () => {
+    expect(toWhereNode(ownsEventProperty, whereContext(event))).toBeNull();
+    expect(toWhereNode({ kind: "or", args: [ownsEventProperty, titled] }, ctx)).toBeNull();
+    expect(toWhereNode({ kind: "or", args: [titled, ownsEventProperty] }, ctx)).not.toBeNull();
+  });
+
+  // Three events: at alice's property, at bob's, at a property nobody owns, and one at none.
+  const properties = [
+    { id: 1, owner_id: 7 },
+    { id: 2, owner_id: 8 },
+    { id: 3, owner_id: null },
+  ];
+  const events = [
+    { id: 1, title: "open day", property_id: 1 },
+    { id: 2, title: "open day", property_id: 2 },
+    { id: 3, title: "viewing", property_id: 3 },
+    { id: 4, title: "open day", property_id: null },
+  ];
+  const ALICE = 7;
+  const dataOf = (e: (typeof events)[number]) => {
+    const p = properties.find((x) => x.id === e.property_id);
+    return {
+      "record.title": e.title,
+      "record.propertyId": e.property_id,
+      "user.id": ALICE,
+      ...(p === undefined ? {} : { "record.property.ownerId": p.owner_id }),
+    };
+  };
+  const cases: { name: string; expr: Expression }[] = [
+    { name: "owns the property", expr: ownsEventProperty },
+    {
+      name: "property owned by nobody",
+      expr: { kind: "eq", left: v("record.property.ownerId"), right: lit(null) },
+    },
+    { name: "titled and owned", expr: { kind: "and", args: [titled, ownsEventProperty] } },
+    { name: "titled or owned", expr: { kind: "or", args: [titled, ownsEventProperty] } },
+  ];
+
+  it.skipIf(!hasPhp())("selects exactly the rows the Ring 1 evaluator accepts, on SQLite", () => {
+    const dir = mkdtempSync(join(tmpdir(), "relation-conf-"));
+    try {
+      for (const c of cases) {
+        const node = toWhereNode(c.expr, ctx);
+        expect(node, c.name).not.toBeNull();
+        const expected = events
+          .filter((e) => {
+            const r = evaluate(c.expr, dataOf(e));
+            return r.ok && r.value === true;
+          })
+          .map((e) => e.id);
+        const sql = (x: number | null): string => (x === null ? "NULL" : String(x));
+        const inserts = [
+          ...properties.map((p) => `INSERT INTO properties VALUES (${p.id}, ${sql(p.owner_id)});`),
+          ...events.map(
+            (e) => `INSERT INTO events VALUES (${e.id}, '${e.title}', ${sql(e.property_id)});`,
+          ),
+        ].join(" ");
+        const php = `<?php $db = new PDO('sqlite::memory:'); $db->exec("CREATE TABLE properties (id INTEGER, owner_id INTEGER); CREATE TABLE events (id INTEGER, title TEXT, property_id INTEGER); ${inserts}"); echo json_encode(array_map('intval', $db->query("SELECT id FROM events WHERE ${renderSql(node!, ALICE)} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN)));`;
+        const file = join(dir, "q.php");
+        writeFileSync(file, php);
+        const got = JSON.parse(execFileSync("php", [file], { encoding: "utf8" })) as number[];
+        expect(got, c.name).toEqual(expected);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
