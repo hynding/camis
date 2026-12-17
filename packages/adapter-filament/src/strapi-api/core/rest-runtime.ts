@@ -665,13 +665,27 @@ ${scopeBody(secured)}
         } else {
             $size = $pageSize !== null ? max(1, (int) $pageSize) : $defaultLimit;
             $pageLimit = self::validPagination(0, $size, $maxLimit)['limit'];
-            $info = ['start' => ((int) ($page ?? 1) - 1) * $pageLimit, 'limit' => $pageLimit];
+            $info = ['start' => self::pageStart((int) ($page ?? 1), $pageLimit), 'limit' => $pageLimit];
         }
         if ($info['limit'] === -1) {
             $info['limit'] = $maxLimit;
         }
 
         return self::validPagination($info['start'], $info['limit'], $maxLimit);
+    }
+
+    /**
+     * The offset a page starts at: a page below the first is the first, and one whose offset no
+     * integer holds is past every row, saturated at the largest integer as a start past it is (its
+     * product would be a float).
+     */
+    private static function pageStart(int $page, int $pageLimit): int
+    {
+        if ($page <= 1) {
+            return 0;
+        }
+
+        return $page - 1 > intdiv(PHP_INT_MAX, $pageLimit) ? PHP_INT_MAX : ($page - 1) * $pageLimit;
     }
 
     /** @return array{start: int, limit: int} */
