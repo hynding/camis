@@ -177,7 +177,7 @@ describe("the generated routers on every database", () => {
     it("checks the record condition, the field rules and the bounds of what it writes", () => {
       const ts = emitRoutes(article, [], { secured: true, dialect: "pgsql" });
       expect(ts).toContain(
-        '  if (!recordAllowed(req, "Article", "update", existing)) return { status: 404, error: "not found" };\n  const permitted = stripWrites(req, "Article", { ...existing, ...incoming }, incoming);\n  const data = permitted;\n  if (!recordAllowed(req, "Article", "update", { ...existing, ...data })) return { status: 403, error: "forbidden" };\n  const longer = tooLong(data, MAX_LENGTHS);\n  if (longer !== null) return { status: 400, error: longer };',
+        '  if (!recordAllowed(req, "Article", "update", existing)) return { status: 404, error: "not found" };\n  const permitted = stripWrites(req, "Article", { ...existing, ...incoming }, incoming);\n  const read = readValues(permitted, VALUES);\n  if ("error" in read) return { status: 400, error: read.error };\n  const data = read.values;\n  if (!recordAllowed(req, "Article", "update", { ...existing, ...data })) return { status: 403, error: "forbidden" };\n  const longer = tooLong(data, MAX_LENGTHS);\n  if (longer !== null) return { status: 400, error: longer };',
       );
     });
     it("generates AI fields outside the transaction, writing them only if the locked row permits the same write", () => {

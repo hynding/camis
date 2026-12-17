@@ -20,13 +20,15 @@ describe("emitRoutes", () => {
     expect(ts).toContain(
       "const [{ id }] = await db.insert(articles).values(data).returning({ id: articles.id });",
     );
-    expect(ts).toContain('const data = pick(req.body, ["title", "published"]);');
+    expect(ts).toContain(
+      'const read = readValues(pick(req.body, ["title", "published"]), VALUES);',
+    );
     expect(ts).toContain("await db.delete(articles).where(eq(articles.id, id));");
   });
 
   it("includes FK columns in the insertable pick-list", () => {
     const ts = emitRoutes(article, ["author_id"]);
-    expect(ts).toContain('pick(req.body, ["title", "published", "author_id"]);');
+    expect(ts).toContain('pick(req.body, ["title", "published", "author_id"])');
   });
 
   it("unsecured routes are unchanged (no guard imports)", () => {
@@ -66,7 +68,7 @@ describe("emitRoutes", () => {
     });
     it("fills assigned owners from the user and holds a create to the create condition", () => {
       expect(ts).toContain(
-        'const data = assignOwners(req, "Article", stripWrites(req, "Article", proposed, proposed));',
+        'const read = readValues(assignOwners(req, "Article", stripWrites(req, "Article", proposed, proposed)), VALUES);',
       );
       expect(ts).toContain('if (!recordAllowed(req, "Article", "create", data)) {');
     });
