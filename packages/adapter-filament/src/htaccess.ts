@@ -69,8 +69,17 @@ const uploadRules = (): string =>
     ),
   ].join("\n");
 
+/**
+ * The front controller, as an Apache expression: the index.php at the site's root (or an alias's),
+ * or, for an app installed in a folder of a site, the one beside which Laravel's artisan sits a
+ * folder up. Folders holding an index.php are refused below, so no other one is reached as a
+ * folder's index file.
+ */
+const FRONT_CONTROLLER =
+  "%{REQUEST_FILENAME} == '%{CONTEXT_DOCUMENT_ROOT}/index.php' || %{REQUEST_FILENAME} =~ m#^(.*)/index\\.php$# && -f '$1/../artisan'";
+
 const header = (name: string, value: string): string =>
-  `    Header always set ${name} "${value}" "expr=%{REQUEST_FILENAME} !~ m#/index\\.php$#"`;
+  `    Header always set ${name} "${value}" "expr=!(${FRONT_CONTROLLER})"`;
 
 /**
  * public/.htaccess for Apache: Laravel's own rules, and refusals that keep a host from running or
@@ -90,8 +99,9 @@ export const emitPublicHtaccess =
 # A file Apache serves itself goes to no handler, whatever extension a host maps to one (a type
 # map, an image map, a handler added later): only the front controller runs, the index.php at the
 # site's root (or an alias's) or, for an app installed in a folder of a site, the one beside which
-# Laravel's artisan sits a folder up. No other index.php runs, whatever folder holds it.
-<If "-f %{REQUEST_FILENAME} && !(%{REQUEST_FILENAME} == '%{CONTEXT_DOCUMENT_ROOT}/index.php' || %{REQUEST_FILENAME} =~ m#^(.*)/index\\.php$# && -f '$1/../artisan')">
+# Laravel's artisan sits a folder up. Any other index.php is refused, by its path or as a folder's
+# index file (below), and handed to no handler.
+<If "-f %{REQUEST_FILENAME} && !(${FRONT_CONTROLLER})">
     SetHandler default-handler
 </If>
 
@@ -107,6 +117,10 @@ Options -Indexes
     # A folder under the uploads is missing, as a folder: never answered with an index file in it.
     RewriteCond %{REQUEST_FILENAME} -d
     RewriteRule ^(?:uploads|storage)(?:/|$) - [R=404,L]
+    # Any other folder holding an index.php, but the site's own (the empty path), is missing too.
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteCond %{REQUEST_FILENAME}/index.php -f
+    RewriteRule ^. - [R=404,L]
 
     # A name that begins with a dot, in any folder but .well-known (where a host proves it holds the
     # domain), is the deployment's: missing.
@@ -154,8 +168,8 @@ ${uploadRules()}
 </IfModule>
 
 # X-Powered-By names PHP's version: never sent. Apache's own answers (a file, a refusal) get the
-# headers config/camis-http.php gives the app's by default; index.php's answers carry the app's
-# own, as config/camis-http.php sets them.
+# headers config/camis-http.php gives the app's by default (any index.php but the front controller
+# included); the front controller's answers carry the app's own, as config/camis-http.php sets them.
 <IfModule mod_headers.c>
     Header unset X-Powered-By
     Header always unset X-Powered-By

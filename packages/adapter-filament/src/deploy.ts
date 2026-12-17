@@ -871,9 +871,12 @@ script but \`index.php\` (not \`/uploads/x.php\`, nor \`/uploads/x.php/a.png\`),
 but \`.well-known/\`, serves only the kinds of file the app ships, and serves every upload the
 upload API stores as one fixed type: an image, a video or a sound in the page, anything else
 (a document, data, an SVG a deployment allowed) as a download. A folder under \`uploads/\` or
-\`storage/\` answers 404, never with an index file in it. No file Apache serves but the front
-controller (the \`index.php\` at the site's root, or beside the app's \`artisan\` for an app in a
-folder of a site) reaches a handler (\`SetHandler default-handler\`), and type maps, image maps and
+\`storage/\` answers 404, never with an index file in it, as does any other folder holding an
+\`index.php\` (a folder whose index file is a page, such as \`docs/index.html\`, is still served).
+No file Apache serves but the front controller (the \`index.php\` at the site's root, or beside the
+app's \`artisan\` for an app in a folder of a site) reaches a handler (\`SetHandler
+default-handler\`), any other \`index.php\` gets the security headers of a file Apache serves, and
+type maps, image maps and
 send-as-is files (\`.var\`, \`.map\`, \`.asis\`) are refused by name, so source maps are not
 served. The upload API refuses exactly the names Apache would run. It needs what Laravel's own needs: \`AllowOverride All\`, or \`FileInfo\`
 and \`Options=Indexes,MultiViews\`. Rules of your own belong in the server's configuration: a
