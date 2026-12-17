@@ -870,8 +870,10 @@ writes \`public/.htaccess\` for Apache: Laravel's own rules, and refusals so tha
 script but \`index.php\` (not \`/uploads/x.php\`, nor \`/uploads/x.php/a.png\`), serves no dot-file
 but \`.well-known/\`, serves only the kinds of file the app ships, and serves every upload the
 upload API stores as one fixed type: an image, a video or a sound in the page, anything else
-(a document, data, an SVG a deployment allowed) as a download. The upload API refuses exactly the
-names Apache would run. It needs what Laravel's own needs: \`AllowOverride All\`, or \`FileInfo\`
+(a document, data, an SVG a deployment allowed) as a download. No file Apache serves but
+\`index.php\` reaches a handler (\`SetHandler default-handler\`), and type maps, image maps and
+send-as-is files (\`.var\`, \`.map\`, \`.asis\`) are refused by name, so source maps are not
+served. The upload API refuses exactly the names Apache would run. It needs what Laravel's own needs: \`AllowOverride All\`, or \`FileInfo\`
 and \`Options=Indexes,MultiViews\`. Rules of your own belong in the server's configuration: a
 \`protected/public/.htaccess\` replaces camis's whole file, which \`camis build\` warns of. ${offlineStep(layout)}
 

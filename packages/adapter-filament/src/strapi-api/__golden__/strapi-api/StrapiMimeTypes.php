@@ -14,14 +14,15 @@ final class StrapiMimeTypes
     private const UNDETECTED = ['application/octet-stream', 'application/json', 'application/x-empty', 'inode/x-empty'];
 
     /**
-     * Extensions a host hands to a handler (PHP, CGI, server-side includes, a page). Uploads are
+     * Extensions a host hands to a handler (PHP, CGI, server-side includes, a page, a type map, an
+     * image map, a file sent as it is). Uploads are
      * kept in public/uploads under their own name, where Strapi's Node server would only serve such
      * a file but PHP-FPM, Apache or "php artisan serve" would execute it, so they are refused
      * whatever the type lists say, in any part of the name: Apache's handlers run x.php.png as PHP.
      * The generator writes this line from the list public/.htaccess refuses by (upload-names.ts),
      * so the API stores nothing the server will not serve.
      */
-    private const EXECUTABLE = '/^(php\d*|phtml?|pht|phar|phps|pgif|shtml?|inc|cgi|pl|py|sh|asp|aspx|jsp|html?|xhtml)$/';
+    private const EXECUTABLE = '/^(php\d*|phtml?|pht|phar|phps|pgif|shtml?|inc|cgi|pl|py|sh|asp|aspx|jsp|html?|xhtml|var|map|asis)$/';
 
     /** Files a host reads its settings from, besides every name beginning with a dot (.htaccess, .user.ini). */
     private const HOST_SETTINGS = ['web.config'];

@@ -47,7 +47,8 @@ const SERVED_AS: readonly (readonly [extension: string, type: string, inline: bo
 ];
 
 // What the app itself ships under public/: styles, scripts, fonts and images.
-const SHIPPED = "css|js|mjs|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico";
+// (Not source maps: .map is an image map's extension, refused with the names a host runs.)
+const SHIPPED = "css|js|mjs|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico";
 const DATA_POLICY = "default-src 'none'; frame-ancestors 'none'";
 const PERMISSIONS =
   "accelerometer=(), ambient-light-sensor=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()";
@@ -85,6 +86,12 @@ export const emitPublicHtaccess =
 # security headers the app gives its own. It needs what Laravel's own .htaccess needs: AllowOverride
 # All, or FileInfo and Options=Indexes,MultiViews. Changes belong in the server's configuration,
 # since camis rewrites this file.
+
+# A file Apache serves itself goes to no handler, whatever extension a host maps to one (a type
+# map, an image map, a handler added later): only index.php runs.
+<If "-f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} !~ m#/index\\.php$#">
+    SetHandler default-handler
+</If>
 
 # No folder is listed, and no file is guessed from a name without its extension.
 Options -Indexes

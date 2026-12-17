@@ -7,6 +7,12 @@
 # All, or FileInfo and Options=Indexes,MultiViews. Changes belong in the server's configuration,
 # since camis rewrites this file.
 
+# A file Apache serves itself goes to no handler, whatever extension a host maps to one (a type
+# map, an image map, a handler added later): only index.php runs.
+<If "-f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} !~ m#/index\.php$#">
+    SetHandler default-handler
+</If>
+
 # No folder is listed, and no file is guessed from a name without its extension.
 Options -Indexes
 <IfModule mod_negotiation.c>
@@ -25,8 +31,8 @@ Options -Indexes
     # reads the path asked for; the second the file Apache found for it, so a path after a script's
     # name (which a handler takes as its path info, running the script whatever that path ends
     # with) is refused too, index.php's included: every request reaches index.php rewritten.
-    RewriteRule ^(?!index\.php$).*\.(?:php\d*|phtml?|pht|phar|phps|pgif|shtml?|inc|cgi|pl|py|sh|asp|aspx|jsp|html?|xhtml)(?:\.[^/]*)?$ - [NC,R=404,L]
-    RewriteCond %{REQUEST_FILENAME} \.(?:php\d*|phtml?|pht|phar|phps|pgif|shtml?|inc|cgi|pl|py|sh|asp|aspx|jsp|html?|xhtml)(?:\.[^/]*)?$ [NC]
+    RewriteRule ^(?!index\.php$).*\.(?:php\d*|phtml?|pht|phar|phps|pgif|shtml?|inc|cgi|pl|py|sh|asp|aspx|jsp|html?|xhtml|var|map|asis)(?:\.[^/]*)?$ - [NC,R=404,L]
+    RewriteCond %{REQUEST_FILENAME} \.(?:php\d*|phtml?|pht|phar|phps|pgif|shtml?|inc|cgi|pl|py|sh|asp|aspx|jsp|html?|xhtml|var|map|asis)(?:\.[^/]*)?$ [NC]
     RewriteRule !^index\.php$ - [R=404,L]
 
     # An upload is served as its type by its extension, whatever the host would guess from its name,
@@ -143,7 +149,7 @@ Options -Indexes
     # (a backup, an archive, a dump, an editor's copy) is missing.
     RewriteCond %{REQUEST_FILENAME} -f
     RewriteCond %{REQUEST_FILENAME} !/(?:index\.php|robots\.txt|favicon\.ico)$
-    RewriteCond %{REQUEST_FILENAME} !\.(?:css|js|mjs|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)$ [NC]
+    RewriteCond %{REQUEST_FILENAME} !\.(?:css|js|mjs|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)$ [NC]
     RewriteRule !^(?:uploads|storage|\.well-known)/ - [R=404,L]
 
     # Handle Authorization Header
