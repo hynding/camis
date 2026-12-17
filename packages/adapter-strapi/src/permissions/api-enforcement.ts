@@ -8,6 +8,7 @@ import {
 } from "@camis/ir-schema";
 import {
   recordVariables,
+  relationPathVariables,
   toRecordFilter,
   USER_VARIABLES,
   type Action,
@@ -55,7 +56,7 @@ export interface ApiTypeRules {
   /** The relation attributes whose writes change another entry the controllers guard. */
   relations: Record<string, ApiRelationWrite>;
   /** Each record variable the type's conditions read, as the Strapi attribute holding it. */
-  variables: Record<string, { field: string; relation: boolean }>;
+  variables: Record<string, RecordVariable>;
   /** Core actions the router opens with `auth: false`. */
   open: string[];
   /** Every attribute a grant on the type assigns. */
@@ -109,6 +110,13 @@ export interface ApiEnforcement {
   gaps: CapabilityGap[];
 }
 
+/** A record variable as the Strapi attribute holding it; a relation path, through the relation. */
+export interface RecordVariable {
+  field: string;
+  relation: boolean;
+  through?: { field: string; relation: boolean };
+}
+
 const USER_NAMES = Object.keys(USER_VARIABLES);
 const ROW_VARIABLES =
   "only eq/and/or over record.<field> or record.<relation>Id against a literal or user.id/email/role";
@@ -128,18 +136,35 @@ const touches = (grant: Role["grants"][number]): boolean =>
   grant.condition !== undefined || Object.keys(grant.assign ?? {}).length > 0;
 
 /** The record variables of `ct`, keyed as Ring 1 names them, valued as Strapi stores them. */
-const strapiVariables = (ct: ContentType) => {
+const strapiVariables = (ct: ContentType, types: readonly ContentType[]) => {
   const apiName = new Map(ct.fields.map((f) => [f.name, fieldApiName(f)]));
   const variables = recordVariables(ct);
+  const paths = relationPathVariables(ct, types);
+  const targetApiName = (target: string, field: string): string => {
+    const f = types.find((t) => t.name === target)?.fields.find((x) => x.name === field);
+    return f === undefined ? field : fieldApiName(f);
+  };
   return {
-    typeOf: (name: string) => variables.get(name)?.type,
-    attribute: (name: string) => {
+    typeOf: (name: string) => variables.get(name)?.type ?? paths.get(name)?.read.type,
+    attribute: (name: string): RecordVariable | undefined => {
+      const path = paths.get(name);
+      if (path !== undefined)
+        return {
+          field: apiName.get(path.relation) ?? path.relation,
+          relation: true,
+          through: {
+            field: targetApiName(path.target, path.read.field),
+            relation: path.read.relation,
+          },
+        };
       const v = variables.get(name);
       return v === undefined
         ? undefined
         : { field: apiName.get(v.field) ?? v.field, relation: v.relation };
     },
     apiName: (field: string) => apiName.get(field) ?? field,
+    /** The IR field a record variable of the type's own reads. */
+    fieldOf: (name: string) => variables.get(name)?.field,
   };
 };
 
@@ -158,30 +183,61 @@ const gap = (
  */
 const unenforceable = (
   ct: ContentType,
+  types: readonly ContentType[],
   role: string,
   action: EnforcedAction,
   condition: Expression,
   assigned: ReadonlySet<string>,
 ): string | undefined => {
-  const vars = strapiVariables(ct);
+  const vars = strapiVariables(ct, types);
   if (action === "read") {
     return toRecordFilter(condition, vars.typeOf, USER_NAMES) === null
       ? `role "${role}" reads "${ct.name}" under a condition the Strapi content API cannot filter a list by (${ROW_VARIABLES}); every row would be listed`
       : undefined;
   }
-  const records = recordVariables(ct);
-  const unknown = freeVars(condition).filter((v) => !USER_NAMES.includes(v) && !records.has(v));
+  const unknown = freeVars(condition).filter(
+    (v) => !USER_NAMES.includes(v) && vars.attribute(v) === undefined,
+  );
   if (unknown.length > 0) {
     return `role "${role}" may ${VERB[action]} "${ct.name}" under a condition that reads ${unknown.join(", ")}, which the Strapi content API cannot read off an entry (${ENTRY_VARIABLES})`;
   }
   if (action !== "create") return undefined;
+  // A relation path reads an entry the create links, which is not read before the write.
   const unwritten = freeVars(condition).filter((v) => {
-    const variable = records.get(v);
-    return variable?.relation === true && !assigned.has(variable.field);
+    const variable = vars.attribute(v);
+    if (variable?.through !== undefined) return true;
+    return variable?.relation === true && !assigned.has(vars.fieldOf(v)!);
   });
   return unwritten.length > 0
     ? `role "${role}" may create "${ct.name}" under a condition that reads ${unwritten.join(", ")}, which the Strapi content API cannot know before the entry is written (assign the relation from user.id, or condition on fields only)`
     : undefined;
+};
+
+/**
+ * An update's condition reading a relation path is checked, as Strapi checks its own, on the entry
+ * before the write, so the write may link the entry to another the role reads but the condition
+ * would refuse.
+ */
+const pathMoves = (
+  ct: ContentType,
+  types: readonly ContentType[],
+  role: string,
+  condition: Expression,
+): CapabilityGap[] => {
+  const paths = relationPathVariables(ct, types);
+  return freeVars(condition).flatMap((name) => {
+    const path = paths.get(name);
+    if (path === undefined) return [];
+    return [
+      gap(
+        ct.name,
+        role,
+        "downgrade",
+        `role "${role}" may update "${ct.name}" under a condition that reads ${name}, which the Strapi content API checks on the entry before the write: an update may move it to another entry of "${path.target}" the role may read`,
+        "apiRelationPathMove",
+      ),
+    ];
+  });
 };
 
 const addHolding = (
@@ -255,7 +311,7 @@ export const projectApiEnforcement = (doc: IrDocument, roles: Role[]): ApiEnforc
 
   const types: ApiTypeRules[] = [];
   for (const ct of doc.contentTypes.filter((c) => enforced.has(c.name))) {
-    const vars = strapiVariables(ct);
+    const vars = strapiVariables(ct, doc.contentTypes);
     const conditions = new Map<string, ApiCondition>();
     const ruleSet: Record<string, ApiRoleRules> = {};
     const read = new Set<string>();
@@ -269,8 +325,17 @@ export const projectApiEnforcement = (doc: IrDocument, roles: Role[]): ApiEnforc
         const name = grant.condition === undefined ? undefined : conditionName(grant.condition);
         for (const action of ENFORCED_ACTIONS.filter((a) => grant.actions.includes(a as Action))) {
           if (grant.condition !== undefined && restricts(role)) {
-            const why = unenforceable(ct, role.name, action, grant.condition, assigned);
+            const why = unenforceable(
+              ct,
+              doc.contentTypes,
+              role.name,
+              action,
+              grant.condition,
+              assigned,
+            );
             if (why !== undefined) gaps.push(gap(ct.name, role.name, "error", why));
+            if (action === "update")
+              gaps.push(...pathMoves(ct, doc.contentTypes, role.name, grant.condition));
             conditions.set(name!, {
               name: name!,
               predicate: grant.condition,

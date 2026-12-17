@@ -39,6 +39,11 @@ export interface RecordVariable {
   field: string;
   /** `record.<relation>Id`: the id of the entry an owning relation points at. */
   relation: boolean;
+  /**
+   * `record.<relation>.<field>`: read off the entry the relation `field` holds, as this names it
+   * there. Absent where the relation holds none, so a condition reading it denies.
+   */
+  through?: { field: string; relation: boolean };
 }
 
 /** What a write through a relation attribute changes besides the entry written. */
@@ -301,6 +306,12 @@ export const recordData = (rules: TypeRules, row: unknown): RecordData => {
   const data: RecordData = {};
   for (const [name, variable] of Object.entries(rules.variables)) {
     const raw = field(row, variable.field);
+    if (variable.through !== undefined) {
+      if (!isRecord(raw)) continue;
+      const read = field(raw, variable.through.field);
+      data[name] = variable.through.relation ? asValue(field(read, "id") ?? null) : asValue(read);
+      continue;
+    }
     data[name] = variable.relation ? asValue(field(raw, "id") ?? null) : asValue(raw);
   }
   return data;
@@ -325,6 +336,14 @@ const strapiFilter = (
     const variable = rules.variables[node.variable];
     if (variable === undefined) return false;
     const test = value === null ? { $null: true } : { $eq: value };
+    // A relation path meets only an entry its relation holds, as Ring 1 leaves it unbound otherwise.
+    if (variable.through !== undefined)
+      return {
+        [variable.field]: {
+          ...LINKED,
+          [variable.through.field]: variable.through.relation ? { id: test } : test,
+        },
+      };
     return { [variable.field]: variable.relation ? { id: test } : test };
   }
   const args = node.args.map((a) => strapiFilter(a, rules, user));
@@ -372,12 +391,27 @@ export const scopedFilters = (
 export const recordQuery = (rules: TypeRules, documentId: string): Record<string, unknown> => {
   const variables = Object.values(rules.variables);
   const scalars = variables.filter((v) => !v.relation).map((v) => v.field);
-  const relations = variables.filter((v) => v.relation).map((v) => v.field);
+  // Each relation read: its id, and the fields and relations of its entry a path reads.
+  const populate = new Map<string, { select: string[]; populate: Record<string, unknown> }>();
+  for (const v of variables.filter((x) => x.relation)) {
+    const entry = populate.get(v.field) ?? { select: ["id"], populate: {} };
+    if (v.through?.relation === true) entry.populate[v.through.field] = { select: ["id"] };
+    else if (v.through !== undefined && !entry.select.includes(v.through.field))
+      entry.select.push(v.through.field);
+    populate.set(v.field, entry);
+  }
   return {
     where: { documentId },
     select: ["id", ...scalars],
-    ...(relations.length > 0
-      ? { populate: Object.fromEntries(relations.map((r) => [r, { select: ["id"] }])) }
+    ...(populate.size > 0
+      ? {
+          populate: Object.fromEntries(
+            [...populate].map(([relation, entry]) => [
+              relation,
+              Object.keys(entry.populate).length > 0 ? entry : { select: entry.select },
+            ]),
+          ),
+        }
       : {}),
   };
 };
@@ -430,6 +464,8 @@ export const createVerdict = (
   if (holding === true) return "allow";
   const record: RecordData = {};
   for (const [name, variable] of Object.entries(rules.variables)) {
+    // No entry is written yet for a relation path to be read off: unbound, it denies.
+    if (variable.through !== undefined) continue;
     record[name] = variable.relation
       ? caller.assign.includes(variable.field)
         ? (caller.user?.id ?? null)
