@@ -1,4 +1,4 @@
-import { withMarker, type GeneratedFile } from "@camis/adapter-kernel";
+import { endpointOnlyMiddlewares, withMarker, type GeneratedFile } from "@camis/adapter-kernel";
 import type { ContentType, Endpoint, IrDocument } from "@camis/ir-schema";
 import { strapiNames } from "@camis/strapi-schema";
 import { hookSlug } from "./names";
@@ -10,11 +10,24 @@ const ACTION = "handle";
 export const endpointHandler = (endpoint: Endpoint, ct: ContentType): string =>
   `api::${strapiNames(ct).singularName}.${hookSlug(endpoint.name)}.${ACTION}`;
 
+// Strapi runs a route's config.middlewares once its auth and policies let the caller through.
+const routeConfig = (endpoint: Endpoint): string => {
+  const parts = [
+    ...(endpoint.public === true ? ["auth: false"] : []),
+    ...(endpoint.middlewares === undefined
+      ? []
+      : [
+          `middlewares: [${endpoint.middlewares.map((m) => `"global::${hookSlug(m)}"`).join(", ")}]`,
+        ]),
+  ];
+  return parts.length === 0 ? "" : `\n      config: { ${parts.join(", ")} },`;
+};
+
 const route = (endpoint: Endpoint, ct: ContentType): string =>
   `    {
       method: "${endpoint.method}",
       path: "${endpoint.path}",
-      handler: "${endpointHandler(endpoint, ct)}",${endpoint.public === true ? "\n      config: { auth: false }," : ""}
+      handler: "${endpointHandler(endpoint, ct)}",${routeConfig(endpoint)}
     },`;
 
 // Strapi loads a routes directory in file name order, so these come before the core router's.
@@ -45,9 +58,41 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
 });
 `;
 
-/** Per content type with endpoints, their custom routes file, and a seeded controller each. */
-export const emitEndpointFiles = (doc: IrDocument): GeneratedFile[] =>
-  doc.contentTypes.flatMap((ct) => {
+const middlewareStub = (
+  endpoints: Endpoint[],
+): string => `import type { Core } from "@strapi/strapi";
+
+// Ring 2 middleware — hand-written. camis seeds this once and never overwrites it.
+// Strapi runs it around the handler of ${endpoints.map((e) => `${e.method} /api${e.path}`).join(", ")}, once the caller is let through.
+export default (config, { strapi }: { strapi: Core.Strapi }) =>
+  async (ctx, next) => {
+    // TODO: wrap the request.
+    await next();
+  };
+`;
+
+/**
+ * A seeded file for each middleware only endpoints name, where Strapi looks for a project's; one a
+ * content route names too is the route middleware's file (emitRouteHookFiles).
+ */
+const endpointMiddlewareFiles = (doc: IrDocument): GeneratedFile[] =>
+  endpointOnlyMiddlewares(doc).map(
+    (name): GeneratedFile => ({
+      path: `src/middlewares/${hookSlug(name)}.ts`,
+      content: middlewareStub(
+        (doc.endpoints ?? []).filter((e) => (e.middlewares ?? []).includes(name)),
+      ),
+      mode: "seed",
+    }),
+  );
+
+/**
+ * Per content type with endpoints, their custom routes file, and a seeded controller each; and a
+ * seeded file for each middleware only endpoints name.
+ */
+export const emitEndpointFiles = (doc: IrDocument): GeneratedFile[] => [
+  ...endpointMiddlewareFiles(doc),
+  ...doc.contentTypes.flatMap((ct) => {
     const endpoints = (doc.endpoints ?? []).filter((e) => e.contentType === ct.name);
     if (endpoints.length === 0) return [];
     return [
@@ -60,4 +105,5 @@ export const emitEndpointFiles = (doc: IrDocument): GeneratedFile[] =>
         }),
       ),
     ];
-  });
+  }),
+];

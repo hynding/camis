@@ -41,6 +41,19 @@ const nameOf = (handler: string): string | undefined => {
   return action === "handle" ? pascal(controller) : `${pascal(controller)}${pascal(action)}`;
 };
 
+/**
+ * A route's middlewares as the endpoint's, when each is the project's own (`global::<file>`), as
+ * camis writes them; undefined for none, or when any is a plugin's, an API's or configured, which
+ * the import cannot carry (a part of the list would run them in another order).
+ */
+const projectMiddlewares = (listed: Literal | undefined): string[] | undefined => {
+  if (!Array.isArray(listed) || listed.length === 0) return undefined;
+  const names = listed.map((m) =>
+    typeof m === "string" ? /^global::([\w-]+)$/.exec(m)?.[1] : undefined,
+  );
+  return names.every((n): n is string => n !== undefined) ? names.map(pascal) : undefined;
+};
+
 class EndpointReader {
   readonly endpoints: Endpoint[] = [];
   readonly gaps: CapabilityGap[] = [];
@@ -84,12 +97,14 @@ class EndpointReader {
       return;
     }
     const name = typeof handler === "string" ? nameOf(handler) : undefined;
+    const middlewares = projectMiddlewares(config.middlewares);
     const parsed = endpointSchema.safeParse({
       name,
       contentType,
       method: typeof method === "string" ? method.toUpperCase() : method,
       path,
       ...(config.auth === false ? { public: true } : {}),
+      ...(middlewares === undefined ? {} : { middlewares }),
     });
     if (!parsed.success || this.endpoints.some((e) => e.name === name)) {
       this.gap(
@@ -101,11 +116,15 @@ class EndpointReader {
       return;
     }
     const endpoint = parsed.data;
-    if (config.policies !== undefined || config.middlewares !== undefined)
+    const left = [
+      ...(config.policies !== undefined ? ["policies"] : []),
+      ...(config.middlewares !== undefined && middlewares === undefined ? ["middlewares"] : []),
+    ];
+    if (left.length > 0)
       this.gap(
         "endpointHook",
         file,
-        `the policies and middlewares on ${said} are not imported; check them in ${endpoint.name}'s handler`,
+        `the ${left.join(" and ")} on ${said} are not imported: only a project middleware (global::<name>) becomes an endpoint's; check them in ${endpoint.name}'s handler`,
         contentType,
       );
     if (config.auth !== undefined && config.auth !== true && config.auth !== false)

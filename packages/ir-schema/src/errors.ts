@@ -31,6 +31,8 @@ export type IrErrorCode =
   | "duplicate_hook"
   | "unknown_hook_field"
   | "cross_origin_not_public"
+  | "duplicate_endpoint_middleware"
+  | "endpoint_middleware_name_taken"
   | "invalid_header_name"
   | "invalid_media_type"
   | "hook_output_not_written"

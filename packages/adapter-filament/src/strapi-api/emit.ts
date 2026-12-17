@@ -1,4 +1,4 @@
-import type { GeneratedFile } from "@camis/adapter-kernel";
+import { endpointOnlyMiddlewares, type GeneratedFile } from "@camis/adapter-kernel";
 import type { CapabilityGap, ContentType, Endpoint, IrDocument } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
 import { strapiAdminFiles } from "./admin/admin-api";
@@ -417,7 +417,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   const linkOrder = linkOrderColumns(shapes.values());
   if (linkOrder.length > 0)
     files.push({ path: LINK_ORDER_MIGRATION_PATH, content: emitLinkOrderMigration(linkOrder) });
-  files.push(...emitEndpointFiles(endpoints, bundle.roles, secured));
+  files.push(...emitEndpointFiles(endpoints, bundle.roles, secured, endpointOnlyMiddlewares(doc)));
   files.push(...emitEndpointGuardFiles(endpoints));
   files.push({
     path: "routes/api.php",

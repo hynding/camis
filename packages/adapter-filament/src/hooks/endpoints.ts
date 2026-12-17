@@ -1,6 +1,5 @@
 import {
-  endpointGuardNames,
-  isGuardedEndpoint,
+  endpointLeftOut,
   type ApiStyle,
   type GeneratedFile,
   type StorageLayout,
@@ -19,10 +18,6 @@ export interface EndpointsPlan {
   gaps: CapabilityGap[];
 }
 
-/** " and its guards (…) are", naming those the endpoint declares, or " is" for one with none. */
-const guardsNamed = (e: Endpoint): string =>
-  isGuardedEndpoint(e) ? ` and its guards (${endpointGuardNames(e).join(", ")}) are` : " is";
-
 /** Only the Strapi API style on the laravel storage layout routes endpoints, beside Strapi's routes. */
 export const endpointsPlan = (
   doc: IrDocument,
@@ -38,7 +33,7 @@ export const endpointsPlan = (
         feature: "endpoint",
         location: { contentType: e.contentType, rule: e.name },
         severity: "downgrade",
-        message: `endpoint "${e.name}" (${e.method} ${e.path}) is served only by apiStyle "strapi" on the laravel storage layout; its route${guardsNamed(e)} not generated`,
+        message: `endpoint "${e.name}" (${e.method} ${e.path}) is served only by apiStyle "strapi" on the laravel storage layout; its route${endpointLeftOut(e)} not generated`,
       }),
     ),
   };
@@ -111,6 +106,51 @@ final class ${e.name} implements ${e.name}Endpoint
 }
 `;
 
+const middlewareContract = (name: string, endpoints: Endpoint[]): string => `<?php
+${PHP_MARKER}
+
+declare(strict_types=1);
+
+namespace App\\Hooks\\Contracts;
+
+use Closure;
+use Illuminate\\Http\\Request;
+use Symfony\\Component\\HttpFoundation\\Response;
+
+interface ${name}Middleware
+{
+    /**
+     * Wraps the handler of ${endpoints.map(describe).join(", ")}, once the caller is let through:
+     * call $next($request) to go on.
+     *
+     * @param Closure(Request): Response $next
+     */
+    public function handle(Request $request, Closure $next): Response;
+}
+`;
+
+const middlewareStub = (name: string, endpoints: Endpoint[]): string => `<?php
+
+declare(strict_types=1);
+
+namespace App\\Hooks;
+
+use App\\Hooks\\Contracts\\${name}Middleware;
+use Closure;
+use Illuminate\\Http\\Request;
+use Symfony\\Component\\HttpFoundation\\Response;
+
+// Ring 2 middleware — hand-written. camis seeds this once and never overwrites it.
+final class ${name} implements ${name}Middleware
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        // TODO: wrap the request (${endpoints.map((e) => e.name).join(", ")}).
+        return $next($request);
+    }
+}
+`;
+
 /** The roles that may call a non-public endpoint, by name; null when anyone may. */
 const callers = (e: Endpoint, roles: Role[], secured: boolean): string[] | null =>
   !secured || e.public === true
@@ -120,7 +160,19 @@ const callers = (e: Endpoint, roles: Role[], secured: boolean): string[] | null 
         .map((r) => r.name)
         .sort();
 
+// The middlewares each endpoint names, which run around its handler once its role is checked.
+const middlewareRows = (endpoints: Endpoint[]): string =>
+  [...endpoints]
+    .filter((e) => e.middlewares !== undefined)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(
+      (e) =>
+        `        ${phpSingleQuoted(e.name)} => [${(e.middlewares ?? []).map((m) => `\\App\\Hooks\\${m}::class`).join(", ")}],`,
+    )
+    .join("\n");
+
 const controller = (endpoints: Endpoint[], roles: Role[], secured: boolean): string => {
+  const wrapped = middlewareRows(endpoints);
   const rows = [...endpoints]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((e) => {
@@ -158,12 +210,16 @@ declare(strict_types=1);
 namespace App\\Http\\Controllers\\Api;
 
 use App\\Http\\Controllers\\Controller;${secured ? "\nuse App\\Models\\User;\nuse App\\Support\\StrapiApiTokens;\nuse App\\Support\\StrapiError;" : ""}
-use Illuminate\\Http\\Request;
+use Illuminate\\Http\\Request;${wrapped === "" ? "" : "\nuse Illuminate\\Pipeline\\Pipeline;\nuse Illuminate\\Routing\\Router;"}
 
 /**
  * Strapi's custom routes: each IR endpoint's route reaches its hand-written handler in app/Hooks,
  * once the caller's role lists the endpoint (null: anyone may call it). An API token is checked
- * where Strapi checks it, before the route: a full-access token calls every endpoint.
+ * where Strapi checks it, before the route: a full-access token calls every endpoint.${
+   wrapped === ""
+     ? ""
+     : "\n * An endpoint's middlewares then wrap its handler, outermost first, as Strapi runs a route's\n * config.middlewares once the caller is let through."
+ }
  */
 final class ${ENDPOINTS_CONTROLLER} extends Controller
 {
@@ -171,21 +227,43 @@ final class ${ENDPOINTS_CONTROLLER} extends Controller
     private const ENDPOINTS = [
 ${rows}
     ];
-
+${
+  wrapped === ""
+    ? ""
+    : `
+    /** @var array<string, list<class-string>> */
+    private const MIDDLEWARES = [
+${wrapped}
+    ];
+`
+}
     public function __invoke(Request $request): mixed
     {
-        [$handler${secured ? ", $roles" : ""}] = self::ENDPOINTS[(string) $request->route(${phpSingleQuoted(ENDPOINT_ROUTE_DEFAULT)})];${check}
-        return app($handler)->handle($request);
+${
+  wrapped === ""
+    ? `        [$handler${secured ? ", $roles" : ""}] = self::ENDPOINTS[(string) $request->route(${phpSingleQuoted(ENDPOINT_ROUTE_DEFAULT)})];${check}
+        return app($handler)->handle($request);`
+    : `        $endpoint = (string) $request->route(${phpSingleQuoted(ENDPOINT_ROUTE_DEFAULT)});
+        [$handler${secured ? ", $roles" : ""}] = self::ENDPOINTS[$endpoint];${check}
+        return (new Pipeline(app()))
+            ->send($request)
+            ->through(self::MIDDLEWARES[$endpoint] ?? [])
+            ->then(fn (Request $request): mixed => Router::toResponse($request, app($handler)->handle($request)));`
+}
     }${holds}
 }
 `;
 };
 
-/** Each endpoint's contract and seeded handler, and the controller its route reaches. */
+/**
+ * Each endpoint's contract and seeded handler, each middleware's in `seeded` (those no content
+ * route names, whose own seam route-hooks writes), and the controller its route reaches.
+ */
 export const emitEndpointFiles = (
   endpoints: Endpoint[],
   roles: Role[],
   secured: boolean,
+  seeded: string[] = [],
 ): GeneratedFile[] =>
   endpoints.length === 0
     ? []
@@ -194,6 +272,16 @@ export const emitEndpointFiles = (
           { path: `app/Hooks/Contracts/${e.name}Endpoint.php`, content: contract(e) },
           { path: `app/Hooks/${e.name}.php`, content: stub(e), mode: "seed" },
         ]),
+        ...seeded.flatMap((name): GeneratedFile[] => {
+          const wrapped = endpoints.filter((e) => (e.middlewares ?? []).includes(name));
+          return [
+            {
+              path: `app/Hooks/Contracts/${name}Middleware.php`,
+              content: middlewareContract(name, wrapped),
+            },
+            { path: `app/Hooks/${name}.php`, content: middlewareStub(name, wrapped), mode: "seed" },
+          ];
+        }),
         {
           path: `app/Http/Controllers/Api/${ENDPOINTS_CONTROLLER}.php`,
           content: controller(endpoints, roles, secured),
