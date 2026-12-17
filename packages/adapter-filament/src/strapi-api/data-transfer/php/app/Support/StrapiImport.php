@@ -1128,13 +1128,19 @@ final class StrapiImport
 
     /**
      * Why an archive's file may not be stored, as an upload of it would be refused: its path (a dot-file
-     * in any folder, a name a host runs), its type, its content against its name. Null when it may.
+     * in any folder, a name a host runs, a folder at all), its type, its content against its name.
+     * Null when it may.
      */
     private static function assetRefusal(string $relative, string $name, string $bytes): ?string
     {
         $refused = StrapiMimeTypes::nameRefusal($relative);
         if ($refused !== null) {
             return $refused;
+        }
+        // Strapi's export writes each file in assets/uploads itself, and the disk keeps it by its
+        // name: one in a folder would be stored over another of the same name.
+        if ($relative !== $name) {
+            return 'An archive\'s file lies in assets/uploads itself, not in a folder';
         }
         $temporary = tempnam(sys_get_temp_dir(), 'camis-asset');
         if ($temporary === false) {
