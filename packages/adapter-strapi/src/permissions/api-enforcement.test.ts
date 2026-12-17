@@ -1345,3 +1345,78 @@ describe("an IR with no roles", () => {
     );
   });
 });
+
+// Issue #99: a condition one owning relation deep, record.<relation>.<field>.
+describe("projectApiEnforcement: a relation path", () => {
+  const ownsProperty: Expression = {
+    kind: "eq",
+    left: v("record.property.ownerId"),
+    right: v("user.id"),
+  };
+  const estates: IrDocument = {
+    version: 1,
+    contentTypes: [
+      {
+        name: "User",
+        kind: "collection",
+        builtin: "user",
+        fields: [{ type: "email", name: "email" }],
+      },
+      {
+        name: "Property",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "name" },
+          { type: "relation", name: "owner", relationKind: "manyToOne", target: "User" },
+        ],
+      },
+      {
+        name: "Event",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          { type: "relation", name: "property", relationKind: "manyToOne", target: "Property" },
+        ],
+      },
+    ],
+    components: [],
+  } as IrDocument;
+  const holding = (actions: string[]): Role[] => [
+    {
+      name: "member",
+      grants: [
+        { contentType: "Property", actions: ["read"] },
+        { contentType: "Event", actions, condition: ownsProperty },
+      ],
+    } as Role,
+  ];
+
+  it("is enforced on a list, a read, an update and a delete, read through the relation", () => {
+    const out = projectApiEnforcement(estates, holding(["read", "update", "delete"]));
+    expect(out.gaps.filter((g) => g.severity === "error")).toEqual([]);
+    // As Strapi's own conditions, an update's is checked on the entry before it is written.
+    expect(out.gaps.filter((g) => g.feature === "apiRelationPathMove")).toEqual([
+      {
+        feature: "apiRelationPathMove",
+        location: { contentType: "Event", rule: "member" },
+        severity: "downgrade",
+        message:
+          'role "member" may update "Event" under a condition that reads record.property.ownerId, which the Strapi content API checks on the entry before the write: an update may move it to another entry of "Property" the role may read',
+      },
+    ]);
+    const event = out.types.find((t) => t.contentType === "Event")!;
+    expect(event.variables).toEqual({
+      "record.property.ownerId": {
+        field: "property",
+        relation: true,
+        through: { field: "owner", relation: true },
+      },
+    });
+  });
+  it("is refused on a create, whose related entry the content API does not read before it writes", () => {
+    const refused = errors(estates, holding(["create"]));
+    expect(refused.map((g) => g.message)).toEqual([
+      'role "member" may create "Event" under a condition that reads record.property.ownerId, which the Strapi content API cannot know before the entry is written (assign the relation from user.id, or condition on fields only)',
+    ]);
+  });
+});

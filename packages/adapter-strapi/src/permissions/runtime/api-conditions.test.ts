@@ -18,6 +18,7 @@ import {
   type Tables,
   listFilter,
   recordData,
+  recordQuery,
   recordVerdict,
   scopedFilters,
   type Condition,
@@ -1169,5 +1170,69 @@ describe("a populate through the built-in user", () => {
     expect(
       scopeQuery(viaUser, TAG, member, { populate: { author: { populate: "boards" } } }).ok,
     ).toBe(true);
+  });
+});
+
+// Issue #99: record.<relation>.<field>, read off the entry the relation holds. It is bound only
+// where the relation holds one; where it holds none it is absent, so the condition denies.
+describe("a relation path", () => {
+  const ownsProperty: Condition = {
+    test: (data: RecordData) =>
+      "record.property.ownerId" in data && data["record.property.ownerId"] === data["user.id"],
+    filter: {
+      kind: "eq",
+      variable: "record.property.ownerId",
+      value: { kind: "user", variable: "user.id" },
+    },
+  };
+  const events: TypeRules = {
+    ...rules,
+    variables: {
+      "record.property.ownerId": {
+        field: "property",
+        relation: true,
+        through: { field: "owner", relation: true },
+      },
+      "record.property.name": {
+        field: "property",
+        relation: true,
+        through: { field: "name", relation: false },
+      },
+    },
+    open: [],
+    roles: { member: { read: [ownsProperty], update: [ownsProperty], assign: [] } },
+  };
+
+  it("filters a list through the relation, meeting only an entry it holds", () => {
+    expect(listFilter(events, callerOf(events, member, "find"))).toEqual({
+      property: { id: { $notNull: true }, owner: { id: { $eq: 7 } } },
+    });
+  });
+  it("loads the related entry's fields and its relations' ids", () => {
+    expect(recordQuery(events, "d1")).toEqual({
+      where: { documentId: "d1" },
+      select: ["id"],
+      populate: {
+        property: { select: ["id", "name"], populate: { owner: { select: ["id"] } } },
+      },
+    });
+  });
+  it("binds the path from the related entry, and leaves it unbound where there is none", () => {
+    expect(recordData(events, { property: { id: 3, name: "Home", owner: { id: 7 } } })).toEqual({
+      "record.property.ownerId": 7,
+      "record.property.name": "Home",
+    });
+    expect(recordData(events, { property: { id: 3, name: null, owner: null } })).toEqual({
+      "record.property.ownerId": null,
+      "record.property.name": null,
+    });
+    expect(recordData(events, { property: null })).toEqual({});
+  });
+  it("denies an entry of another's property, of nobody's or of none", () => {
+    const caller = callerOf(events, member, "update");
+    const row = (property: unknown) => [{ property }];
+    expect(recordVerdict(events, caller, "update", row({ id: 3, owner: { id: 7 } }))).toBe("allow");
+    for (const property of [{ id: 4, owner: { id: 8 } }, { id: 5, owner: null }, null])
+      expect(recordVerdict(events, caller, "update", row(property))).toBe("notFound");
   });
 });
