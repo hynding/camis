@@ -6,23 +6,67 @@ export default {
   async register() {},
   async bootstrap({ strapi }: { strapi: any }) {
     await strapi.admin.services.permission.conditionProvider.registerMany(conditions);
+    const store = strapi.store({ type: "plugin", name: "camis" });
+    // An admin permission as compared between boots: every column camis seeds, whatever the
+    // order of an object's keys.
+    const sortedKeys = (_key: string, value: any) =>
+      value !== null && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+        : value;
+    const permissionKey = (p: any): string =>
+      JSON.stringify([p.action, p.subject ?? null, p.properties ?? {}, p.conditions ?? []], sortedKeys);
+    // The admin permissions an earlier boot seeded, per role, kept in Strapi's core store: only
+    // those are camis's to revoke; an administrator's own rows are left as they are.
+    const storedSeeds = await store.get({ key: "seeded-admin-permissions" });
+    const seeded: Record<string, string[]> = storedSeeds !== null && typeof storedSeeds === "object" ? storedSeeds : {};
+    const seededBy = (name: string): Set<string> =>
+      new Set(Object.prototype.hasOwnProperty.call(seeded, name) && Array.isArray(seeded[name]) ? seeded[name] : []);
+    const revoke = async (roleId: unknown, keys: Set<string>, keep: Set<string>) => {
+      const rows = await strapi.query("admin::permission").findMany({ where: { role: roleId } });
+      for (const row of rows) {
+        const key = permissionKey(row);
+        if (keys.has(key) && !keep.has(key)) await strapi.query("admin::permission").delete({ where: { id: row.id } });
+      }
+    };
     for (const role of roles) {
       const existing = await strapi.query("admin::role").findOne({ where: { name: role.name } });
       const record = existing ?? (await strapi.query("admin::role").create({ data: { name: role.name, description: role.description } }));
+      // Strapi keeps the rows between boots: one equal to a permission (its action, subject,
+      // properties and conditions) is not seeded again.
+      const rows = await strapi.query("admin::permission").findMany({ where: { role: record.id } });
+      const held = new Set<string>(rows.map(permissionKey));
+      const earlier = seededBy(role.name);
+      const mine = new Set<string>();
       for (const p of role.permissions) {
-        // Strapi keeps the rows between boots: one an earlier boot seeded is not seeded again.
-        const where = { action: p.action, subject: p.subject ?? null, role: record.id };
-        if (await strapi.query("admin::permission").findOne({ where })) continue;
         // Explicit even when empty: Strapi 5's query engine binds the json default unserialised,
         // which sqlite refuses.
-        await strapi.query("admin::permission").create({ data: { conditions: [], ...p, role: record.id } });
+        const data = { conditions: [], ...p };
+        const key = permissionKey(data);
+        if (held.has(key)) {
+          if (earlier.has(key)) mine.add(key);
+          continue;
+        }
+        await strapi.query("admin::permission").create({ data: { ...data, role: record.id } });
+        held.add(key);
+        mine.add(key);
       }
+      // A permission an earlier boot seeded that the role no longer holds (its grant deleted, or
+      // its condition or fields changed) would otherwise keep granting what the IR took away.
+      await revoke(record.id, earlier, mine);
+      seeded[role.name] = [...mine].sort();
     }
+    // A role taken out of the IR: revoke what an earlier boot seeded it, then forget it.
+    for (const name of Object.keys(seeded)) {
+      if (roles.some((r) => r.name === name)) continue;
+      const gone = await strapi.query("admin::role").findOne({ where: { name } });
+      if (gone) await revoke(gone.id, seededBy(name), new Set());
+      delete seeded[name];
+    }
+    await store.set({ key: "seeded-admin-permissions", value: seeded });
     // The plugin actions an earlier boot of this bootstrap created, per role type, kept in
     // Strapi's core store: only those are camis's to revoke. Every other "plugin::" row is
     // Strapi's own default (users-permissions' user.me, the auth endpoints) or an
     // administrator's, and deleting those would break login, or undo a deliberate grant.
-    const store = strapi.store({ type: "plugin", name: "camis" });
     const stored = await store.get({ key: "granted-plugin-actions" });
     const granted: Record<string, string[]> = stored !== null && typeof stored === "object" ? stored : {};
     const grantedTo = (type: string): string[] =>
