@@ -1,5 +1,6 @@
 import { stableJson, withMarker } from "@camis/adapter-kernel";
 import type { IrDocument } from "@camis/ir-schema";
+import { recordVariables, relationPathVariables } from "@camis/permissions";
 import { snakeColumn } from "../names";
 import { conditionKey, fieldRuleKey } from "./ring1";
 import type { ExpressPermissions } from "./project";
@@ -21,6 +22,23 @@ const columnToField = (doc: IrDocument): Record<string, Record<string, string>> 
       m[snakeColumn(f.name)] = f.name;
     }
     out[ct.name] = m;
+  }
+  return out;
+};
+
+/**
+ * Per type, the record variables (its own fields and the relation paths its conditions may read)
+ * that hold a date: Drizzle reads one on SQLite as a Date, which Ring 1 reads as YYYY-MM-DD.
+ */
+const dateVariables = (doc: IrDocument): Record<string, string[]> => {
+  const out: Record<string, string[]> = {};
+  for (const ct of doc.contentTypes) {
+    const own = [...recordVariables(ct)].filter(([, v]) => v.type === "date").map(([name]) => name);
+    const paths = [...relationPathVariables(ct, doc.contentTypes)]
+      .filter(([, p]) => p.read.type === "date")
+      .map(([name]) => name);
+    const names = [...own, ...paths].sort();
+    if (names.length > 0) out[ct.name] = names;
   }
   return out;
 };
@@ -58,6 +76,7 @@ const COND_KEY = ${stableJson(condKeys).trimEnd()} as Record<string, Record<stri
 const ASSIGNS = ${stableJson(perms.assigns).trimEnd()} as Record<string, Record<string, string[]>>;
 const FIELD_RULES = ${stableJson(fieldRuleKeys).trimEnd()} as Record<string, Record<string, { field: string; access: string; key?: string }[]>>;
 const COLUMN_TO_FIELD = ${stableJson(columnToField(doc)).trimEnd()} as Record<string, Record<string, string>>;
+const DATE_VARIABLES = ${stableJson(dateVariables(doc)).trimEnd()} as Record<string, string[]>;
 const REGISTRY: Record<string, (data: Record<string, Value>) => EvalResult> = {
 ${registryEntries.sort().join("\n")}
 };`;
@@ -81,17 +100,27 @@ const flattenUser = (req: Request): Record<string, Value> => {
   return out;
 };
 
+// A value as Ring 1 reads it: a Date (a date or a date and time as Drizzle reads or a write takes
+// it) as the API serves it, a date as YYYY-MM-DD; every other value as it is.
+const ringValue = (ct: string, name: string, value: unknown): Value =>
+  value instanceof Date
+    ? (DATE_VARIABLES[ct] ?? []).includes(name)
+      ? value.toISOString().slice(0, 10)
+      : value.toISOString()
+    : (value as Value);
+
 const flattenRecord = (ct: string, row: Record<string, unknown>): Record<string, Value> => {
   const map = COLUMN_TO_FIELD[ct] ?? {};
   const out: Record<string, Value> = {};
   for (const [col, val] of Object.entries(row)) {
     const field = map[col];
-    if (field) out[\`record.\${field}\`] = val as Value;
+    if (field) out[\`record.\${field}\`] = ringValue(ct, \`record.\${field}\`, val);
   }${
     related
       ? `
   // The relation paths withRelated loaded; absent where the relation holds no entry.
-  Object.assign(out, (row as { [RELATED]?: Record<string, Value> })[RELATED] ?? {});`
+  for (const [name, val] of Object.entries((row as { [RELATED]?: Record<string, unknown> })[RELATED] ?? {}))
+    out[name] = ringValue(ct, name, val);`
       : ""
   }
   return out;
