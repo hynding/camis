@@ -798,7 +798,7 @@ jobs:
           const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
           if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
           writeFileSync(f, patched.source);"
-      - name: An event of another owner's property is neither listed, counted, filtered on, populated, read, changed, moved, created nor deleted (${{ matrix.db }})
+      - name: An event of another owner's property is neither listed, counted, filtered on, populated, read, changed, moved, created nor deleted, and a page past the largest offset is empty (${{ matrix.db }})
         run: |
           cd app
           # phpunit.xml names an in-memory sqlite database; the environment's database wins over it.
@@ -807,8 +807,8 @@ jobs:
             mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
             pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
           esac
-          cp ../packages/adapter-filament/scripts/php/RelationConditionsTest.php tests/Feature/
-          php artisan test tests/Feature/RelationConditionsTest.php
+          cp ../packages/adapter-filament/scripts/php/RelationConditionsTest.php ../packages/adapter-filament/scripts/php/PaginationBoundsTest.php tests/Feature/
+          php artisan test tests/Feature/RelationConditionsTest.php tests/Feature/PaginationBoundsTest.php
   json-objects:
     # A json field answers the JSON value it stored (issue #139): `{}` is not `[]` at any depth. Each
     # database stores a json column its own way (text on sqlite, JSON on mysql, json on pgsql), so it
