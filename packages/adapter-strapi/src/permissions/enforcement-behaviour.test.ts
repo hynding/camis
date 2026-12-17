@@ -20,6 +20,7 @@ const BOOKMARK = "api::bookmark.bookmark";
 const FRONT = "api::front.front";
 const PROPERTY = "api::property.property";
 const EVENT = "api::event.event";
+const TASK = "api::task.task";
 
 type Row = Record<string, unknown> & { id: number; documentId: string };
 type Filter = Record<string, unknown>;
@@ -44,6 +45,7 @@ const SCHEMA: Record<string, Record<string, { relation: string } | { component: 
   [FRONT]: { featured: { relation: CATEGORY } },
   [PROPERTY]: { owner: { relation: "user" } },
   [EVENT]: { property: { relation: PROPERTY } },
+  [TASK]: { owner: { relation: "user" }, parent: { relation: TASK } },
 };
 
 /**
@@ -170,6 +172,10 @@ const seed = (): void => {
     { id: 1, documentId: "e1", title: "at home", property: p1 },
     { id: 2, documentId: "e2", title: "away", property: p2 },
   ];
+  const k1: Row = { id: 1, documentId: "k1", title: "root", owner: owner(10), parent: null };
+  const k2: Row = { id: 2, documentId: "k2", title: "under mine", owner: owner(11), parent: k1 };
+  const k3: Row = { id: 3, documentId: "k3", title: "under theirs", owner: owner(10), parent: k2 };
+  tables[TASK] = [k1, k2, k3];
 };
 const rowsOf = (uid: string): Row[] => tables[uid]!;
 const byDocument = (uid: string, documentId: unknown) =>
@@ -319,7 +325,10 @@ interface Body {
 type Action = (ctx: Context) => Promise<Body>;
 type Controller = Record<"find" | "findOne" | "create" | "update" | "delete", Action>;
 
-/** Members read every property, and manage the events at a property they own (issue #99). */
+/**
+ * Members read every property, manage the events at a property they own, and read the tasks
+ * under a parent task they own: a relation path back to the type itself (issue #99).
+ */
 const estatesBundle: IrBundle = {
   document: {
     version: 1,
@@ -346,6 +355,15 @@ const estatesBundle: IrBundle = {
           { type: "relation", name: "property", relationKind: "manyToOne", target: "Property" },
         ],
       },
+      {
+        name: "Task",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          { type: "relation", name: "owner", relationKind: "manyToOne", target: "User" },
+          { type: "relation", name: "parent", relationKind: "manyToOne", target: "Task" },
+        ],
+      },
     ],
     components: [],
   },
@@ -354,6 +372,15 @@ const estatesBundle: IrBundle = {
       name: "member",
       grants: [
         { contentType: "Property", actions: ["read"] },
+        {
+          contentType: "Task",
+          actions: ["read"],
+          condition: {
+            kind: "eq",
+            left: { kind: "var", name: "record.parent.ownerId" },
+            right: { kind: "var", name: "user.id" },
+          },
+        },
         {
           contentType: "Event",
           actions: ["read", "update", "delete"],
@@ -475,6 +502,9 @@ beforeAll(async () => {
   ).enforcedController;
   controllers[EVENT] = createCoreController(EVENT, ({ strapi: s }) =>
     estateController(s, EVENT, estateTables),
+  );
+  controllers[TASK] = createCoreController(TASK, ({ strapi: s }) =>
+    estateController(s, TASK, estateTables),
   );
 });
 afterAll(async () => {
@@ -1033,5 +1063,20 @@ describe("a condition read through a relation path: events at a property the mem
       expect(moved.status).toBe(403);
       expect((byDocument(EVENT, "e1")!.property as Row).documentId).toBe("p1");
     }
+  });
+});
+
+describe("a relation path back to the type itself: tasks under a parent the member owns", () => {
+  const tasks = () => controllers[TASK]!;
+  it("lists and reads only the tasks whose parent the member owns, not those it owns itself", async () => {
+    expect(documentIds(await tasks().find(context(member())))).toEqual(["k2"]);
+    for (const id of ["k1", "k3"]) {
+      const read = context(member(), { params: { id } });
+      await tasks().findOne(read);
+      expect(read.status).toBe(404);
+    }
+    const under = context(member(), { params: { id: "k2" } });
+    await tasks().findOne(under);
+    expect(under.status).toBeUndefined();
   });
 });
