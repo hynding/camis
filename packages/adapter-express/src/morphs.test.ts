@@ -38,6 +38,16 @@ describe("polymorphic relations on the Express target", () => {
     );
   });
 
+  // The unsecured router of a type owning to-many links, pinned whole (#128): its order (the links
+  // checked before the row is written, the row and its links in one transaction, the links read
+  // back) was held only by string tests and the HTTP smoke.
+  it("states the unsecured router of a type owning to-many links in a golden file", async () => {
+    const unsecured = expressAdapter.generate({ ...morphs, roles: [] }, { projectName: "links" });
+    const notes = unsecured.files.find((f) => f.path === "src/routes/notes.ts")!.content;
+    expect(notes).not.toContain("../permissions/enforce");
+    await expect(notes).toMatchFileSnapshot("./__golden__/morphs/notes.routes.unsecured.ts.txt");
+  });
+
   it("lays the columns out for every dialect", () => {
     expect(
       expressAdapterFor("pgsql")
