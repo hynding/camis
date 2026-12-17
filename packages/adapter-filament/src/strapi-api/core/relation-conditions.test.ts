@@ -95,6 +95,17 @@ describe("a relation path condition on the Filament target", () => {
     expect(body.indexOf("$this->authorize('update', $m);", written)).toBeGreaterThan(written);
   });
 
+  it("checks a versioned entry's update again on the draft as written", () => {
+    const controller = generated().file(
+      "app/Http/Controllers/Api/Generated/ViewingApiController.php",
+    );
+    const update = controller.slice(controller.indexOf("public function update"));
+    const body = update.slice(0, update.indexOf("public function", 10));
+    const written = body.indexOf("StrapiRelations::link($m, $links);");
+    expect(written).toBeGreaterThan(-1);
+    expect(body.indexOf("$this->authorize('update', $m);", written)).toBeGreaterThan(written);
+  });
+
   it("lists through whereHas, exactly, so a page counts only the caller's rows", () => {
     const model = generated().file("app/Models/Event.php");
     expect(model).toContain(

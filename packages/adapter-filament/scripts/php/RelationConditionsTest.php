@@ -8,6 +8,7 @@ use App\Models\Event;
 use App\Models\Property;
 use App\Models\Task;
 use App\Models\User;
+use App\Models\Viewing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -151,6 +152,18 @@ class RelationConditionsTest extends TestCase
         $this->assertTrue(Event::query()->whereKey($this->events['bob']->id)->exists());
         $this->as($this->alice, 'DELETE', 'events/'.$this->events['alice']->document_id)->assertNoContent();
         $this->assertFalse(Event::query()->whereKey($this->events['alice']->id)->exists());
+    }
+
+    public function test_a_draft_moved_away_from_the_callers_property_is_refused_and_left_as_it_was(): void
+    {
+        $made = $this->as($this->alice, 'POST', 'viewings?status=draft', ['data' => ['title' => 'tour', 'property' => $this->properties['alice']->document_id]])->assertCreated();
+        $documentId = $made->json('data.documentId');
+        $draft = fn () => Viewing::query()->where('document_id', $documentId)->whereNull('published_at')->sole();
+        $this->as($this->alice, 'PUT', "viewings/{$documentId}?status=draft", ['data' => ['title' => 'moved', 'property' => $this->properties['bob']->document_id]])->assertForbidden();
+        $this->assertSame('tour', $draft()->title);
+        $this->assertSame($this->properties['alice']->id, $draft()->property_id);
+        $this->as($this->alice, 'PUT', "viewings/{$documentId}?status=draft", ['data' => ['title' => 'renamed']])->assertOk();
+        $this->assertSame('renamed', $draft()->title);
     }
 
     public function test_a_task_is_listed_and_read_only_under_a_parent_the_caller_owns(): void

@@ -30,7 +30,8 @@ export const ownsParentTask: Expression = {
  * property (a directory), so linking an event to another's property is refused by the condition,
  * not by the link. CI's relation-conditions job overlays it (scripts/overlay.ts --bundle
  * relation-conditions) and runs RelationConditionsTest. A task is read under its parent's owner, a
- * relation to the type itself, whose table Laravel aliases in a relation's subquery.
+ * relation to the type itself, whose table Laravel aliases in a relation's subquery. A viewing is
+ * an event that keeps a draft and a published version, written through the versioned path.
  */
 export const relationConditionsBundle: IrBundle = {
   document: {
@@ -70,6 +71,16 @@ export const relationConditionsBundle: IrBundle = {
         ],
       },
       {
+        name: "Viewing",
+        kind: "collection",
+        names: { plural: "Viewings" },
+        options: { draftPublish: true },
+        fields: [
+          { type: "string", name: "title", required: true },
+          { type: "relation", name: "property", relationKind: "manyToOne", target: "Property" },
+        ],
+      },
+      {
         name: "Task",
         kind: "collection",
         names: { plural: "Tasks" },
@@ -96,6 +107,11 @@ export const relationConditionsBundle: IrBundle = {
         {
           contentType: "Event",
           actions: ["create", "read", "update", "delete"],
+          condition: ownsEventProperty,
+        },
+        {
+          contentType: "Viewing",
+          actions: ["create", "read", "update"],
           condition: ownsEventProperty,
         },
         { contentType: "Task", actions: ["read"], condition: ownsParentTask },
