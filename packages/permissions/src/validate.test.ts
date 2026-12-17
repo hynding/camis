@@ -185,3 +185,84 @@ describe("validateBundle endpoints", () => {
       ]);
   });
 });
+
+describe("validateBundle relation paths", () => {
+  const owned: IrDocument = {
+    version: 1,
+    contentTypes: [
+      { name: "User", kind: "collection", builtin: "user", fields: [] },
+      {
+        name: "Property",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "name" },
+          { type: "relation", name: "owner", relationKind: "manyToOne", target: "User" },
+        ],
+      },
+      {
+        name: "Event",
+        kind: "collection",
+        fields: [
+          { type: "relation", name: "property", relationKind: "manyToOne", target: "Property" },
+          { type: "relation", name: "photos", relationKind: "oneToMany", target: "Property" },
+        ],
+      },
+    ],
+    components: [],
+  } as IrDocument;
+  const reading = (name: string, where: "condition" | "when" = "condition") => {
+    const condition = {
+      kind: "eq" as const,
+      left: { kind: "var" as const, name },
+      right: { kind: "var" as const, name: "user.id" },
+    };
+    return validateBundle({
+      document: owned,
+      roles: [
+        {
+          name: "member",
+          grants: [
+            where === "condition"
+              ? { contentType: "Event", actions: ["read"], condition }
+              : {
+                  contentType: "Event",
+                  actions: ["read"],
+                  fieldRules: [{ field: "property", access: "read", when: condition }],
+                },
+          ],
+        },
+      ],
+    });
+  };
+
+  it("accepts a condition one owning relation deep", () => {
+    expect(reading("record.property.ownerId").ok).toBe(true);
+    expect(reading("record.property.name").ok).toBe(true);
+  });
+  it("refuses a condition two relations deep, naming the limit", () => {
+    const r = reading("record.property.owner.id");
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.errors.map((e) => [e.code, e.path])).toEqual([
+        ["relation_path_too_deep", ["roles", 0, "grants", 0, "condition"]],
+      ]);
+      expect(r.errors[0]!.message).toContain("record.property.owner.id");
+      expect(r.errors[0]!.message).toContain("one owning relation");
+    }
+  });
+  it("refuses a path through a field that is not an owning relation, or to no field", () => {
+    for (const name of ["record.photos.name", "record.title.name", "record.property.colour"]) {
+      const r = reading(name);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.errors.map((e) => e.code)).toEqual(["unknown_relation_path"]);
+    }
+  });
+  it("holds a field rule's condition to the same limit", () => {
+    const r = reading("record.property.owner.id", "when");
+    expect(r.ok).toBe(false);
+    if (!r.ok)
+      expect(r.errors.map((e) => [e.code, e.path])).toEqual([
+        ["relation_path_too_deep", ["roles", 0, "grants", 0, "fieldRules", 0, "when"]],
+      ]);
+  });
+});
