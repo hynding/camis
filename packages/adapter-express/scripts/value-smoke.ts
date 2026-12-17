@@ -24,6 +24,9 @@ const fields = [
   { type: "relation", name: "author", relationKind: "manyToOne", target: "Author" },
 ] as const;
 
+const MAY_DAY = "2026-05-01";
+const MAY_DAY_TEN = "2026-05-01T10:00:00.000Z";
+
 const bundle = (secured: boolean): IrBundle => ({
   document: {
     version: 1,
@@ -85,6 +88,17 @@ const bundle = (secured: boolean): IrBundle => ({
           },
         ],
       },
+      // A condition reading a date and a date and time compares them as Ring 1 reads a value:
+      // the date as YYYY-MM-DD and the instant as the API serves it, on every database.
+      {
+        name: "Slot",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "label" },
+          { type: "date", name: "day" },
+          { type: "dateTime", name: "startsAt" },
+        ],
+      },
     ],
     components: [],
   } as IrBundle["document"],
@@ -99,6 +113,25 @@ const bundle = (secured: boolean): IrBundle => ({
               actions: ["create", "read", "update", "delete"] as const,
             })),
             { contentType: "Post", actions: ["create", "read", "update", "delete"] },
+            {
+              contentType: "Slot",
+              actions: ["create", "read", "update"] as const,
+              condition: {
+                kind: "and",
+                args: [
+                  {
+                    kind: "eq",
+                    left: { kind: "var", name: "record.day" },
+                    right: { kind: "lit", value: MAY_DAY },
+                  },
+                  {
+                    kind: "eq",
+                    left: { kind: "var", name: "record.startsAt" },
+                    right: { kind: "lit", value: MAY_DAY_TEN },
+                  },
+                ],
+              },
+            },
           ],
         },
       ]
@@ -235,6 +268,31 @@ const run = async (dialect: Dialect, secured: boolean): Promise<void> => {
       fail(`${label}: the cascade round the cycle left the inner box`);
     if ((await send("GET", `/boxes/${apart.id}`)).status !== 200)
       fail(`${label}: the cascade round the cycle took a box outside it`);
+    if (secured) {
+      const slot = await send("POST", "/slots", {
+        label: "a",
+        day: MAY_DAY,
+        starts_at: MAY_DAY_TEN,
+      });
+      if (slot.status !== 201)
+        fail(`${label}: a slot on its day → ${slot.status} ${JSON.stringify(slot.body)}`);
+      const slotId = (slot.body as { id: number }).id;
+      if ((await send("GET", `/slots/${slotId}`)).status !== 200)
+        fail(`${label}: the slot on its day is not read`);
+      const relabelled = await send("PATCH", `/slots/${slotId}`, { label: "b" });
+      if (relabelled.status !== 200)
+        fail(
+          `${label}: relabelling the slot → ${relabelled.status} ${JSON.stringify(relabelled.body)}`,
+        );
+      const moved = await send("PATCH", `/slots/${slotId}`, { day: "2026-05-02" });
+      if (moved.status !== 403) fail(`${label}: moving the slot off its day → ${moved.status}`);
+      const other = await send("POST", "/slots", {
+        label: "c",
+        day: "2026-05-02",
+        starts_at: MAY_DAY_TEN,
+      });
+      if (other.status !== 403) fail(`${label}: a slot on another day → ${other.status}`);
+    }
     console.log(`value smoke (${dialect}, ${label}): OK`);
   } finally {
     await project.stop();
