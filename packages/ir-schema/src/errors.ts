@@ -7,6 +7,7 @@ export type IrErrorCode =
   | "invalid_decimal_digits"
   | "enum_default_not_member"
   | "duplicate_field"
+  | "unknown_field_key"
   | "empty_dynamic_zone"
   | "reserved_field_name"
   | "invalid_default_type"

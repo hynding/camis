@@ -60,6 +60,9 @@ const common = {
     .object({ name: z.string().min(1), options: z.record(z.string(), z.unknown()).optional() })
     .optional(),
 };
+/** A field type's keys: any other is a mistake (a misspelt bound, say), refused rather than dropped. */
+const fieldVariant = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
+
 /** A regular expression's source (no delimiters or flags) the whole value must match. */
 const pattern = z
   .string()
@@ -85,7 +88,7 @@ const len = {
 const bound = { min: z.number().optional(), max: z.number().optional() };
 
 const textLike = (type: "string" | "text" | "richText" | "email") =>
-  z.object({
+  fieldVariant({
     type: z.literal(type),
     ...common,
     unique: z.boolean().optional(),
@@ -103,7 +106,7 @@ const textLike = (type: "string" | "text" | "richText" | "email") =>
 const decimalDigits = { precision: z.number().optional(), scale: z.number().optional() };
 
 const numeric = <T extends "integer" | "bigInteger" | "float" | "decimal">(type: T) =>
-  z.object({
+  fieldVariant({
     type: z.literal(type),
     ...common,
     unique: z.boolean().optional(),
@@ -113,9 +116,9 @@ const numeric = <T extends "integer" | "bigInteger" | "float" | "decimal">(type:
 const decimalField = numeric("decimal").extend(decimalDigits);
 
 const temporal = (type: "date" | "time" | "dateTime" | "timestamp") =>
-  z.object({ type: z.literal(type), ...common, default: z.string().optional() });
+  fieldVariant({ type: z.literal(type), ...common, default: z.string().optional() });
 
-const uidField = z.object({
+const uidField = fieldVariant({
   type: z.literal("uid"),
   ...common,
   unique: z.boolean().optional(),
@@ -124,32 +127,37 @@ const uidField = z.object({
   targetField: fieldName.optional(),
   default: z.string().optional(),
 });
-const booleanField = z.object({
+const booleanField = fieldVariant({
   type: z.literal("boolean"),
   ...common,
   default: z.boolean().optional(),
 });
-const enumerationField = z.object({
+const enumerationField = fieldVariant({
   type: z.literal("enumeration"),
   ...common,
   values: z.array(z.string()).min(1),
   default: z.string().optional(),
 });
-const jsonField = z.object({ type: z.literal("json"), ...common });
+/** `maxBytes`: the most bytes the value's JSON encoding (UTF-8) may take. */
+const jsonField = fieldVariant({
+  type: z.literal("json"),
+  ...common,
+  maxBytes: z.number().int().positive().optional(),
+});
 /**
  * Rich text kept as a document tree rather than markup: a list of blocks (paragraph, heading,
  * quote, code, list, image), each holding inline text and link nodes, in the node shape Strapi's
  * blocks editor stores.
  */
-const blocksField = z.object({ type: z.literal("blocks"), ...common });
+const blocksField = fieldVariant({ type: z.literal("blocks"), ...common });
 /** A color as text (`#rrggbb`), edited with a color picker. */
-const colorField = z.object({
+const colorField = fieldVariant({
   type: z.literal("color"),
   ...common,
   pattern,
   default: z.string().optional(),
 });
-const mediaField = z.object({
+const mediaField = fieldVariant({
   type: z.literal("media"),
   ...common,
   multiple: z.boolean().optional(),
@@ -278,7 +286,7 @@ export const perFieldRefine = (f: unknown, ctx: z.RefinementCtx) => {
   }
 };
 
-const relationField = z.object({
+const relationField = fieldVariant({
   type: z.literal("relation"),
   ...common,
   relationKind: z.enum(RELATION_KINDS),
@@ -288,13 +296,13 @@ const relationField = z.object({
   inverseNames: z.object({ api: apiName }).optional(),
 });
 /** Links to entries of any content type, each link naming its entry's type. */
-const polymorphicRelationField = z.object({
+const polymorphicRelationField = fieldVariant({
   type: z.literal("polymorphicRelation"),
   ...common,
   many: z.boolean(),
 });
 /** The entries of `target` whose polymorphic relation `via` links here: read, never written. */
-const polymorphicInverseField = z.object({
+const polymorphicInverseField = fieldVariant({
   type: z.literal("polymorphicInverse"),
   ...common,
   target: typeName,
@@ -303,13 +311,13 @@ const polymorphicInverseField = z.object({
   viaNames: z.object({ api: apiName }).optional(),
   many: z.boolean(),
 });
-const componentRefField = z.object({
+const componentRefField = fieldVariant({
   type: z.literal("component"),
   ...common,
   component: typeName,
   repeatable: z.boolean(),
 });
-const dynamicZoneField = z.object({
+const dynamicZoneField = fieldVariant({
   type: z.literal("dynamicZone"),
   ...common,
   components: z.array(typeName).min(1),
