@@ -1428,6 +1428,12 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/DatabaseFailureTest.php tests/Feature/
           php artisan test tests/Feature/DatabaseFailureTest.php
+      - name: Uploads and imports store nothing a host or a browser would run, no image under another name, no name the disk cannot hold, and list what they skip
+        run: |
+          cd app
+          php artisan config:clear
+          cp ../packages/adapter-filament/scripts/php/UploadSafetyTest.php ../packages/adapter-filament/scripts/php/ImportSafetyTest.php tests/Feature/
+          php artisan test tests/Feature/UploadSafetyTest.php tests/Feature/ImportSafetyTest.php
       - name: With accounts hidden no auth answer tells whether an address has an account, an account still to be confirmed signing in as a wrong password does (${{ matrix.db }})
         run: |
           cd app

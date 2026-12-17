@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Role;
@@ -402,6 +403,10 @@ final class StrapiImport
                     'locale' => $this->locale($type, $entity['id'], $entity['data']),
                     default => $this->entry($uid, $type, $entity['id'], $entity['data']),
                 };
+                // A file row refused (file()) is listed among what was not imported, not counted.
+                if (($type['plugin'] ?? null) === 'file' && ! isset($this->rows[$uid][$entity['id']])) {
+                    continue;
+                }
                 $this->counts[$uid] = ($this->counts[$uid] ?? 0) + 1;
             }
         }
@@ -732,6 +737,12 @@ final class StrapiImport
      */
     private function file(array $type, int|string $ref, array $data): void
     {
+        $refused = self::storedNameRefusal($data);
+        if ($refused !== null) {
+            $this->skipped["file {$ref}"] = $refused;
+
+            return;
+        }
         $disk = StrapiUpload::disk();
         $local = str_starts_with((string) ($data['url'] ?? ''), '/');
         if ($local && is_array($data['formats'] ?? null)) {
@@ -1096,10 +1107,12 @@ final class StrapiImport
             if (! str_starts_with($path, 'assets/uploads/')) {
                 continue;
             }
-            $name = basename($path);
-            // The disk is public/uploads by default: a file the web server would run never lands there.
-            if (StrapiMimeTypes::executable($name) !== null) {
-                $this->skipped["asset {$name}"] = 'a file the web server would run as a script is not stored';
+            $relative = substr($path, strlen('assets/uploads/'));
+            $name = basename($relative);
+            // The disk is public/uploads by default: an archive's file is held to the upload's rules.
+            $refused = self::assetRefusal($relative, $name, $bytes);
+            if ($refused !== null) {
+                $this->skipped["asset {$relative}"] = $refused;
 
                 continue;
             }
@@ -1111,6 +1124,55 @@ final class StrapiImport
         if ($obsolete !== []) {
             $disk->delete($obsolete);
         }
+    }
+
+    /**
+     * Why an archive's file may not be stored, as an upload of it would be refused: its path (a dot-file
+     * in any folder, a name a host runs), its type, its content against its name. Null when it may.
+     */
+    private static function assetRefusal(string $relative, string $name, string $bytes): ?string
+    {
+        $refused = StrapiMimeTypes::nameRefusal($relative);
+        if ($refused !== null) {
+            return $refused;
+        }
+        $temporary = tempnam(sys_get_temp_dir(), 'camis-asset');
+        if ($temporary === false) {
+            return 'it could not be checked';
+        }
+        try {
+            file_put_contents($temporary, $bytes);
+
+            return StrapiMimeTypes::rejection(new UploadedFile($temporary, $name, null, null, true));
+        } finally {
+            unlink($temporary);
+        }
+    }
+
+    /**
+     * Why a file row may not be imported: its hash and ext (and each format's) name the files the app
+     * later serves, replaces and deletes on its disk, so each must be a plain name an upload could have.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function storedNameRefusal(array $data): ?string
+    {
+        foreach ([$data, ...array_values(is_array($data['formats'] ?? null) ? $data['formats'] : [])] as $stored) {
+            $hash = (string) (is_array($stored) ? ($stored['hash'] ?? '') : '');
+            $ext = (string) (is_array($stored) ? ($stored['ext'] ?? '') : '');
+            if (preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]*$/D', $hash) !== 1) {
+                return "File hash '{$hash}' is not a plain name";
+            }
+            if (preg_match('/^(\.[A-Za-z0-9]+)?$/D', $ext) !== 1) {
+                return "File extension '{$ext}' is not a plain extension";
+            }
+            $refused = StrapiMimeTypes::nameRefusal($hash.$ext);
+            if ($refused !== null) {
+                return $refused;
+            }
+        }
+
+        return null;
     }
 
     /**

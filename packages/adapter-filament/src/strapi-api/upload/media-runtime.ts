@@ -45,6 +45,9 @@ final class StrapiUpload
     /** The images Strapi optimizes (GIF is not one). */
     private const OPTIMIZABLE = ['image/jpeg', 'image/png', 'image/webp'];
 
+    /** The longest slug a stored name begins with. */
+    private const SLUG_LENGTH = 180;
+
     /** Where the store keeps the Media Library settings. */
     public const SETTINGS_KEY = 'upload.settings';
 
@@ -167,6 +170,11 @@ final class StrapiUpload
             ['hash' => $hash, 'ext' => $ext] = $kept;
         }
         $mime = $upload->getMimeType() ?: ($upload->getClientMimeType() ?: 'application/octet-stream');
+        // A replaced file keeps its name, which the web server sends it by: it must still name the content.
+        $misnamed = $kept === null ? null : StrapiMimeTypes::contentRefusal(ltrim($ext, '.'), StrapiMimeTypes::sniff($upload));
+        if ($misnamed !== null) {
+            throw StrapiError::validation($misnamed);
+        }
         $disk = self::disk();
         $settings = self::settings();
         // Only an image is read whole: a large video or archive is streamed to the disk.
@@ -259,11 +267,15 @@ final class StrapiUpload
         }
     }
 
-    /** Strapi's file hash: the name slugged with underscores, then ten random hex digits. */
+    /**
+     * Strapi's file hash: the name slugged with underscores, then ten random hex digits. The slug
+     * keeps at most SLUG_LENGTH characters, so a format's name (large_<hash><ext>) stays well
+     * inside the 255 bytes a filesystem holds in a name, however long the name the file was sent with.
+     */
     private static function hash(string $name): string
     {
         $slug = preg_replace('/([a-z\d])([A-Z])/', '$1_$2', Str::ascii($name)) ?? '';
-        $slug = trim(preg_replace('/[^A-Za-z0-9]+/', '_', $slug) ?? '', '_');
+        $slug = trim(substr(trim(preg_replace('/[^A-Za-z0-9]+/', '_', $slug) ?? '', '_'), 0, self::SLUG_LENGTH), '_');
 
         return ($slug === '' ? 'file' : $slug).'_'.bin2hex(random_bytes(5));
     }
