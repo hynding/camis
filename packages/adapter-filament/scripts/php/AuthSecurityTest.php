@@ -327,7 +327,39 @@ class AuthSecurityTest extends TestCase
         $lookups = array_filter(\Illuminate\Support\Facades\DB::getQueryLog(), fn (array $q): bool => preg_match('/from ["`]?users["`]?/i', $q['query']) === 1);
         self::assertSame([], array_values($lookups));
         // No turn was taken: not even the address's ceiling counted it.
+        self::assertSame(0, \Illuminate\Support\Facades\RateLimiter::attempts('camis-throttle|sign-in|'.\App\Support\StrapiRateLimits::keyedAddress('127.0.0.1')));
+    }
+
+    /**
+     * The cache holds no client address, nor the name or mail address a caller gave: each counts
+     * under the first 32 hex digits of an HMAC-SHA256 under APP_KEY, as the endpoint guard's does,
+     * which no list of addresses reverses without the key (#131).
+     */
+    public function test_the_throttle_keys_hold_an_hmac_of_the_address_under_the_app_key_never_the_address(): void
+    {
+        $this->postJson('/api/auth/local', ['identifier' => 'someone@example.test', 'password' => 'wrong'])->assertStatus(400);
+
+        $keyed = 'ip:'.substr(hash_hmac('sha256', '127.0.0.1', (string) config('app.key')), 0, 32);
+        self::assertSame($keyed, \App\Support\StrapiRateLimits::keyedAddress('127.0.0.1'));
+        self::assertSame(1, \Illuminate\Support\Facades\RateLimiter::attempts('camis-throttle|sign-in|'.$keyed));
         self::assertSame(0, \Illuminate\Support\Facades\RateLimiter::attempts('camis-throttle|sign-in|ip:127.0.0.1'));
+        $store = \Illuminate\Support\Facades\Cache::store()->getStore();
+        self::assertInstanceOf(\Illuminate\Cache\ArrayStore::class, $store);
+        $keys = implode("\n", array_keys((fn (): array => $this->storage)->call($store)));
+        self::assertStringContainsString($keyed, $keys);
+        self::assertStringNotContainsString('127.0.0.1', $keys);
+        self::assertStringNotContainsString(substr(hash('sha256', 'someone@example.test'), 0, 32), $keys);
+
+        // Another key, another bucket: a change of APP_KEY starts every count afresh.
+        config(['app.key' => 'base64:'.base64_encode(random_bytes(32))]);
+        self::assertNotSame($keyed, \App\Support\StrapiRateLimits::keyedAddress('127.0.0.1'));
+    }
+
+    /** With no APP_KEY there is nothing to key a count with: the throttle answers 500 rather than count in the clear. */
+    public function test_an_empty_app_key_answers_500_rather_than_key_the_throttle_with_nothing(): void
+    {
+        config(['app.key' => '']);
+        $this->postJson('/api/auth/local', ['identifier' => 'someone@example.test', 'password' => 'wrong'])->assertStatus(500);
     }
 
     /** No account can be made with a name longer than login takes: it could never sign in. */
