@@ -4,8 +4,11 @@ import type { Dialect } from "./dialect";
 import { isSupportedField } from "./fields";
 import { snakeColumn } from "./names";
 
-/** A writable column's kind, as the generated `src/values.ts` checks it; a list is an enumeration's values. */
-export type ValueKind = string | readonly string[];
+/**
+ * A writable column's kind, as the generated `src/values.ts` checks it; a list is an enumeration's
+ * values, and `maxBytes` a json field's bound.
+ */
+export type ValueKind = string | readonly string[] | { readonly maxBytes: number };
 
 const KIND_OF: Record<string, string> = {
   string: "string",
@@ -27,8 +30,11 @@ const KIND_OF: Record<string, string> = {
   json: "json",
 };
 
-const kindOf = (field: Field): ValueKind | undefined =>
-  field.type === "enumeration" ? field.values : KIND_OF[field.type];
+const kindOf = (field: Field): ValueKind | undefined => {
+  if (field.type === "enumeration") return field.values;
+  if (field.type === "json" && field.maxBytes !== undefined) return { maxBytes: field.maxBytes };
+  return KIND_OF[field.type];
+};
 
 /** Each writable column's kind, its owning relations' id columns (`fkColumns`) included. */
 export const valueKinds = (
@@ -44,10 +50,11 @@ export const valueKinds = (
   ...fkColumns.map((column): [string, ValueKind] => [column, "id"]),
 ];
 
-const literal = (kind: ValueKind): string =>
-  typeof kind === "string"
-    ? JSON.stringify(kind)
-    : `[${kind.map((v) => JSON.stringify(v)).join(", ")}]`;
+const literal = (kind: ValueKind): string => {
+  if (typeof kind === "string") return JSON.stringify(kind);
+  if ("maxBytes" in kind) return `{ maxBytes: ${kind.maxBytes} }`;
+  return `[${kind.map((v) => JSON.stringify(v)).join(", ")}]`;
+};
 
 /** A router's `VALUES` constant. */
 export const valuesConstant = (kinds: readonly [string, ValueKind][]): string =>
@@ -62,9 +69,10 @@ const VALUES = (dialect: Dialect): string => `/**
  * A writable column's kind: \`string\` (no NUL, which PostgreSQL's text refuses), \`integer\` (an
  * int's range), \`bigInteger\` (what a double holds exactly), \`number\`, \`decimal\` (a number or its
  * digits), \`boolean\`, \`date\` (YYYY-MM-DD), \`time\` (HH:MM or HH:MM:SS), \`instant\` (ISO 8601 with an offset),
- * \`json\` (no NUL in any string), \`id\` (an entry's id), or an enumeration's values.
+ * \`json\` (no NUL in any string), \`id\` (an entry's id), an enumeration's values, or a json
+ * value bounded by \`maxBytes\`, the most bytes its JSON takes in UTF-8.
  */
-export type ValueKind = string | readonly string[];
+export type ValueKind = string | readonly string[] | { readonly maxBytes: number };
 
 const MAX_ID = 2147483647;
 const INT_MIN = -2147483648;
@@ -93,6 +101,12 @@ const isDate = (value: string): boolean => {
 /** The value as its column takes it, or the error for a value that is not of its kind. */
 const read = (column: string, kind: ValueKind, value: unknown): { value: unknown } | { error: string } => {
   if (value === null) return { value };
+  if (typeof kind === "object" && "maxBytes" in kind) {
+    if (holdsNul(value)) return { error: \`\${column} must not hold a NUL character\` };
+    return Buffer.byteLength(JSON.stringify(value), "utf8") > kind.maxBytes
+      ? { error: \`\${column} must be at most \${kind.maxBytes} bytes as JSON\` }
+      : { value };
+  }
   if (typeof kind !== "string")
     return typeof value === "string" && kind.includes(value)
       ? { value }
