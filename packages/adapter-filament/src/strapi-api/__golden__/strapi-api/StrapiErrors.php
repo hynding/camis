@@ -14,6 +14,7 @@ use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
+use PDOException;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
@@ -59,7 +60,9 @@ class StrapiErrors
             return match (true) {
                 $e instanceof StrapiError => $this->error($e->status, $e->name, $e->getMessage(), $e->details),
                 $e instanceof ValidationException => $this->error(400, 'ValidationError', collect($e->errors())->flatten()->first() ?? 'Validation failed'),
-                $e instanceof QueryException => $this->error(400, 'ValidationError', 'Validation failed'),
+                $e instanceof QueryException && self::refusesTheRequest($e) => $this->error(400, 'ValidationError', 'Validation failed'),
+                // The database is down, locked or out of room: the client may try again, and is told nothing more.
+                $e instanceof PDOException => $this->error(503, 'ServiceUnavailableError', 'Service Unavailable'),
                 // Without credentials Strapi answers with the public role's verdict, and the public
                 // role is granted nothing here; a token that does not verify is a 401.
                 $e instanceof AuthenticationException && $request->bearerToken() === null => $this->error(403, 'ForbiddenError', 'Forbidden'),
@@ -69,6 +72,20 @@ class StrapiErrors
                 default => $this->error(500, 'InternalServerError', 'Internal Server Error'),
             };
         });
+    }
+
+    /**
+     * Whether the database refused what the request asked for, which is the client's to fix, rather
+     * than failed on its own: SQLSTATE class 21 (cardinality), 22 (a value that does not fit), 23 (a
+     * constraint), 42 (a query the input made invalid, such as PostgreSQL comparing text with a
+     * number) or 44 (a view's check). Any other (08 a lost connection, 40 a deadlock, 53 no room,
+     * 57 a shutdown, HY000 a locked SQLite file, a driver's own code) is the database failing.
+     */
+    private static function refusesTheRequest(QueryException $e): bool
+    {
+        $state = (string) ($e->errorInfo[0] ?? $e->getCode());
+
+        return in_array(substr($state, 0, 2), ['21', '22', '23', '42', '44'], true) && strlen($state) === 5;
     }
 
     /**
