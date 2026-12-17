@@ -4,6 +4,7 @@ import {
   holdsTextColumn,
   isStringLike,
   stringColumn,
+  uniqueTextColumn,
   textTier,
   type StringColumn,
 } from "@camis/adapter-kernel";
@@ -118,6 +119,12 @@ const stringMigration = (column: StringColumn, c: string): string =>
     ? `$table->${TEXT_COLUMN_BY_TIER[column.tier]}('${c}')`
     : `$table->string('${c}'${column.length === undefined ? "" : `, ${column.length}`})`;
 
+/** A text's column: a string column an index holds where the text is unique (`uniqueTextColumn`). */
+const textMigration = (field: Field, text: string, c: string): string => {
+  const indexed = uniqueTextColumn(field);
+  return indexed === undefined ? text : stringMigration(indexed, c);
+};
+
 interface Base {
   migration: string;
   formComponent: string;
@@ -142,7 +149,11 @@ const base = (field: Field, c: string): Base => {
       };
     case "text":
       return {
-        migration: `$table->${TEXT_COLUMN_BY_TIER[textTier(field)]}('${c}')`,
+        migration: textMigration(
+          field,
+          `$table->${TEXT_COLUMN_BY_TIER[textTier(field)]}('${c}')`,
+          c,
+        ),
         formComponent: `Textarea::make('${c}')`,
         tableColumn: `TextColumn::make('${c}')`,
         formImport: "Filament\\Forms\\Components\\Textarea",
@@ -150,7 +161,7 @@ const base = (field: Field, c: string): Base => {
       };
     case "richText":
       return {
-        migration: `$table->longText('${c}')`,
+        migration: textMigration(field, `$table->longText('${c}')`, c),
         // Strapi's richtext is Markdown: an HTML editor would rewrite it on the first save.
         formComponent: `MarkdownEditor::make('${c}')`,
         tableColumn: `TextColumn::make('${c}')`,
@@ -302,7 +313,10 @@ const TEXT_LIKE = new Set<string>(["string", "email", "uid", "text", "richText"]
  */
 const boundOf = (field: Field): number | undefined => {
   if (isStringLike(field)) return enforcedLength(field);
+  const indexed = uniqueTextColumn(field);
   const maxLength = (field as Field & { maxLength?: unknown }).maxLength;
+  if (indexed !== undefined)
+    return typeof maxLength === "number" ? Math.min(maxLength, indexed.length) : indexed.length;
   return TEXT_LIKE.has(field.type) && typeof maxLength === "number" ? maxLength : undefined;
 };
 

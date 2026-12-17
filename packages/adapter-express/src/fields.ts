@@ -1,5 +1,5 @@
 import { beyondDouble, decimalDigits } from "@camis/ir-core";
-import { STRING_LENGTH, stringColumn, textTier } from "@camis/adapter-kernel";
+import { STRING_LENGTH, stringColumn, textTier, uniqueTextColumn } from "@camis/adapter-kernel";
 import type { Field } from "@camis/ir-schema";
 import type { Dialect } from "./dialect";
 import { snakeColumn } from "./names";
@@ -108,8 +108,12 @@ const base = (dialect: Dialect, field: Field, c: string): { expr: string; import
         ? { expr: `text('${c}')`, import: "text" }
         : { expr: `varchar('${c}', { length: 255 })`, import: "varchar" };
     case "text":
-    case "richText":
+    case "richText": {
+      // MySQL and PostgreSQL cannot index a text whole: a unique one is a varchar an index holds.
+      const indexed = dialect === "sqlite" ? undefined : uniqueTextColumn(field);
+      if (indexed !== undefined) return varchar(c, indexed.length);
       return dialect === "mysql" ? mysqlText(field, c) : { expr: `text('${c}')`, import: "text" };
+    }
     case "media":
     case "enumeration":
       return { expr: `text('${c}')`, import: "text" };

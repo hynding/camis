@@ -79,10 +79,25 @@ export const enforcedLength = (field: StringBound): number | undefined => {
     : field.maxLength;
 };
 
+/**
+ * A unique text's or rich text's column: a string column an index holds, of its bound where an index
+ * holds that, else as long as an index holds (`uniqueTextsBeyondIndex` lists those). MySQL refuses a
+ * key on a text column without a prefix length (ER 1170), and PostgreSQL a value past its btree
+ * entry. None for any other field.
+ */
+export const uniqueTextColumn = (
+  field: AnyField,
+): { kind: "string"; length: number } | undefined => {
+  if (field.type !== "text" && field.type !== "richText") return undefined;
+  if ((field as { unique?: unknown }).unique !== true) return undefined;
+  const maxLength = (field as { maxLength?: unknown }).maxLength;
+  const bound = typeof maxLength === "number" ? maxLength : INDEXED_STRING_LENGTH;
+  return { kind: "string", length: Math.min(bound, INDEXED_STRING_LENGTH) };
+};
+
 /** Whether a field's column is a text column: a text, a rich text, or a string bounded past one. */
 export const holdsTextColumn = (field: AnyField): boolean =>
-  field.type === "text" ||
-  field.type === "richText" ||
+  ((field.type === "text" || field.type === "richText") && uniqueTextColumn(field) === undefined) ||
   (isStringLike(field) && stringColumn(field).kind === "text");
 
 const holdsBound = (column: StringColumn, maxLength: number): boolean =>
@@ -105,6 +120,38 @@ export const stringsBeyondColumns = (doc: IrDocument): LocatedString[] => {
       return holdsBound(column, field.maxLength)
         ? []
         : [{ location: { ...holder, field: field.name }, maxLength: field.maxLength, column }];
+    });
+  return [
+    ...doc.contentTypes.flatMap((ct) => located({ contentType: ct.name }, ct.fields)),
+    ...doc.components.flatMap((c) => located({ component: c.name }, c.fields)),
+  ];
+};
+
+export interface LocatedUniqueText {
+  location: IrErrorLocation;
+  /** Its bound, where it states one. */
+  maxLength?: number;
+  /** The length of the column it is kept in. */
+  length: number;
+}
+
+/**
+ * Every unique text or rich text whose values its column cuts short (no bound, or one past what an
+ * index holds), a component's included, located.
+ */
+export const uniqueTextsBeyondIndex = (doc: IrDocument): LocatedUniqueText[] => {
+  const located = (holder: IrErrorLocation, fields: readonly AnyField[]): LocatedUniqueText[] =>
+    fields.flatMap((field) => {
+      const column = uniqueTextColumn(field);
+      if (column === undefined) return [];
+      const maxLength = (field as { maxLength?: unknown }).maxLength;
+      if (typeof maxLength === "number" && maxLength <= column.length) return [];
+      const location = { ...holder, field: field.name };
+      return [
+        typeof maxLength === "number"
+          ? { location, maxLength, length: column.length }
+          : { location, length: column.length },
+      ];
     });
   return [
     ...doc.contentTypes.flatMap((ct) => located({ contentType: ct.name }, ct.fields)),

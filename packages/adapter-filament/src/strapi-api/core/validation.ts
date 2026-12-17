@@ -2,6 +2,7 @@ import {
   STRING_LENGTH,
   enforcedLength,
   isStringLike,
+  uniqueTextColumn,
   type StorageLayout,
   type StringBound,
 } from "@camis/adapter-kernel";
@@ -128,6 +129,8 @@ export const checkedLength = (
   field: { type: string } & StringBound,
   layout: StorageLayout,
 ): number | undefined => {
+  const indexed = layout === "laravel" ? uniqueTextColumn(field as Field) : undefined;
+  if (indexed !== undefined) return Math.min(field.maxLength ?? indexed.length, indexed.length);
   if (!isStringLike(field) || field.maxLength === undefined) return undefined;
   return layout === "laravel" ? enforcedLength(field) : Math.min(field.maxLength, STRING_LENGTH);
 };
