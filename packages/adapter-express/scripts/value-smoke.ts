@@ -35,7 +35,8 @@ const bundle = (secured: boolean): IrBundle => ({
       },
       { name: "Post", kind: "collection", fields: [...fields] },
       // A relation's onDelete (#100): a shelf's boxes go with it (their links too), a lock keeps
-      // it, a label is left without it.
+      // it, a label is left without it. A box goes with its parent box, so boxes each the other's
+      // parent are a cycle of cascades, which the database ends.
       { name: "Shelf", kind: "collection", fields: [{ type: "string", name: "name" }] },
       {
         name: "Box",
@@ -46,6 +47,13 @@ const bundle = (secured: boolean): IrBundle => ({
             name: "shelf",
             relationKind: "manyToOne",
             target: "Shelf",
+            onDelete: "cascade",
+          },
+          {
+            type: "relation",
+            name: "parent",
+            relationKind: "manyToOne",
+            target: "Box",
             onDelete: "cascade",
           },
           { type: "polymorphicRelation", name: "refs", many: true },
@@ -215,6 +223,18 @@ const run = async (dialect: Dialect, secured: boolean): Promise<void> => {
     const left = (await send("GET", `/labels/${tag.id}`)).body as { shelf_id?: unknown };
     if (left.shelf_id !== null)
       fail(`${label}: the label still names the shelf: ${JSON.stringify(left)}`);
+    const outer = (await send("POST", "/boxes", {})).body as { id: number };
+    const inner = (await send("POST", "/boxes", { parent_id: outer.id })).body as { id: number };
+    const apart = (await send("POST", "/boxes", {})).body as { id: number };
+    if ((await send("PATCH", `/boxes/${outer.id}`, { parent_id: inner.id })).status !== 200)
+      fail(`${label}: closing the cycle of boxes failed`);
+    const cycle = await send("DELETE", `/boxes/${outer.id}`);
+    if (cycle.status >= 300)
+      fail(`${label}: delete in a cycle of boxes → ${cycle.status} ${JSON.stringify(cycle.body)}`);
+    if ((await send("GET", `/boxes/${inner.id}`)).status !== 404)
+      fail(`${label}: the cascade round the cycle left the inner box`);
+    if ((await send("GET", `/boxes/${apart.id}`)).status !== 200)
+      fail(`${label}: the cascade round the cycle took a box outside it`);
     console.log(`value smoke (${dialect}, ${label}): OK`);
   } finally {
     await project.stop();
