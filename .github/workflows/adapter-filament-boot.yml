@@ -1428,6 +1428,11 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/DatabaseFailureTest.php tests/Feature/
           php artisan test tests/Feature/DatabaseFailureTest.php
+      - name: Debug is off outside development and every answer gets the security headers, set up before any provider registers
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/BootstrapSafetyTest.php tests/Feature/
+          php artisan test tests/Feature/BootstrapSafetyTest.php
       - name: Uploads and imports store nothing a host or a browser would run, no image under another name, no name the disk cannot hold, and list what they skip
         run: |
           cd app

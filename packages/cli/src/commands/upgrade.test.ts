@@ -54,10 +54,12 @@ describe("planScaffoldPatches", () => {
     expect(plan.patches.map((p) => p.name)).toEqual([
       "bootstrap-endpoint-cors",
       "bootstrap-http-security",
+      "bootstrap-early",
     ]);
     const after = plan.patches.at(-1)?.after ?? "";
     expect(after).toContain("StrapiEndpointCors");
     expect(after).toContain("CamisSecurityHeaders");
+    expect(after).toContain("CamisBootstrap::register($app);");
   });
 
   it("finds nothing to do in an app that already has every change", () => {
@@ -209,7 +211,7 @@ describe("upgradeCommand", () => {
     expect(written).toEqual({});
     const out = lines.join("\n");
     expect(out).toContain(
-      "would patch app/bootstrap/app.php (bootstrap-endpoint-cors, bootstrap-http-security)",
+      "would patch app/bootstrap/app.php (bootstrap-endpoint-cors, bootstrap-http-security, bootstrap-early)",
     );
     expect(out).toContain(
       "+         if (class_exists(\\App\\Http\\Middleware\\CamisSecurityHeaders::class)) {",

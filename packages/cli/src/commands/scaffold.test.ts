@@ -3,6 +3,7 @@ import { NOTHING_MIRRORED } from "../io";
 import type { Io } from "../io";
 import {
   patchBootstrapApp,
+  patchBootstrapEarly,
   patchBootstrapGraphql,
   patchBootstrapExceptions,
   patchBootstrapEndpointCors,
@@ -16,6 +17,7 @@ import {
   patchUserModel,
   scaffoldCommand,
   setAppName,
+  warnUnpatchedEarly,
   warnUnpatchedEndpointCors,
   warnUnpatchedHttpSecurity,
 } from "./scaffold";
@@ -488,6 +490,85 @@ describe("patchBootstrapHttpSecurity", () => {
       expect(lines).toContain(
         "✓ patched bootstrap/app.php to send the security headers on API answers and check CAMIS_FORCE_HTTPS",
       );
+    }
+  });
+});
+
+// Debug is turned off and the response headers are hooked up before any provider registers, so a
+// provider that fails to register never answers with Laravel's debug page, and every answer gets the
+// headers: the admin panel's, Laravel's own, its failures'. bootstrap/app.php is the one file every
+// request runs before the providers.
+describe("patchBootstrapEarly", () => {
+  const HOOK = "\\App\\Support\\CamisBootstrap::register($app);";
+  it("hands the application to CamisBootstrap once it exists, before it is returned", () => {
+    const patched = patchBootstrapEarly(STOCK_BOOTSTRAP);
+    expect(patched).toContain("$app = Application::configure(basePath: dirname(__DIR__))");
+    expect(patched).not.toContain("return Application::configure(");
+    expect(patched).toContain("if (class_exists(\\App\\Support\\CamisBootstrap::class)) {");
+    expect(patched).toContain(HOOK);
+    expect(patched.indexOf("->create();")).toBeLessThan(patched.indexOf(HOOK));
+    expect(patched.trimEnd().endsWith("return $app;")).toBe(true);
+  });
+  it("is idempotent, and keeps every other camis patch", () => {
+    const others = patchBootstrapHttpSecurity(
+      patchBootstrapEndpointCors(patchBootstrapMiddleware(patchBootstrapApp(STOCK_BOOTSTRAP))),
+    );
+    const once = patchBootstrapEarly(others);
+    expect(patchBootstrapEarly(once)).toBe(once);
+    expect(once).toContain("CamisSecurityHeaders::class");
+    expect(once).toContain("routes/api.php");
+  });
+  it("leaves a bootstrap without one `return Application::configure(` and one `->create();` unchanged", () => {
+    const twice = `${STOCK_BOOTSTRAP}// ->create();\n`;
+    expect(patchBootstrapEarly(twice)).toBe(twice);
+    const assigned = STOCK_BOOTSTRAP.replace("return Application", "$built = Application");
+    expect(patchBootstrapEarly(assigned)).toBe(assigned);
+  });
+  it("is part of every scaffold", async () => {
+    for (const storage of ["laravel", "strapi"] as const) {
+      const { io, written, lines } = fakeIo({
+        files: {
+          "/proj/app/app/Models/User.php": STOCK_USER,
+          "/proj/app/app/Providers/Filament/AdminPanelProvider.php": STOCK_PANEL,
+          "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP,
+          "/proj/app/bootstrap/providers.php": STOCK_PROVIDERS,
+        },
+      });
+      expect(await scaffoldCommand("filament", "app", io, { storage })).toBe(0);
+      expect(written["/proj/app/bootstrap/app.php"]).toContain(HOOK);
+      expect(lines).toContain(
+        "✓ patched bootstrap/app.php to turn debug off outside development and send the security headers on every answer, before any provider registers",
+      );
+    }
+  });
+});
+
+describe("warnUnpatchedEarly", () => {
+  const result = (paths: string[]) => ({
+    files: paths.map((path) => ({ path, content: "" })),
+    manifest: { generator: "camis", files: [] },
+    gaps: { target: "filament", gaps: [] },
+  });
+  const EARLY = "app/Support/CamisBootstrap.php";
+
+  it("warns, with the lines to add, when bootstrap/app.php does not hand the app to CamisBootstrap", async () => {
+    const { io, lines } = fakeIo({ files: { "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP } });
+    await warnUnpatchedEarly(io, result([EARLY]), "/proj/app");
+    const output = lines.join("\n");
+    expect(output).toContain(
+      "⚠ filament: /proj/app/bootstrap/app.php does not hand the app to CamisBootstrap, so debug follows APP_DEBUG in production and only API answers carry the security headers.",
+    );
+    expect(output).toContain("\\App\\Support\\CamisBootstrap::register($app);");
+  });
+  it("is quiet once patched, before the app is scaffolded, and when no such file is emitted", async () => {
+    for (const [files, paths] of [
+      [{ "/proj/app/bootstrap/app.php": patchBootstrapEarly(STOCK_BOOTSTRAP) }, [EARLY]],
+      [{}, [EARLY]],
+      [{ "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP }, []],
+    ] as const) {
+      const { io, lines } = fakeIo({ files });
+      await warnUnpatchedEarly(io, result([...paths]), "/proj/app");
+      expect(lines).toEqual([]);
     }
   });
 });
