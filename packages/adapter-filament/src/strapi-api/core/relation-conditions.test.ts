@@ -79,7 +79,7 @@ describe("a relation path condition on the Filament target", () => {
   it("lists through whereHas, exactly, so a page counts only the caller's rows", () => {
     const model = generated().file("app/Models/Event.php");
     expect(model).toContain(
-      "$q->orWhere(function (Builder $q) use ($user): void { $q->whereHas('property', function ($q) use ($user) { $q->where('properties.owner_id', '=', $user->id); }); });",
+      "$q->whereHas('property', function ($q) use ($user) { $q->where('properties.owner_id', '=', $user->id); });",
     );
   });
 });
