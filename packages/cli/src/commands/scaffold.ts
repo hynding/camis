@@ -612,9 +612,15 @@ const strapiSteps = (
     : [{ lock }, composerInstall(appDir)]),
 ];
 
-const reproduceHint = (dir: string): string => {
+/**
+ * How to scaffold the same versions again: the lock holds the packages, not the Laravel skeleton
+ * (the project composer create-project made), whose version is named too unless it was exact.
+ */
+const reproduceHint = (dir: string, laravel: string): string => {
   const lock = join(dir, "composer.lock");
-  return `  keep ${lock}: camis scaffold filament <dir> --lock ${lock} installs the same versions again`;
+  return /^\d+\.\d+\.\d+$/.test(laravel)
+    ? `  keep ${lock}: camis scaffold filament <dir> --laravel ${laravel} --lock ${lock} installs the same versions again`
+    : `  keep ${lock} and the Laravel skeleton's version (composer create-project took the newest of ${laravel}): camis scaffold filament <dir> --laravel <that exact version> --lock ${lock} installs the same versions again`;
 };
 
 export const scaffoldCommand = async (
@@ -648,6 +654,11 @@ export const scaffoldCommand = async (
   if (options?.lock !== undefined && options.versions?.filament !== undefined) {
     io.out("✗ scaffold takes --filament or --lock, not both: the lock decides Filament's version");
     return 1;
+  }
+  if (storage === "strapi" && options?.versions?.filament !== undefined) {
+    io.out(
+      `⚠ --filament ${options.versions.filament} is not used: the Strapi storage layout installs no Filament`,
+    );
   }
   const lock =
     options?.lock === undefined
@@ -686,7 +697,7 @@ export const scaffoldCommand = async (
   if (storage === "strapi") {
     io.out(`✓ scaffolded Laravel 12 (Strapi storage) at ${dir}`);
     io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
-    io.out(reproduceHint(dir));
+    io.out(reproduceHint(dir, versions.laravel));
     return 0;
   }
 
@@ -739,6 +750,6 @@ export const scaffoldCommand = async (
 
   io.out(`✓ scaffolded Laravel 12 + Filament v5 + Spatie at ${dir}`);
   io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
-  io.out(reproduceHint(dir));
+  io.out(reproduceHint(dir, versions.laravel));
   return 0;
 };
