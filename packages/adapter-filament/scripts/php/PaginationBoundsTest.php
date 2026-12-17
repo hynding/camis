@@ -56,5 +56,7 @@ class PaginationBoundsTest extends TestCase
         $this->assertCount(1, $this->page('pagination[limit]=99999999999999999999')['data']);
         $this->assertSame(100, $this->page('pagination[pageSize]=99999999999999999999')['meta']['pagination']['pageSize']);
         $this->assertCount(1, $this->page('pagination[page]=1')['data']);
+        // A page below the first is the first, however far below.
+        $this->assertCount(1, $this->page('pagination[page]=-99999999999999999999')['data']);
     }
 }
