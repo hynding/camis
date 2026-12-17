@@ -113,11 +113,58 @@ export const API_TS = `export default {
 `;
 
 /**
- * Strapi's middlewares as a new project lists them; with endpoint guards, their global middlewares
- * after strapi::errors (so an error is answered in Strapi's body): the one answering other origins
- * ahead of strapi::cors (so the app's CORS never answers for such an endpoint), the checks after it
- * (so a refusal carries the app's CORS headers) and ahead of strapi::body (so a refused body is
- * never parsed).
+ * strapi::security's koa-helmet options from the CAMIS_* variables the Filament target reads too,
+ * over Strapi's defaults (a value set here wins): an empty variable turns its header off, a value
+ * helmet would refuse (and so fail every answer) falls back to the strictest. CAMIS_HSTS_MAX_AGE
+ * unset keeps Strapi's own HSTS; 0 turns it off.
+ */
+const SECURITY_CONFIG = `const REFERRER_POLICIES = [
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'same-origin',
+  'origin',
+  'strict-origin',
+  'origin-when-cross-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+];
+
+const security = (env) => {
+  const referrer = String(env('CAMIS_REFERRER_POLICY', 'no-referrer'))
+    .split(',')
+    .map((policy) => policy.trim().toLowerCase())
+    .filter((policy) => policy !== '');
+  const frame = String(env('CAMIS_X_FRAME_OPTIONS', 'DENY')).trim().toLowerCase();
+  const config: Record<string, unknown> = {
+    xContentTypeOptions: env('CAMIS_X_CONTENT_TYPE_OPTIONS', 'nosniff') !== '',
+    referrerPolicy:
+      referrer.length === 0
+        ? false
+        : { policy: referrer.every((policy) => REFERRER_POLICIES.includes(policy)) ? referrer : ['no-referrer'] },
+    frameguard: frame === '' ? false : { action: frame === 'sameorigin' ? 'sameorigin' : 'deny' },
+  };
+  if (env('CAMIS_HSTS_MAX_AGE') !== undefined) {
+    const maxAge = env.int('CAMIS_HSTS_MAX_AGE', 0);
+    config.hsts =
+      Number.isFinite(maxAge) && maxAge > 0
+        ? {
+            maxAge,
+            includeSubDomains: env.bool('CAMIS_HSTS_INCLUDE_SUBDOMAINS', false),
+            preload: env.bool('CAMIS_HSTS_PRELOAD', false),
+          }
+        : false;
+  }
+  return config;
+};
+`;
+
+/**
+ * Strapi's middlewares as a new project lists them, but strapi::security set from the CAMIS_*
+ * variables and no strapi::poweredBy, so that no answer names the server; with endpoint guards,
+ * their global middlewares after strapi::errors (so an error is answered in Strapi's body): the one
+ * answering other origins ahead of strapi::cors (so the app's CORS never answers for such an
+ * endpoint), the checks after it (so a refusal carries the app's CORS headers) and ahead of
+ * strapi::body (so a refused body is never parsed).
  */
 export const middlewaresTs = ({
   cors,
@@ -125,12 +172,12 @@ export const middlewaresTs = ({
 }: {
   cors?: string;
   guards?: string;
-}): string => `export default [
+}): string => `${SECURITY_CONFIG}
+export default ({ env }) => [
   'strapi::logger',
   'strapi::errors',
-  'strapi::security',${cors === undefined ? "" : `\n  'global::${cors}',`}
+  { name: 'strapi::security', config: security(env) },${cors === undefined ? "" : `\n  'global::${cors}',`}
   'strapi::cors',${guards === undefined ? "" : `\n  'global::${guards}',`}
-  'strapi::poweredBy',
   'strapi::query',
   'strapi::body',
   'strapi::session',
