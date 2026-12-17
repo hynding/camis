@@ -41,7 +41,7 @@ describe("scalar fields", () => {
         name: "owner",
         relationKind: "manyToOne",
         target: "User",
-        onDelete: "cascade",
+        cascade: true,
       }).success,
     ).toBe(false);
     expect(componentField.safeParse({ type: "boolean", name: "on", maxLength: 1 }).success).toBe(
