@@ -83,7 +83,7 @@ describe("a relation path condition on the Filament target", () => {
   it("lists through whereHas, exactly, so a page counts only the caller's rows", () => {
     const model = generated().file("app/Models/Event.php");
     expect(model).toContain(
-      "$q->whereHas('property', function ($q) use ($user) { $q->where('properties.owner_id', '=', $user->id); });",
+      "$q->whereHas('property', function ($q) use ($user) { $q->where($q->qualifyColumn('owner_id'), '=', $user->id); });",
     );
   });
 });
@@ -91,16 +91,16 @@ describe("a relation path condition on the Filament target", () => {
 describe("toWhereNode over a relation path", () => {
   const ctx = whereContext(event, "laravel", false, types);
 
-  it("compiles to a whereHas on the relation, its column qualified by the target's table", () => {
+  it("compiles to a whereHas on the relation, its column the related query's own", () => {
     const node = toWhereNode(ownsEventProperty, ctx);
     expect(node).toEqual({
       kind: "has",
       relation: "property",
       join: { table: "properties", owner: "events", column: "property_id" },
-      node: { kind: "eq", column: "properties.owner_id", value: { kind: "userId" } },
+      node: { kind: "eq", column: "owner_id", value: { kind: "userId" } },
     });
     expect(renderEloquent(node!, "$q", "$user")).toBe(
-      "$q->whereHas('property', function ($q) use ($user) { $q->where('properties.owner_id', '=', $user->id); });",
+      "$q->whereHas('property', function ($q) use ($user) { $q->where($q->qualifyColumn('owner_id'), '=', $user->id); });",
     );
   });
 
