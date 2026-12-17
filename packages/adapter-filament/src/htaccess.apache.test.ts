@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -18,7 +19,16 @@ import { emitPublicHtaccess } from "./htaccess";
 // a request routed to index.php is answered with that file as it lies, which shows where it went.
 const APACHE = process.env.CAMIS_APACHE2 ?? "/usr/sbin/apache2";
 const MODULES = process.env.CAMIS_APACHE2_MODULES ?? "/usr/lib/apache2/modules";
-const PORT = 7483;
+// A port no other process holds, unless CAMIS_APACHE_PORT names one.
+const freePort = async (): Promise<number> => {
+  if (process.env.CAMIS_APACHE_PORT !== undefined) return Number(process.env.CAMIS_APACHE_PORT);
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const address = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  if (address === null || typeof address === "string") throw new Error("no free port");
+  return address.port;
+};
 const PNG = Buffer.from(
   "89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
     "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
@@ -30,13 +40,15 @@ const available = existsSync(APACHE) && existsSync(join(MODULES, "mod_rewrite.so
 describe.runIf(available)("public/.htaccess under Apache", () => {
   let root = "";
   let server: ChildProcess | undefined;
-  const url = (path: string) => `http://127.0.0.1:${PORT}${path}`;
+  let port = 0;
+  const url = (path: string) => `http://127.0.0.1:${port}${path}`;
 
   beforeAll(async () => {
+    port = await freePort();
     root = mkdtempSync(join(tmpdir(), "camis-apache-"));
     const pub = join(root, "public");
     const files: Record<string, string | Buffer> = {
-      ".htaccess": emitPublicHtaccess(["image", "file"]),
+      ".htaccess": emitPublicHtaccess(),
       "index.php": "<?php // the front controller\n",
       ".env.backup": "APP_KEY=secret",
       ".user.ini": "enable_post_data_reading = Off",
@@ -72,7 +84,7 @@ describe.runIf(available)("public/.htaccess under Apache", () => {
       join(root, "httpd.conf"),
       `ServerRoot "${root}"
 ServerName localhost
-Listen 127.0.0.1:${PORT}
+Listen 127.0.0.1:${port}
 ${user}LoadModule mpm_prefork_module ${MODULES}/mod_mpm_prefork.so
 LoadModule authz_core_module ${MODULES}/mod_authz_core.so
 LoadModule mime_module ${MODULES}/mod_mime.so
