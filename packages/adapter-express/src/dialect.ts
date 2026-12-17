@@ -13,6 +13,7 @@ export interface DialectSpec {
   clientDb: string; // the `drizzle(...)` expression body
   configCredentials: string; // dbCredentials block for drizzle.config.ts
   timestamp: (col: string) => { expr: string; import: string }; // created_at/updated_at column
+  anyColumn: string; // the column type a reference to its own table states
 }
 
 export const DIALECTS: Record<Dialect, DialectSpec> = {
@@ -29,6 +30,7 @@ export const DIALECTS: Record<Dialect, DialectSpec> = {
     clientDb: `drizzle(new Database(process.env.DB_FILE_NAME ?? "./data.db"), { schema })`,
     configCredentials: `dbCredentials: { url: process.env.DB_FILE_NAME ?? "./data.db" }`,
     timestamp: (c) => ({ expr: `integer("${c}", { mode: "timestamp" })`, import: "integer" }),
+    anyColumn: "AnySQLiteColumn",
   },
   pgsql: {
     dialect: "pgsql",
@@ -43,6 +45,7 @@ export const DIALECTS: Record<Dialect, DialectSpec> = {
     clientDb: `drizzle(postgres(process.env.DATABASE_URL ?? ""), { schema })`,
     configCredentials: `dbCredentials: { url: process.env.DATABASE_URL ?? "" }`,
     timestamp: (c) => ({ expr: `timestamp("${c}")`, import: "timestamp" }),
+    anyColumn: "AnyPgColumn",
   },
   mysql: {
     dialect: "mysql",
@@ -57,5 +60,6 @@ export const DIALECTS: Record<Dialect, DialectSpec> = {
     clientDb: `drizzle(mysql.createPool(process.env.DATABASE_URL ?? ""), { schema, mode: "default" })`,
     configCredentials: `dbCredentials: { url: process.env.DATABASE_URL ?? "" }`,
     timestamp: (c) => ({ expr: `timestamp("${c}")`, import: "timestamp" }),
+    anyColumn: "AnyMySqlColumn",
   },
 };

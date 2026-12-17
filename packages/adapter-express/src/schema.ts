@@ -4,7 +4,7 @@ import { DIALECTS, type Dialect } from "./dialect";
 import { column, isSupportedField } from "./fields";
 import { expressNames, snakeColumn } from "./names";
 import { linkColumns, linkTable, type MorphLinks } from "./morphs";
-import type { ResolvedRelations } from "./relations";
+import { referencesItself, type ResolvedRelations } from "./relations";
 
 const snakePath = (path: string[]): string => path.map(snakeColumn).join("_");
 
@@ -29,6 +29,7 @@ export const emitSchemaFile = (
   const ts1 = spec.timestamp("created_at");
   const ts2 = spec.timestamp("updated_at");
   const importNames = new Set<string>([spec.tableFn, ...spec.idImports, ts1.import, ts2.import]);
+  if (cts.some(referencesItself)) importNames.add(`type ${spec.anyColumn}`);
   let hasRelations = false;
   const blocks: string[] = [];
 
