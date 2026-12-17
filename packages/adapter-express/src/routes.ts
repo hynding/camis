@@ -43,9 +43,8 @@ export const emitRoutes = (
   const own = links === "own";
   const linkKeys = ct.fields
     .filter((f) => f.type === "polymorphicRelation")
-    .map((f) => `, "${snakeColumn(f.name)}"`)
-    .join("");
-  const writable = own ? `${cols}${linkKeys}` : cols;
+    .map((f) => `"${snakeColumn(f.name)}"`);
+  const writable = own ? [cols, ...linkKeys].filter((list) => list !== "").join(", ") : cols;
 
   const hasAi = aiSet.size > 0;
   const secured = options.secured === true;
