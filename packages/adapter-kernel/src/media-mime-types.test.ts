@@ -19,7 +19,6 @@ describe("mediaMimeTypesGaps", () => {
         components: [
           {
             name: "Receipt",
-            category: "shared",
             fields: [{ type: "media", name: "copy", mimeTypes: ["application/pdf"] }],
           },
         ],
