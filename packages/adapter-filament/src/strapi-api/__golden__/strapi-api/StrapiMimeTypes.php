@@ -35,6 +35,23 @@ final class StrapiMimeTypes
         'text/javascript', 'application/javascript', 'application/x-javascript', 'application/ecmascript', 'text/ecmascript',
     ];
 
+    /** An extension a file may be stored under as the client named it: short, plain letters and digits. */
+    private const PLAIN_EXTENSION = '/^[a-z0-9]{1,16}$/D';
+
+    /**
+     * Formats whose signature is their container's: an Office or OpenDocument file is a ZIP, an
+     * older Office file a compound document, so the name tells which.
+     */
+    private const CONTAINERS = [
+        'application/zip' => ['docx', 'docm', 'xlsx', 'xlsm', 'pptx', 'pptm', 'odt', 'ods', 'odp', 'odg', 'epub', 'zip'],
+        'application/x-ole-storage' => ['doc', 'xls', 'ppt', 'msg'],
+        'application/cdfv2' => ['doc', 'xls', 'ppt', 'msg'],
+        'application/vnd.ms-office' => ['doc', 'xls', 'ppt', 'msg'],
+    ];
+
+    /** Types that are text, besides text/*, which libmagic reads as plain text. */
+    private const TEXTUAL = ['application/json', 'application/ld+json', 'application/xml', 'application/rtf', 'application/x-yaml', 'application/yaml', 'application/toml', 'application/x-subrip'];
+
     /** A name the files table holds: Strapi's column is a varchar(255). */
     private const LONGEST_NAME = 255;
 
@@ -73,6 +90,8 @@ final class StrapiMimeTypes
                 return "File name '{$name}' is not allowed";
             }
             foreach (array_slice(explode('.', $name), 1) as $extension) {
+                // A host may drop the spaces after a name, as Windows does: x.php is still a script.
+                $extension = rtrim($extension, " \t\n\r\0\x0B");
                 if (preg_match(self::EXECUTABLE, $extension) === 1) {
                     return "File extension '.{$extension}' is not allowed";
                 }
@@ -103,6 +122,50 @@ final class StrapiMimeTypes
         }
 
         return $extension === '' ? 'A file without an extension is not allowed' : "File extension '.{$extension}' does not match the file's content";
+    }
+
+    /**
+     * The extension (lower case, no dot, '' for none) a file is stored under, which a server sends
+     * it by: the client's when it is a short plain one its content can be (any, for content no
+     * signature settles), else the first of the detected type's own, or txt for text. Null when it
+     * can be none of these: refused.
+     */
+    public static function storedExtension(string $clientExtension, ?string $sniffed): ?string
+    {
+        $extension = strtolower($clientExtension);
+        $plain = preg_match(self::PLAIN_EXTENSION, $extension) === 1;
+        $types = MimeTypes::getDefault();
+        $detected = $sniffed === null || str_starts_with($sniffed, 'text/') || in_array($sniffed, self::UNDETECTED, true) ? null : $sniffed;
+        if ($detected !== null) {
+            $own = $types->getExtensions($detected);
+            if ($plain && (in_array($extension, $own, true) || self::holds($detected, $extension))) {
+                return $extension;
+            }
+            foreach ($own as $candidate) {
+                if (preg_match(self::PLAIN_EXTENSION, $candidate) === 1 && self::nameRefusal('x.'.$candidate) === null) {
+                    return $candidate;
+                }
+            }
+
+            return $plain ? $extension : null;
+        }
+        $text = $sniffed !== null && str_starts_with($sniffed, 'text/');
+        if ($extension === '') {
+            return '';
+        }
+        if (! $plain) {
+            return $text ? 'txt' : null;
+        }
+        $named = $types->getMimeTypes($extension);
+        $namesText = array_filter($named, static fn (string $type): bool => str_starts_with($type, 'text/') || in_array($type, self::TEXTUAL, true)) !== [];
+
+        return $text && $named !== [] && ! $namesText ? 'txt' : $extension;
+    }
+
+    /** Whether a container format's signature ($detected) is the file a name of $extension holds. */
+    private static function holds(string $detected, string $extension): bool
+    {
+        return isset(self::CONTAINERS[$detected]) && in_array($extension, self::CONTAINERS[$detected], true);
     }
 
     /** The type a browser runs that the upload says, is named as, or holds; null for none. */

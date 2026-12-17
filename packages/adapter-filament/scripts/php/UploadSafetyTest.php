@@ -161,16 +161,18 @@ class UploadSafetyTest extends TestCase
         $zip = "PK\x05\x06".str_repeat("\0", 18);
         $this->upload($long, "plain words\n")->assertCreated()->assertJsonPath('0.ext', '.txt')->assertJsonPath('0.name', $long);
         $this->upload('a.'.str_repeat('é', 200), $zip)->assertCreated()->assertJsonPath('0.ext', '.zip');
-        $this->upload('report.pdf', $zip)->assertCreated()->assertJsonPath('0.ext', '.zip');
+        $this->upload('backup.mp3', $zip)->assertCreated()->assertJsonPath('0.ext', '.zip');
         $this->upload('notes.docx', $zip)->assertCreated()->assertJsonPath('0.ext', '.docx');
-        $this->upload('scan.pdf', "not a pdf\n")->assertCreated()->assertJsonPath('0.ext', '.txt');
+        $this->upload('song.mp3', "not audio\n")->assertCreated()->assertJsonPath('0.ext', '.txt');
+        // A PDF may be an image's type too, so a PDF name on other content is refused, as an image's is.
+        $this->assertRefused($this->upload('report.pdf', $zip), "File extension '.pdf' does not match the file's content");
         $this->upload('model.stl', random_bytes(64)."\0\x01\x02")->assertCreated()->assertJsonPath('0.ext', '.stl');
         $this->assertRefused($this->upload('blob.'.str_repeat('y', 40), "\0\x01\x02".random_bytes(64)), 'File extension is not allowed');
         $this->assertRefused($this->upload('x.php ', '<?php echo 1;'), "File extension '.php' is not allowed");
         $this->assertRefused($this->upload('x.php.', '<?php echo 1;'), "File extension '.php' is not allowed");
         $names = $this->storedNames($root);
-        $this->assertCount(7, $names);
-        $this->assertSame(7, File::query()->count());
+        $this->assertCount(6, $names);
+        $this->assertSame(6, File::query()->count());
         // An image is never stored under another name: one named as anything else is refused.
         $this->assertRefused($this->upload('a.'.str_repeat('x', 40), self::png()));
         foreach (File::query()->get() as $file) {
