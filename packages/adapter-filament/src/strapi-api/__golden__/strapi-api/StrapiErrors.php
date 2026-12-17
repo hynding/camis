@@ -79,14 +79,20 @@ class StrapiErrors
      * than failed on its own: SQLSTATE class 21 (cardinality), 22 (a value that does not fit), 23 (a
      * constraint), 42 (a query the input made invalid, such as PostgreSQL comparing text with a
      * number) or 44 (a view's check). Any other (08 a lost connection, 40 a deadlock, 53 no room,
-     * 57 a shutdown, HY000 a locked SQLite file, a driver's own code) is the database failing.
+     * 57 a shutdown, HY000 a locked SQLite file, a driver's own code) is the database failing, as is
+     * a table or column the schema lacks (SCHEMA_BEHIND), the deployment's to fix by migrating, as
+     * SQLite's "no such table" (HY000) already says.
      */
     private static function refusesTheRequest(QueryException $e): bool
     {
         $state = (string) ($e->errorInfo[0] ?? $e->getCode());
 
-        return in_array(substr($state, 0, 2), ['21', '22', '23', '42', '44'], true) && strlen($state) === 5;
+        return in_array(substr($state, 0, 2), ['21', '22', '23', '42', '44'], true) && strlen($state) === 5
+            && ! in_array(strtoupper($state), self::SCHEMA_BEHIND, true);
     }
+
+    /** A missing table or column: MySQL's 42S02 and 42S22, PostgreSQL's 42P01 and 42703. */
+    private const SCHEMA_BEHIND = ['42S02', '42S22', '42P01', '42703'];
 
     /**
      * Handler::render() rewrites certain framework exceptions (a missing Eloquent model, a failed
