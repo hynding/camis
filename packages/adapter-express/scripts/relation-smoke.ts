@@ -90,9 +90,9 @@ const run = async (dialect: Dialect): Promise<void> => {
     const alice = as(await login("alice@example.com"));
     const bob = as(await login("bob@example.com"));
 
-    const mine = id(await alice("POST", "/properties", { name: "Alice House", ownerId: 1 }));
-    const theirs = id(await bob("POST", "/properties", { name: "Bob House", ownerId: 2 }));
-    const nobodys = id(await alice("POST", "/properties", { name: "Empty", ownerId: null }));
+    const mine = id(await alice("POST", "/properties", { name: "Alice House", owner_id: 1 }));
+    const theirs = id(await bob("POST", "/properties", { name: "Bob House", owner_id: 2 }));
+    const nobodys = id(await alice("POST", "/properties", { name: "Empty", owner_id: null }));
     const made = await alice("POST", "/events", { title: "alice day", property_id: mine });
     if (made.status !== 201) fail(`create at an owned property → ${made.status}`);
     const aliceEvent = id(made);
@@ -139,7 +139,7 @@ const run = async (dialect: Dialect): Promise<void> => {
       fail(`a refused move changed the event: ${JSON.stringify(still.body)}`);
 
     // A property changing hands takes its events with it.
-    if ((await bob("PATCH", `/properties/${theirs}`, { ownerId: 1 })).status !== 200)
+    if ((await bob("PATCH", `/properties/${theirs}`, { owner_id: 1 })).status !== 200)
       fail("bob gives his property away");
     if (
       JSON.stringify(titles(await alice("GET", "/events"))) !==
