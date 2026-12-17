@@ -33,8 +33,12 @@ const dependentsByTarget = (doc: IrDocument): Map<string, Dependent[]> => {
   return out;
 };
 
+const builtinUser = (doc: IrDocument, type: string): boolean =>
+  doc.contentTypes.some((ct) => ct.name === type && ct.builtin === "user");
+
 /**
- * The relations whose restrict or cascade the Filament target cannot honour: on Strapi's storage
+ * The relations whose restrict or cascade the Filament target cannot honour: one to the built-in
+ * user, whose model the app owns (on Laravel's storage layout); on Strapi's storage
  * layout links are rows of a link table, and where the linked type keeps a row per version or locale
  * (`removable`) a row is deleted whenever a draft is published or discarded, which is no delete of
  * the entry.
@@ -45,19 +49,28 @@ export const onDeleteGaps = (
   removable: (type: string) => boolean,
 ): CapabilityGap[] =>
   [...dependentsByTarget(doc)].flatMap(([target, dependents]) =>
-    storage === "strapi" || removable(target)
+    storage === "laravel" && builtinUser(doc, target)
       ? dependents.map(
           (d): CapabilityGap => ({
             feature: "onDelete",
             location: d.location,
             severity: "error",
-            message:
-              storage === "strapi"
-                ? `"${d.location.field}" states onDelete: ${d.onDelete}, which Strapi's storage layout, linking entries through a link table, cannot apply`
-                : `"${d.location.field}" states onDelete: ${d.onDelete}, but "${target}" keeps a row per version or locale, deleted on publishing or discarding a draft, so a row's delete is not its entry's`,
+            message: `"${d.location.field}" states onDelete: ${d.onDelete} on the built-in user, whose model is the app's own (app/Models/User.php), which camis does not generate: an account's delete would neither be refused with 409 nor delete its dependents through their models (state setNull, or delete them first in a hook)`,
           }),
         )
-      : [],
+      : storage === "strapi" || removable(target)
+        ? dependents.map(
+            (d): CapabilityGap => ({
+              feature: "onDelete",
+              location: d.location,
+              severity: "error",
+              message:
+                storage === "strapi"
+                  ? `"${d.location.field}" states onDelete: ${d.onDelete}, which Strapi's storage layout, linking entries through a link table, cannot apply`
+                  : `"${d.location.field}" states onDelete: ${d.onDelete}, but "${target}" keeps a row per version or locale, deleted on publishing or discarding a draft, so a row's delete is not its entry's`,
+            }),
+          )
+        : [],
   );
 
 /** The trait and `dependents()` the linked type's model takes, if any relation restricts or cascades it. */
