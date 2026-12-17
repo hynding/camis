@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:net";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -238,13 +239,26 @@ echo json_encode(require __DIR__.'/camis-http.php');
   });
 });
 
+// A port no other process holds, unless CAMIS_PHP_SERVE_PORT names one.
+const freePort = async (): Promise<number> => {
+  if (process.env.CAMIS_PHP_SERVE_PORT !== undefined)
+    return Number(process.env.CAMIS_PHP_SERVE_PORT);
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const address = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  if (address === null || typeof address === "string") throw new Error("no free port");
+  return address.port;
+};
+
 // An answer PHP sends before Laravel can (a failure while the app is made, a fatal error) has the
 // headers CamisBootstrap sends as bootstrap/app.php hands it the app, and no X-Powered-By.
 describe.runIf(hasPhp())("the headers sent before the app answers", () => {
-  const PORT = 7481;
+  let PORT = 0;
   let dir = "";
   let server: ChildProcess | undefined;
   beforeAll(async () => {
+    PORT = await freePort();
     dir = mkdtempSync(join(tmpdir(), "camis-early-"));
     writeFileSync(join(dir, "CamisBootstrap.php"), emitCamisBootstrap());
     writeFileSync(
