@@ -160,7 +160,11 @@ describe("users-permissions routes", () => {
       "private const PER_ACCOUNT = ['password-change', 'account-deletion'];",
     );
     expect(limits).toContain("'user:'.$user->getAuthIdentifier()");
-    expect(limits).toContain("'ip:'.$request->ip()");
+    // The address only by an HMAC under APP_KEY, never in the clear (#131).
+    expect(limits).toContain("self::keyedAddress((string) $request->ip())");
+    expect(limits).toContain("return 'ip:'.self::keyed($address);");
+    expect(limits).toContain("hash_hmac('sha256', $value, $secret)");
+    expect(limits).not.toContain("'ip:'.$request->ip()");
     expect(content("app/Http/Middleware/StrapiThrottle.php")).toContain(
       "StrapiRateLimits::attempt($request, $group)",
     );
@@ -172,7 +176,8 @@ describe("users-permissions routes", () => {
   it("keys sign-in, recovery and confirmation by address and the name, under a ceiling", () => {
     const limits = content("app/Support/StrapiRateLimits.php");
     expect(limits).toContain("private const NAMED = ['sign-in', 'recovery', 'confirmation'];");
-    expect(limits).toContain("substr(hash('sha256', self::folded($identifier)), 0, 32)");
+    expect(limits).toContain("$name = self::keyed(self::folded($identifier));");
+    expect(limits).not.toContain("hash('sha256'");
     expect(limits).not.toContain("account:");
     expect(limits).toContain(
       "public static function refuseNamed(Request $request, string $group, string $identifier): void",

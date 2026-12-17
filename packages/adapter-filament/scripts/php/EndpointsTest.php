@@ -4,35 +4,59 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Hooks\Contracts\MemoAuditMiddleware;
 use App\Hooks\Contracts\MemoCountEndpoint;
 use App\Hooks\Contracts\MemoPinEndpoint;
+use App\Hooks\MemoAudit;
 use App\Hooks\MemoCount;
 use App\Hooks\MemoPin;
 use App\Models\Memo;
 use App\Models\User;
 use App\Support\StrapiApiTokens;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Closure;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
 /**
  * IR endpoints, Strapi's custom routes (the author-role fixture's MemoPin, which the authenticated
  * role lists, and the public MemoCount): the route reaches its hand-written handler with the path's
- * params, only for a role that lists it, and a public one for anyone. CI's author-role job copies
- * this into tests/Feature.
+ * params, only for a role that lists it, and a public one for anyone; MemoPin's middleware
+ * (MemoAudit) wraps its handler once the role is checked. CI's author-role job copies this into
+ * tests/Feature.
  */
 class EndpointsTest extends TestCase
 {
     use RefreshDatabase;
+
+    /** What reached the middleware and the handler, in order. */
+    public static array $reached = [];
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->seed(\Database\Seeders\RolePermissionSeeder::class);
         // The handlers a project writes in place of the seeded ones.
+        self::$reached = [];
+        $this->app->bind(MemoAudit::class, fn () => new class implements MemoAuditMiddleware {
+            public function handle(Request $request, Closure $next): Response
+            {
+                EndpointsTest::$reached[] = 'middleware';
+                if ($request->header('X-Refuse') !== null) {
+                    return response()->json(['refused' => true], 409);
+                }
+                $response = $next($request);
+                $response->headers->set('X-Memo-Audit', 'seen');
+
+                return $response;
+            }
+        });
         $this->app->bind(MemoPin::class, fn () => new class implements MemoPinEndpoint {
             public function handle(Request $request): mixed
             {
+                EndpointsTest::$reached[] = 'handler';
+
                 return ['data' => ['pinned' => $request->route('id'), 'by' => $request->user()?->username]];
             }
         });
@@ -87,5 +111,28 @@ class EndpointsTest extends TestCase
         Memo::create(['title' => 'One']);
         $this->getJson('/api/memos/count')->assertOk()->assertExactJson(['data' => 1]);
         $this->asClient('not-a-token')->getJson('/api/memos/count')->assertOk();
+    }
+
+    public function test_an_endpoint_s_middleware_wraps_its_handler(): void
+    {
+        $this->asClient($this->jwt('authenticated'))->postJson('/api/memos/abc/pin')
+            ->assertOk()->assertHeader('X-Memo-Audit', 'seen')
+            ->assertExactJson(['data' => ['pinned' => 'abc', 'by' => 'authenticated']]);
+        $this->assertSame(['middleware', 'handler'], self::$reached);
+    }
+
+    public function test_an_endpoint_s_middleware_may_answer_in_place_of_its_handler(): void
+    {
+        $this->asClient($this->jwt('authenticated'))->withHeader('X-Refuse', '1')
+            ->postJson('/api/memos/abc/pin')->assertStatus(409)->assertExactJson(['refused' => true]);
+        $this->assertSame(['middleware'], self::$reached);
+    }
+
+    public function test_a_caller_whose_role_does_not_list_it_never_reaches_its_middleware(): void
+    {
+        $this->assertContains($this->postJson('/api/memos/abc/pin')->status(), [401, 403]);
+        \Spatie\Permission\Models\Role::findOrCreate('reader');
+        $this->asClient($this->jwt('reader'))->postJson('/api/memos/abc/pin')->assertForbidden();
+        $this->assertSame([], self::$reached);
     }
 }

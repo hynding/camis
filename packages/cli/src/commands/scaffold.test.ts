@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { NOTHING_MIRRORED } from "../io";
 import type { Io } from "../io";
 import {
   patchBootstrapApp,
+  patchBootstrapEarly,
+  patchBootstrapForCamis,
   patchBootstrapGraphql,
   patchBootstrapExceptions,
   patchBootstrapEndpointCors,
@@ -15,6 +18,7 @@ import {
   patchUserModel,
   scaffoldCommand,
   setAppName,
+  warnUnpatchedEarly,
   warnUnpatchedEndpointCors,
   warnUnpatchedHttpSecurity,
 } from "./scaffold";
@@ -60,7 +64,7 @@ const fakeIo = (opts: {
       return Promise.resolve();
     },
     materialize: () => Promise.resolve(),
-    copyDir: () => Promise.resolve(),
+    mirror: () => Promise.resolve(NOTHING_MIRRORED),
     makeDir: (p) => {
       madeDirs.push(p);
       return Promise.resolve();
@@ -490,6 +494,141 @@ describe("patchBootstrapHttpSecurity", () => {
   });
 });
 
+// Debug is turned off and the response headers are hooked up before any provider registers, so a
+// provider that fails to register never answers with Laravel's debug page, and every answer gets the
+// headers: the admin panel's, Laravel's own, its failures'. bootstrap/app.php is the one file every
+// request runs before the providers.
+// What camis scaffold writes into bootstrap/app.php, as one function a hand-written scaffold (CI's
+// jobs) calls too, so none misses a patch the CLI applies (the early one was missed: #147).
+describe("patchBootstrapForCamis", () => {
+  const WHOLE = [
+    "routes/api.php",
+    "StrapiErrors::class",
+    "StrapiEndpointCors::answers",
+    "CamisSecurityHeaders::class",
+    "CamisBootstrap::register($app)",
+    "Integration::handles(",
+    "routes/transfer.php",
+    "routes/graphql.php",
+  ];
+  it("applies every patch camis scaffold applies, once", () => {
+    const patched = patchBootstrapForCamis(STOCK_BOOTSTRAP, { storage: "strapi", graphql: true });
+    if (!patched.ok) throw new Error(patched.error);
+    for (const part of WHOLE) expect(patched.source, part).toContain(part);
+    expect(patchBootstrapForCamis(patched.source, { storage: "strapi", graphql: true })).toEqual(
+      patched,
+    );
+  });
+  it("leaves the api routes to install:api on the laravel layout, and GraphQL's out unless asked", () => {
+    const patched = patchBootstrapForCamis(STOCK_BOOTSTRAP, { storage: "laravel", graphql: false });
+    if (!patched.ok) throw new Error(patched.error);
+    expect(patched.source).not.toContain("routes/api.php");
+    expect(patched.source).not.toContain("routes/graphql.php");
+    expect(patched.source).toContain("CamisBootstrap::register($app)");
+  });
+  it("says which patch did not apply, rather than writing a part-patched file", () => {
+    expect(
+      patchBootstrapForCamis(
+        STOCK_BOOTSTRAP.replace(
+          "        //\n    })\n    ->withExceptions",
+          "    })\n    ->withExceptions",
+        ),
+        {
+          storage: "laravel",
+          graphql: true,
+        },
+      ),
+    ).toEqual({
+      ok: false,
+      error: "`->withMiddleware(...)` is not the stock Laravel 12 form",
+    });
+    expect(
+      patchBootstrapForCamis(
+        STOCK_BOOTSTRAP.replace("})->create();", "})\n    ->create();\n// ->create();"),
+        {
+          storage: "laravel",
+          graphql: true,
+        },
+      ),
+    ).toEqual({ ok: false, error: "no single `return Application::configure(` … `->create();`" });
+  });
+});
+
+describe("patchBootstrapEarly", () => {
+  const HOOK = "\\App\\Support\\CamisBootstrap::register($app);";
+  it("hands the application to CamisBootstrap once it exists, before it is returned", () => {
+    const patched = patchBootstrapEarly(STOCK_BOOTSTRAP);
+    expect(patched).toContain("$app = Application::configure(basePath: dirname(__DIR__))");
+    expect(patched).not.toContain("return Application::configure(");
+    expect(patched).toContain("if (class_exists(\\App\\Support\\CamisBootstrap::class)) {");
+    expect(patched).toContain(HOOK);
+    expect(patched.indexOf("->create();")).toBeLessThan(patched.indexOf(HOOK));
+    expect(patched.trimEnd().endsWith("return $app;")).toBe(true);
+  });
+  it("is idempotent, and keeps every other camis patch", () => {
+    const others = patchBootstrapHttpSecurity(
+      patchBootstrapEndpointCors(patchBootstrapMiddleware(patchBootstrapApp(STOCK_BOOTSTRAP))),
+    );
+    const once = patchBootstrapEarly(others);
+    expect(patchBootstrapEarly(once)).toBe(once);
+    expect(once).toContain("CamisSecurityHeaders::class");
+    expect(once).toContain("routes/api.php");
+  });
+  it("leaves a bootstrap without one `return Application::configure(` and one `->create();` unchanged", () => {
+    const twice = `${STOCK_BOOTSTRAP}// ->create();\n`;
+    expect(patchBootstrapEarly(twice)).toBe(twice);
+    const assigned = STOCK_BOOTSTRAP.replace("return Application", "$built = Application");
+    expect(patchBootstrapEarly(assigned)).toBe(assigned);
+  });
+  it("is part of every scaffold", async () => {
+    for (const storage of ["laravel", "strapi"] as const) {
+      const { io, written, lines } = fakeIo({
+        files: {
+          "/proj/app/app/Models/User.php": STOCK_USER,
+          "/proj/app/app/Providers/Filament/AdminPanelProvider.php": STOCK_PANEL,
+          "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP,
+          "/proj/app/bootstrap/providers.php": STOCK_PROVIDERS,
+        },
+      });
+      expect(await scaffoldCommand("filament", "app", io, { storage })).toBe(0);
+      expect(written["/proj/app/bootstrap/app.php"]).toContain(HOOK);
+      expect(lines).toContain(
+        "✓ patched bootstrap/app.php to turn debug off outside development and send the security headers on every answer, before any provider registers",
+      );
+    }
+  });
+});
+
+describe("warnUnpatchedEarly", () => {
+  const result = (paths: string[]) => ({
+    files: paths.map((path) => ({ path, content: "" })),
+    manifest: { generator: "camis", files: [] },
+    gaps: { target: "filament", gaps: [] },
+  });
+  const EARLY = "app/Support/CamisBootstrap.php";
+
+  it("warns, with the lines to add, when bootstrap/app.php does not hand the app to CamisBootstrap", async () => {
+    const { io, lines } = fakeIo({ files: { "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP } });
+    await warnUnpatchedEarly(io, result([EARLY]), "/proj/app");
+    const output = lines.join("\n");
+    expect(output).toContain(
+      "⚠ filament: /proj/app/bootstrap/app.php does not hand the app to CamisBootstrap, so debug follows APP_DEBUG in production and only API answers carry the security headers.",
+    );
+    expect(output).toContain("\\App\\Support\\CamisBootstrap::register($app);");
+  });
+  it("is quiet once patched, before the app is scaffolded, and when no such file is emitted", async () => {
+    for (const [files, paths] of [
+      [{ "/proj/app/bootstrap/app.php": patchBootstrapEarly(STOCK_BOOTSTRAP) }, [EARLY]],
+      [{}, [EARLY]],
+      [{ "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP }, []],
+    ] as const) {
+      const { io, lines } = fakeIo({ files });
+      await warnUnpatchedEarly(io, result([...paths]), "/proj/app");
+      expect(lines).toEqual([]);
+    }
+  });
+});
+
 describe("warnUnpatchedHttpSecurity", () => {
   const result = (paths: string[]) => ({
     files: paths.map((path) => ({ path, content: "" })),
@@ -873,5 +1012,146 @@ describe("scaffoldCommand — storage strapi", () => {
     const code = await scaffoldCommand("filament", "app", io);
     expect(code).toBe(0);
     expect(calls).toHaveLength(6);
+  });
+});
+
+// #147: the scaffold resolved Laravel ^12 and Filament ^5 at run time, so two scaffolds of one
+// project could differ. A version can be pinned, and a lock from an earlier scaffold reproduced.
+describe("scaffoldCommand — pinned and locked versions", () => {
+  const appFiles = {
+    "/proj/app/app/Models/User.php": STOCK_USER,
+    "/proj/app/app/Providers/Filament/AdminPanelProvider.php": STOCK_PANEL,
+    "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP,
+  };
+  const lockOf = (...names: string[]): string =>
+    JSON.stringify({ packages: names.map((name) => ({ name, version: "v1.0.0" })) });
+  const FULL_LOCK = lockOf(
+    "laravel/framework",
+    "filament/filament",
+    "laravel/sanctum",
+    "spatie/laravel-permission",
+  );
+
+  it("takes the Laravel skeleton and Filament at the versions given", async () => {
+    const { io, calls } = fakeIo({ files: appFiles });
+    const code = await scaffoldCommand("filament", "app", io, {
+      versions: { laravel: "12.4.1", filament: "5.0.3" },
+    });
+    expect(code).toBe(0);
+    expect(calls[0]!.args).toEqual([
+      "create-project",
+      "laravel/laravel:12.4.1",
+      "/proj/app",
+      "--no-interaction",
+    ]);
+    expect(calls[1]!.args).toEqual(["require", "filament/filament:5.0.3", "--no-interaction"]);
+  });
+
+  it("installs exactly the packages a lock names, and puts that lock back after the artisan steps", async () => {
+    const { io, calls, written, lines } = fakeIo({
+      files: {
+        ...appFiles,
+        "/locks/composer.lock": FULL_LOCK,
+        "/locks/composer.json": '{"require":{}}',
+      },
+    });
+    const code = await scaffoldCommand("filament", "app", io, { lock: "/locks/composer.lock" });
+    expect(code).toBe(0);
+    expect(calls.map((c) => [c.cmd, ...c.args].join(" "))).toEqual([
+      "composer create-project laravel/laravel:^12 /proj/app --no-interaction",
+      "composer install --no-interaction",
+      "php artisan filament:install --panels --no-interaction",
+      "php artisan install:api --no-interaction",
+      "php artisan vendor:publish --provider=Spatie\\Permission\\PermissionServiceProvider --no-interaction",
+      "composer install --no-interaction",
+    ]);
+    expect(calls.some((c) => c.args[0] === "require")).toBe(false);
+    expect(written["/proj/app/composer.lock"]).toBe(FULL_LOCK);
+    expect(written["/proj/app/composer.json"]).toBe('{"require":{}}');
+    expect(lines).toContain("✓ installed the packages /locks/composer.lock names");
+  });
+
+  it("refuses a lock without a package the target needs, or without its composer.json, before running anything", async () => {
+    const cases: [Record<string, string>, { graphql?: boolean; storage?: "strapi" }, string][] = [
+      [
+        { "/locks/composer.lock": lockOf("laravel/framework"), "/locks/composer.json": "{}" },
+        {},
+        "✗ /locks/composer.lock does not lock filament/filament, laravel/sanctum, spatie/laravel-permission, which this scaffold needs",
+      ],
+      [
+        { "/locks/composer.lock": FULL_LOCK, "/locks/composer.json": "{}" },
+        { graphql: true },
+        "✗ /locks/composer.lock does not lock webonyx/graphql-php, which this scaffold needs",
+      ],
+      [
+        { "/locks/composer.lock": lockOf("laravel/framework"), "/locks/composer.json": "{}" },
+        { storage: "strapi" },
+        "✗ /locks/composer.lock does not lock firebase/php-jwt, visus/cuid2, which this scaffold needs",
+      ],
+      [
+        { "/locks/composer.lock": FULL_LOCK },
+        {},
+        "✗ cannot read /locks/composer.json, which a lock is installed with",
+      ],
+      [
+        { "/locks/composer.lock": "not json", "/locks/composer.json": "{}" },
+        {},
+        "✗ /locks/composer.lock is not a Composer lock file",
+      ],
+    ];
+    for (const [files, options, message] of cases) {
+      const { io, calls, lines } = fakeIo({ files: { ...appFiles, ...files } });
+      expect(
+        await scaffoldCommand("filament", "app", io, { ...options, lock: "/locks/composer.lock" }),
+      ).toBe(1);
+      expect(lines).toContain(message);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("refuses a Filament version beside a lock, which decides it", async () => {
+    const { io, calls, lines } = fakeIo({ files: appFiles });
+    const code = await scaffoldCommand("filament", "app", io, {
+      lock: "/locks/composer.lock",
+      versions: { filament: "5.0.3" },
+    });
+    expect(code).toBe(1);
+    expect(lines).toContain(
+      "✗ scaffold takes --filament or --lock, not both: the lock decides Filament's version",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("says how to scaffold the same versions again", async () => {
+    const { io, lines } = fakeIo({ files: appFiles });
+    expect(await scaffoldCommand("filament", "app", io)).toBe(0);
+    expect(lines).toContain(
+      "  keep app/composer.lock and the Laravel skeleton's version (composer create-project took the newest of ^12): camis scaffold filament <dir> --laravel <that exact version> --lock app/composer.lock installs the same versions again",
+    );
+  });
+
+  it("names an exact Laravel skeleton version in that line when one was given", async () => {
+    const { io, lines } = fakeIo({ files: appFiles });
+    expect(await scaffoldCommand("filament", "app", io, { versions: { laravel: "12.4.1" } })).toBe(
+      0,
+    );
+    expect(lines).toContain(
+      "  keep app/composer.lock: camis scaffold filament <dir> --laravel 12.4.1 --lock app/composer.lock installs the same versions again",
+    );
+  });
+
+  // The Strapi storage layout installs no Filament, so a Filament version would be dropped unsaid.
+  it("says a Filament version does nothing on the Strapi storage layout", async () => {
+    const { io, lines, calls } = fakeIo({ files: appFiles });
+    expect(
+      await scaffoldCommand("filament", "app", io, {
+        storage: "strapi",
+        versions: { filament: "5.0.3" },
+      }),
+    ).toBe(0);
+    expect(lines).toContain(
+      "⚠ --filament 5.0.3 is not used: the Strapi storage layout installs no Filament",
+    );
+    expect(calls.some((c) => c.args.some((a) => a.startsWith("filament/filament")))).toBe(false);
   });
 });

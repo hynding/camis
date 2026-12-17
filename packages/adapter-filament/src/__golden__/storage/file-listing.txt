@@ -30,6 +30,7 @@ overwrite app/Policies/ConsumablePolicy.php
 overwrite app/Policies/NotePolicy.php
 overwrite app/Policies/TaskPolicy.php
 overwrite app/Policies/TransactionPolicy.php
+overwrite app/Support/CamisBootstrap.php
 overwrite app/Support/Ring1.php
 overwrite app/Support/StrapiComponentAttributes.php
 overwrite app/Support/StrapiComponents.php
@@ -40,6 +41,7 @@ overwrite app/Support/StrapiValidator.php
 overwrite config/camis-http.php
 overwrite config/camis.php
 overwrite config/cors.php
+overwrite public/.htaccess
 overwrite public/.user.ini
 overwrite routes/api.php
 seed app/Http/Controllers/Api/ActivitySessionApiController.php

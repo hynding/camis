@@ -47,6 +47,12 @@ const common = {
   /** Kept out of every API answer, filter, sort and populate; still written and still exported. */
   private: z.boolean().optional(),
   /**
+   * `false`: the server alone writes the field (an API key it issues, say), through a hook or a
+   * default. No API takes a client's value for it and no admin form lets an editor change it. Only a
+   * content type's own scalar field may be one (ir-core's invariants).
+   */
+  writable: z.boolean().optional(),
+  /**
    * The editor the source project chose for the field (a plugin's input over this type), kept so
    * the field exports back as it came; a target that has no such editor shows its own.
    */

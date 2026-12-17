@@ -45,6 +45,7 @@ import { emitBlocksFiles, hasBlocksFields } from "./blocks";
 import { emitJsonEditorFiles, hasJsonFields } from "./json-editor";
 import { jsonCastFiles } from "./json-cast";
 import { deployFile } from "./deploy";
+import { publicHtaccessFile } from "./htaccess";
 import { emitField, isSupportedField, type FieldEmit } from "./fields";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
@@ -479,8 +480,9 @@ export const filamentAdapter: GenerateAdapter = {
         });
       });
       if (apiStyle === "laravel") {
+        // A field the server alone writes is never taken from a request.
         const ownEmits = ct.fields
-          .filter((f) => f.type !== "relation" && f.type !== "component")
+          .filter((f) => f.type !== "relation" && f.type !== "component" && f.writable !== false)
           .map((f) => emitField(f));
         files.push({
           path: `app/Http/Controllers/Api/${names.model}ApiController.php`,
@@ -610,6 +612,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...emitScheduleFiles(doc),
       ...perm.files,
       ...aiGenFiles,
+      publicHtaccessFile(),
       deployFile(storage, {
         graphql: options.graphql === true && apiStyle === "strapi" && storage !== "strapi",
         documentation:

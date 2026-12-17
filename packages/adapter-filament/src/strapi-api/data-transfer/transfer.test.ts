@@ -53,13 +53,17 @@ describe("Strapi data import", () => {
       expect(command).toContain(option);
   });
 
-  // An archive's assets land on the upload disk, public/uploads by default, under their own names.
-  it("never stores an asset the web server would run as a script, and says so", () => {
+  // An archive's assets land on the upload disk, public/uploads by default, under their own names:
+  // each is held to the upload's rules, by its path in the archive, and a refusal is listed (#147).
+  // ImportSafetyTest.php runs them.
+  it("never stores an asset an upload of it would be refused, and says so", () => {
     const engine = content(IMPORT_ENGINE);
-    expect(engine).toContain("if (StrapiMimeTypes::executable($name) !== null) {");
+    expect(engine).toContain("$refused = StrapiMimeTypes::nameRefusal($relative);");
     expect(engine).toContain(
-      "$this->skipped[\"asset {$name}\"] = 'a file the web server would run as a script is not stored';",
+      "return StrapiMimeTypes::rejection(new UploadedFile($temporary, $name, null, null, true));",
     );
+    expect(engine).toContain('$this->skipped["asset {$relative}"] = $refused;');
+    expect(engine).toContain('$this->skipped["file {$ref}"] = $refused;');
   });
 
   it("reads a timestamp as Strapi exports one, its epoch in milliseconds", () => {

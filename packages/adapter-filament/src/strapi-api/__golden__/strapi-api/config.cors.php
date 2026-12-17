@@ -14,6 +14,8 @@ declare(strict_types=1);
  * the Authorization header needs. A browser client that keeps its refresh token in the httpOnly
  * cookie (`credentials: 'include'`) from another origin must have that origin listed.
  *
+ * A listed origin is named only to a request from it, and every answer varies by Origin.
+ *
  * The env contract (each list comma-separated; `camis import strapi` writes them from the Strapi
  * project's config/middlewares):
  *   CAMIS_CORS_ORIGIN       origins allowed; `*` (the default) is any origin, without credentials
@@ -37,7 +39,14 @@ return [
 
     'allowed_origins' => $origins,
 
-    'allowed_origins_patterns' => [],
+    // HandleCors answers a lone listed origin to every request, whatever its Origin, with no
+    // `Vary: Origin`, so a cache in front could hand one origin's answer to another. Matching each
+    // listed origin by an exact pattern as well keeps HandleCors naming only the origin that asked,
+    // and varying every answer by Origin. `*` and wildcard origins need no pattern of ours.
+    'allowed_origins_patterns' => in_array('*', $origins, true) ? [] : array_values(array_map(
+        static fn (string $origin): string => '#^'.preg_quote($origin, '#').'\z#u',
+        array_filter($origins, static fn (string $origin): bool => ! str_contains($origin, '*')),
+    )),
 
     // Strapi's headers, and those a client sends to show the refresh cookie comes from its own
     // page (StrapiSessions refuses the cookie cross-site without one). `*` allows whichever

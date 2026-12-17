@@ -135,6 +135,8 @@ export const checkedLength = (
 const constraints = (field: Field, locate: Locate, ctx: RuleContext, path: string[]): Rule => {
   const f = field as Field & Record<string, unknown>;
   const rule: Rule = { type: STRAPI_TYPE[field.type] ?? field.type };
+  // Strapi refuses it in a body, whatever it holds, and requires nothing of it: the server writes it.
+  if (field.writable === false) return { ...rule, writable: false };
   for (const key of ["required", "minLength", "maxLength", "min", "max", "default"] as const)
     if (f[key] !== undefined) rule[key] = f[key];
   const checked = checkedLength(field, ctx.layout);

@@ -201,6 +201,9 @@ folding keeps), so the per-address ceiling is the bound:
 \`CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE\` (default 50, never below the credential rate) turns a
 minute across every name one address tries. A password change counts per account: a stolen access
 token gets no more guesses from more addresses. Every other group counts per client address.
+The cache holds no address, name or mail address in the clear: each is keyed by an HMAC of it
+under \`APP_KEY\`, so changing \`APP_KEY\` starts every count afresh, and with no \`APP_KEY\` a
+throttled route answers 500.
 Only a refresh that fails is counted, and once its bucket is full only failures are refused: a page of
 another site that fires refreshes from a visitor's browser never stops a refresh with a valid
 token, but its refused requests are failures from the visitor's address, so the visitor's own
@@ -402,12 +405,14 @@ proxy, trust it as above so the request's own origin reads \`https\`.
 - Logout without \`scope\` or \`deviceId\` ends the session of the access token it is sent with,
   where it ended the refresh cookie's; it clears the cookie only when the cookie named a session it
   ended, so another tab's newer sign-in keeps its cookie.
-- Every answer of the \`api\` middleware group (a routed API request) carries
-  \`X-Content-Type-Options\`, \`Referrer-Policy\`, \`X-Frame-Options\`, \`Permissions-Policy\` and, on
-  JSON, a \`Content-Security-Policy\` (see Production settings) once \`bootstrap/app.php\` registers
-  \`CamisSecurityHeaders\`; answers made before routing (a CORS preflight, a 405,
-  \`CAMIS_FORCE_HTTPS\`'s redirect and refusal) carry none. An empty variable turns one off.
-  HSTS, \`CAMIS_FORCE_HTTPS\` and the content API throttle stay off until their variables are set.`;
+- Every answer (the API's, the admin panel's, Laravel's own such as a CORS preflight or a 405,
+  \`CAMIS_FORCE_HTTPS\`'s redirect and refusal, and a failure while the app starts) carries
+  \`X-Content-Type-Options\`, \`Referrer-Policy\`, \`X-Frame-Options\`, \`Permissions-Policy\` and a
+  \`Content-Security-Policy\` for JSON or for a page (see Production settings) once
+  \`bootstrap/app.php\` hands the app to \`CamisBootstrap\`. An empty variable turns one off. HSTS,
+  \`CAMIS_FORCE_HTTPS\` and the content API throttle stay off until their variables are set.
+- Debug is off outside \`APP_ENV\` \`local\`, \`development\` and \`testing\`, whatever \`APP_DEBUG\`
+  says: a misspelt or missing \`APP_ENV\` runs without it.`;
 
 /** A user deleting their own account, with the rows they own. */
 const accountDeletionSection = `
@@ -529,12 +534,16 @@ const headersSettings = `
 
 ### Response headers and https
 
-\`CamisSecurityHeaders\` sets these on every answer of Laravel's \`api\` middleware group: the content
-API, Strapi's admin API under \`/admin\`, the transfer routes and hand-written routes in
-\`routes/api-custom.php\`. The admin panel's pages are not in that group and get none of them; the
-content security policy goes on JSON answers alone, since it forbids every script and style a page
-loads. An empty value sends no such header (\`CAMIS_X_FRAME_OPTIONS=\`), and a header a route sets
-itself is kept.
+\`CamisSecurityHeaders\` sets these on every answer: the content API, Strapi's admin API under
+\`/admin\`, the transfer routes, hand-written routes, the admin panel's pages and redirects, Laravel's
+own answers (a missing route, a wrong method, a CORS preflight) and a failure while the providers
+start. \`CamisBootstrap\` listens for every answer from \`bootstrap/app.php\`, before any provider
+registers. A JSON answer gets the JSON policy, which forbids everything a page loads; an HTML page
+gets the page policy, which leaves its scripts and styles to it (Filament and Livewire run inline
+ones); any other answer, a file or a download, gets neither. An answer PHP sends before Laravel can
+(a fatal error) carries \`nosniff\`, \`DENY\`, \`no-referrer\` and the JSON policy. No answer carries
+\`X-Powered-By\`. An empty value sends no such header (\`CAMIS_X_FRAME_OPTIONS=\`), and a header a
+route sets itself is kept.
 
 | Variable | Default | Header |
 | --- | --- | --- |
@@ -543,7 +552,8 @@ itself is kept.
 | \`CAMIS_X_FRAME_OPTIONS\` | \`DENY\` | \`X-Frame-Options\` |
 | \`CAMIS_PERMISSIONS_POLICY\` | no sensors, camera, microphone, geolocation, payment or usb | \`Permissions-Policy\` |
 | \`CAMIS_CONTENT_SECURITY_POLICY\` | \`default-src 'none'; frame-ancestors 'none'\` | \`Content-Security-Policy\`, on JSON answers |
-| \`CAMIS_HSTS_MAX_AGE\` | \`0\` (none) | \`Strict-Transport-Security\`, over https only, once above 0 (\`31536000\` is a year) |
+| \`CAMIS_PAGE_CONTENT_SECURITY_POLICY\` | \`base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'\` | \`Content-Security-Policy\`, on HTML answers |
+| \`CAMIS_HSTS_MAX_AGE\` | \`0\` (none) | \`Strict-Transport-Security\` on every answer once above 0 (\`31536000\` is a year); a browser takes it over https alone, so it reaches browsers behind a proxy that ends TLS too |
 | \`CAMIS_HSTS_INCLUDE_SUBDOMAINS\`, \`CAMIS_HSTS_PRELOAD\` | \`false\` | Add \`includeSubDomains\` and \`preload\`: set them only when every subdomain is served over https, since browsers keep the rule for the max age |
 
 \`CAMIS_FORCE_HTTPS\` (default \`false\`), when \`true\`, makes every URL the app builds https,
@@ -633,7 +643,7 @@ Set these in the production \`.env\` before the app takes public traffic, then r
 | Variable | Production value | Why |
 | --- | --- | --- |
 | \`APP_ENV\` | \`production\` | Laravel's production behaviour; \`local\` relaxes checks meant for development |
-| \`APP_DEBUG\` | \`false\` | With \`true\` an error answers with its stack trace, the environment and the queries |
+| \`APP_DEBUG\` | \`false\` | With \`true\` an error answers with its stack trace, the environment and the queries${strapiApi ? "; `CamisBootstrap` keeps it off outside `local`, `development` and `testing` whatever it says" : ""} |
 | \`APP_KEY\` | \`php artisan key:generate\` once, then kept | ${tokens ? "It encrypts sessions and cookies and the copy of each API token's key; a new one signs the admin panel out, loses those copies and, while `API_TOKEN_SALT` / `TRANSFER_TOKEN_SALT` are unset, makes every API and transfer token stop verifying, since the app key salts their hashes." : adminPanel ? "It encrypts sessions and cookies; a new one signs the admin panel out." : "It encrypts sessions and cookies; a new one makes those already set unreadable."} |${tokens ? "\n| `API_TOKEN_SALT` | a long random value: set once and keep (`TRANSFER_TOKEN_SALT` too) | It salts each API token's hash in place of the app key; a new one makes every API token stop verifying |" : ""}
 | \`APP_URL\` | \`https://\` and the site's own address | Links, mails and redirects are built from it |
 | \`CACHE_STORE\` | \`database\` (Laravel's default), \`redis\` or \`memcached\` | Throttles count in the cache and must count atomically for parallel requests: not \`file\`, which does not, nor \`array\`, which keeps nothing between requests |${strapiApi ? "\n| `CAMIS_CORS_ORIGIN` | the frontends' origins, never `*` | `*` lets any site's pages call the API from a visitor's browser (see CORS) |" : ""}${restThrottle ? "\n| `CAMIS_JWT_LIFESPAN` | seconds a sign-in's token lasts | The Strapi API style signs its own tokens; Sanctum's expiry is not what bounds them |" : ""}
@@ -667,8 +677,8 @@ the rest are never served; without mod_rewrite it refuses everything rather than
 </IfModule>
 \`\`\`
 
-It assumes the app answers at the root of its domain; \`public/.htaccess\`, Laravel's own, takes it
-from there. Apache reads an \`.htaccess\` file only where \`AllowOverride\` lets it (\`All\`, or
+It assumes the app answers at the root of its domain; \`public/.htaccess\`, which camis writes, takes
+it from there. Apache reads an \`.htaccess\` file only where \`AllowOverride\` lets it (\`All\`, or
 \`FileInfo\` and \`AuthConfig\` for these lines): under \`AllowOverride None\`, Apache's default, the
 file is ignored and the app directory is served as it is, \`.env\` included. So check after
 uploading that \`/.env\` answers 404.
@@ -709,8 +719,10 @@ These endpoints' routes check the guards the IR declares before the hand-written
 this order: a cross-origin preflight is answered; a caller over the throttle answers 429
 \`RateLimitError\` with \`Retry-After\` (refused requests count too); a body whose \`Content-Type\`,
 without its parameters, is not listed answers 415 \`UnsupportedMediaTypeError\`, as does a body
-sent with no \`Content-Type\`; a body larger than the limit, by its \`Content-Length\` or by the
-bytes actually sent, answers 413 \`PayloadTooLargeError\`. Laravel decodes a JSON body when it
+sent with no \`Content-Type\`; where a size limit is set, a body sent with any
+\`Content-Encoding\` but \`identity\` answers 415 too (its size on the wire says nothing of its
+size once inflated), and a body larger than the limit, by its \`Content-Length\` or by the bytes
+actually sent, answers 413 \`PayloadTooLargeError\`. Laravel decodes a JSON body when it
 receives the request, before any route runs, so for JSON the size limit keeps the body from the
 handler, not from that decoding; PHP's \`post_max_size\` bounds it there.
 
@@ -853,8 +865,22 @@ ${firstDeploy(layout)}
 ${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
 
 Build locally (scaffold + \`camis build\` + \`composer install\`), upload the whole app
-directory, and point the document root at \`public/\` (or see Document root at the app directory). Laravel's \`.htaccess\` ships in
-\`public/\` for Apache. ${offlineStep(layout)}
+directory, and point the document root at \`public/\` (or see Document root at the app directory). camis
+writes \`public/.htaccess\` for Apache: Laravel's own rules, and refusals so that Apache runs no
+script but \`index.php\` (not \`/uploads/x.php\`, nor \`/uploads/x.php/a.png\`), serves no dot-file
+but \`.well-known/\`, serves only the kinds of file the app ships, and serves every upload the
+upload API stores as one fixed type: an image, a video or a sound in the page, anything else
+(a document, data, an SVG a deployment allowed) as a download. A folder under \`uploads/\` or
+\`storage/\` answers 404, never with an index file in it, as does any other folder holding an
+\`index.php\` (a folder whose index file is a page, such as \`docs/index.html\`, is still served).
+No file Apache serves but the front controller (the \`index.php\` at the site's root, or beside the
+app's \`artisan\` for an app in a folder of a site) reaches a handler (\`SetHandler
+default-handler\`), any other \`index.php\` gets the security headers of a file Apache serves, and
+type maps, image maps and
+send-as-is files (\`.var\`, \`.map\`, \`.asis\`) are refused by name, so source maps are not
+served. The upload API refuses exactly the names Apache would run. It needs what Laravel's own needs: \`AllowOverride All\`, or \`FileInfo\`
+and \`Options=Indexes,MultiViews\`. Rules of your own belong in the server's configuration: a
+\`protected/public/.htaccess\` replaces camis's whole file, which \`camis build\` warns of. ${offlineStep(layout)}
 
 ${documentRootSection}## Regeneration
 

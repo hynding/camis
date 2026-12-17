@@ -64,7 +64,10 @@ const SUPPORTED = new Set<string>([
 ]);
 export const isSupportedField = (t: string): boolean => SUPPORTED.has(t);
 
-/** A pattern's source as a PCRE: delimited by `~`, with every unescaped `~` in it escaped. */
+/**
+ * A pattern's source as a PCRE: delimited by `~`, with every unescaped `~` in it escaped, and D so
+ * `$` matches only at the very end, as JavaScript's does, not before a final newline.
+ */
 const pcre = (source: string): string => {
   let out = "";
   let escaped = false;
@@ -72,7 +75,7 @@ const pcre = (source: string): string => {
     out += ch === "~" && !escaped ? "\\~" : ch;
     escaped = ch === "\\" && !escaped;
   }
-  return `~${out}~`;
+  return `~${out}~D`;
 };
 
 const phpDefault = (v: unknown): string =>
@@ -335,12 +338,15 @@ export const emitField = (field: Field, columnOverride?: string): FieldEmit => {
       : `(\\App\\Support\\CustomFields::input(${phpSingleQuoted(field.editor.name)}, '${column}', ${phpValue(field.editor.options ?? [])}) ?? ${b.formComponent})`;
   const formUnique = unique ? uniqueRule(field, column) : undefined;
   const maxLength = boundOf(field);
-  const formComponent =
-    input +
-    (required ? "->required()" : "") +
-    (formUnique ?? "") +
-    pattern +
-    maxLengthRule(maxLength);
+  // The server alone writes it: shown, never taken from the form, so never asked for there.
+  const serverOwned = field.writable === false;
+  const formComponent = serverOwned
+    ? `${input}->disabled()->dehydrated(false)`
+    : input +
+      (required ? "->required()" : "") +
+      (formUnique ?? "") +
+      pattern +
+      maxLengthRule(maxLength);
   return {
     column,
     migration,

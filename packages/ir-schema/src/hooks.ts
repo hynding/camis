@@ -113,8 +113,23 @@ export const endpoint = z
      * exactly these request headers. Only a public endpoint, which no credential reaches.
      */
     crossOrigin: z.object({ headers: z.array(headerName) }).optional(),
+    /**
+     * Hand-written middlewares wrapping the handler, outermost first, run once the caller is let
+     * through (Strapi's route config.middlewares). A name the document's middlewares also list is
+     * the same code, which then wraps those content routes too.
+     */
+    middlewares: z.array(typeName).min(1).optional(),
   })
   .superRefine((e, ctx) => {
+    (e.middlewares ?? []).forEach((name, i, names) => {
+      if (names.indexOf(name) !== i)
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `endpoint "${e.name}" names middleware "${name}" twice`,
+          params: { irCode: "duplicate_endpoint_middleware" },
+          path: ["middlewares", i],
+        });
+    });
     if (e.crossOrigin !== undefined && e.public !== true) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

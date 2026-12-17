@@ -1,4 +1,4 @@
-import { endpointGuardNames, isGuardedEndpoint } from "@camis/adapter-kernel";
+import { endpointLeftOut } from "@camis/adapter-kernel";
 import {
   ROUTE_ACTIONS,
   type CapabilityGap,
@@ -20,11 +20,8 @@ const gap = (
   message: `the Express target runs no ${what}; "${name}"${detail}${wired}`,
 });
 
-/** " and its guards (…) are not wired", naming those the endpoint declares; " is not wired" without. */
-const endpointWired = (e: Endpoint): string =>
-  isGuardedEndpoint(e)
-    ? ` and its guards (${endpointGuardNames(e).join(", ")}) are not wired`
-    : " is not wired";
+/** " and its guards (…) and middlewares (…) are not wired", naming those it declares, or " is not wired". */
+const endpointWired = (e: Endpoint): string => `${endpointLeftOut(e)} not wired`;
 
 /** The Express target has no Ring 2 seams yet, so each piece of hand-written code is a gap. */
 export const customCodeGaps = (doc: IrDocument): CapabilityGap[] => [

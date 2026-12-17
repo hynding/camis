@@ -1,11 +1,49 @@
-export default [
+const REFERRER_POLICIES = [
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'same-origin',
+  'origin',
+  'strict-origin',
+  'origin-when-cross-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+];
+
+const security = (env) => {
+  const referrer = String(env('CAMIS_REFERRER_POLICY', 'no-referrer'))
+    .split(',')
+    .map((policy) => policy.trim().toLowerCase())
+    .filter((policy) => policy !== '');
+  const frame = String(env('CAMIS_X_FRAME_OPTIONS', 'DENY')).trim().toLowerCase();
+  const config: Record<string, unknown> = {
+    xContentTypeOptions: env('CAMIS_X_CONTENT_TYPE_OPTIONS', 'nosniff') !== '',
+    referrerPolicy:
+      referrer.length === 0
+        ? false
+        : { policy: referrer.every((policy) => REFERRER_POLICIES.includes(policy)) ? referrer : ['no-referrer'] },
+    frameguard: frame === '' ? false : { action: frame === 'sameorigin' ? 'sameorigin' : 'deny' },
+  };
+  if (env('CAMIS_HSTS_MAX_AGE') !== undefined) {
+    const maxAge = env.int('CAMIS_HSTS_MAX_AGE', 0);
+    config.hsts =
+      Number.isFinite(maxAge) && maxAge > 0
+        ? {
+            maxAge,
+            includeSubDomains: env.bool('CAMIS_HSTS_INCLUDE_SUBDOMAINS', false),
+            preload: env.bool('CAMIS_HSTS_PRELOAD', false),
+          }
+        : false;
+  }
+  return config;
+};
+
+export default ({ env }) => [
   'strapi::logger',
   'strapi::errors',
-  'strapi::security',
+  { name: 'strapi::security', config: security(env) },
   'global::camis_endpoint_cors',
   'strapi::cors',
   'global::camis_endpoint_guards',
-  'strapi::poweredBy',
   'strapi::query',
   'strapi::body',
   'strapi::session',

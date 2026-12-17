@@ -29,6 +29,8 @@ class ProductionSettingsTest extends TestCase
 
     private const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
 
+    private const PAGE_POLICY = "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -52,7 +54,7 @@ class ProductionSettingsTest extends TestCase
             ->assertHeader('X-Frame-Options', 'DENY')
             ->assertHeader('Content-Security-Policy', self::JSON_POLICY);
         $this->assertStringContainsString('camera=()', (string) $response->headers->get('Permissions-Policy'));
-        // Off by default, and never over plain http.
+        // Off by default.
         $response->assertHeaderMissing('Strict-Transport-Security');
 
         // An error in Strapi's envelope, and a path the API has no route for, get them too.
@@ -62,32 +64,65 @@ class ProductionSettingsTest extends TestCase
         $this->getJson('/admin/init')->assertOk()->assertHeader('Content-Security-Policy', self::JSON_POLICY);
     }
 
-    public function test_the_admin_panel_pages_keep_their_scripts(): void
+    // The page policy leaves scripts and styles alone: Filament and Livewire run inline scripts.
+    public function test_the_admin_panel_pages_keep_their_scripts_under_the_page_policy(): void
     {
         $page = $this->get('/admin/login')->assertOk();
         $this->assertStringContainsString('text/html', (string) $page->headers->get('Content-Type'));
-        $page->assertHeaderMissing('Content-Security-Policy');
+        $page->assertHeader('Content-Security-Policy', self::PAGE_POLICY)
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('X-Frame-Options', 'DENY')
+            ->assertHeader('Referrer-Policy', 'no-referrer');
+        $this->assertStringNotContainsString('script-src', self::PAGE_POLICY);
+        $this->assertStringNotContainsString('default-src', self::PAGE_POLICY);
     }
 
-    /** Within the api group the policy follows the answer's type: HTML is left out, any JSON type gets it. */
+    // Laravel's own answers (a missing page, a wrong method, a CORS preflight, the health check),
+    // the admin panel's redirect and a failure all carry them, outside the api group as within it.
+    public function test_every_answer_carries_the_security_headers(): void
+    {
+        Route::get('/fails-here', fn () => throw new \RuntimeException('broken'));
+        config(['camis-http.hsts.max_age' => 31536000]);
+        $answers = [
+            $this->get('/no-such-page')->assertNotFound(),
+            $this->post('/up')->assertStatus(405),
+            $this->call('OPTIONS', '/api/books', server: ['HTTP_ORIGIN' => 'https://app.example.test', 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET']),
+            $this->get('/up')->assertOk(),
+            $this->get('/admin')->assertRedirect(),
+            $this->get('/fails-here')->assertStatus(500),
+        ];
+        foreach ($answers as $answer) {
+            $answer->assertHeader('X-Content-Type-Options', 'nosniff')
+                ->assertHeader('X-Frame-Options', 'DENY')
+                ->assertHeader('Referrer-Policy', 'no-referrer')
+                ->assertHeader('Strict-Transport-Security', 'max-age=31536000')
+                ->assertHeaderMissing('X-Powered-By');
+        }
+        $this->get('/no-such-page')->assertHeader('Content-Security-Policy', self::PAGE_POLICY);
+    }
+
+    /** Within the api group the policy follows the answer's type: HTML gets the page policy, any JSON type the JSON one. */
     public function test_an_api_route_answering_html_gets_the_headers_but_not_the_json_policy(): void
     {
         Route::middleware('api')->get('/api/html-page', fn () => response('<p>x</p>')->header('Content-Type', 'text/html'));
         Route::middleware('api')->get('/api/json-api-page', fn () => response('{"data":[]}')->header('Content-Type', 'application/vnd.api+json'));
 
         $this->get('/api/html-page')->assertOk()
-            ->assertHeaderMissing('Content-Security-Policy')
+            ->assertHeader('Content-Security-Policy', self::PAGE_POLICY)
             ->assertHeader('X-Content-Type-Options', 'nosniff');
         $this->get('/api/json-api-page')->assertOk()
             ->assertHeader('Content-Security-Policy', self::JSON_POLICY);
     }
 
-    public function test_hsts_is_sent_over_https_once_its_max_age_is_set(): void
+    // A browser ignores it over plain http (RFC 6797 section 8.1), and an app behind a proxy that
+    // ends TLS sees plain http: it is sent whatever the scheme, once its max age is set.
+    public function test_hsts_is_sent_once_its_max_age_is_set(): void
     {
         $this->get('https://localhost/api/books')->assertOk()->assertHeaderMissing('Strict-Transport-Security');
+        $this->get('http://localhost/api/books')->assertOk()->assertHeaderMissing('Strict-Transport-Security');
         config(['camis-http.hsts.max_age' => 31536000]);
         $this->get('https://localhost/api/books')->assertHeader('Strict-Transport-Security', 'max-age=31536000');
-        $this->get('http://localhost/api/books')->assertHeaderMissing('Strict-Transport-Security');
+        $this->get('http://localhost/api/books')->assertHeader('Strict-Transport-Security', 'max-age=31536000');
         config(['camis-http.hsts.include_subdomains' => true, 'camis-http.hsts.preload' => true]);
         $this->get('https://localhost/api/books')->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
     }

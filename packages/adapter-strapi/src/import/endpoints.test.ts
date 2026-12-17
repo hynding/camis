@@ -92,6 +92,28 @@ describe("importEndpoints", () => {
     );
   });
 
+  it("keeps a route's project middlewares as the endpoint's, and reports any other", () => {
+    const read = importEndpoints(
+      [
+        ts(
+          "article",
+          `[
+            { method: 'POST', path: '/articles/:id/like', handler: 'article-like.handle', config: { middlewares: ['global::like-quota', 'global::audit_trail'] } },
+            { method: 'POST', path: '/articles/:id/share', handler: 'article-share.handle', config: { middlewares: ['global::share-quota', 'plugin::users-permissions.rateLimit'] } },
+          ]`,
+        ),
+      ],
+      doc,
+    );
+    expect(read.endpoints.map((e) => [e.name, e.middlewares])).toEqual([
+      ["ArticleLike", ["LikeQuota", "AuditTrail"]],
+      ["ArticleShare", undefined],
+    ]);
+    expect(read.gaps.filter((g) => g.feature === "endpointHook").map((g) => g.message)).toEqual([
+      "the middlewares on POST /articles/:id/share are not imported: only a project middleware (global::<name>) becomes an endpoint's; check them in ArticleShare's handler",
+    ]);
+  });
+
   it("reads back the endpoints the Strapi target writes", () => {
     const files = strapiAdapter
       .generate({ document: customCodeDoc, roles: [] }, { projectName: "blog" })

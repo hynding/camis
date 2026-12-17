@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { NOTHING_MIRRORED } from "../io";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +20,6 @@ const memoryIo = (opts: { files?: Record<string, string>; execResults?: number[]
   const calls: ExecCall[] = [];
   const lines: string[] = [];
   const materialized: string[] = [];
-  const copied: { src: string; dest: string }[] = [];
   const io: Io = {
     readFile: (p) =>
       p in files ? Promise.resolve(files[p]!) : Promise.reject(new Error(`ENOENT ${p}`)),
@@ -32,10 +32,7 @@ const memoryIo = (opts: { files?: Record<string, string>; execResults?: number[]
       return Promise.resolve();
     },
     makeDir: () => Promise.resolve(),
-    copyDir: (src, dest) => {
-      copied.push({ src, dest });
-      return Promise.resolve();
-    },
+    mirror: () => Promise.resolve(NOTHING_MIRRORED),
     exec: (cmd, args, cwd) => {
       calls.push({ cmd, args, cwd });
       return Promise.resolve(execResults[calls.length - 1] ?? 0);
@@ -43,7 +40,7 @@ const memoryIo = (opts: { files?: Record<string, string>; execResults?: number[]
     out: (l) => lines.push(l),
     cwd: "/work",
   };
-  return { io, files, calls, lines, materialized, copied };
+  return { io, files, calls, lines, materialized };
 };
 
 const json = (files: Record<string, string>, path: string): Record<string, unknown> =>

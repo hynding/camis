@@ -4906,6 +4906,59 @@ reads it back in that order. `camis:schema-sync` adds the column to a site built
 Exit: unit tests and goldens; `ComponentIdTest.php` keeps ids, order, explicit nulls and the 400 in
 the `strapi-api` boot job; Sitlab passes 13 of 13 fixtures.
 
+## Phase 113 — security gaps (#147, #131) (`adapter-filament`, `adapter-strapi`, `ir-schema`, `cli`)
+
+A security review of a deployed Strapi API style app (#147) and the IR's open security items
+(#131) found places where the generated output was unsafe by default. Each fix started from a
+failing test exercising the refused path.
+
+- **Uploads and imports (147.1–147.4).** An upload is stored under a name camis makes (a slug of
+  at most 180 characters and a random suffix). Its extension is one the content can be: the
+  client's only when it is short and plain (`[a-z0-9]{1,16}`) and fits the type finfo detects in
+  the bytes (or an Office/OpenDocument container's), else the detected type's own (ZIP bytes named
+  `.mp3` are stored as `.zip`) or `txt` for text; a name that fits none is refused, and an image or
+  PDF name on other content is refused. Names a host runs (`.php`, `.html`, … in any part, trailing
+  spaces ignored) are refused whatever the type lists say; types a browser would run (svg, xml,
+  js, …) are refused unless `CAMIS_UPLOAD_ALLOWED_TYPES` names them; a name over the column's 255
+  characters is refused, not a 500. `camis:import` refuses dot-files, paths outside the assets
+  folder and stored names it would not have made, and names each skipped row in its summary.
+- **CORS (147.5).** One listed origin is no longer sent to every caller: each listed origin is an
+  exact pattern, so only the asking origin is named and every answer varies by `Origin`.
+- **Headers on every answer, debug off (147.6, 147.7).** `bootstrap/app.php` hands the app to
+  `App\Support\CamisBootstrap` (a static file), which forces `app.debug` off outside
+  `local`/`development`/`testing` once configuration loads, and applies `CamisSecurityHeaders` to
+  every answer: the admin panel (with a page policy), Laravel's own errors, preflights and failures.
+  HSTS is sent whatever the scheme the app sees. `camis upgrade` adds the lines.
+- **Filament's export downloads (147.8)** answer 404 instead of a 500 (their table is not made).
+- **The Strapi target (147.9)** configures `strapi::security` from the same variables and drops
+  `strapi::poweredBy`; the rest stays the `securityHeaders` gap.
+- **`public/.htaccess` (147.10)** is written for Apache: no dot-files, no script but `index.php`
+  (the names the upload API refuses, one shared list), every upload as a fixed type, inline only as
+  an image, a video or a sound, anything else as a download. Tested against a real
+  Apache where one is installed.
+- **Protected code (147.11, 131.8).** `camis build` records what it mirrors from `protected/`,
+  deletes what it mirrored before and a project removed, and says when a protected file replaces a
+  generated one. The record is not trusted: a path outside the output, not in plain form, or
+  reached through a link is never deleted; links in `protected/` are named, not copied.
+- **Scaffold versions (147.12).** `camis scaffold --laravel --filament --lock` pins the framework.
+- **Errors (131.1)** a database that is down answers 503, not 400; **131.2** a guarded endpoint
+  refuses a `Content-Encoding` body with 415; **131.6** throttle keys hold an HMAC of the address;
+  **131.7** a pattern's `$` no longer passes a trailing newline (PCRE `D`).
+- **Server-owned fields (131.3).** IR `writable: false` on a content type's own scalar field:
+  Strapi's non-writable attribute, refused with 400 `Invalid key` by the Strapi API style, left out
+  of the Laravel style's input and disabled in the admin form; `serverOwnedField` gaps where a
+  target cannot refuse it.
+- **Unique indexes (131.4).** The Strapi target gives a unique field a unique column where one row
+  holds each entry; draft-and-publish, localized and component fields are `uniqueIndex` gaps.
+- **Endpoint middlewares (131.5).** An endpoint names hand-written `middlewares`, run around its
+  handler once the caller is let through (Strapi's `config.middlewares`, the Strapi API style's
+  `CamisEndpoints`), imported back from `global::` middlewares, and named in the gap where an
+  endpoint is not served.
+
+Exit: unit tests and goldens in each package; `BootstrapSafetyTest`, `UploadSafetyTest`,
+`ImportSafetyTest`, `DatabaseFailureTest` and the extended `AuthSecurityTest`,
+`ProductionSettingsTest`, `EndpointsTest` and `EndpointGuardsTest` in the boot workflow.
+
 ---
 
 ## Sequencing rationale (quick reference)

@@ -1,5 +1,6 @@
 import { FIELD_TYPES, componentField, type CapabilityGap, type Field } from "@camis/ir-schema";
 import { COLOR_PICKER_UID, fromStrapiMediaKinds } from "@camis/strapi-schema";
+import { SERVER_OWNABLE } from "@camis/ir-core";
 import { fieldNameOf, irName } from "./names";
 
 export interface IrFieldResult {
@@ -133,7 +134,40 @@ const customField = (
   return { ...r, field: { ...r.field, editor } };
 };
 
+/**
+ * Strapi sets a non-writable attribute itself and refuses it in a content API body: the IR keeps
+ * that for a content type's own scalar field, and an import reports the rest, imported writable.
+ */
+const withWritable = (
+  attribute: string,
+  attr: Record<string, unknown>,
+  location: CapabilityGap["location"],
+  result: IrFieldResult,
+): IrFieldResult => {
+  if (attr.writable !== false || result.field === undefined) return result;
+  if (location.component === undefined && SERVER_OWNABLE.has(String(result.field.type)))
+    return { ...result, field: { ...result.field, writable: false } };
+  if (result.gap !== undefined) return result;
+  return {
+    ...result,
+    gap: {
+      feature: "serverOwnedField",
+      location: { ...location, field: String(result.field.name) },
+      severity: "downgrade",
+      message: `"${attribute}" is not writable in Strapi; camis holds that for a content type's own scalar field only, so it is imported writable.`,
+    },
+  };
+};
+
 export const irField = (
+  attribute: string,
+  attr: Record<string, unknown>,
+  location: CapabilityGap["location"],
+  opts: FieldImportOptions = {},
+): IrFieldResult =>
+  withWritable(attribute, attr, location, irFieldOf(attribute, attr, location, opts));
+
+const irFieldOf = (
   attribute: string,
   attr: Record<string, unknown>,
   location: CapabilityGap["location"],

@@ -352,3 +352,54 @@ describe("polymorphic relations", () => {
     ]);
   });
 });
+
+// A field the server issues (an API key) and no client sets: a content type's own scalar field.
+describe("writable invariants", () => {
+  const doc = (fields: object[], components: object[] = []) => ({
+    version: 1 as const,
+    contentTypes: [{ name: "Client", kind: "collection" as const, fields }],
+    components,
+  });
+  const located = (d: ReturnType<typeof doc>) =>
+    validateInvariants(d as never).map((e) => [e.code, e.location.field]);
+
+  it("accepts writable: false on a content type's own scalar field", () => {
+    expect(located(doc([{ type: "string", name: "apiKey", writable: false }]))).toEqual([]);
+  });
+
+  it("refuses it on a relation, media, component or dynamic zone field, and inside a component", () => {
+    expect(
+      located(
+        doc(
+          [
+            { type: "media", name: "logo", writable: false },
+            { type: "component", name: "seo", component: "Seo", writable: false },
+            { type: "component", name: "meta", component: "Seo" },
+          ],
+          [{ name: "Seo", fields: [{ type: "string", name: "token", writable: false }] }],
+        ),
+      ),
+    ).toEqual([
+      ["unwritable_field", "logo"],
+      ["unwritable_field", "seo"],
+      ["unwritable_field", "token"],
+    ]);
+  });
+
+  it("refuses it on the field an upsert is keyed by, which the client sends", () => {
+    expect(
+      validateInvariants({
+        version: 1,
+        contentTypes: [
+          {
+            name: "Client",
+            kind: "collection",
+            options: { upsertBy: "apiKey" },
+            fields: [{ type: "string", name: "apiKey", unique: true, writable: false }],
+          },
+        ],
+        components: [],
+      } as never).map((e) => e.code),
+    ).toContain("unwritable_field");
+  });
+});

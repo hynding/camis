@@ -90,15 +90,30 @@ describe("strapi-api auth", () => {
   });
   // A missing required column reaches the handler as a QueryException (a NOT NULL violation from
   // the driver), which without an arm falls into `default` and becomes a 500 — the caller sent a
-  // bad request, so it must be a 400. The message is fixed so raw SQL never reaches the wire.
-  it("maps QueryException to a 400 ValidationError with no SQL text on the wire", () => {
+  // bad request, so it must be a 400. Only a database that cannot be reached or a deployment left
+  // unfinished (a listed state) is a 503, so a client retries rather than dropping what it sent
+  // (#131); no input can make one, so any state no list names stays the caller's 400. The messages
+  // are fixed so raw SQL never reaches the wire.
+  it("maps a database unreachable or unfinished to a 503 and any other QueryException to a 400, with no SQL text on the wire", () => {
     const php = emitStrapiErrorsMiddleware();
     expect(php).toContain("use Illuminate\\Database\\QueryException;");
-    expect(php).toMatch(
+    const unavailable = php.search(
+      /PDOException && self::databaseIsUnavailable\(\$e\)\s*=>\s*\$this->error\(503, 'ServiceUnavailableError', 'Service Unavailable'\)/,
+    );
+    const refused = php.search(
       /QueryException\s*=>\s*\$this->error\(400, 'ValidationError', 'Validation failed'\)/,
     );
-    const arm = php.split("\n").find((l) => l.includes("$e instanceof QueryException"))!;
-    expect(arm).not.toContain("getMessage");
+    expect(unavailable).toBeGreaterThan(-1);
+    // A QueryException is a PDOException: the listed failures are picked out first.
+    expect(refused).toBeGreaterThan(unavailable);
+    const arms = php
+      .split("\n")
+      .filter(
+        (l) =>
+          l.includes("$e instanceof QueryException") || l.includes("$e instanceof PDOException"),
+      );
+    expect(arms).toHaveLength(2);
+    for (const arm of arms) expect(arm).not.toContain("getMessage");
   });
   // HttpResponseException does not implement HttpExceptionInterface, so without an explicit arm
   // it falls into `default` and gets mis-shaped as a 500 — it must instead pass through (return

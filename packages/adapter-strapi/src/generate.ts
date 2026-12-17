@@ -1,5 +1,6 @@
 import {
   buildManifest,
+  serverOwnedFieldGaps,
   stableJson,
   type GenerateAdapter,
   type GeneratedFile,
@@ -21,6 +22,7 @@ import {
 import { emitScheduleFiles } from "./hooks/schedules";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
+import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique-index";
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
@@ -37,6 +39,15 @@ import {
   synthesizedInverses,
 } from "@camis/strapi-schema";
 
+// A type's schema.json, with a unique index on each unique column where one row holds each entry.
+const withSchemaIndexes = (
+  ct: ContentType,
+  schema: Record<string, unknown>,
+): Record<string, unknown> => ({
+  ...schema,
+  attributes: withUniqueIndexes(ct, schema.attributes as Record<string, Record<string, unknown>>),
+});
+
 const typeFiles = (
   ct: ContentType,
   extraAttributes: Record<string, unknown>,
@@ -48,7 +59,9 @@ const typeFiles = (
   return [
     {
       path: `src/api/${names.singularName}/content-types/${names.singularName}/schema.json`,
-      content: stableJson(contentTypeSchema(ct, extraAttributes, builtinUsers, uids)),
+      content: stableJson(
+        withSchemaIndexes(ct, contentTypeSchema(ct, extraAttributes, builtinUsers, uids)),
+      ),
     },
     ...apiFactoryFiles(names, router),
   ];
@@ -167,6 +180,7 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitScheduleFiles(doc),
       ...aiGenFiles,
     ];
+    const notices = uniqueIndexNotices(doc);
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),
@@ -178,6 +192,11 @@ export const strapiAdapter: GenerateAdapter = {
           ...strapiStringLengthGaps(doc),
           ...softDeleteGaps(doc),
           ...endpointGuardGaps(doc),
+          ...uniqueIndexGaps(doc),
+          ...serverOwnedFieldGaps(
+            doc,
+            "Strapi's content API refuses a client's value for it, but its admin panel (the Content Manager) still lets an editor change it",
+          ),
           ...perm.gaps,
           ...accountDeletion.gaps,
           ACCOUNT_EXISTENCE_GAP,
@@ -186,6 +205,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...aiGaps,
         ],
       },
+      ...(notices.length > 0 ? { notices } : {}),
     };
   },
 };

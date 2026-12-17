@@ -114,6 +114,18 @@ echo json_encode(require __DIR__.'/cors.php');
     expect(config.exposed_headers).toEqual(["Retry-After"]);
   });
 
+  // HandleCors names a lone listed origin to every request without `Vary: Origin`; matching each
+  // listed origin by an exact pattern too keeps it on the path that names only the asking origin.
+  it("matches each listed origin exactly by a pattern as well, and `*` by none", () => {
+    const patterns = evaluate({ CAMIS_CORS_ORIGIN: "https://app.example.test" })
+      .allowed_origins_patterns as string[];
+    expect(patterns).toEqual(["#^https\\://app\\.example\\.test\\z#u"]);
+    expect(evaluate({}).allowed_origins_patterns).toEqual([]);
+    expect(
+      evaluate({ CAMIS_CORS_ORIGIN: "https://app.example.test,*" }).allowed_origins_patterns,
+    ).toEqual([]);
+  });
+
   it("keeps the lists an imported strapi::cors sets", () => {
     const config = evaluate({ CAMIS_CORS_HEADERS: "*", CAMIS_CORS_EXPOSE: "X-Total" });
     expect(config.allowed_headers).toEqual(["*"]);

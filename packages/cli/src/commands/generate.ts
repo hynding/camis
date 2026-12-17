@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { GenerationResult } from "@camis/adapter-kernel";
+import { PROTECTED_RECORD_PATH, type GenerationResult } from "@camis/adapter-kernel";
 import type { CapabilityGap } from "@camis/ir-schema";
 import { validate } from "@camis/ir-core";
 import { parseRolesFile, validateBundle, type Role } from "@camis/permissions";
@@ -8,10 +8,16 @@ import { loadConfig, type TargetConfig } from "../config";
 import { adapterFor } from "../registry";
 import {
   warnUnlistedAuthProvider,
+  warnUnpatchedEarly,
   warnUnpatchedEndpointCors,
   warnUnpatchedHttpSecurity,
 } from "./scaffold";
 import { locStr } from "./validate";
+
+/** Each notice a target gives, which is no gap: a step before a project takes the output. */
+export const printNotices = (io: Io, target: string, notices: readonly string[]): void => {
+  for (const notice of notices) io.out(`⚠ ${target}: ${notice}`);
+};
 
 export const printGaps = (io: Io, gaps: CapabilityGap[]): boolean => {
   let hasError = false;
@@ -96,6 +102,7 @@ export const generateCommand = async (
       },
     );
     const errorGap = printGaps(io, result.gaps.gaps);
+    printNotices(io, t.target, result.notices ?? []);
     if (errorGap) {
       io.out(`✗ ${t.target}: aborted — unrepresentable feature (error gap)`);
       exit = 1;
@@ -105,8 +112,36 @@ export const generateCommand = async (
     if (opts.write) {
       await io.materialize(result, t.out);
       if (cfg.value.protected !== undefined) {
-        await io.copyDir(cfg.value.protected, t.out);
-        io.out(`✓ ${t.target}: mirrored ${cfg.value.protected} → ${t.out}`);
+        const protectedDir = cfg.value.protected;
+        const mirrored = await io.mirror(protectedDir, t.out, result.manifest.files);
+        io.out(
+          `✓ ${t.target}: mirrored ${protectedDir} → ${t.out} (${mirrored.copied.length} files)`,
+        );
+        for (const path of mirrored.removed) {
+          io.out(
+            `✓ ${t.target}: removed ${path}, mirrored before and no longer in ${protectedDir}`,
+          );
+        }
+        for (const path of mirrored.keptChanged) {
+          io.out(
+            `⚠ ${t.target}: kept ${path}, mirrored before and no longer in ${protectedDir}, since it changed in ${t.out}; delete it by hand if it is not needed`,
+          );
+        }
+        for (const path of mirrored.replacedGenerated) {
+          io.out(
+            `⚠ ${t.target}: ${protectedDir}/${path} replaces the file camis generates at ${path}; compare the two after each camis upgrade`,
+          );
+        }
+        for (const path of mirrored.skippedLinks) {
+          io.out(
+            `⚠ ${t.target}: ${protectedDir}/${path} is a link, not copied: protect the file itself`,
+          );
+        }
+        for (const path of mirrored.refusedRecorded) {
+          io.out(
+            `⚠ ${t.target}: ${t.out}/${PROTECTED_RECORD_PATH} names ${path}, which no mirror writes (outside the output, not a plain path, or through a link): not deleted`,
+          );
+        }
       }
       io.out(`✓ ${t.target}: wrote ${result.files.length} files → ${t.out}`);
     } else {
@@ -116,6 +151,7 @@ export const generateCommand = async (
       await warnUnlistedAuthProvider(io, result, t.out);
       await warnUnpatchedEndpointCors(io, result, t.out);
       await warnUnpatchedHttpSecurity(io, result, t.out);
+      await warnUnpatchedEarly(io, result, t.out);
     }
   }
   return exit;

@@ -1,9 +1,10 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { NOTHING_MIRRORED } from "./io";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { materialize } from "@camis/adapter-kernel";
+import { materialize, mirrorProtected } from "@camis/adapter-kernel";
 import type { Io } from "./io";
 import { run } from "./run";
 
@@ -23,7 +24,7 @@ const realIo = (cwd: string): Io => ({
   makeDir: async (p) => {
     await mkdir(p, { recursive: true });
   },
-  copyDir: (s, d) => cp(s, d, { recursive: true, force: true }),
+  mirror: mirrorProtected,
   exec: () => Promise.resolve(0),
   out: (l) => lines.push(l),
   cwd,
@@ -36,7 +37,7 @@ describe("run", () => {
       writeFile: () => Promise.resolve(),
       materialize: () => Promise.resolve(),
       makeDir: () => Promise.resolve(),
-      copyDir: () => Promise.resolve(),
+      mirror: () => Promise.resolve(NOTHING_MIRRORED),
       exec: () => Promise.resolve(0),
       out: (l) => lines.push(l),
       cwd: "/p",
@@ -310,7 +311,7 @@ describe("run — scaffold --storage", () => {
       writeFile: () => Promise.resolve(),
       materialize: () => Promise.resolve(),
       makeDir: () => Promise.resolve(),
-      copyDir: () => Promise.resolve(),
+      mirror: () => Promise.resolve(NOTHING_MIRRORED),
       exec: (cmd, args) => {
         execCalls.push([cmd, ...args]);
         return Promise.resolve(0);
@@ -337,6 +338,31 @@ describe("run — scaffold --storage", () => {
       ["composer", "create-project", "laravel/laravel:^12", "/proj/app", "--no-interaction"],
       ["composer", "require", "firebase/php-jwt", "visus/cuid2", "--no-interaction"],
     ]);
+  });
+
+  it("passes --laravel and --filament through to scaffoldCommand", async () => {
+    const { io, execCalls } = fakeIo();
+    await run(["scaffold", "filament", "app", "--laravel", "12.4.1", "--filament", "5.0.3"], io);
+    expect(execCalls[0]).toEqual([
+      "composer",
+      "create-project",
+      "laravel/laravel:12.4.1",
+      "/proj/app",
+      "--no-interaction",
+    ]);
+    expect(execCalls[1]).toEqual([
+      "composer",
+      "require",
+      "filament/filament:5.0.3",
+      "--no-interaction",
+    ]);
+  });
+
+  it("passes --lock through to scaffoldCommand, resolved from the working folder", async () => {
+    const { io } = fakeIo();
+    const code = await run(["scaffold", "filament", "app", "--lock", "locks/composer.lock"], io);
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain("✗ cannot read /proj/locks/composer.lock");
   });
 
   it("defaults --storage to laravel when omitted", async () => {

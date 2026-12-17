@@ -368,6 +368,7 @@ overwrite app/Policies/TransactionPolicy.php
 overwrite app/Policies/UploadFolderPolicy.php
 overwrite app/Policies/UserPolicy.php
 overwrite app/Providers/CamisAuthServiceProvider.php
+overwrite app/Support/CamisBootstrap.php
 overwrite app/Support/CamisSchemaSync.php
 overwrite app/Support/ColumnConversion.php
 overwrite app/Support/ContentTypeBuilder.php
@@ -501,6 +502,7 @@ overwrite database/migrations/0001_01_03_000001_create_upload_folders_table.php
 overwrite database/migrations/9999_12_31_000000_add_document_id_to_roles_table.php
 overwrite database/migrations/9999_12_31_000001_millisecond_timestamps_on_users_and_roles.php
 overwrite database/seeders/RolePermissionSeeder.php
+overwrite public/.htaccess
 overwrite public/.user.ini
 overwrite resources/camis/schema.json
 overwrite resources/strapi/mcp.json

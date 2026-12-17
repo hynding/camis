@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { GenerationResult } from "@camis/adapter-kernel";
+import { NOTHING_MIRRORED } from "../io";
 import type { MockedFunction } from "vitest";
 import { generateCommand, printGaps } from "./generate";
 import type { Io } from "../io";
@@ -28,7 +29,7 @@ const io = (lines: string[], materializeSpy = vi.fn(() => Promise.resolve())): I
   writeFile: () => Promise.resolve(),
   materialize: materializeSpy,
   makeDir: () => Promise.resolve(),
-  copyDir: () => Promise.resolve(),
+  mirror: () => Promise.resolve(NOTHING_MIRRORED),
   exec: () => Promise.resolve(0),
   out: (l) => lines.push(l),
   cwd: "/p",
@@ -64,7 +65,7 @@ describe("printGaps", () => {
       writeFile: () => Promise.resolve(),
       materialize: () => Promise.resolve(),
       makeDir: () => Promise.resolve(),
-      copyDir: () => Promise.resolve(),
+      mirror: () => Promise.resolve(NOTHING_MIRRORED),
       exec: () => Promise.resolve(0),
       out: (l) => lines.push(l),
       cwd: "/p",
@@ -114,7 +115,7 @@ describe("generateCommand — roles", () => {
     writeFile: () => Promise.resolve(),
     materialize: () => Promise.resolve(),
     makeDir: () => Promise.resolve(),
-    copyDir: () => Promise.resolve(),
+    mirror: () => Promise.resolve(NOTHING_MIRRORED),
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
     cwd: "/p",
@@ -199,14 +200,14 @@ describe("generateCommand strapi style", () => {
   const mk = (
     lines: string[],
     materializeSpy = vi.fn(() => Promise.resolve()),
-    copySpy = vi.fn(() => Promise.resolve()),
+    mirrorSpy: Io["mirror"] = () => Promise.resolve(NOTHING_MIRRORED),
   ): Io => ({
     readFile: (p) =>
       p in files ? Promise.resolve(files[p]!) : Promise.reject(new Error(`ENOENT ${p}`)),
     writeFile: () => Promise.resolve(),
     materialize: materializeSpy,
     makeDir: () => Promise.resolve(),
-    copyDir: copySpy,
+    mirror: mirrorSpy,
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
     cwd: "/p",
@@ -221,12 +222,60 @@ describe("generateCommand strapi style", () => {
     const paths = spy.mock.calls[0]![0].files.map((f) => f.path);
     expect(paths).toContain("app/Http/Controllers/Api/AuthController.php");
   });
-  it("mirrors the protected directory into out after materializing", async () => {
+  it("mirrors the protected directory into out after materializing, telling it what the generator wrote", async () => {
     const lines: string[] = [];
-    const copy = vi.fn(() => Promise.resolve());
-    await generateCommand("camis.config.json", mk(lines, undefined, copy), { write: true });
-    expect(copy).toHaveBeenCalledWith("/p/overlay", "/p/laravel");
+    const materialized = vi.fn(() => Promise.resolve());
+    const mirror = vi.fn<Io["mirror"]>(() => Promise.resolve(NOTHING_MIRRORED));
+    await generateCommand("camis.config.json", mk(lines, materialized, mirror), { write: true });
+    expect(mirror).toHaveBeenCalledWith("/p/overlay", "/p/laravel", expect.any(Array));
+    const generated = mirror.mock.calls[0]![2];
+    expect(generated.map((e) => e.path)).toContain("app/Http/Controllers/Api/AuthController.php");
+    expect(materialized.mock.invocationCallOrder[0]!).toBeLessThan(
+      mirror.mock.invocationCallOrder[0]!,
+    );
   });
+  // #147: a file removed from the protected folder stayed; #131: a protected file replacing a
+  // generated one won silently.
+  it("says which files the mirror removed or kept, and warns of each protected file replacing a generated one", async () => {
+    const lines: string[] = [];
+    const mirror = vi.fn(() =>
+      Promise.resolve({
+        copied: ["app/Providers/AppServiceProvider.php", "public/.htaccess"],
+        removed: ["app/Summary/SummaryNoStore.php"],
+        keptChanged: ["app/Old.php"],
+        replacedGenerated: ["public/.htaccess"],
+        skippedLinks: ["app/Linked.php"],
+        refusedRecorded: ["../outside.txt"],
+      }),
+    );
+    await generateCommand("camis.config.json", mk(lines, undefined, mirror), { write: true });
+    const said = lines.join("\n");
+    expect(said).toContain("✓ filament: mirrored /p/overlay → /p/laravel (2 files)");
+    expect(said).toContain(
+      "✓ filament: removed app/Summary/SummaryNoStore.php, mirrored before and no longer in /p/overlay",
+    );
+    expect(said).toContain(
+      "⚠ filament: kept app/Old.php, mirrored before and no longer in /p/overlay, since it changed in /p/laravel; delete it by hand if it is not needed",
+    );
+    expect(said).toContain(
+      "⚠ filament: /p/overlay/public/.htaccess replaces the file camis generates at public/.htaccess; compare the two after each camis upgrade",
+    );
+    expect(said).toContain(
+      "⚠ filament: /p/overlay/app/Linked.php is a link, not copied: protect the file itself",
+    );
+    expect(said).toContain(
+      "⚠ filament: /p/laravel/.camis/protected.json names ../outside.txt, which no mirror writes (outside the output, not a plain path, or through a link): not deleted",
+    );
+  });
+  it("prints each notice a target gives, which is no gap, as a warning", async () => {
+    const { printNotices } = await import("./generate");
+    const said: string[] = [];
+    printNotices({ ...mk([]), out: (line: string) => said.push(line) }, "strapi", [
+      "fix rows first",
+    ]);
+    expect(said).toEqual(["⚠ strapi: fix rows first"]);
+  });
+
   it("passes alwaysPopulateComponents through to the Filament target", async () => {
     const spy = vi.fn(() => Promise.resolve()) as MockedFunction<
       (r: GenerationResult, d: string) => Promise<void>
@@ -258,9 +307,9 @@ describe("generateCommand strapi style", () => {
     expect(paths).toContain("public/documentation/openapi.json");
   });
   it("does not copy on dry-run", async () => {
-    const copy = vi.fn(() => Promise.resolve());
-    await generateCommand("camis.config.json", mk([], undefined, copy), { write: false });
-    expect(copy).not.toHaveBeenCalled();
+    const mirror = vi.fn(() => Promise.resolve(NOTHING_MIRRORED));
+    await generateCommand("camis.config.json", mk([], undefined, mirror), { write: false });
+    expect(mirror).not.toHaveBeenCalled();
   });
 });
 
@@ -286,7 +335,7 @@ describe("generateCommand on a Filament app whose bootstrap/providers.php lost c
     writeFile: () => Promise.resolve(),
     materialize: () => Promise.resolve(),
     makeDir: () => Promise.resolve(),
-    copyDir: () => Promise.resolve(),
+    mirror: () => Promise.resolve(NOTHING_MIRRORED),
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
     cwd: "/p",
@@ -352,7 +401,7 @@ describe("generateCommand — names a target reserves", () => {
     writeFile: () => Promise.resolve(),
     materialize,
     makeDir: () => Promise.resolve(),
-    copyDir: () => Promise.resolve(),
+    mirror: () => Promise.resolve(NOTHING_MIRRORED),
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
     cwd: "/p",

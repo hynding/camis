@@ -352,11 +352,11 @@ jobs:
       - name: Patch bootstrap/app.php as camis scaffold does
         run: >-
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-          import { patchBootstrapEndpointCors, patchBootstrapExceptions, patchBootstrapGraphql, patchBootstrapHttpSecurity, patchBootstrapMiddleware, patchBootstrapTransfer } from './src/commands/scaffold';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
           const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
-          const patched = patchBootstrapEndpointCors(patchBootstrapExceptions(patchBootstrapGraphql(patchBootstrapTransfer(patchBootstrapHttpSecurity(patchBootstrapMiddleware(readFileSync(f, 'utf8')))))));
-          if (!patched.includes('StrapiEndpointCors::answers')) { console.error('bootstrap/app.php endpoint CORS patch did not apply'); process.exit(1); }
-          writeFileSync(f, patched);"
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
       - name: An Author lists, opens and changes only the entries it created; an Editor every one; anyone reads a route Strapi opens with auth false; custom routes reach their handlers behind their declared guards; the locales are listed with no localized type
         run: |
           cd app
@@ -420,9 +420,11 @@ jobs:
       - name: Patch bootstrap/app.php as camis scaffold does
         run: >-
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-          import { patchBootstrapExceptions, patchBootstrapGraphql, patchBootstrapHttpSecurity, patchBootstrapMiddleware, patchBootstrapTransfer } from './src/commands/scaffold';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
           const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
-          writeFileSync(f, patchBootstrapExceptions(patchBootstrapGraphql(patchBootstrapTransfer(patchBootstrapHttpSecurity(patchBootstrapMiddleware(readFileSync(f, 'utf8')))))));"
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
       - name: A value another entry holds is refused at every component depth; two items of one request clash only where Strapi compares them
         run: |
           cd app
@@ -477,9 +479,11 @@ jobs:
       - name: Patch bootstrap/app.php as camis scaffold does
         run: >-
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-          import { patchBootstrapExceptions, patchBootstrapGraphql, patchBootstrapHttpSecurity, patchBootstrapMiddleware, patchBootstrapTransfer } from './src/commands/scaffold';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
           const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
-          writeFileSync(f, patchBootstrapExceptions(patchBootstrapGraphql(patchBootstrapTransfer(patchBootstrapHttpSecurity(patchBootstrapMiddleware(readFileSync(f, 'utf8')))))));"
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
       - name: A note links entries of any type, read back with their type; a book and a film read the notes that link them
         run: |
           cd app
@@ -552,9 +556,11 @@ jobs:
       - name: Patch bootstrap/app.php as camis scaffold does
         run: >-
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-          import { patchBootstrapExceptions, patchBootstrapGraphql, patchBootstrapHttpSecurity, patchBootstrapMiddleware, patchBootstrapTransfer } from './src/commands/scaffold';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
           const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
-          writeFileSync(f, patchBootstrapExceptions(patchBootstrapGraphql(patchBootstrapTransfer(patchBootstrapHttpSecurity(patchBootstrapMiddleware(readFileSync(f, 'utf8')))))));"
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
       - name: A decimal beyond a double round trips every digit over REST and GraphQL (${{ matrix.db }})
         run: |
           cd app
@@ -629,9 +635,11 @@ jobs:
       - name: Patch bootstrap/app.php as camis scaffold does
         run: >-
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-          import { patchBootstrapExceptions, patchBootstrapGraphql, patchBootstrapHttpSecurity, patchBootstrapMiddleware, patchBootstrapTransfer } from './src/commands/scaffold';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
           const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
-          writeFileSync(f, patchBootstrapExceptions(patchBootstrapGraphql(patchBootstrapTransfer(patchBootstrapHttpSecurity(patchBootstrapMiddleware(readFileSync(f, 'utf8')))))));"
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
       - name: An explicit null clears what Strapi clears, and a missing key keeps its value (${{ matrix.db }})
         run: |
           cd app
@@ -706,9 +714,11 @@ jobs:
       - name: Patch bootstrap/app.php as camis scaffold does
         run: >-
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-          import { patchBootstrapExceptions, patchBootstrapGraphql, patchBootstrapHttpSecurity, patchBootstrapMiddleware, patchBootstrapTransfer } from './src/commands/scaffold';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
           const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
-          writeFileSync(f, patchBootstrapExceptions(patchBootstrapGraphql(patchBootstrapTransfer(patchBootstrapHttpSecurity(patchBootstrapMiddleware(readFileSync(f, 'utf8')))))));"
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
       - name: DELETE /api/users/me removes the account with the rows it owns, refuses no session, a blocked account, a wrong password and a throttled caller, and a refused delete keeps everything (${{ matrix.db }})
         run: |
           cd app
@@ -784,9 +794,11 @@ jobs:
       - name: Patch bootstrap/app.php as camis scaffold does
         run: >-
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-          import { patchBootstrapExceptions, patchBootstrapGraphql, patchBootstrapHttpSecurity, patchBootstrapMiddleware, patchBootstrapTransfer } from './src/commands/scaffold';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
           const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
-          writeFileSync(f, patchBootstrapExceptions(patchBootstrapGraphql(patchBootstrapTransfer(patchBootstrapHttpSecurity(patchBootstrapMiddleware(readFileSync(f, 'utf8')))))));"
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
       - name: A json field keeps an empty object, an empty list and an object keyed like a list apart, at any depth, in its answers and reads (${{ matrix.db }})
         run: |
           cd app
@@ -862,9 +874,11 @@ jobs:
       - name: Patch bootstrap/app.php as camis scaffold does
         run: >-
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-          import { patchBootstrapExceptions, patchBootstrapGraphql, patchBootstrapHttpSecurity, patchBootstrapMiddleware, patchBootstrapTransfer } from './src/commands/scaffold';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
           const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
-          writeFileSync(f, patchBootstrapExceptions(patchBootstrapGraphql(patchBootstrapTransfer(patchBootstrapHttpSecurity(patchBootstrapMiddleware(readFileSync(f, 'utf8')))))));"
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
       - name: A text past 64 KiB is stored and read back whole, and the schema sync widens a text column and never narrows one (${{ matrix.db }})
         run: |
           cd app
@@ -956,9 +970,11 @@ jobs:
       - name: Patch bootstrap/app.php as camis scaffold does
         run: >-
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-          import { patchBootstrapExceptions, patchBootstrapGraphql, patchBootstrapHttpSecurity, patchBootstrapMiddleware, patchBootstrapTransfer } from './src/commands/scaffold';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
           const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
-          writeFileSync(f, patchBootstrapExceptions(patchBootstrapGraphql(patchBootstrapTransfer(patchBootstrapHttpSecurity(patchBootstrapMiddleware(readFileSync(f, 'utf8')))))));"
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
       - name: Migrate + seed + cache (as a shared-host deploy does) + serve (${{ matrix.db }})
         run: |
           cd app
@@ -1423,6 +1439,24 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/ProductionSettingsTest.php tests/Feature/
           php artisan test tests/Feature/ProductionSettingsTest.php
+      - name: A database that fails answers 503 without details, a constraint it holds still 400 (${{ matrix.db }})
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/DatabaseFailureTest.php tests/Feature/
+          php artisan test tests/Feature/DatabaseFailureTest.php
+      - name: Debug is off outside development and every answer gets the security headers once, set up before any provider registers (${{ matrix.db }})
+        run: |
+          cd app
+          # The tests make the app with other variables, which a cached config would hide.
+          php artisan config:clear
+          cp ../packages/adapter-filament/scripts/php/BootstrapSafetyTest.php tests/Feature/
+          php artisan test tests/Feature/BootstrapSafetyTest.php
+      - name: Uploads and imports store nothing a host or a browser would run, no image under another name, no name the disk cannot hold, and list what they skip (${{ matrix.db }})
+        run: |
+          cd app
+          php artisan config:clear
+          cp ../packages/adapter-filament/scripts/php/UploadSafetyTest.php ../packages/adapter-filament/scripts/php/ImportSafetyTest.php tests/Feature/
+          php artisan test tests/Feature/UploadSafetyTest.php tests/Feature/ImportSafetyTest.php
       - name: With accounts hidden no auth answer tells whether an address has an account, an account still to be confirmed signing in as a wrong password does (${{ matrix.db }})
         run: |
           cd app

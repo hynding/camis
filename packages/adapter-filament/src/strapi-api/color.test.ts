@@ -57,7 +57,7 @@ describe("a color field on the Strapi API style", () => {
 
   it("is edited with a color picker", () => {
     expect(content("app/Filament/Resources/Swatches/Schemas/SwatchForm.php")).toContain(
-      `ColorPicker::make('accent_color')->regex('~${HEX}~')`,
+      `ColorPicker::make('accent_color')->regex('~${HEX}~D')`,
     );
   });
 

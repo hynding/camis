@@ -10,11 +10,15 @@ use App\Models\User;
 use App\Support\StrapiApiTokens;
 use App\Support\StrapiError;
 use Illuminate\Http\Request;
+use Illuminate\Pipeline\Pipeline;
+use Illuminate\Routing\Router;
 
 /**
  * Strapi's custom routes: each IR endpoint's route reaches its hand-written handler in app/Hooks,
  * once the caller's role lists the endpoint (null: anyone may call it). An API token is checked
  * where Strapi checks it, before the route: a full-access token calls every endpoint.
+ * An endpoint's middlewares then wrap its handler, outermost first, as Strapi runs a route's
+ * config.middlewares once the caller is let through.
  */
 final class CamisEndpoints extends Controller
 {
@@ -27,14 +31,23 @@ final class CamisEndpoints extends Controller
         'MemoTally' => [\App\Hooks\MemoTally::class, null],
     ];
 
+    /** @var array<string, list<class-string>> */
+    private const MIDDLEWARES = [
+        'MemoPin' => [\App\Hooks\MemoAudit::class],
+    ];
+
     public function __invoke(Request $request): mixed
     {
-        [$handler, $roles] = self::ENDPOINTS[(string) $request->route('camis.endpoint')];
+        $endpoint = (string) $request->route('camis.endpoint');
+        [$handler, $roles] = self::ENDPOINTS[$endpoint];
         if ($roles !== null && ! StrapiApiTokens::active() && ! self::holds($request->user(), $roles)) {
             throw new StrapiError(403, 'ForbiddenError', 'Forbidden');
         }
 
-        return app($handler)->handle($request);
+        return (new Pipeline(app()))
+            ->send($request)
+            ->through(self::MIDDLEWARES[$endpoint] ?? [])
+            ->then(fn (Request $request): mixed => Router::toResponse($request, app($handler)->handle($request)));
     }
 
     /**

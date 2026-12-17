@@ -1,6 +1,15 @@
 import { isAbsolute, dirname, join, resolve } from "node:path";
 import type { GenerationResult, StorageLayout } from "@camis/adapter-kernel";
 import type { Io } from "../io";
+import {
+  DEFAULT_FILAMENT,
+  DEFAULT_LARAVEL,
+  neededPackages,
+  readScaffoldLock,
+  writeScaffoldLock,
+  type ScaffoldLock,
+  type ScaffoldVersions,
+} from "./scaffold-versions";
 
 const STOCK_TRAIT_USE = "use HasFactory, Notifiable;";
 const ROLES_ONLY_TRAIT_USE = "use HasFactory, Notifiable, \\Spatie\\Permission\\Traits\\HasRoles;";
@@ -239,6 +248,56 @@ export const warnUnpatchedHttpSecurity = async (
   );
 };
 
+const CONFIGURE = "return Application::configure(";
+const CREATE = "->create();";
+export const EARLY_LINES = `// camis: before any provider registers, debug is off outside a development environment and every
+// answer gets the security headers, Laravel's own and its failures' included.
+if (class_exists(\\App\\Support\\CamisBootstrap::class)) {
+    \\App\\Support\\CamisBootstrap::register($app);
+}
+`;
+
+const occursOnce = (source: string, anchor: string): boolean =>
+  source.indexOf(anchor) !== -1 && source.indexOf(anchor) === source.lastIndexOf(anchor);
+
+/**
+ * Hand the app to CamisBootstrap as bootstrap/app.php makes it, before any provider registers: it
+ * turns debug off outside a development environment once the configuration is read, and listens for
+ * every answer to give it the security headers. Laravel's ApplicationBuilder has no hook that early,
+ * so the app is kept in `$app`, handed over, and returned. The class_exists guard keeps an app
+ * generated without it booting. Idempotent. A source without exactly one
+ * `return Application::configure(` and one `->create();` is returned unchanged; the caller treats
+ * that as a failure.
+ */
+export const patchBootstrapEarly = (source: string): string => {
+  if (source.includes("CamisBootstrap")) return source;
+  if (!occursOnce(source, CONFIGURE) || !occursOnce(source, CREATE)) return source;
+  return source
+    .replace(CONFIGURE, "$app = Application::configure(")
+    .replace(CREATE, () => `${CREATE}\n\n${EARLY_LINES}\nreturn $app;`);
+};
+
+const EARLY_PATH = "app/Support/CamisBootstrap.php";
+
+/**
+ * Warn when a build emits CamisBootstrap but the app's bootstrap/app.php, scaffolded before it
+ * existed, does not hand it the app: debug then follows APP_DEBUG in production, and only API
+ * answers carry the security headers. Quiet before the app is scaffolded.
+ */
+export const warnUnpatchedEarly = async (
+  io: Io,
+  result: GenerationResult,
+  appDir: string,
+): Promise<void> => {
+  if (!result.files.some((f) => f.path === EARLY_PATH)) return;
+  const bootstrapPath = join(appDir, "bootstrap/app.php");
+  const bootstrap = await io.readFile(bootstrapPath).catch(() => undefined);
+  if (bootstrap === undefined || bootstrap.includes("CamisBootstrap")) return;
+  io.out(
+    `⚠ filament: ${bootstrapPath} does not hand the app to CamisBootstrap, so debug follows APP_DEBUG in production and only API answers carry the security headers. Change its \`return Application::configure(\` to \`$app = Application::configure(\` and add after \`->create();\`:\n${EARLY_LINES}return $app;`,
+  );
+};
+
 const ENDPOINT_CORS_PATH = "app/Http/Middleware/StrapiEndpointCors.php";
 
 /**
@@ -369,10 +428,78 @@ const patchConsole = async (appDir: string, io: Io): Promise<void> => {
   io.out("✓ patched routes/console.php to load routes/schedule.php");
 };
 
+export type BootstrapPatch = { ok: true; source: string } | { ok: false; error: string };
+
+/** A patch, the text that shows it applied, and what to say when it did not. */
+type BootstrapStep = readonly [apply: (source: string) => string, applied: string, error: string];
+
 /**
- * One read and one write of bootstrap/app.php: the api routes entry on the Strapi storage layout
- * (which skips `install:api`), and StrapiErrors first on the api group on both layouts.
+ * Every patch camis scaffold makes to bootstrap/app.php, in order: the api routes entry on the
+ * Strapi storage layout (which skips `install:api`), StrapiErrors first on the api group, the
+ * endpoint CORS skip, the security headers, CamisBootstrap before any provider registers, Sentry,
+ * and the transfer and (when asked) GraphQL routes. Idempotent. A hand-written scaffold (CI's jobs)
+ * calls this rather than a list of its own, so none misses one. A patch that does not apply is named,
+ * and no part-patched source is returned.
  */
+export const patchBootstrapForCamis = (
+  source: string,
+  options: { storage: StorageLayout; graphql: boolean },
+): BootstrapPatch => {
+  const steps: readonly BootstrapStep[] = [
+    ...(options.storage === "strapi"
+      ? [
+          [
+            patchBootstrapApp,
+            "routes/api.php",
+            "no recognised `commands: …/routes/console.php` routing line",
+          ] satisfies BootstrapStep,
+        ]
+      : []),
+    [
+      patchBootstrapMiddleware,
+      "StrapiErrors::class",
+      "`->withMiddleware(...)` is not the stock Laravel 12 form",
+    ],
+    [
+      patchBootstrapEndpointCors,
+      "StrapiEndpointCors",
+      "camis's middleware block is not the form it wrote",
+    ],
+    [
+      patchBootstrapHttpSecurity,
+      "CamisSecurityHeaders",
+      "camis's middleware block is not the form it wrote",
+    ],
+    [
+      patchBootstrapEarly,
+      "CamisBootstrap",
+      "no single `return Application::configure(` … `->create();`",
+    ],
+    [
+      patchBootstrapExceptions,
+      "Integration::handles(",
+      "`->withExceptions(...)` is not the stock Laravel 12 form",
+    ],
+    [patchBootstrapTransfer, "routes/transfer.php", "no stock `health: '/up',` routing line"],
+    ...(options.graphql
+      ? [
+          [
+            patchBootstrapGraphql,
+            "routes/graphql.php",
+            "no stock `health: '/up',` routing line",
+          ] satisfies BootstrapStep,
+        ]
+      : []),
+  ];
+  let patched = source;
+  for (const [apply, applied, error] of steps) {
+    patched = apply(patched);
+    if (!patched.includes(applied)) return { ok: false, error };
+  }
+  return { ok: true, source: patched };
+};
+
+/** One read and one write of bootstrap/app.php, with every patch patchBootstrapForCamis makes. */
 const patchBootstrap = async (
   appDir: string,
   io: Io,
@@ -381,58 +508,12 @@ const patchBootstrap = async (
 ): Promise<boolean> => {
   const bootstrapPath = join(appDir, "bootstrap/app.php");
   try {
-    const source = await io.readFile(bootstrapPath);
-    let patched = source;
-    if (storage === "strapi") {
-      patched = patchBootstrapApp(patched);
-      if (!patched.includes("routes/api.php")) {
-        io.out(
-          "✗ could not patch bootstrap/app.php: no recognised `commands: …/routes/console.php` routing line",
-        );
-        return false;
-      }
-    }
-    patched = patchBootstrapMiddleware(patched);
-    if (!patched.includes("StrapiErrors::class")) {
-      io.out(
-        "✗ could not patch bootstrap/app.php: `->withMiddleware(...)` is not the stock Laravel 12 form",
-      );
+    const result = patchBootstrapForCamis(await io.readFile(bootstrapPath), { storage, graphql });
+    if (!result.ok) {
+      io.out(`✗ could not patch bootstrap/app.php: ${result.error}`);
       return false;
     }
-    patched = patchBootstrapEndpointCors(patched);
-    if (!patched.includes("StrapiEndpointCors")) {
-      io.out(
-        "✗ could not patch bootstrap/app.php: camis's middleware block is not the form it wrote",
-      );
-      return false;
-    }
-    patched = patchBootstrapHttpSecurity(patched);
-    if (!patched.includes("CamisSecurityHeaders")) {
-      io.out(
-        "✗ could not patch bootstrap/app.php: camis's middleware block is not the form it wrote",
-      );
-      return false;
-    }
-    patched = patchBootstrapExceptions(patched);
-    if (!patched.includes("Integration::handles(")) {
-      io.out(
-        "✗ could not patch bootstrap/app.php: `->withExceptions(...)` is not the stock Laravel 12 form",
-      );
-      return false;
-    }
-    patched = patchBootstrapTransfer(patched);
-    if (!patched.includes("routes/transfer.php")) {
-      io.out("✗ could not patch bootstrap/app.php: no stock `health: '/up',` routing line");
-      return false;
-    }
-    if (graphql) {
-      patched = patchBootstrapGraphql(patched);
-      if (!patched.includes("routes/graphql.php")) {
-        io.out("✗ could not patch bootstrap/app.php: no stock `health: '/up',` routing line");
-        return false;
-      }
-    }
-    await io.writeFile(bootstrapPath, patched);
+    await io.writeFile(bootstrapPath, result.source);
     if (storage === "strapi") io.out("✓ patched bootstrap/app.php to route routes/api.php");
     if (graphql) io.out("✓ patched bootstrap/app.php to route routes/graphql.php");
     io.out("✓ patched bootstrap/app.php to route routes/transfer.php");
@@ -443,6 +524,9 @@ const patchBootstrap = async (
     io.out(
       "✓ patched bootstrap/app.php to send the security headers on API answers and check CAMIS_FORCE_HTTPS",
     );
+    io.out(
+      "✓ patched bootstrap/app.php to turn debug off outside development and send the security headers on every answer, before any provider registers",
+    );
     io.out("✓ patched bootstrap/app.php to report errors to Sentry once its SDK is installed");
     return true;
   } catch (e) {
@@ -451,44 +535,65 @@ const patchBootstrap = async (
   }
 };
 
-// The exact sequence proven by the adapter-filament boot CI workflow.
+type ScaffoldStep =
+  | { cmd: string; args: string[]; cwd: string }
+  /** Writes the lock and its composer.json into the app (a locked scaffold only). */
+  | { lock: ScaffoldLock };
+
+const composerInstall = (appDir: string): ScaffoldStep => ({
+  cmd: "composer",
+  args: ["install", "--no-interaction"],
+  cwd: appDir,
+});
+
+const createProject = (parentDir: string, createArg: string, laravel: string): ScaffoldStep => ({
+  cmd: "composer",
+  args: ["create-project", `laravel/laravel:${laravel}`, createArg, "--no-interaction"],
+  cwd: parentDir,
+});
+
+/**
+ * The exact sequence proven by the adapter-filament boot CI workflow. With a lock, the packages it
+ * names are installed rather than required, and the lock is put back after the artisan steps
+ * (install:api requires Sanctum itself, which could move it), so the app holds exactly its versions.
+ */
 const steps = (
   appDir: string,
   parentDir: string,
   createArg: string,
-): { cmd: string; args: string[]; cwd: string }[] => [
-  {
-    cmd: "composer",
-    args: ["create-project", "laravel/laravel:^12", createArg, "--no-interaction"],
-    cwd: parentDir,
-  },
-  {
-    cmd: "composer",
-    args: ["require", "filament/filament:^5.0", "--no-interaction"],
-    cwd: appDir,
-  },
-  {
-    cmd: "php",
-    args: ["artisan", "filament:install", "--panels", "--no-interaction"],
-    cwd: appDir,
-  },
-  { cmd: "php", args: ["artisan", "install:api", "--no-interaction"], cwd: appDir },
-  {
-    cmd: "composer",
-    args: ["require", "spatie/laravel-permission", "--no-interaction"],
-    cwd: appDir,
-  },
-  {
-    cmd: "php",
-    args: [
-      "artisan",
-      "vendor:publish",
-      "--provider=Spatie\\Permission\\PermissionServiceProvider",
-      "--no-interaction",
-    ],
-    cwd: appDir,
-  },
-];
+  versions: Required<ScaffoldVersions>,
+  graphql: boolean,
+  lock: ScaffoldLock | undefined,
+): ScaffoldStep[] => {
+  const require = (...packages: string[]): ScaffoldStep[] =>
+    lock === undefined
+      ? [{ cmd: "composer", args: ["require", ...packages, "--no-interaction"], cwd: appDir }]
+      : [];
+  return [
+    createProject(parentDir, createArg, versions.laravel),
+    ...(lock === undefined ? [] : [{ lock }, composerInstall(appDir)]),
+    ...require(`filament/filament:${versions.filament}`),
+    {
+      cmd: "php",
+      args: ["artisan", "filament:install", "--panels", "--no-interaction"],
+      cwd: appDir,
+    },
+    { cmd: "php", args: ["artisan", "install:api", "--no-interaction"], cwd: appDir },
+    ...require("spatie/laravel-permission"),
+    {
+      cmd: "php",
+      args: [
+        "artisan",
+        "vendor:publish",
+        "--provider=Spatie\\Permission\\PermissionServiceProvider",
+        "--no-interaction",
+      ],
+      cwd: appDir,
+    },
+    ...(graphql ? require("webonyx/graphql-php:^15.19") : []),
+    ...(lock === undefined ? [] : [{ lock }, composerInstall(appDir)]),
+  ];
+};
 
 // The lean host for the Strapi storage layout: no Filament, no Spatie, no `install:api`, no
 // User model patch — the app runs atop a database Strapi already owns and authenticates with
@@ -497,24 +602,54 @@ const strapiSteps = (
   appDir: string,
   parentDir: string,
   createArg: string,
-): { cmd: string; args: string[]; cwd: string }[] => [
-  {
-    cmd: "composer",
-    args: ["create-project", "laravel/laravel:^12", createArg, "--no-interaction"],
-    cwd: parentDir,
-  },
-  {
-    cmd: "composer",
-    args: ["require", "firebase/php-jwt", "visus/cuid2", "--no-interaction"],
-    cwd: appDir,
-  },
+  versions: Required<ScaffoldVersions>,
+  graphql: boolean,
+  lock: ScaffoldLock | undefined,
+): ScaffoldStep[] => [
+  createProject(parentDir, createArg, versions.laravel),
+  ...(lock === undefined
+    ? [
+        {
+          cmd: "composer",
+          args: ["require", "firebase/php-jwt", "visus/cuid2", "--no-interaction"],
+          cwd: appDir,
+        },
+        ...(graphql
+          ? [
+              {
+                cmd: "composer",
+                args: ["require", "webonyx/graphql-php:^15.19", "--no-interaction"],
+                cwd: appDir,
+              },
+            ]
+          : []),
+      ]
+    : [{ lock }, composerInstall(appDir)]),
 ];
+
+/**
+ * How to scaffold the same versions again: the lock holds the packages, not the Laravel skeleton
+ * (the project composer create-project made), whose version is named too unless it was exact.
+ */
+const reproduceHint = (dir: string, laravel: string): string => {
+  const lock = join(dir, "composer.lock");
+  return /^\d+\.\d+\.\d+$/.test(laravel)
+    ? `  keep ${lock}: camis scaffold filament <dir> --laravel ${laravel} --lock ${lock} installs the same versions again`
+    : `  keep ${lock} and the Laravel skeleton's version (composer create-project took the newest of ${laravel}): camis scaffold filament <dir> --laravel <that exact version> --lock ${lock} installs the same versions again`;
+};
 
 export const scaffoldCommand = async (
   target: string,
   dir: string,
   io: Io,
-  options?: { storage?: StorageLayout; graphql?: boolean; appName?: string },
+  options?: {
+    storage?: StorageLayout;
+    graphql?: boolean;
+    appName?: string;
+    versions?: ScaffoldVersions;
+    /** A composer.lock (its composer.json beside it) whose exact versions the app is installed at. */
+    lock?: string;
+  },
 ): Promise<number> => {
   if (target !== "filament") {
     io.out(`✗ "${target}" has no scaffold; only the filament target needs a host app`);
@@ -531,24 +666,36 @@ export const scaffoldCommand = async (
   }
 
   const graphql = options?.graphql === true;
-  const stepList = [
-    ...(storage === "strapi"
-      ? strapiSteps(appDir, dirname(appDir), appDir)
-      : steps(appDir, dirname(appDir), appDir)),
-    ...(graphql
-      ? [
-          {
-            cmd: "composer",
-            args: ["require", "webonyx/graphql-php:^15.19", "--no-interaction"],
-            cwd: appDir,
-          },
-        ]
-      : []),
-  ];
+  if (options?.lock !== undefined && options.versions?.filament !== undefined) {
+    io.out("✗ scaffold takes --filament or --lock, not both: the lock decides Filament's version");
+    return 1;
+  }
+  if (storage === "strapi" && options?.versions?.filament !== undefined) {
+    io.out(
+      `⚠ --filament ${options.versions.filament} is not used: the Strapi storage layout installs no Filament`,
+    );
+  }
+  const lock =
+    options?.lock === undefined
+      ? undefined
+      : await readScaffoldLock(io, options.lock, neededPackages(storage, graphql));
+  if (options?.lock !== undefined && lock === undefined) return 1;
+  const versions = {
+    laravel: options?.versions?.laravel ?? DEFAULT_LARAVEL,
+    filament: options?.versions?.filament ?? DEFAULT_FILAMENT,
+  };
+  const stepList =
+    storage === "strapi"
+      ? strapiSteps(appDir, dirname(appDir), appDir, versions, graphql, lock)
+      : steps(appDir, dirname(appDir), appDir, versions, graphql, lock);
 
   // composer create-project runs in the parent, which `camis new` has not created yet.
   await io.makeDir(dirname(appDir));
   for (const step of stepList) {
+    if ("lock" in step) {
+      await writeScaffoldLock(io, appDir, step.lock);
+      continue;
+    }
     io.out(`→ ${step.cmd} ${step.args.join(" ")}`);
     const code = await io.exec(step.cmd, step.args, step.cwd);
     if (code !== 0) {
@@ -557,6 +704,7 @@ export const scaffoldCommand = async (
     }
   }
 
+  if (lock !== undefined) io.out(`✓ installed the packages ${lock.lockPath} names`);
   if (!(await patchBootstrap(appDir, io, storage, graphql))) return 1;
   await patchConsole(appDir, io);
   if (options?.appName !== undefined) await nameApp(appDir, io, options.appName);
@@ -564,6 +712,7 @@ export const scaffoldCommand = async (
   if (storage === "strapi") {
     io.out(`✓ scaffolded Laravel 12 (Strapi storage) at ${dir}`);
     io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
+    io.out(reproduceHint(dir, versions.laravel));
     return 0;
   }
 
@@ -616,5 +765,6 @@ export const scaffoldCommand = async (
 
   io.out(`✓ scaffolded Laravel 12 + Filament v5 + Spatie at ${dir}`);
   io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
+  io.out(reproduceHint(dir, versions.laravel));
   return 0;
 };

@@ -240,6 +240,23 @@ export const irDocument = z
         });
       routes.add(route);
     });
+    // An endpoint's middleware is a class of its own name, shared only with a route middleware.
+    const taken = new Set(
+      [doc.hooks, doc.policies, doc.schedules, doc.endpoints].flatMap((list) =>
+        (list ?? []).map((h) => h.name),
+      ),
+    );
+    (doc.endpoints ?? []).forEach((e, i) =>
+      (e.middlewares ?? []).forEach((name, j) => {
+        if (!taken.has(name)) return;
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `endpoint "${e.name}" names middleware "${name}", which another hook, policy, schedule or endpoint is named`,
+          params: { irCode: "endpoint_middleware_name_taken" },
+          path: ["endpoints", i, "middlewares", j],
+        });
+      }),
+    );
   });
 
 export type ContentType = z.infer<typeof contentType>;

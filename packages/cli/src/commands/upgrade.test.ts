@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NOTHING_MIRRORED } from "../io";
 import type { Io } from "../io";
 import {
   changelogBetween,
@@ -53,10 +54,12 @@ describe("planScaffoldPatches", () => {
     expect(plan.patches.map((p) => p.name)).toEqual([
       "bootstrap-endpoint-cors",
       "bootstrap-http-security",
+      "bootstrap-early",
     ]);
     const after = plan.patches.at(-1)?.after ?? "";
     expect(after).toContain("StrapiEndpointCors");
     expect(after).toContain("CamisSecurityHeaders");
+    expect(after).toContain("CamisBootstrap::register($app);");
   });
 
   it("finds nothing to do in an app that already has every change", () => {
@@ -164,7 +167,7 @@ const fakeIo = (files: Record<string, string>, porcelain = "") => {
       return Promise.resolve();
     },
     materialize: () => Promise.resolve(),
-    copyDir: () => Promise.resolve(),
+    mirror: () => Promise.resolve(NOTHING_MIRRORED),
     makeDir: () => Promise.resolve(),
     exec: (cmd, args) => {
       execs.push([cmd, ...args].join(" "));
@@ -207,7 +210,7 @@ describe("upgradeCommand", () => {
     expect(written).toEqual({});
     const out = lines.join("\n");
     expect(out).toContain(
-      "would patch app/bootstrap/app.php (bootstrap-endpoint-cors, bootstrap-http-security)",
+      "would patch app/bootstrap/app.php (bootstrap-endpoint-cors, bootstrap-http-security, bootstrap-early)",
     );
     expect(out).toContain(
       "+         if (class_exists(\\App\\Http\\Middleware\\CamisSecurityHeaders::class)) {",

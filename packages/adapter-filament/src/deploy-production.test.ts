@@ -157,10 +157,12 @@ describe("DEPLOY.md's Production settings", () => {
     expect(flat(settings)).toContain("the role routes (reads and writes), the permissions read");
     expect(flat(settings)).not.toContain("the roles and permissions reads");
     expect(flat(strapi)).toContain(
-      "Every answer of the `api` middleware group (a routed API request) carries",
+      "Every answer (the API's, the admin panel's, Laravel's own such as a CORS preflight or a 405, `CAMIS_FORCE_HTTPS`'s redirect and refusal, and a failure while the app starts) carries",
     );
+    expect(flat(strapi)).not.toContain("carry none");
+    expect(flat(strapi)).not.toContain("get none of them");
     expect(flat(strapi)).toContain(
-      "answers made before routing (a CORS preflight, a 405, `CAMIS_FORCE_HTTPS`'s redirect and refusal) carry none",
+      "Debug is off outside `APP_ENV` `local`, `development` and `testing`, whatever `APP_DEBUG` says",
     );
     expect(flat(strapi)).not.toContain("Every API answer carries");
     for (const text of [strapi, laravel]) {

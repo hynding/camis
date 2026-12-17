@@ -351,7 +351,9 @@ describe("upload security", () => {
     rmSync(dir, { recursive: true, force: true });
   });
   // Uploads are kept in public/uploads under their own extension, where the web server would run
-  // a PHP file as a script: such a file is refused whatever the type lists say, or with none set.
+  // a PHP file as a script: such a file is refused whatever the type lists say, or with none set,
+  // in any part of its name (Apache's handlers run report.php.pdf), as is a host's settings file
+  // and a name longer than the files table holds (#147). UploadSafetyTest.php runs the rest.
   it.skipIf(!hasPhp())("refuses a file the web server would run, with no type lists set", () => {
     const dir = mkdtempSync(join(tmpdir(), "camis-mime-"));
     writeFileSync(join(dir, "StrapiMimeTypes.php"), content("app/Support/StrapiMimeTypes.php"));
@@ -378,7 +380,7 @@ namespace Symfony\\Component\\Mime {
 namespace {
     function config(string $key, mixed $default = null): mixed { return $default; }
     require __DIR__.'/StrapiMimeTypes.php';
-    $names = ['shell.php', 'SHELL.PHP', 'x.phtml', 'x.phar', 'x.php7', 'x.pht', 'x.phps', 'x.shtml', 'photo.jpg', 'notes.txt', 'report.php.pdf', 'README'];
+    $names = ['shell.php', 'SHELL.PHP', 'x.phtml', 'x.phar', 'x.php7', 'x.pht', 'x.phps', 'x.shtml', 'x.inc', 'x.cgi', 'photo.jpg', 'notes.txt', 'report.php.pdf', 'README', '.htaccess', '.user.ini', 'web.config', str_repeat('a', 251).'.txt'];
     $out = [];
     foreach ($names as $name) {
         $out[$name] = App\\Support\\StrapiMimeTypes::rejection(new Illuminate\\Http\\UploadedFile($name));
@@ -391,12 +393,26 @@ namespace {
       execFileSync("php", [join(dir, "run.php")], { encoding: "utf8" }),
     ) as Record<string, string | null>;
     rmSync(dir, { recursive: true, force: true });
-    for (const name of ["shell.php", "x.phtml", "x.phar", "x.php7", "x.pht", "x.phps", "x.shtml"]) {
+    for (const name of [
+      "shell.php",
+      "x.phtml",
+      "x.phar",
+      "x.php7",
+      "x.pht",
+      "x.phps",
+      "x.shtml",
+      "x.inc",
+      "x.cgi",
+    ]) {
       const extension = name.slice(name.lastIndexOf(".")).toLowerCase();
       expect(answers[name], name).toBe(`File extension '${extension}' is not allowed`);
     }
     expect(answers["SHELL.PHP"]).toBe("File extension '.php' is not allowed");
-    for (const name of ["photo.jpg", "notes.txt", "report.php.pdf", "README"]) {
+    expect(answers["report.php.pdf"]).toBe("File extension '.php' is not allowed");
+    for (const name of [".htaccess", ".user.ini", "web.config"]) {
+      expect(answers[name], name).toBe(`File name '${name}' is not allowed`);
+    }
+    for (const name of ["photo.jpg", "notes.txt", "README", `${"a".repeat(251)}.txt`]) {
       expect(answers[name], name).toBeNull();
     }
   });

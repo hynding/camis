@@ -15,8 +15,8 @@ final class StrapiValidator
 
     private const LINKS = ['relation', 'media'];
 
-    /** yup's email, as Strapi's string().email() checks it. */
-    private const EMAIL = '/^[a-zA-Z0-9.!#$%&\'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/';
+    /** yup's email, as Strapi's string().email() checks it; D, so no newline may follow it, as in JavaScript. */
+    private const EMAIL = '/^[a-zA-Z0-9.!#$%&\'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/D';
 
     /** A uid without a regex of its own holds only these. */
     private const UID = '^[A-Za-z0-9-_.~]*$';
@@ -34,6 +34,13 @@ final class StrapiValidator
     {
         if (! is_array($data) || ($data !== [] && array_is_list($data))) {
             throw StrapiError::validation('Missing "data" payload in the request body');
+        }
+        // Strapi's validateInput, before any check: a field the server alone writes is no key a
+        // client may send.
+        foreach ($rules as $key => $rule) {
+            if (($rule['writable'] ?? true) === false && array_key_exists($key, $data)) {
+                throw StrapiError::validation("Invalid key {$key}", ['key' => (string) $key, 'path' => (string) $key, 'source' => 'body']);
+            }
         }
         $data = array_replace($data, $given);
         $context = [
@@ -59,6 +66,10 @@ final class StrapiValidator
     private static function object(array $data, array $rules, array $path, array $context, ?array $siblings, array &$errors): void
     {
         foreach ($rules as $key => $rule) {
+            // Refused above when sent; the server writes it, so nothing is asked of the client.
+            if (($rule['writable'] ?? true) === false) {
+                continue;
+            }
             $at = [...$path, (string) $key];
             if (in_array($rule['type'], self::LINKS, true)) {
                 self::link($data, (string) $key, $rule, $at, $context, $errors);
@@ -607,9 +618,10 @@ final class StrapiValidator
         return preg_replace('#(?<!\\\\)/#', '\\/', $regex) ?? $regex;
     }
 
+    /** D: `$` matches only at the very end, as JavaScript's does, never before a final newline. */
     private static function matches(string $regex, string $value): bool
     {
-        return preg_match('/' . self::source($regex) . '/u', $value) === 1;
+        return preg_match('/' . self::source($regex) . '/uD', $value) === 1;
     }
 
     private static function mismatch(array $path, string $regex, string $value): array
