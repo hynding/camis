@@ -133,6 +133,50 @@ describe("the content-manager's MCP tools check the length a column holds", () =
     expect(byline.properties.credit!.maxLength).toBe(673);
   });
 
+  // Strapi's own schema types a zone's items `any` (#128): camis states each component's fields,
+  // so an item's string is checked at the length REST checks, and an item of no listed component
+  // or with a field its component lacks is refused.
+  it.each(["create_entry", "update_entry"])("in a dynamic zone's items, in %s", (name) => {
+    const zoned = {
+      version: 1,
+      contentTypes: [
+        {
+          name: "Entry",
+          kind: "collection",
+          names: { plural: "Entries" },
+          fields: [{ type: "dynamicZone", name: "body", components: ["Quote", "Byline"], max: 3 }],
+        },
+      ],
+      components: [
+        { name: "Quote", fields: [{ type: "string", name: "text", maxLength: 10 }] },
+        {
+          name: "Byline",
+          fields: [{ type: "string", name: "credit", unique: true, maxLength: 900 }],
+        },
+      ],
+    } as unknown as IrDocument;
+    const tool = contentManagerMcpTools(zoned).find((t) => t.name === name)!;
+    const body = (
+      tool.inputSchema as {
+        properties: { data: { properties: Record<string, Record<string, unknown>> } };
+      }
+    ).properties.data.properties.body as {
+      items: { anyOf: { properties: Record<string, Record<string, unknown>> }[] };
+    };
+    const items = body.items.anyOf;
+    expect(items.map((item) => item.properties.__component!.const)).toEqual([
+      "shared.quote",
+      "shared.byline",
+    ]);
+    expect(items[0]!.properties.text!.maxLength).toBe(10);
+    expect(items[1]!.properties.credit!.maxLength).toBe(673);
+    expect(
+      items.every(
+        (item) => (item as { additionalProperties?: unknown }).additionalProperties === false,
+      ),
+    ).toBe(true);
+  });
+
   it("as the string-sizes fixture's create_entry states it", async () => {
     const tool = contentManagerMcpTools(stringSizesBundle.document).find(
       (t) => t.name === "create_entry",
