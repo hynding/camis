@@ -54,6 +54,7 @@ import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
 import { emitPermissions } from "./permissions/emit";
+import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
 import { laravelApiConditionGaps } from "./laravel-api-conditions";
 import { guardedModel, guardsDependentsFiles, onDeleteGaps } from "./on-delete";
 import {
@@ -268,6 +269,8 @@ export const filamentAdapter: GenerateAdapter = {
           ? emitStrapiStorage(strapiInput)
           : emitStrapiApi(strapiInput)
         : undefined;
+    // The admin's create and edit pages check again, on the entry as written, what the policies do.
+    const writePolicies = projectFilamentPermissions(doc, ir.roles).policies;
     const children: { ct: (typeof emitted)[number]; child: ChildTableEmit }[] = [];
     const componentPivots: ComponentPivot[] = [];
     // Constraints on an entry's own component relation keys, added once every table exists.
@@ -455,6 +458,7 @@ export const filamentAdapter: GenerateAdapter = {
             localized: localized.has(ct.name),
             secured: ir.roles.length > 0,
             adminScoped: strapi?.adminScoped?.has(ct.name) === true,
+            writtenChecks: writtenChecks(writePolicies, ct.name),
             media: [
               ...mediaOf.map((f) => ({
                 field: f.name,
