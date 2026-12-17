@@ -90,9 +90,10 @@ describe("Express target: maxLength enforced in the API (issue #126)", () => {
     );
   });
 
-  // A unique text keeps its text column, which no index caps (issue #126).
-  it.each(["sqlite", "mysql", "pgsql"] as const)(
-    "checks a unique text at its bound on %s",
+  // SQLite indexes a text of any length; on MySQL and PostgreSQL a unique text is a varchar an
+  // index holds, and is checked at that varchar's length (#128).
+  it.each(["mysql", "pgsql"] as const)(
+    "checks a unique text at the length of the varchar an index holds on %s",
     (dialect) => {
       const notes = {
         name: "Entry",
@@ -103,10 +104,24 @@ describe("Express target: maxLength enforced in the API (issue #126)", () => {
         ],
       } as ContentType;
       expect(emitRoutes(notes, [], { dialect })).toContain(
-        "const MAX_LENGTHS: Record<string, number> = { body: 1000, notes: 2000 };",
+        "const MAX_LENGTHS: Record<string, number> = { body: 673, notes: 673 };",
       );
     },
   );
+
+  it.each(["sqlite"] as const)("checks a unique text at its bound on %s", (dialect) => {
+    const notes = {
+      name: "Entry",
+      kind: "collection",
+      fields: [
+        { type: "text", name: "body", unique: true, maxLength: 1000 },
+        { type: "richText", name: "notes", unique: true, maxLength: 2000 },
+      ],
+    } as ContentType;
+    expect(emitRoutes(notes, [], { dialect })).toContain(
+      "const MAX_LENGTHS: Record<string, number> = { body: 1000, notes: 2000 };",
+    );
+  });
 
   it("emits the check and the routers that run it as golden files that parse", async () => {
     const files = expressAdapterFor("sqlite").generate(bundle, { projectName: "docs" }).files;
