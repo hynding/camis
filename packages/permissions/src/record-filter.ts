@@ -141,9 +141,18 @@ export const recordEquality = (
   return { variable: record.variable, value };
 };
 
+/** The relations a record variable crosses: `record.a.b` crosses one, `record.b` none. */
+export const relationHops = (name: string): number =>
+  name.startsWith("record.") ? Math.max(0, name.split(".").length - 2) : 0;
+
+const readsRelationPath = (expr: Expression): boolean =>
+  freeVars(expr).some((v) => relationHops(v) > 0);
+
 /**
  * `eq`/`and`/`or` over record equalities and caller tests as a filter, or null when any part is
- * outside it.
+ * outside it. A relation path is unbound where its relation holds no entry: Ring 1 then answers
+ * an `or` with the error before reaching a later part, where SQL reads the part false and goes
+ * on, so a relation path may stand only in an `or`'s last part, where both deny alike.
  */
 export const toRecordFilter = (
   expr: Expression,
@@ -153,6 +162,7 @@ export const toRecordFilter = (
   const vars = freeVars(expr);
   if (vars.every((v) => users.includes(v))) return { kind: "caller", expression: expr };
   if (expr.kind === "and" || expr.kind === "or") {
+    if (expr.kind === "or" && expr.args.slice(0, -1).some(readsRelationPath)) return null;
     const args: RecordFilter[] = [];
     for (const a of expr.args) {
       const node = toRecordFilter(a, typeOf, users);

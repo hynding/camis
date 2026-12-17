@@ -22,6 +22,8 @@ export type IrErrorCode =
   | "assign_not_user_relation"
   | "unknown_default_role"
   | "unknown_role_endpoint"
+  | "relation_path_too_deep"
+  | "unknown_relation_path"
   | "public_admin_role"
   | "duplicate_content_type_name"
   | "duplicate_component_name"
