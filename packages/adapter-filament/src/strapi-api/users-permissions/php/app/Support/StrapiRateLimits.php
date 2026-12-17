@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\RateLimiter;
  * up by: nothing here reads a request's fields, so the turn and the lookup cannot disagree. The REST
  * routes and the GraphQL mutations take their turns here, so both count the same ones. Rates are
  * read per request, so a cached route file keeps no stale number. The content API's throttle
- * (refuseContent) has buckets of its own, apart from every credential group's.
+ * (refuseContent) has buckets of its own, apart from every credential group's. Every key names a
+ * client address, a name or a mail address only by an HMAC of it under APP_KEY (keyed()).
  */
 final class StrapiRateLimits
 {
@@ -65,8 +66,8 @@ final class StrapiRateLimits
      */
     public static function refuseNamed(Request $request, string $group, string $identifier): void
     {
-        $address = 'camis-throttle|'.$group.'|ip:'.$request->ip();
-        $name = substr(hash('sha256', self::folded($identifier)), 0, 32);
+        $address = 'camis-throttle|'.$group.'|'.self::keyedAddress((string) $request->ip());
+        $name = self::keyed(self::folded($identifier));
         $waits = [
             self::take($address.'|id:'.$name, self::rate($group)),
             self::take($address, max(self::rate($group), (int) config(self::ADDRESS_RATE, 50))),
@@ -85,7 +86,7 @@ final class StrapiRateLimits
      */
     public static function mailable(string $kind, string $address): bool
     {
-        $key = 'camis-mail|'.$kind.'|'.substr(hash('sha256', self::folded($address)), 0, 32);
+        $key = 'camis-mail|'.$kind.'|'.self::keyed(self::folded($address));
 
         return RateLimiter::hit($key, 3600) <= max(1, (int) config('camis.users_permissions.account_mail_per_hour', 3));
     }
@@ -100,7 +101,7 @@ final class StrapiRateLimits
     {
         $token = class_exists(StrapiApiTokens::class) ? StrapiApiTokens::current() : null;
         [$caller, $rate] = $token === null
-            ? ['ip:'.$request->ip(), (int) config('camis.rest.throttle_per_minute', 0)]
+            ? [self::keyedAddress((string) $request->ip()), (int) config('camis.rest.throttle_per_minute', 0)]
             : ['token:'.$token->getKey(), (int) config('camis.rest.token_throttle_per_minute', 0)];
         if ($rate <= 0) {
             return;
@@ -144,6 +145,28 @@ final class StrapiRateLimits
     {
         $user = in_array($group, self::PER_ACCOUNT, true) ? $request->user() : null;
 
-        return $user === null ? 'ip:'.$request->ip() : 'user:'.$user->getAuthIdentifier();
+        return $user === null ? self::keyedAddress((string) $request->ip()) : 'user:'.$user->getAuthIdentifier();
+    }
+
+    /** How a client address is counted: never the address itself, an HMAC of it (keyed()). */
+    public static function keyedAddress(string $address): string
+    {
+        return 'ip:'.self::keyed($address);
+    }
+
+    /**
+     * The first 32 hex digits of an HMAC-SHA256 of $value under APP_KEY, as the endpoint guard keys
+     * its counts: the cache holds no address or name a caller gave, and no list of them reverses it
+     * without the key. With no APP_KEY there is nothing to key with, so this refuses (a 500) rather
+     * than count in the clear. A new APP_KEY starts every count afresh.
+     */
+    private static function keyed(string $value): string
+    {
+        $secret = (string) config('app.key');
+        if ($secret === '') {
+            throw new \RuntimeException('APP_KEY is empty, and the throttle keys its counts with it; set it (php artisan key:generate).');
+        }
+
+        return substr(hash_hmac('sha256', $value, $secret), 0, 32);
     }
 }

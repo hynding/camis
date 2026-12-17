@@ -201,6 +201,9 @@ folding keeps), so the per-address ceiling is the bound:
 \`CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE\` (default 50, never below the credential rate) turns a
 minute across every name one address tries. A password change counts per account: a stolen access
 token gets no more guesses from more addresses. Every other group counts per client address.
+The cache holds no address, name or mail address in the clear: each is keyed by an HMAC of it
+under \`APP_KEY\`, so changing \`APP_KEY\` starts every count afresh, and with no \`APP_KEY\` a
+throttled route answers 500.
 Only a refresh that fails is counted, and once its bucket is full only failures are refused: a page of
 another site that fires refreshes from a visitor's browser never stops a refresh with a valid
 token, but its refused requests are failures from the visitor's address, so the visitor's own
