@@ -674,6 +674,12 @@ export const statesDecimalDigits = (shape: WireShape): boolean =>
 const privateEntry = (entry: { private?: true }): string =>
   entry.private === true ? ", 'private' => true" : "";
 
+// StrapiRelations refuses a link to a file of a type a media field does not list.
+const mimeTypesEntry = (r: WireRelation): string =>
+  r.mimeTypes === undefined
+    ? ""
+    : `, 'mimeTypes' => [${r.mimeTypes.map((t) => `'${t}'`).join(", ")}]`;
+
 // A decimal stating its digits carries them, by which StrapiQuery compares a filter's value.
 const scaleEntry = (s: WireScalar): string =>
   s.digits === undefined
@@ -686,7 +692,7 @@ const fieldEntry = (s: WireScalar, indent: string): string =>
 const column = (c: string | null | undefined): string => (c == null ? "null" : `'${c}'`);
 
 const relationEntry = (r: WireRelation, indent: string): string =>
-  `${indent}'${r.key}' => ['relation' => '${r.relation}', 'kind' => '${r.kind}', 'model' => \\App\\Models\\${r.model}::class, 'serializer' => ${r.model}Serializer::class, 'foreignKey' => ${column(r.foreignKey)}, 'uid' => '${r.uid}', 'holder' => '${r.holder}', 'draftPublish' => ${r.draftPublish}, 'localized' => ${r.localized}, 'order' => ${column(r.order?.column)}, 'inverseOrder' => ${column(r.inverseOrder?.column)}${r.readOnly === true ? ", 'readOnly' => true" : ""}${privateEntry(r)}],`;
+  `${indent}'${r.key}' => ['relation' => '${r.relation}', 'kind' => '${r.kind}', 'model' => \\App\\Models\\${r.model}::class, 'serializer' => ${r.model}Serializer::class, 'foreignKey' => ${column(r.foreignKey)}, 'uid' => '${r.uid}', 'holder' => '${r.holder}', 'draftPublish' => ${r.draftPublish}, 'localized' => ${r.localized}, 'order' => ${column(r.order?.column)}, 'inverseOrder' => ${column(r.inverseOrder?.column)}${r.readOnly === true ? ", 'readOnly' => true" : ""}${privateEntry(r)}${mimeTypesEntry(r)}],`;
 
 /**
  * A repeatable's entry: its child relation and its items' own map, keyed relative to the item: the

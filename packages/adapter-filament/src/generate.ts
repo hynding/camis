@@ -8,6 +8,7 @@ import {
   createOnlyFieldGaps,
   fieldEditorGaps,
   jsonMaxBytesGaps,
+  mediaMimeTypesGaps,
   privateFieldGaps,
   type GenerateAdapter,
   type GeneratedFile,
@@ -76,7 +77,7 @@ import { publicActionsPlan } from "./strapi-api/core/public-actions";
 import { endpointsPlan } from "./hooks/endpoints";
 import { localizationPlan, sharedAcrossLocalesMethod } from "./strapi-api/i18n/localization";
 import {
-  mediaAllowedTypes,
+  mediaFileTypes,
   mediaComponentsConstant,
   mediaFields,
   mediaPlan,
@@ -146,6 +147,12 @@ export const filamentAdapter: GenerateAdapter = {
       // The Strapi API style keeps private fields out of its answers; the Laravel one cannot.
       ...(apiStyle === "strapi" ? [] : privateFieldGaps(doc, "the Laravel API style")),
       ...(apiStyle === "strapi" ? [] : laravelApiConditionGaps(doc, ir.roles)),
+      ...(apiStyle === "strapi"
+        ? []
+        : mediaMimeTypesGaps(
+            doc,
+            "the Laravel API style's API takes a stored file's path as text, which it does not check (the admin's upload does)",
+          )),
       ...(apiStyle === "strapi" && storage !== "strapi"
         ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
         : []),
@@ -452,12 +459,12 @@ export const filamentAdapter: GenerateAdapter = {
               ...mediaOf.map((f) => ({
                 field: f.name,
                 multiple: f.multiple === true,
-                ...mediaAllowedTypes(f),
+                ...mediaFileTypes(f),
               })),
               ...embeddedMedia.map((s) => ({
                 field: camelPath(s.path),
                 multiple: s.field.type === "media" && s.field.multiple === true,
-                ...mediaAllowedTypes(s.field),
+                ...mediaFileTypes(s.field),
                 path: s.path,
               })),
             ],

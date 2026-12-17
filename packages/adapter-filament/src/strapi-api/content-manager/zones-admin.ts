@@ -15,6 +15,7 @@ import { componentDisplayName } from "@camis/strapi-schema";
 import { filamentNames } from "../../names";
 import { phpSingleQuoted } from "../../php-literal";
 import { componentUid } from "../core/names";
+import { mediaPickerArguments } from "../upload/media";
 
 /**
  * A dynamic zone in the admin: a Builder with one block per member component, read from and
@@ -95,4 +96,4 @@ const blockImports = (child: ChildTableEmit): string[] => [
 ];
 
 const mediaIds = (m: ChildTableEmit["media"][number]): string =>
-  `MediaPicker::ids('${m.method}', multiple: ${m.multiple}${m.allowedTypes === undefined ? "" : `, allowedTypes: [${m.allowedTypes.map((t) => `'${t}'`).join(", ")}]`})`;
+  `MediaPicker::ids('${m.method}', ${mediaPickerArguments(m)})`;

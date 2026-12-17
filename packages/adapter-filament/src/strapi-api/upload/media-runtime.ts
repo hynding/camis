@@ -84,6 +84,12 @@ final class StrapiUpload
         return self::store(new UploadedFile($path, $originalName, null, null, true), $info);
     }
 
+    /** The MIME type a file is stored with: its content's, else the one the client gave. */
+    public static function mime(UploadedFile $upload): string
+    {
+        return $upload->getMimeType() ?: ($upload->getClientMimeType() ?: 'application/octet-stream');
+    }
+
     /**
      * Edits a file's info and, when given a new upload, replaces what it stores. As Strapi's
      * replace, the file keeps its hash and extension, so its url (and every link to it) stays; it
@@ -176,7 +182,7 @@ final class StrapiUpload
         if ($kept !== null) {
             ['hash' => $hash, 'ext' => $ext] = $kept;
         }
-        $mime = $upload->getMimeType() ?: ($upload->getClientMimeType() ?: 'application/octet-stream');
+        $mime = self::mime($upload);
         // A replaced file keeps its name, which the web server sends it by: it must still name the content.
         $misnamed = $kept === null ? null : (StrapiMimeTypes::contentRefusal(ltrim($ext, '.'), $sniffed)
             ?? (StrapiMimeTypes::storedExtension(ltrim($ext, '.'), $sniffed) === ltrim($ext, '.') ? null : "File extension '{$ext}' does not match the file's content"));
@@ -641,6 +647,7 @@ ${auth(`$this->authorize('create', ${model}::class);`)}        $uploads = $this-
         }
         [$uploads, $infos] = $this->permitted($uploads, $this->infos($request));
         $entry = $this->entry($request);
+        $this->refuseTypes($uploads, $entry, (string) $request->input('field'));
         $stored = DB::transaction(function () use ($uploads, $infos, $entry): array {
             // As Strapi's Content API: every upload goes to the API Uploads folder.
             $folder = ['folder' => StrapiFolders::apiUploads()->getKey()];
@@ -837,6 +844,26 @@ ${secured ? "        $query->forUser($request->user());\n" : ""}        $row = $
 ${auth("$this->authorize('update', $row);")}
         return ['row' => $row, 'relation' => $relation];
     }
+
+    /**
+     * An upload linking itself to a media field that lists MIME types is one of them, checked
+     * before anything is stored, as a link written through the entry is (StrapiRelations).
+     *
+     * @param list<UploadedFile> $uploads
+     */
+    private function refuseTypes(array $uploads, ?array $entry, string $field): void
+    {
+        $types = $entry['relation']['mimeTypes'] ?? null;
+        if ($types === null) {
+            return;
+        }
+        foreach ($uploads as $upload) {
+            $mime = StrapiUpload::mime($upload);
+            if (! StrapiMimeTypes::listedIn($types, $mime)) {
+                throw StrapiError::validation("File type '{$mime}' is not allowed in {$field}", ['key' => $field, 'path' => $field, 'source' => 'body']);
+            }
+        }
+    }
 }
 `;
 };
@@ -856,6 +883,7 @@ namespace App\\Filament\\Support;
 
 use App\\Models\\${model};
 use App\\Support\\StrapiFolders;
+use App\\Support\\StrapiMimeTypes;
 use App\\Support\\StrapiUpload;
 use Closure;
 use Filament\\Actions\\Action;
@@ -873,11 +901,14 @@ final class MediaPicker
     /** The MIME types Strapi names by their own kind; any other is a file. */
     private const KINDS = ['image', 'video', 'audio'];
 
-    /** @param list<string>|null $allowedTypes */
-    public static function make(string $field, bool $multiple, ?array $allowedTypes = null): Select
+    /**
+     * @param list<string>|null $allowedTypes
+     * @param list<string>|null $mimeTypes
+     */
+    public static function make(string $field, bool $multiple, ?array $allowedTypes = null, ?array $mimeTypes = null): Select
     {
         return self::picker(Select::make($field)
-            ->relationship(name: $field, titleAttribute: 'name', modifyQueryUsing: fn (Builder $query): Builder => self::only($query, $allowedTypes)), $multiple, $allowedTypes);
+            ->relationship(name: $field, titleAttribute: 'name', modifyQueryUsing: fn (Builder $query): Builder => self::only($query, $allowedTypes, $mimeTypes)), $multiple, $allowedTypes, $mimeTypes);
     }
 
     /**
@@ -885,15 +916,19 @@ final class MediaPicker
      * dynamic zone's item, which StrapiZones links once it is written.
      *
      * @param list<string>|null $allowedTypes
+     * @param list<string>|null $mimeTypes
      */
-    public static function ids(string $field, bool $multiple, ?array $allowedTypes = null): Select
+    public static function ids(string $field, bool $multiple, ?array $allowedTypes = null, ?array $mimeTypes = null): Select
     {
         return self::picker(Select::make($field)
-            ->options(fn (): array => self::only(${model}::query(), $allowedTypes)->orderBy('name')->pluck('name', 'id')->all()), $multiple, $allowedTypes);
+            ->options(fn (): array => self::only(${model}::query(), $allowedTypes, $mimeTypes)->orderBy('name')->pluck('name', 'id')->all()), $multiple, $allowedTypes, $mimeTypes);
     }
 
-    /** @param list<string>|null $allowedTypes */
-    private static function picker(Select $select, bool $multiple, ?array $allowedTypes): Select
+    /**
+     * @param list<string>|null $allowedTypes
+     * @param list<string>|null $mimeTypes
+     */
+    private static function picker(Select $select, bool $multiple, ?array $allowedTypes, ?array $mimeTypes): Select
     {
         return $select
             ->multiple()
@@ -901,27 +936,30 @@ final class MediaPicker
             ->preload()
             ->searchable()
             ->rules([
-                fn (): Closure => function (string $attribute, mixed $value, Closure $fail) use ($allowedTypes): void {
+                fn (): Closure => function (string $attribute, mixed $value, Closure $fail) use ($allowedTypes, $mimeTypes): void {
                     $mimes = ${model}::query()->whereKey(array_filter((array) $value))->pluck('mime');
-                    if ($mimes->contains(fn (mixed $mime): bool => ! self::allows($allowedTypes, (string) $mime))) {
+                    if ($mimes->contains(fn (mixed $mime): bool => ! self::allows($allowedTypes, (string) $mime) || ! StrapiMimeTypes::listedIn($mimeTypes, (string) $mime))) {
                         $fail('The file type is not allowed');
                     }
                 },
             ])
-            ->createOptionForm(self::uploadForm($allowedTypes))
+            ->createOptionForm(self::uploadForm($allowedTypes, $mimeTypes))
             ->createOptionUsing(fn (array $data): int => (int) self::store($data)->getKey());
     }
 
     /**
      * @param list<string>|null $allowedTypes
+     * @param list<string>|null $mimeTypes
      * @return list<\\Filament\\Schemas\\Components\\Component|\\Filament\\Forms\\Components\\Field>
      */
-    public static function uploadForm(?array $allowedTypes = null): array
+    public static function uploadForm(?array $allowedTypes = null, ?array $mimeTypes = null): array
     {
         $upload = FileUpload::make('upload')->disk('local')->directory('camis-uploads')->storeFileNamesIn('original_name')->required();
         // A browser can be told which kinds to offer, but not "anything but these", so a field that
-        // takes files is checked when it is saved.
-        if ($allowedTypes !== null && ! in_array('file', $allowedTypes, true)) {
+        // takes files is checked when it is saved; its MIME types, when it lists them, are offered.
+        if ($mimeTypes !== null) {
+            $upload->acceptedFileTypes($mimeTypes);
+        } elseif ($allowedTypes !== null && ! in_array('file', $allowedTypes, true)) {
             $upload->acceptedFileTypes(array_map(fn (string $kind): string => "{$kind}/*", $allowedTypes));
         }
 
@@ -1050,9 +1088,19 @@ final class MediaPicker
         return $allowedTypes === null || in_array(self::kind($mime), $allowedTypes, true);
     }
 
-    /** @param list<string>|null $allowedTypes */
-    private static function only(Builder $query, ?array $allowedTypes): Builder
+    /**
+     * @param list<string>|null $allowedTypes
+     * @param list<string>|null $mimeTypes each exact, or a whole kind as type/*
+     */
+    private static function only(Builder $query, ?array $allowedTypes, ?array $mimeTypes = null): Builder
     {
+        if ($mimeTypes !== null) {
+            $query->where(function (Builder $where) use ($mimeTypes): void {
+                foreach ($mimeTypes as $type) {
+                    str_ends_with($type, '/*') ? $where->orWhere('mime', 'like', substr($type, 0, -1).'%') : $where->orWhere('mime', $type);
+                }
+            });
+        }
         if ($allowedTypes === null) {
             return $query;
         }

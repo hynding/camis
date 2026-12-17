@@ -3,6 +3,7 @@ import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { RepeaterEmit } from "./components";
 import { emitField, type FieldEmit } from "./fields";
 import { filamentNames } from "./names";
+import { mediaPickerArguments } from "./strapi-api/upload/media";
 import {
   CREATE_ACTION_IMPORT,
   createNewEntryActions,
@@ -51,7 +52,8 @@ export const emitResourceFiles = (
     media?: {
       field: string;
       multiple: boolean;
-      allowedTypes?: readonly string[];
+      allowedTypes?: string[];
+      mimeTypes?: string[];
       /** The attribute it belongs to: the field, or the embedded component holding it. */
       path?: readonly string[];
     }[];
@@ -96,7 +98,7 @@ export const emitResourceFiles = (
       ? e.formComponent.replace(e.uniqueRule, "")
       : e.formComponent;
   const mediaComponent = (m: NonNullable<typeof options.media>[number]): string =>
-    `MediaPicker::make('${m.field}', multiple: ${m.multiple}${m.allowedTypes === undefined ? "" : `, allowedTypes: [${m.allowedTypes.map((t) => `'${t}'`).join(", ")}]`})`;
+    `MediaPicker::make('${m.field}', ${mediaPickerArguments(m)})`;
   const cmForm =
     cm === undefined
       ? undefined

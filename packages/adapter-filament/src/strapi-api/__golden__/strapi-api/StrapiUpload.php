@@ -65,6 +65,12 @@ final class StrapiUpload
         return self::store(new UploadedFile($path, $originalName, null, null, true), $info);
     }
 
+    /** The MIME type a file is stored with: its content's, else the one the client gave. */
+    public static function mime(UploadedFile $upload): string
+    {
+        return $upload->getMimeType() ?: ($upload->getClientMimeType() ?: 'application/octet-stream');
+    }
+
     /**
      * Edits a file's info and, when given a new upload, replaces what it stores. As Strapi's
      * replace, the file keeps its hash and extension, so its url (and every link to it) stays; it
@@ -157,7 +163,7 @@ final class StrapiUpload
         if ($kept !== null) {
             ['hash' => $hash, 'ext' => $ext] = $kept;
         }
-        $mime = $upload->getMimeType() ?: ($upload->getClientMimeType() ?: 'application/octet-stream');
+        $mime = self::mime($upload);
         // A replaced file keeps its name, which the web server sends it by: it must still name the content.
         $misnamed = $kept === null ? null : (StrapiMimeTypes::contentRefusal(ltrim($ext, '.'), $sniffed)
             ?? (StrapiMimeTypes::storedExtension(ltrim($ext, '.'), $sniffed) === ltrim($ext, '.') ? null : "File extension '{$ext}' does not match the file's content"));

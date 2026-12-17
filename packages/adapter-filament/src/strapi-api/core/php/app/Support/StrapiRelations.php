@@ -47,6 +47,7 @@ final class StrapiRelations
             // A target that keeps locales is linked in the writer's locale, else in its default one.
             $relation['locale'] = $relation['localized'] ? ($locale ?? StrapiLocales::default()) : null;
             $links[$key] = self::instruction($relation, $sent[0], $viewer);
+            self::refuseFileTypes((string) $key, $relation, $links[$key]);
             // A component sent without its id is a new one, as Strapi replaces it: its links
             // start from none, so a connect or disconnect applies to nothing it held before.
             if ($sent[1] ?? false) {
@@ -55,6 +56,26 @@ final class StrapiRelations
         }
 
         return $links;
+    }
+
+    /**
+     * A media field listing MIME types links only files of them: a link to a file of another type
+     * is refused before anything is written, however it is sent (set, connect, an item's).
+     *
+     * @param array{relation: array, set: ?list<int>, connect: list<array{id: int, position: ?array}>, disconnect: list<int>} $link
+     */
+    private static function refuseFileTypes(string $key, array $relation, array $link): void
+    {
+        $types = $relation['mimeTypes'] ?? null;
+        $ids = [...$link['set'] ?? [], ...array_column($link['connect'], 'id')];
+        if ($types === null || $ids === []) {
+            return;
+        }
+        foreach ($relation['model']::query()->whereKey($ids)->orderBy('id')->pluck('mime') as $mime) {
+            if (! StrapiMimeTypes::listedIn($types, (string) $mime)) {
+                throw StrapiError::validation("File type '{$mime}' is not allowed in {$key}", ['key' => $key, 'path' => $key, 'source' => 'body']);
+            }
+        }
     }
 
     /**

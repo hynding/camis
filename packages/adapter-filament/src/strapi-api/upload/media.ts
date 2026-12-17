@@ -14,12 +14,37 @@ export const mediaFields = (ct: ContentType) => ct.fields.filter((f) => f.type =
 
 const MEDIA_KINDS = ["image", "video", "audio", "file"] as const;
 
-/** A media field's allowedTypes, in a stable order; none when it takes every kind, as Strapi reads it. */
-export const mediaAllowedTypes = (field: Field): { allowedTypes?: string[] } => {
-  if (field.type !== "media" || field.allowedTypes === undefined) return {};
+/** What a media field takes beyond any file: the kinds and the MIME types it is narrowed to. */
+export interface MediaFileTypes {
+  allowedTypes?: string[];
+  mimeTypes?: string[];
+}
+
+/**
+ * A media field's allowedTypes, in a stable order (none when it takes every kind, as Strapi reads
+ * it), and its mimeTypes.
+ */
+export const mediaFileTypes = (field: Field): MediaFileTypes => {
+  if (field.type !== "media") return {};
   const kinds = MEDIA_KINDS.filter((kind) => field.allowedTypes?.includes(kind));
-  return kinds.length === MEDIA_KINDS.length ? {} : { allowedTypes: kinds };
+  return {
+    ...(field.allowedTypes === undefined || kinds.length === MEDIA_KINDS.length
+      ? {}
+      : { allowedTypes: kinds }),
+    ...(field.mimeTypes === undefined ? {} : { mimeTypes: [...field.mimeTypes] }),
+  };
 };
+
+const phpList = (values: readonly string[]): string =>
+  `[${values.map((v) => `'${v}'`).join(", ")}]`;
+
+/** The arguments the admin's MediaPicker takes after the field: one or many, and what it takes. */
+export const mediaPickerArguments = (m: { multiple: boolean } & MediaFileTypes): string =>
+  [
+    `multiple: ${m.multiple}`,
+    ...(m.allowedTypes === undefined ? [] : [`allowedTypes: ${phpList(m.allowedTypes)}`]),
+    ...(m.mimeTypes === undefined ? [] : [`mimeTypes: ${phpList(m.mimeTypes)}`]),
+  ].join(", ");
 
 export interface MediaPlan {
   /** The builtin file type, declared or implied by a media field; undefined without a library. */

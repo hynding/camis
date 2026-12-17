@@ -40,6 +40,12 @@ export interface FieldEmit {
 }
 
 const TEXT_INPUT = "Filament\\Forms\\Components\\TextInput";
+
+/** The admin's upload of a media field stating MIME types takes only those (Filament checks it). */
+const acceptedFileTypes = (mimeTypes: readonly string[] | undefined): string =>
+  mimeTypes === undefined
+    ? ""
+    : `->acceptedFileTypes([${mimeTypes.map((t) => `'${t}'`).join(", ")}])`;
 const TEXT_COLUMN = "Filament\\Tables\\Columns\\TextColumn";
 
 const SUPPORTED = new Set<string>([
@@ -276,7 +282,7 @@ const base = (field: Field, c: string): Base => {
       const multiple = f.multiple === true;
       return {
         migration: `$table->${multiple ? "json" : "string"}('${c}')`,
-        formComponent: `FileUpload::make('${c}')${multiple ? "->multiple()" : ""}`,
+        formComponent: `FileUpload::make('${c}')${multiple ? "->multiple()" : ""}${acceptedFileTypes(field.mimeTypes)}`,
         tableColumn: `TextColumn::make('${c}')`,
         formImport: "Filament\\Forms\\Components\\FileUpload",
         tableImport: TEXT_COLUMN,
