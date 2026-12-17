@@ -19,6 +19,8 @@ const fields = [
   { type: "date", name: "day" },
   { type: "json", name: "meta" },
   { type: "json", name: "settings", maxBytes: 32 },
+  { type: "string", name: "apiKey", writable: false },
+  { type: "string", name: "serial", writable: "create" },
   { type: "relation", name: "author", relationKind: "manyToOne", target: "Author" },
 ] as const;
 
@@ -60,6 +62,7 @@ const WRONG: [string, Record<string, unknown>][] = [
   ["a string for a float", { ratio: "0.5" }],
   ["a string for a boolean", { open: "yes" }],
   ["a json value over its maxBytes", { settings: { note: "x".repeat(40) } }],
+  ["a key the server alone writes", { api_key: "mine" }],
   ["a value outside an enumeration", { kind: "c" }],
   ["a number for a date", { day: 5 }],
   ["a NUL in a json string", { meta: { note: "a\u0000b" } }],
@@ -100,6 +103,7 @@ const run = async (dialect: Dialect, secured: boolean): Promise<void> => {
       kind: "a",
       day: "2026-01-02",
       meta: { note: "ok" },
+      serial: "S1",
       author_id: authorId,
     });
     if (post.status !== 201)
@@ -114,7 +118,15 @@ const run = async (dialect: Dialect, secured: boolean): Promise<void> => {
       if (patched.status !== 400)
         fail(`${label}: update with ${what} → ${patched.status} ${JSON.stringify(patched.body)}`);
     }
+    // A key given only on create is refused in an update, and the value stays.
+    const moved = await send("PATCH", `/posts/${postId}`, { serial: "S2" });
+    if (moved.status !== 400)
+      fail(
+        `${label}: update of a create-only field → ${moved.status} ${JSON.stringify(moved.body)}`,
+      );
     const kept = await send("GET", `/posts/${postId}`);
+    if ((kept.body as { serial?: unknown }).serial !== "S1")
+      fail(`${label}: a refused update changed the serial: ${JSON.stringify(kept.body)}`);
     if ((kept.body as { title?: unknown }).title !== "hello")
       fail(`${label}: a refused update changed the post: ${JSON.stringify(kept.body)}`);
     const listed = await send("GET", "/posts");
