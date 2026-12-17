@@ -28,6 +28,7 @@ import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
+import { strapiOnDeleteGaps } from "./on-delete";
 import {
   componentCategory,
   componentSchema,
@@ -195,6 +196,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...softDeleteGaps(doc),
           ...endpointGuardGaps(doc),
           ...uniqueIndexGaps(doc),
+          ...strapiOnDeleteGaps(doc),
           ...jsonMaxBytesGaps(doc, "Strapi's API and Content Manager take a longer value"),
           ...createOnlyFieldGaps(
             doc,
