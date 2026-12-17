@@ -365,7 +365,7 @@ describe("run — scaffold --storage", () => {
     const { io } = fakeIo();
     const code = await run(["scaffold", "filament", "app", "--lock", "locks/composer.lock"], io);
     expect(code).toBe(1);
-    expect(lines.join("\n")).toContain("✗ /proj/locks/composer.lock is not a Composer lock file");
+    expect(lines.join("\n")).toContain("✗ cannot read /proj/locks/composer.lock");
   });
 
   it("defaults --storage to laravel when omitted", async () => {

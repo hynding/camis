@@ -1,6 +1,15 @@
 import { isAbsolute, dirname, join, resolve } from "node:path";
 import type { GenerationResult, StorageLayout } from "@camis/adapter-kernel";
 import type { Io } from "../io";
+import {
+  DEFAULT_FILAMENT,
+  DEFAULT_LARAVEL,
+  neededPackages,
+  readScaffoldLock,
+  writeScaffoldLock,
+  type ScaffoldLock,
+  type ScaffoldVersions,
+} from "./scaffold-versions";
 
 const STOCK_TRAIT_USE = "use HasFactory, Notifiable;";
 const ROLES_ONLY_TRAIT_USE = "use HasFactory, Notifiable, \\Spatie\\Permission\\Traits\\HasRoles;";
@@ -451,44 +460,65 @@ const patchBootstrap = async (
   }
 };
 
-// The exact sequence proven by the adapter-filament boot CI workflow.
+type ScaffoldStep =
+  | { cmd: string; args: string[]; cwd: string }
+  /** Writes the lock and its composer.json into the app (a locked scaffold only). */
+  | { lock: ScaffoldLock };
+
+const composerInstall = (appDir: string): ScaffoldStep => ({
+  cmd: "composer",
+  args: ["install", "--no-interaction"],
+  cwd: appDir,
+});
+
+const createProject = (parentDir: string, createArg: string, laravel: string): ScaffoldStep => ({
+  cmd: "composer",
+  args: ["create-project", `laravel/laravel:${laravel}`, createArg, "--no-interaction"],
+  cwd: parentDir,
+});
+
+/**
+ * The exact sequence proven by the adapter-filament boot CI workflow. With a lock, the packages it
+ * names are installed rather than required, and the lock is put back after the artisan steps
+ * (install:api requires Sanctum itself, which could move it), so the app holds exactly its versions.
+ */
 const steps = (
   appDir: string,
   parentDir: string,
   createArg: string,
-): { cmd: string; args: string[]; cwd: string }[] => [
-  {
-    cmd: "composer",
-    args: ["create-project", "laravel/laravel:^12", createArg, "--no-interaction"],
-    cwd: parentDir,
-  },
-  {
-    cmd: "composer",
-    args: ["require", "filament/filament:^5.0", "--no-interaction"],
-    cwd: appDir,
-  },
-  {
-    cmd: "php",
-    args: ["artisan", "filament:install", "--panels", "--no-interaction"],
-    cwd: appDir,
-  },
-  { cmd: "php", args: ["artisan", "install:api", "--no-interaction"], cwd: appDir },
-  {
-    cmd: "composer",
-    args: ["require", "spatie/laravel-permission", "--no-interaction"],
-    cwd: appDir,
-  },
-  {
-    cmd: "php",
-    args: [
-      "artisan",
-      "vendor:publish",
-      "--provider=Spatie\\Permission\\PermissionServiceProvider",
-      "--no-interaction",
-    ],
-    cwd: appDir,
-  },
-];
+  versions: Required<ScaffoldVersions>,
+  graphql: boolean,
+  lock: ScaffoldLock | undefined,
+): ScaffoldStep[] => {
+  const require = (...packages: string[]): ScaffoldStep[] =>
+    lock === undefined
+      ? [{ cmd: "composer", args: ["require", ...packages, "--no-interaction"], cwd: appDir }]
+      : [];
+  return [
+    createProject(parentDir, createArg, versions.laravel),
+    ...(lock === undefined ? [] : [{ lock }, composerInstall(appDir)]),
+    ...require(`filament/filament:${versions.filament}`),
+    {
+      cmd: "php",
+      args: ["artisan", "filament:install", "--panels", "--no-interaction"],
+      cwd: appDir,
+    },
+    { cmd: "php", args: ["artisan", "install:api", "--no-interaction"], cwd: appDir },
+    ...require("spatie/laravel-permission"),
+    {
+      cmd: "php",
+      args: [
+        "artisan",
+        "vendor:publish",
+        "--provider=Spatie\\Permission\\PermissionServiceProvider",
+        "--no-interaction",
+      ],
+      cwd: appDir,
+    },
+    ...(graphql ? require("webonyx/graphql-php:^15.19") : []),
+    ...(lock === undefined ? [] : [{ lock }, composerInstall(appDir)]),
+  ];
+};
 
 // The lean host for the Strapi storage layout: no Filament, no Spatie, no `install:api`, no
 // User model patch — the app runs atop a database Strapi already owns and authenticates with
@@ -497,24 +527,48 @@ const strapiSteps = (
   appDir: string,
   parentDir: string,
   createArg: string,
-): { cmd: string; args: string[]; cwd: string }[] => [
-  {
-    cmd: "composer",
-    args: ["create-project", "laravel/laravel:^12", createArg, "--no-interaction"],
-    cwd: parentDir,
-  },
-  {
-    cmd: "composer",
-    args: ["require", "firebase/php-jwt", "visus/cuid2", "--no-interaction"],
-    cwd: appDir,
-  },
+  versions: Required<ScaffoldVersions>,
+  graphql: boolean,
+  lock: ScaffoldLock | undefined,
+): ScaffoldStep[] => [
+  createProject(parentDir, createArg, versions.laravel),
+  ...(lock === undefined
+    ? [
+        {
+          cmd: "composer",
+          args: ["require", "firebase/php-jwt", "visus/cuid2", "--no-interaction"],
+          cwd: appDir,
+        },
+        ...(graphql
+          ? [
+              {
+                cmd: "composer",
+                args: ["require", "webonyx/graphql-php:^15.19", "--no-interaction"],
+                cwd: appDir,
+              },
+            ]
+          : []),
+      ]
+    : [{ lock }, composerInstall(appDir)]),
 ];
+
+const reproduceHint = (dir: string): string => {
+  const lock = join(dir, "composer.lock");
+  return `  keep ${lock}: camis scaffold filament <dir> --lock ${lock} installs the same versions again`;
+};
 
 export const scaffoldCommand = async (
   target: string,
   dir: string,
   io: Io,
-  options?: { storage?: StorageLayout; graphql?: boolean; appName?: string },
+  options?: {
+    storage?: StorageLayout;
+    graphql?: boolean;
+    appName?: string;
+    versions?: ScaffoldVersions;
+    /** A composer.lock (its composer.json beside it) whose exact versions the app is installed at. */
+    lock?: string;
+  },
 ): Promise<number> => {
   if (target !== "filament") {
     io.out(`✗ "${target}" has no scaffold; only the filament target needs a host app`);
@@ -531,24 +585,31 @@ export const scaffoldCommand = async (
   }
 
   const graphql = options?.graphql === true;
-  const stepList = [
-    ...(storage === "strapi"
-      ? strapiSteps(appDir, dirname(appDir), appDir)
-      : steps(appDir, dirname(appDir), appDir)),
-    ...(graphql
-      ? [
-          {
-            cmd: "composer",
-            args: ["require", "webonyx/graphql-php:^15.19", "--no-interaction"],
-            cwd: appDir,
-          },
-        ]
-      : []),
-  ];
+  if (options?.lock !== undefined && options.versions?.filament !== undefined) {
+    io.out("✗ scaffold takes --filament or --lock, not both: the lock decides Filament's version");
+    return 1;
+  }
+  const lock =
+    options?.lock === undefined
+      ? undefined
+      : await readScaffoldLock(io, options.lock, neededPackages(storage, graphql));
+  if (options?.lock !== undefined && lock === undefined) return 1;
+  const versions = {
+    laravel: options?.versions?.laravel ?? DEFAULT_LARAVEL,
+    filament: options?.versions?.filament ?? DEFAULT_FILAMENT,
+  };
+  const stepList =
+    storage === "strapi"
+      ? strapiSteps(appDir, dirname(appDir), appDir, versions, graphql, lock)
+      : steps(appDir, dirname(appDir), appDir, versions, graphql, lock);
 
   // composer create-project runs in the parent, which `camis new` has not created yet.
   await io.makeDir(dirname(appDir));
   for (const step of stepList) {
+    if ("lock" in step) {
+      await writeScaffoldLock(io, appDir, step.lock);
+      continue;
+    }
     io.out(`→ ${step.cmd} ${step.args.join(" ")}`);
     const code = await io.exec(step.cmd, step.args, step.cwd);
     if (code !== 0) {
@@ -557,6 +618,7 @@ export const scaffoldCommand = async (
     }
   }
 
+  if (lock !== undefined) io.out(`✓ installed the packages ${lock.lockPath} names`);
   if (!(await patchBootstrap(appDir, io, storage, graphql))) return 1;
   await patchConsole(appDir, io);
   if (options?.appName !== undefined) await nameApp(appDir, io, options.appName);
@@ -564,6 +626,7 @@ export const scaffoldCommand = async (
   if (storage === "strapi") {
     io.out(`✓ scaffolded Laravel 12 (Strapi storage) at ${dir}`);
     io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
+    io.out(reproduceHint(dir));
     return 0;
   }
 
@@ -616,5 +679,6 @@ export const scaffoldCommand = async (
 
   io.out(`✓ scaffolded Laravel 12 + Filament v5 + Spatie at ${dir}`);
   io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
+  io.out(reproduceHint(dir));
   return 0;
 };

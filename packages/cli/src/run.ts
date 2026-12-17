@@ -25,6 +25,7 @@ Usage:
                [--env-out deployment.env]  (Strapi: the Laravel env for its config/*)
                [--custom-field <uid>=<strapi type> ...]  (Strapi: the type a plugin's custom field stores)
   camis scaffold filament <dir> [--storage laravel|strapi] [--graphql] [--name <app name>]
+                  [--laravel <constraint>] [--filament <constraint>] [--lock <composer.lock>]
                                                  (create the Laravel host app for the overlay)
   camis generate [--config camis.config.json]   (dry-run: lists files + gaps)
   camis build    [--config camis.config.json]   (writes the project to each out)
@@ -145,10 +146,18 @@ export const run = async (argv: string[], io: Io): Promise<number> => {
         return 1;
       }
       const appName = optionalFlag(rest, "--name");
+      const laravel = optionalFlag(rest, "--laravel");
+      const filament = optionalFlag(rest, "--filament");
+      const lock = optionalFlag(rest, "--lock");
       return scaffoldCommand(rest[0], rest[1], io, {
         storage,
         graphql: rest.includes("--graphql"),
         ...(appName === undefined ? {} : { appName }),
+        versions: {
+          ...(laravel === undefined ? {} : { laravel }),
+          ...(filament === undefined ? {} : { filament }),
+        },
+        ...(lock === undefined ? {} : { lock }),
       });
     }
     case "generate":
