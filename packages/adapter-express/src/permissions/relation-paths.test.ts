@@ -55,7 +55,9 @@ describe("a relation path condition on the Express target", () => {
     const related = file("src/permissions/related.ts");
     expect(related).toContain('"record.property.ownerId"');
     const routes = file("src/routes/events.ts");
-    expect(routes).toContain('import { withRelated } from "../permissions/related";');
+    expect(routes).toContain(
+      'import { withRelated, withRelatedAll } from "../permissions/related";',
+    );
     // The list, a read, a create's data, an update's row before and after, and a delete.
     expect(routes.match(/withRelated\(/g)?.length).toBeGreaterThanOrEqual(6);
     // A type whose conditions read no relation path loads nothing.
