@@ -64,3 +64,51 @@ describe("a relation path condition on the Express target", () => {
     expect(file("src/routes/properties.ts")).not.toContain("withRelated");
   });
 });
+
+// A polymorphic link into a type whose condition reads a relation path was checked on the linked
+// row alone, so the path was unbound and the link always hidden: the link reads load it too.
+describe("a polymorphic link into a type checked through a relation path", () => {
+  const withLinks: IrBundle = {
+    document: {
+      ...bundle.document,
+      contentTypes: [
+        ...bundle.document.contentTypes,
+        {
+          name: "Note",
+          kind: "collection",
+          fields: [
+            { type: "polymorphicRelation", name: "subject", many: false },
+            { type: "polymorphicRelation", name: "mentions", many: true },
+          ],
+        },
+      ],
+    },
+    roles: bundle.roles.map((role) => ({
+      ...role,
+      grants: [...role.grants, { contentType: "Note", actions: ["create", "read", "update"] }],
+    })),
+  };
+  const morphs = () =>
+    expressAdapterFor("sqlite")
+      .generate(withLinks, { projectName: "estates" })
+      .files.find((f) => f.path === "src/morphs.ts")?.content ?? "";
+
+  it("loads a linked entry's relation paths before asking whether the caller may read it", () => {
+    expect(morphs()).toContain(
+      'import { withRelated, withRelatedAll } from "./permissions/related";',
+    );
+    expect(morphs()).toContain(
+      "return row !== undefined && allowed(link.type, await withRelated(executor, link.type, row));",
+    );
+    expect(morphs()).toContain(
+      "(await withRelatedAll(executor, inverse.owner, await inverse.read(executor, id))).filter(",
+    );
+  });
+
+  it("leaves a project without relation paths as it was", () => {
+    const plain = expressAdapterFor("sqlite")
+      .generate({ ...withLinks, roles: [] }, { projectName: "estates" })
+      .files.find((f) => f.path === "src/morphs.ts")?.content;
+    expect(plain).not.toContain("withRelated");
+  });
+});
