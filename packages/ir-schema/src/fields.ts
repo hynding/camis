@@ -162,11 +162,18 @@ const colorField = fieldVariant({
   pattern,
   default: z.string().optional(),
 });
+/** A lower-case MIME type (RFC 6838's restricted names), or type/* for every subtype. */
+const MIME_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/([a-z0-9][a-z0-9!#$&^_.+-]*|\*)$/;
 const mediaField = fieldVariant({
   type: z.literal("media"),
   ...common,
   multiple: z.boolean().optional(),
   allowedTypes: z.array(z.enum(["image", "video", "audio", "file"])).optional(),
+  // Narrower than the kinds: the types a file it links may be, each exact or a whole kind (image/*).
+  mimeTypes: z
+    .array(z.string().regex(MIME_TYPE, "a MIME type, or type/* for a whole kind"))
+    .min(1)
+    .optional(),
 });
 
 export const SCALAR_VARIANTS = [
