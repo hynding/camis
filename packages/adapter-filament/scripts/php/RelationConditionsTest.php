@@ -4,13 +4,20 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\Events\Pages\CreateEvent;
+use App\Filament\Resources\Events\Pages\EditEvent;
+use App\Models\AdminUser;
 use App\Models\Event;
 use App\Models\Property;
 use App\Models\Task;
 use App\Models\User;
 use App\Models\Viewing;
+use App\Support\StrapiAdminTokens;
+use App\Support\StrapiMcpServer;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 /**
@@ -18,7 +25,9 @@ use Tests\TestCase;
  * reads, edits and deletes only the events of the properties it owns, and creates or moves one
  * only to a property it owns. An event at another's property, at a property nobody owns or at none
  * is neither listed, counted, filtered on, populated, read, changed nor deleted. A task is read
- * under its parent's owner, a relation to its own type, listed exactly as it is read. CI's
+ * under its parent's owner, a relation to its own type, listed exactly as it is read. A steward,
+ * an admin role under the same condition, creates and moves an event only to a property it owns in
+ * the admin panel and through its MCP tools, the entry as written checked before it is kept. CI's
  * relation-conditions job copies this into the scaffolded app's tests/Feature, once per database.
  */
 class RelationConditionsTest extends TestCase
@@ -188,5 +197,96 @@ class RelationConditionsTest extends TestCase
         $page = $this->as($this->alice, 'GET', 'events')->assertOk();
         $this->assertSame(['alice open day', 'bob open day'], array_column($page->json('data'), 'title'));
         $this->assertSame([], $this->as($this->bob, 'GET', 'events')->json('data'));
+    }
+
+    /** An admin account of the steward role whose id is Alice's, so it owns her property. */
+    private function steward(): AdminUser
+    {
+        $steward = AdminUser::query()->forceCreate(['id' => $this->alice->id, 'firstname' => 'Steward', 'email' => 'steward@example.test', 'is_active' => true]);
+        $steward->assignRole('steward');
+
+        return $steward;
+    }
+
+    /**
+     * A tools/call of the MCP server, with an admin token holding the steward's event grants.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function mcp(AdminUser $owner, string $tool, array $arguments): array
+    {
+        ['token' => $token] = StrapiAdminTokens::create($owner, ['name' => uniqid('mcp '), 'admin_permissions' => ['event.create', 'event.read', 'event.update', 'event.delete']]);
+
+        return (new StrapiMcpServer($token, $owner))->handle([
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'tools/call',
+            'params' => ['name' => $tool, 'arguments' => $arguments],
+        ])['result'];
+    }
+
+    public function test_an_admin_role_creates_an_event_in_the_panel_only_at_a_property_it_owns(): void
+    {
+        $this->actingAs($this->steward(), 'admin');
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+        Livewire::test(CreateEvent::class)
+            ->fillForm(['title' => 'planted', 'property_id' => $this->properties['bob']->id])
+            ->call('create');
+        $this->assertSame(0, Event::query()->where('title', 'planted')->count(), 'nothing is kept of a refused create');
+
+        Livewire::test(CreateEvent::class)
+            ->fillForm(['title' => 'mine', 'property_id' => $this->properties['alice']->id])
+            ->call('create')
+            ->assertHasNoFormErrors();
+        $this->assertSame(1, Event::query()->where('title', 'mine')->count());
+    }
+
+    public function test_an_admin_role_cannot_move_its_event_to_anothers_property_in_the_panel(): void
+    {
+        $this->actingAs($this->steward(), 'admin');
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $event = $this->events['alice'];
+
+        Livewire::test(EditEvent::class, ['record' => $event->getRouteKey()])
+            ->fillForm(['title' => 'moved', 'property_id' => $this->properties['bob']->id])
+            ->call('save');
+        $this->assertSame($this->properties['alice']->id, Event::query()->whereKey($event->id)->value('property_id'));
+        $this->assertSame('alice open day', $this->title('alice'), 'nothing is kept of a refused update');
+
+        Livewire::test(EditEvent::class, ['record' => $event->getRouteKey()])
+            ->fillForm(['title' => 'renamed'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+        $this->assertSame('renamed', $this->title('alice'));
+    }
+
+    public function test_an_admin_roles_mcp_tools_create_and_move_an_event_only_at_a_property_it_owns(): void
+    {
+        $steward = $this->steward();
+        $count = Event::query()->count();
+
+        $planted = $this->mcp($steward, 'create_event', ['data' => ['title' => 'planted', 'property' => $this->properties['bob']->document_id]]);
+        $this->assertTrue($planted['isError'] ?? false);
+        $this->assertSame($count, Event::query()->count(), 'nothing is kept of a refused create');
+
+        $made = $this->mcp($steward, 'create_event', ['data' => ['title' => 'mine', 'property' => $this->properties['alice']->document_id]]);
+        $this->assertArrayNotHasKey('isError', $made);
+
+        $alice = $this->events['alice'];
+        $moved = $this->mcp($steward, 'update_event', ['documentId' => $alice->document_id, 'data' => ['title' => 'moved', 'property' => $this->properties['bob']->document_id]]);
+        $this->assertTrue($moved['isError'] ?? false);
+        $this->assertSame($this->properties['alice']->id, Event::query()->whereKey($alice->id)->value('property_id'));
+        $this->assertSame('alice open day', $this->title('alice'));
+
+        $bobs = $this->events['bob'];
+        $taken = $this->mcp($steward, 'update_event', ['documentId' => $bobs->document_id, 'data' => ['property' => $this->properties['alice']->document_id]]);
+        $this->assertTrue($taken['isError'] ?? false);
+        $this->assertSame($this->properties['bob']->id, Event::query()->whereKey($bobs->id)->value('property_id'));
+        $this->assertTrue($this->mcp($steward, 'delete_event', ['documentId' => $bobs->document_id])['isError'] ?? false);
+        $this->assertTrue($this->mcp($steward, 'get_event', ['documentId' => $bobs->document_id])['isError'] ?? false);
+        $listed = $this->mcp($steward, 'list_event', []);
+        $this->assertNotContains('bob open day', array_column($listed['structuredContent']['results'] ?? [], 'title'));
     }
 }

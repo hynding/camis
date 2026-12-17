@@ -31,7 +31,8 @@ export const ownsParentTask: Expression = {
  * not by the link. CI's relation-conditions job overlays it (scripts/overlay.ts --bundle
  * relation-conditions) and runs RelationConditionsTest. A task is read under its parent's owner, a
  * relation to the type itself, whose table Laravel aliases in a relation's subquery. A viewing is
- * an event that keeps a draft and a published version, written through the versioned path.
+ * an event that keeps a draft and a published version, written through the versioned path. A
+ * steward is an admin role held to the same condition in the admin panel and its MCP tools.
  */
 export const relationConditionsBundle: IrBundle = {
   document: {
@@ -115,6 +116,18 @@ export const relationConditionsBundle: IrBundle = {
           condition: ownsEventProperty,
         },
         { contentType: "Task", actions: ["read"], condition: ownsParentTask },
+      ],
+    },
+    {
+      name: "steward",
+      admin: true,
+      grants: [
+        { contentType: "Property", actions: ["read"] },
+        {
+          contentType: "Event",
+          actions: ["create", "read", "update", "delete"],
+          condition: ownsEventProperty,
+        },
       ],
     },
   ],
