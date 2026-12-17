@@ -18,6 +18,8 @@ const TAG = "api::tag.tag";
 const CATEGORY = "api::category.category";
 const BOOKMARK = "api::bookmark.bookmark";
 const FRONT = "api::front.front";
+const PROPERTY = "api::property.property";
+const EVENT = "api::event.event";
 
 type Row = Record<string, unknown> & { id: number; documentId: string };
 type Filter = Record<string, unknown>;
@@ -40,6 +42,8 @@ const SCHEMA: Record<string, Record<string, { relation: string } | { component: 
   "shared.reference": { note: { relation: NOTE } },
   [BOOKMARK]: { parent: { relation: BOOKMARK } },
   [FRONT]: { featured: { relation: CATEGORY } },
+  [PROPERTY]: { owner: { relation: "user" } },
+  [EVENT]: { property: { relation: PROPERTY } },
 };
 
 /**
@@ -159,6 +163,13 @@ const seed = (): void => {
   const b1: Row = { id: 1, documentId: "b1", label: "b1", parent: null };
   tables[FRONT] = [{ id: 1, documentId: "front", headline: "hello", featured: c1 }];
   tables[BOOKMARK] = [b1, { id: 2, documentId: "b2", label: "b2", parent: b1 }];
+  const p1: Row = { id: 1, documentId: "p1", name: "home", owner: owner(10) };
+  const p2: Row = { id: 2, documentId: "p2", name: "away", owner: owner(11) };
+  tables[PROPERTY] = [p1, p2];
+  tables[EVENT] = [
+    { id: 1, documentId: "e1", title: "at home", property: p1 },
+    { id: 2, documentId: "e2", title: "away", property: p2 },
+  ];
 };
 const rowsOf = (uid: string): Row[] => tables[uid]!;
 const byDocument = (uid: string, documentId: unknown) =>
@@ -308,6 +319,55 @@ interface Body {
 type Action = (ctx: Context) => Promise<Body>;
 type Controller = Record<"find" | "findOne" | "create" | "update" | "delete", Action>;
 
+/** Members read every property, and manage the events at a property they own (issue #99). */
+const estatesBundle: IrBundle = {
+  document: {
+    version: 1,
+    contentTypes: [
+      {
+        name: "User",
+        kind: "collection",
+        builtin: "user",
+        fields: [{ type: "email", name: "email" }],
+      },
+      {
+        name: "Property",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "name" },
+          { type: "relation", name: "owner", relationKind: "manyToOne", target: "User" },
+        ],
+      },
+      {
+        name: "Event",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          { type: "relation", name: "property", relationKind: "manyToOne", target: "Property" },
+        ],
+      },
+    ],
+    components: [],
+  },
+  roles: [
+    {
+      name: "member",
+      grants: [
+        { contentType: "Property", actions: ["read"] },
+        {
+          contentType: "Event",
+          actions: ["read", "update", "delete"],
+          condition: {
+            kind: "eq",
+            left: { kind: "var", name: "record.property.ownerId" },
+            right: { kind: "var", name: "user.id" },
+          },
+        },
+      ],
+    },
+  ],
+};
+
 let dir: string;
 const controllers: Record<string, Controller> = {};
 
@@ -396,6 +456,25 @@ beforeAll(async () => {
   ).enforcedController;
   controllers[BOOKMARK] = createCoreController(BOOKMARK, ({ strapi: s }) =>
     bookmarkController(s, BOOKMARK, bookmarkTables),
+  );
+  const estates = strapiAdapter.generate(estatesBundle, { projectName: "estates" });
+  await mkdir(join(dir, "estates"));
+  for (const name of [
+    "api-conditions.ts",
+    "api-controller.ts",
+    "api-uploads.ts",
+    "api-upload-controller.ts",
+  ]) {
+    const content = estates.files.find((f) => f.path === `src/permissions/${name}`)!.content;
+    await writeFile(join(dir, "estates", name), content);
+  }
+  const estateTables = (await import(pathToFileURL(join(dir, "estates", "api-conditions.ts")).href))
+    .TABLES;
+  const estateController = (
+    await import(pathToFileURL(join(dir, "estates", "api-controller.ts")).href)
+  ).enforcedController;
+  controllers[EVENT] = createCoreController(EVENT, ({ strapi: s }) =>
+    estateController(s, EVENT, estateTables),
   );
 });
 afterAll(async () => {
@@ -926,5 +1005,33 @@ describe("a single type a restricted role writes, over Strapi's single type cont
       `core.find ${FRONT}`,
       `core.delete ${FRONT}`,
     ]);
+  });
+});
+
+describe("a condition read through a relation path: events at a property the member owns", () => {
+  const events = () => controllers[EVENT]!;
+  it("lists and reads only the events at the member's own property", async () => {
+    expect(documentIds(await events().find(context(member())))).toEqual(["e1"]);
+    const away = context(member(), { params: { id: "e2" } });
+    await events().findOne(away);
+    expect(away.status).toBe(404);
+  });
+  it("updates an event at its own property, but refuses moving it to another's", async () => {
+    const renamed = context(member(), {
+      params: { id: "e1" },
+      request: { body: { data: { title: "renamed" } } },
+    });
+    await events().update(renamed);
+    expect(renamed.status).toBeUndefined();
+    expect(byDocument(EVENT, "e1")!.title).toBe("renamed");
+    for (const property of ["p2", { connect: ["p2"] }, { set: [{ documentId: "p2" }] }, null]) {
+      const moved = context(member(), {
+        params: { id: "e1" },
+        request: { body: { data: { property } } },
+      });
+      await events().update(moved);
+      expect(moved.status).toBe(403);
+      expect((byDocument(EVENT, "e1")!.property as Row).documentId).toBe("p1");
+    }
   });
 });
