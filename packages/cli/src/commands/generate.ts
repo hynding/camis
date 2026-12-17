@@ -8,6 +8,7 @@ import { loadConfig, type TargetConfig } from "../config";
 import { adapterFor } from "../registry";
 import {
   warnUnlistedAuthProvider,
+  warnUnpatchedEarly,
   warnUnpatchedEndpointCors,
   warnUnpatchedHttpSecurity,
 } from "./scaffold";
@@ -134,6 +135,7 @@ export const generateCommand = async (
       await warnUnlistedAuthProvider(io, result, t.out);
       await warnUnpatchedEndpointCors(io, result, t.out);
       await warnUnpatchedHttpSecurity(io, result, t.out);
+      await warnUnpatchedEarly(io, result, t.out);
     }
   }
   return exit;

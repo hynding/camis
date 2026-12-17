@@ -14,6 +14,7 @@ import {
   isPatchedUserModel,
   patchAdminPanelProvider,
   patchBootstrapApp,
+  patchBootstrapEarly,
   patchBootstrapEndpointCors,
   patchBootstrapExceptions,
   patchBootstrapGraphql,
@@ -73,6 +74,13 @@ const SCAFFOLD_PATCHES: ScaffoldPatch[] = [
     applies: always,
     apply: patchBootstrapHttpSecurity,
     done: has("CamisSecurityHeaders"),
+  },
+  {
+    name: "bootstrap-early",
+    file: "bootstrap/app.php",
+    applies: always,
+    apply: patchBootstrapEarly,
+    done: has("CamisBootstrap"),
   },
   {
     name: "bootstrap-sentry",

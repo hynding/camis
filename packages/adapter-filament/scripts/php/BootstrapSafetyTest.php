@@ -19,15 +19,22 @@ use Tests\TestCase;
  */
 class BootstrapSafetyTest extends TestCase
 {
-    /** @var list<string> */
+    /** @var array<string, array{0: string|false, 1: mixed, 2: mixed}> each variable's value before the test */
     private array $env = [];
 
+    // phpunit.xml's APP_ENV is put back, so that the tests after these run in it too.
     protected function tearDown(): void
     {
         parent::tearDown();
-        foreach ($this->env as $name) {
-            putenv($name);
-            unset($_ENV[$name], $_SERVER[$name]);
+        foreach ($this->env as $name => [$process, $env, $server]) {
+            putenv($process === false ? $name : "{$name}={$process}");
+            foreach ([[&$_ENV, $env], [&$_SERVER, $server]] as [&$superglobal, $value]) {
+                if ($value === null) {
+                    unset($superglobal[$name]);
+                } else {
+                    $superglobal[$name] = $value;
+                }
+            }
         }
         Env::enablePutenv();
     }
@@ -42,9 +49,9 @@ class BootstrapSafetyTest extends TestCase
     private function bootWith(array $env): void
     {
         foreach ($env as $name => $value) {
+            $this->env[$name] ??= [getenv($name), $_ENV[$name] ?? null, $_SERVER[$name] ?? null];
             putenv("{$name}={$value}");
             $_ENV[$name] = $_SERVER[$name] = $value;
-            $this->env[] = $name;
         }
         Env::enablePutenv();
         $this->refreshApplication();

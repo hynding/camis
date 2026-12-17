@@ -248,6 +248,56 @@ export const warnUnpatchedHttpSecurity = async (
   );
 };
 
+const CONFIGURE = "return Application::configure(";
+const CREATE = "->create();";
+export const EARLY_LINES = `// camis: before any provider registers, debug is off outside a development environment and every
+// answer gets the security headers, Laravel's own and its failures' included.
+if (class_exists(\\App\\Support\\CamisBootstrap::class)) {
+    \\App\\Support\\CamisBootstrap::register($app);
+}
+`;
+
+const occursOnce = (source: string, anchor: string): boolean =>
+  source.indexOf(anchor) !== -1 && source.indexOf(anchor) === source.lastIndexOf(anchor);
+
+/**
+ * Hand the app to CamisBootstrap as bootstrap/app.php makes it, before any provider registers: it
+ * turns debug off outside a development environment once the configuration is read, and listens for
+ * every answer to give it the security headers. Laravel's ApplicationBuilder has no hook that early,
+ * so the app is kept in `$app`, handed over, and returned. The class_exists guard keeps an app
+ * generated without it booting. Idempotent. A source without exactly one
+ * `return Application::configure(` and one `->create();` is returned unchanged; the caller treats
+ * that as a failure.
+ */
+export const patchBootstrapEarly = (source: string): string => {
+  if (source.includes("CamisBootstrap")) return source;
+  if (!occursOnce(source, CONFIGURE) || !occursOnce(source, CREATE)) return source;
+  return source
+    .replace(CONFIGURE, "$app = Application::configure(")
+    .replace(CREATE, () => `${CREATE}\n\n${EARLY_LINES}\nreturn $app;`);
+};
+
+const EARLY_PATH = "app/Support/CamisBootstrap.php";
+
+/**
+ * Warn when a build emits CamisBootstrap but the app's bootstrap/app.php, scaffolded before it
+ * existed, does not hand it the app: debug then follows APP_DEBUG in production, and only API
+ * answers carry the security headers. Quiet before the app is scaffolded.
+ */
+export const warnUnpatchedEarly = async (
+  io: Io,
+  result: GenerationResult,
+  appDir: string,
+): Promise<void> => {
+  if (!result.files.some((f) => f.path === EARLY_PATH)) return;
+  const bootstrapPath = join(appDir, "bootstrap/app.php");
+  const bootstrap = await io.readFile(bootstrapPath).catch(() => undefined);
+  if (bootstrap === undefined || bootstrap.includes("CamisBootstrap")) return;
+  io.out(
+    `⚠ filament: ${bootstrapPath} does not hand the app to CamisBootstrap, so debug follows APP_DEBUG in production and only API answers carry the security headers. Change its \`return Application::configure(\` to \`$app = Application::configure(\` and add after \`->create();\`:\n${EARLY_LINES}return $app;`,
+  );
+};
+
 const ENDPOINT_CORS_PATH = "app/Http/Middleware/StrapiEndpointCors.php";
 
 /**
@@ -422,6 +472,13 @@ const patchBootstrap = async (
       );
       return false;
     }
+    patched = patchBootstrapEarly(patched);
+    if (!patched.includes("CamisBootstrap")) {
+      io.out(
+        "✗ could not patch bootstrap/app.php: no single `return Application::configure(` … `->create();`",
+      );
+      return false;
+    }
     patched = patchBootstrapExceptions(patched);
     if (!patched.includes("Integration::handles(")) {
       io.out(
@@ -451,6 +508,9 @@ const patchBootstrap = async (
     );
     io.out(
       "✓ patched bootstrap/app.php to send the security headers on API answers and check CAMIS_FORCE_HTTPS",
+    );
+    io.out(
+      "✓ patched bootstrap/app.php to turn debug off outside development and send the security headers on every answer, before any provider registers",
     );
     io.out("✓ patched bootstrap/app.php to report errors to Sentry once its SDK is installed");
     return true;

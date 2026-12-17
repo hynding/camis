@@ -30,6 +30,7 @@ overwrite app/Policies/ConsumablePolicy.php
 overwrite app/Policies/NotePolicy.php
 overwrite app/Policies/TaskPolicy.php
 overwrite app/Policies/TransactionPolicy.php
+overwrite app/Support/CamisBootstrap.php
 overwrite app/Support/Ring1.php
 overwrite app/Support/StrapiComponentAttributes.php
 overwrite app/Support/StrapiComponents.php
