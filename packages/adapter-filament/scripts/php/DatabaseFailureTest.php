@@ -78,4 +78,31 @@ class DatabaseFailureTest extends TestCase
 
         $this->getJson('/api/database-is-busy')->assertStatus(503)->assertJsonPath('error.name', 'ServiceUnavailableError');
     }
+
+    /**
+     * A table or column the schema lacks is the deployment's fault (migrations not run), not the
+     * client's: 503 on every database, as SQLite's "no such table" (HY000) already is, not a 400
+     * for MySQL's 42S02/42S22 and PostgreSQL's 42P01/42703.
+     */
+    public function test_a_missing_table_or_column_answers_503_on_every_database(): void
+    {
+        foreach (['42S02', '42P01', '42S22', '42703'] as $i => $state) {
+            Route::middleware('api')->get("/api/schema-behind/{$i}", static function () use ($state) {
+                $missing = new class($state) extends \PDOException
+                {
+                    public function __construct(string $state)
+                    {
+                        parent::__construct("SQLSTATE[{$state}]: the schema is behind");
+                        $this->code = $state;
+                        $this->errorInfo = [$state, 1146, 'the schema is behind'];
+                    }
+                };
+                throw new QueryException('mysql', 'select * from missing', [], $missing);
+            });
+            $this->getJson("/api/schema-behind/{$i}")->assertStatus(503)->assertJsonPath('error.name', 'ServiceUnavailableError');
+        }
+        // On the database the tests run on, a table that is gone.
+        Route::middleware('api')->get('/api/reads-a-dropped-table', static fn () => DB::table('camis_never_made')->get());
+        $this->getJson('/api/reads-a-dropped-table')->assertStatus(503);
+    }
 }
