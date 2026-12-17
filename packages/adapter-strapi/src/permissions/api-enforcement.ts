@@ -42,6 +42,8 @@ export type ApiHolding = true | string[];
 export type ApiRoleRules = Partial<Record<EnforcedAction, ApiHolding>> & {
   /** The Strapi attributes the role's grants assign from the session user. */
   assign: string[];
+  /** The relations its update conditions read a path through, which its update may not write. */
+  pathRelations?: string[];
 };
 
 export interface ApiTypeRules {
@@ -215,8 +217,8 @@ const unenforceable = (
 
 /**
  * An update's condition reading a relation path is checked, as Strapi checks its own, on the entry
- * before the write, so the write may link the entry to another the role reads but the condition
- * would refuse.
+ * before the write, which could link the entry to another the condition would refuse: the role's
+ * update may not write that relation at all.
  */
 const pathMoves = (
   ct: ContentType,
@@ -225,6 +227,7 @@ const pathMoves = (
   condition: Expression,
 ): CapabilityGap[] => {
   const paths = relationPathVariables(ct, types);
+  const vars = strapiVariables(ct, types);
   return freeVars(condition).flatMap((name) => {
     const path = paths.get(name);
     if (path === undefined) return [];
@@ -233,11 +236,25 @@ const pathMoves = (
         ct.name,
         role,
         "downgrade",
-        `role "${role}" may update "${ct.name}" under a condition that reads ${name}, which the Strapi content API checks on the entry before the write: an update may move it to another entry of "${path.target}" the role may read`,
+        `role "${role}" may update "${ct.name}" under a condition that reads ${name}, which the Strapi content API checks on the entry before the write: its update may not write "${vars.attribute(name)!.field}" (refused with 403), so only a role no condition restricts moves an entry to another "${path.target}"`,
         "apiRelationPathMove",
       ),
     ];
   });
+};
+
+/** The relations a role's update conditions read a path through, as Strapi attributes. */
+const pathRelationsOf = (
+  ct: ContentType,
+  types: readonly ContentType[],
+  conditions: readonly Expression[],
+): string[] => {
+  const paths = relationPathVariables(ct, types);
+  const vars = strapiVariables(ct, types);
+  const relations = conditions.flatMap((c) =>
+    freeVars(c).flatMap((name) => (paths.has(name) ? [vars.attribute(name)!.field] : [])),
+  );
+  return [...new Set(relations)].sort();
 };
 
 const addHolding = (
@@ -350,11 +367,21 @@ export const projectApiEnforcement = (doc: IrDocument, roles: Role[]): ApiEnforc
       }
       const assign = [...assigned].map(vars.apiName).sort();
       assign.forEach((a) => typeAssign.add(a));
+      const pathRelations = restricts(role)
+        ? pathRelationsOf(
+            ct,
+            doc.contentTypes,
+            grants
+              .filter((g) => g.actions.includes("update"))
+              .flatMap((g) => (g.condition === undefined ? [] : [g.condition])),
+          )
+        : [];
       ruleSet[role.name] = {
         ...Object.fromEntries(
           ENFORCED_ACTIONS.filter((a) => holdings.has(a)).map((a) => [a, holdings.get(a)!]),
         ),
         assign,
+        ...(pathRelations.length > 0 ? { pathRelations } : {}),
       };
     }
     const core = CORE_ACTIONS.collection;

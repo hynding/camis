@@ -9,6 +9,7 @@ import {
   holdersQuery,
   holdersVerdict,
   listFilter,
+  movesPath,
   reachState,
   recordQuery,
   recordVerdict,
@@ -311,6 +312,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
       if (answer === "forbidden") return ctx.forbidden();
       const documentId = String(ctx.params?.id ?? "");
       const data = withoutAssigned(caller, sent);
+      if (movesPath(caller, data)) return ctx.forbidden();
       if (await writeRefused(ctx, reach, data, documentId)) return undefined;
       replaceData(ctx, data);
       const scoped = await query(this, ctx, reach);

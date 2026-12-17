@@ -33,6 +33,11 @@ export interface RoleRules {
   delete?: Holding;
   /** Fields the server fills from the session user: a client never writes them. */
   assign: readonly string[];
+  /**
+   * Relations the role's update conditions read a path through. They are checked on the entry
+   * before the write, so an update writing one could move the entry where they would refuse it.
+   */
+  pathRelations?: readonly string[];
 }
 
 export interface RecordVariable {
@@ -483,6 +488,11 @@ export const withoutAssigned = (
   if (caller.kind === "refused") return data;
   return Object.fromEntries(Object.entries(data).filter(([key]) => !caller.assign.includes(key)));
 };
+
+/** Whether an update's data writes a relation the caller's update conditions read a path through. */
+export const movesPath = (caller: Caller, data: Record<string, unknown>): boolean =>
+  caller.kind === "role" &&
+  (caller.rules?.pathRelations ?? []).some((relation) => own(data, relation) !== undefined);
 
 /** Each assigned relation set to the session user; left unset when there is none. */
 export const assignedValues = (caller: Caller): Record<string, unknown> => {
