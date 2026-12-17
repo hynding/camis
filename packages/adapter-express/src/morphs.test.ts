@@ -55,4 +55,31 @@ describe("polymorphic relations on the Express target", () => {
         .files.find((f) => f.path === "src/db/schema.ts")!.content,
     ).toContain("  pinned_to_type: varchar('pinned_to_type', { length: 255 }),");
   });
+
+  // A type holding only polymorphic links picked `[, "subject"]`: a hole the project's typecheck
+  // refuses (found with #99's link reads).
+  it("picks a body's links alone for a type that holds nothing else", () => {
+    const notes = expressAdapter
+      .generate(
+        {
+          document: {
+            version: 1,
+            contentTypes: [
+              { name: "Book", kind: "collection", fields: [{ type: "string", name: "title" }] },
+              {
+                name: "Note",
+                kind: "collection",
+                fields: [{ type: "polymorphicRelation", name: "subject", many: false }],
+              },
+            ],
+            components: [],
+          },
+          roles: [],
+        },
+        { projectName: "notes" },
+      )
+      .files.find((f) => f.path === "src/routes/notes.ts")?.content;
+    expect(notes).toContain('pick(req.body, ["subject"])');
+    expect(notes).not.toContain("[,");
+  });
 });
