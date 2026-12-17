@@ -4198,8 +4198,10 @@ with the app's settings, which do not allow a custom header.
   ASCII digits overrides the IR's rate, floored at 1; anything else (unset, empty, `1e3`, a sign,
   words) keeps the IR's rate. Past any real rate the two part: Strapi keeps the IR's rate for a
   number beyond 9007199254740991, while PHP's `(int)` saturates at `PHP_INT_MAX` (no limit in
-  practice, which is what such a number asks for) up to 308 digits and reads 309 or more as 0,
-  floored to 1 (stricter, never open). Only Strapi has a tracked-caller cap; Laravel's cache holds
+  practice, which is what such a number asks for) up to the largest double (about
+  1.7976931348623157e308; a number past it reads as INF) and reads a larger one as 0, floored to 1
+  (stricter, never open): the boundary is that value, not a count of digits (309 digits from
+  `17976931348623157` followed by zeros still saturate). Only Strapi has a tracked-caller cap; Laravel's cache holds
   Filament's counts. `isGuardedEndpoint` and
   `endpointGuardNames` tell the adapters which guards an endpoint has.
 - **Filament (Strapi API style, laravel storage).** A guarded endpoint's route names the runtime

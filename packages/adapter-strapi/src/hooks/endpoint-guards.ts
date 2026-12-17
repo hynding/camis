@@ -569,18 +569,20 @@ credentials, and \`global::${ENDPOINT_GUARDS_MIDDLEWARE}\` (after \`strapi::cors
 \`Retry-After\`, refused requests counted too), a body of a media type not listed (415
 \`UnsupportedMediaTypeError\`) and, where a size limit is set, a body sent with any
 \`Content-Encoding\` but \`identity\` (415 too, since \`strapi::body\` would inflate it past
-any limit) or larger than the limit, declared or sent (413 \`PayloadTooLargeError\`). Both run before Strapi authenticates the caller and asks its role, on
-every endpoint; a public endpoint asks neither, so its handler is its only authorization.
+any limit) or larger than the limit, declared or sent (413 \`PayloadTooLargeError\`). Both run
+before Strapi authenticates the caller and asks its role, on every endpoint; a public endpoint asks
+neither, so its handler is its only authorization.
 
 ${endpointGuardsTable(guarded, REST_PREFIX)}
 
 A throttle's variable overrides its rate when it is a whole number in ASCII digits no larger than
-9007199254740991, floored at 1; any other value keeps the declared rate. Each endpoint counts per caller address, an IPv6 caller by
-its /64 (the block one subscriber is given), keyed by an HMAC of the address under \`APP_KEYS\`
-(\`server.app.keys\`), so no address is kept; the middleware does not start without them, and
-changing \`APP_KEYS\` starts every count afresh. Grouping IPv6 by /64 puts callers who share one in
-a single count: those behind one NAT64, Teredo clients of one relay, every host of a shared /64. The
-windows are fixed minutes, so a caller can make up to twice its rate across the turn of a window.
+9007199254740991, floored at 1; any other value keeps the declared rate. Each endpoint counts per
+caller address, an IPv6 caller by its /64 (the block one subscriber is given), keyed by an HMAC of
+the address under \`APP_KEYS\` (\`server.app.keys\`), so no address is kept; the middleware does not
+start without them, and changing \`APP_KEYS\` starts every count afresh. Grouping IPv6 by /64 puts
+callers who share one in a single count: those behind one NAT64, Teredo clients of one relay, every
+host of a shared /64. The windows are fixed minutes, so a caller can make up to twice its rate
+across the turn of a window.
 
 The counts are kept in the process's memory, as users-permissions' own throttle keeps them by
 default: each Strapi process counts apart, so behind several processes a caller gets the rate from
@@ -610,9 +612,10 @@ and the connection is dropped when the client ends it or at most 2 seconds after
 client reads the answer before the connection is dropped. A client that reads nothing until its
 whole body is sent can lose the refusal when more than about 1 MiB of its body is still to come once
 it is refused, as behind nginx: for a 429, a 415 or a 413 by \`Content-Length\` that is the whole
-body, whatever the limit. A request sent after the refused one on the same connection is not processed, while the
-middlewares listed ahead of the camis ones keep requests in order (those \`config/middlewares.ts\`
-lists as generated do): it is dropped unanswered, before any camis middleware or route runs.
+body, whatever the limit. A request sent after the refused one on the same connection is not
+processed, while the middlewares listed ahead of the camis ones keep requests in order (those
+\`config/middlewares.ts\` lists as generated do): it is dropped unanswered, before any camis
+middleware or route runs.
 `;
 
 /** The global middlewares, and DEPLOY.md, a project's guarded endpoints need; none without. */
