@@ -16,7 +16,8 @@ import { emitPublicHtaccess } from "./htaccess";
 
 // Apache itself reading the generated public/.htaccess, where one is installed (GitHub's Ubuntu
 // runners have it; CAMIS_APACHE2 and CAMIS_APACHE2_MODULES name another). No PHP handler is loaded:
-// a request routed to index.php is answered with that file as it lies, which shows where it went.
+// each index.php is a CGI script instead, whose answer shows that it ran (its file as it lies, that
+// it was served instead).
 const APACHE = process.env.CAMIS_APACHE2 ?? "/usr/sbin/apache2";
 const MODULES = process.env.CAMIS_APACHE2_MODULES ?? "/usr/lib/apache2/modules";
 // A port no other process holds, unless CAMIS_APACHE_PORT names one.
@@ -35,10 +36,17 @@ const PNG = Buffer.from(
   "hex",
 );
 
+// "ran 42 <name>" when run; its own text, served as a file, holds no "ran 42".
+const script = (name: string): string =>
+  `#!/bin/sh\nprintf 'Content-type: text/plain\\n\\n'\necho "ran $((6 * 7)) ${name}"\n`;
+const FRONT = "ran 42 the front controller";
+
 const optional = (name: string, file: string): string =>
   existsSync(join(MODULES, file)) ? `LoadModule ${name} ${MODULES}/${file}\n` : "";
 
-const available = existsSync(APACHE) && existsSync(join(MODULES, "mod_rewrite.so"));
+const available =
+  existsSync(APACHE) &&
+  ["mod_rewrite.so", "mod_cgi.so", "mod_alias.so"].every((file) => existsSync(join(MODULES, file)));
 
 describe.runIf(available)("public/.htaccess under Apache", () => {
   let root = "";
@@ -50,9 +58,12 @@ describe.runIf(available)("public/.htaccess under Apache", () => {
     port = await freePort();
     root = mkdtempSync(join(tmpdir(), "camis-apache-"));
     const pub = join(root, "public");
+    // The same app installed in a folder of a site (reached by an alias of the site's folder): its
+    // front controller is the index.php in the folder beside Laravel's artisan.
+    const site = join(root, "site", "app");
     const files: Record<string, string | Buffer> = {
       ".htaccess": emitPublicHtaccess(),
-      "index.php": "<?php // the front controller\n",
+      "index.php": script("the front controller"),
       ".env.backup": "APP_KEY=secret",
       ".user.ini": "enable_post_data_reading = Off",
       "backup.sql": "dump",
@@ -85,11 +96,28 @@ describe.runIf(available)("public/.htaccess under Apache", () => {
       "uploads/plain.camisrun": "<script>alert(1)</script>",
       "uploads/sub/.htaccess": "# left by an archive",
       ".well-known/security.txt": "Contact: x",
+      // Folders mod_dir would answer with the index file in them.
+      "uploads/y/index.php": script("a script in an upload folder"),
+      "storage/x/index.php": script("a script in a storage folder"),
+      "uploads/z/index.html": "<script>alert(1)</script>",
+      "vendor/w/index.php": script("a script in another folder"),
     };
-    for (const [path, content] of Object.entries(files)) {
-      mkdirSync(join(pub, path, ".."), { recursive: true });
-      writeFileSync(join(pub, path), content);
-    }
+    const siteFiles: Record<string, string> = {
+      artisan: "#!/usr/bin/env php",
+      "public/.htaccess": emitPublicHtaccess(),
+      "public/index.php": script("the front controller"),
+      "public/css/app.css": "body{}",
+      "public/uploads/y/index.php": script("a script in an upload folder"),
+    };
+    const write = (dir: string, all: Record<string, string | Buffer>) => {
+      for (const [path, content] of Object.entries(all)) {
+        mkdirSync(join(dir, path, ".."), { recursive: true });
+        writeFileSync(join(dir, path), content);
+        if (path.endsWith("index.php")) chmodSync(join(dir, path), 0o755);
+      }
+    };
+    write(pub, files);
+    write(site, siteFiles);
     chmodSync(root, 0o755);
     const user = process.getuid?.() === 0 ? "User nobody\nGroup nogroup\n" : "";
     writeFileSync(
@@ -101,6 +129,8 @@ ${user}LoadModule mpm_prefork_module ${MODULES}/mod_mpm_prefork.so
 LoadModule authz_core_module ${MODULES}/mod_authz_core.so
 LoadModule mime_module ${MODULES}/mod_mime.so
 LoadModule dir_module ${MODULES}/mod_dir.so
+LoadModule alias_module ${MODULES}/mod_alias.so
+LoadModule cgi_module ${MODULES}/mod_cgi.so
 LoadModule rewrite_module ${MODULES}/mod_rewrite.so
 LoadModule headers_module ${MODULES}/mod_headers.so
 LoadModule negotiation_module ${MODULES}/mod_negotiation.so
@@ -108,11 +138,15 @@ ${optional("imagemap_module", "mod_imagemap.so")}${optional("asis_module", "mod_
 # Handlers Debian's Apache maps by name, and one standing for any handler a host adds.
 AddHandler type-map var
 ${existsSync(join(MODULES, "mod_imagemap.so")) ? "AddHandler imap-file map\n" : ""}${existsSync(join(MODULES, "mod_asis.so")) ? "AddHandler send-as-is asis\n" : ""}AddHandler type-map camisrun
+AddHandler cgi-script .php
+DirectoryIndex index.php index.html
 PidFile ${root}/httpd.pid
 ErrorLog ${root}/error.log
 DocumentRoot "${pub}"
-<Directory "${pub}">
+Alias /site "${join(root, "site")}"
+<Directory "${root}">
     AllowOverride FileInfo Options=Indexes,MultiViews
+    Options +ExecCGI
     Require all granted
     # As a handler that takes a path after a script's name (PHP's) would.
     AcceptPathInfo On
@@ -207,7 +241,7 @@ DocumentRoot "${pub}"
     );
     // A path no file answers reaches the front controller, whose answer is left to the app.
     const routed = await fetch(url("/api/articles"));
-    expect(await routed.text()).toContain("the front controller");
+    expect(await routed.text()).toBe(`${FRONT}\n`);
     expect(routed.headers.get("x-frame-options")).toBeNull();
   });
 
@@ -224,6 +258,40 @@ DocumentRoot "${pub}"
     expect(unknown.status).toBe(200);
     expect(unknown.headers.get("content-type")).toBe("application/octet-stream");
     expect(await unknown.text()).toBe("<script>alert(1)</script>");
+  });
+
+  it("runs index.php, the front controller, at the site's root or in a folder of it", async () => {
+    for (const path of [
+      "/",
+      "/index.php",
+      "/api/articles",
+      "/site/app/public/",
+      "/site/app/public/index.php",
+      "/site/app/public/api/articles",
+    ])
+      expect(await (await fetch(url(path))).text(), path).toBe(`${FRONT}\n`);
+    expect(await status("/site/app/public/css/app.css")).toBe(200);
+  });
+
+  it("answers a folder under uploads/ or storage/ 404, never with an index file in it", async () => {
+    for (const path of [
+      "/uploads/y/",
+      "/uploads/y/?a",
+      "/uploads/y",
+      "/storage/x/",
+      "/storage/x",
+      "/uploads/z/",
+      "/uploads/",
+      "/uploads",
+      "/storage",
+      "/site/app/public/uploads/y/",
+    ])
+      expect(await status(path), path).toBe(404);
+  });
+
+  it("runs no index.php but the front controller, in whatever folder", async () => {
+    const other = await fetch(url("/vendor/w/"));
+    expect(await other.text()).not.toContain("ran 42");
   });
 
   it("gives a refusal the security headers", async () => {

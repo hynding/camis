@@ -159,9 +159,22 @@ describe("public/.htaccess", () => {
   // A handler an Apache host maps to an extension no list names yet still serves the file as it is.
   it("hands no file Apache serves but index.php to a handler", () => {
     expect(emitPublicHtaccess()).toContain(
-      `<If "-f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} !~ m#/index\\.php$#">
+      `<If "-f %{REQUEST_FILENAME} && !(%{REQUEST_FILENAME} == '%{CONTEXT_DOCUMENT_ROOT}/index.php' || %{REQUEST_FILENAME} =~ m#^(.*)/index\\.php$# && -f '$1/../artisan')">
     SetHandler default-handler
 </If>`,
+    );
+  });
+
+  // mod_dir would answer a folder with its own index.php or index.html, which no rule on the
+  // path asked for sees.
+  it("answers a folder under uploads/ or storage/ 404", () => {
+    expect(emitPublicHtaccess()).toContain(
+      `    RewriteEngine On
+
+    # A folder under the uploads is missing, as a folder: never answered with an index file in it.
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^(?:uploads|storage)(?:/|$) - [R=404,L]
+`,
     );
   });
 
