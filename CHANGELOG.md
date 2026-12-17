@@ -12,7 +12,35 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - IR `writable: false` on a content type's own scalar field: the server alone writes it. Strapi
   gets a non-writable attribute; the Strapi API style refuses it in a body with 400
   `Invalid key <field>`; the Laravel API style leaves it out of the input; the admin form shows it
-  disabled. Express and Strapi's Content Manager report `serverOwnedField`.
+  disabled; Express refuses it in any write with 400 `Invalid key <column>` (#100). Strapi's
+  Content Manager reports `serverOwnedField`.
+- IR `writable: "create"` on a content type's own scalar field: a client gives it when the entry is
+  created and never changes it (#100). The Strapi API style and Express refuse it in an update with
+  400 `Invalid key`; the Laravel API style takes it on create alone; the admin form takes it on
+  create (required there when the field is) and shows it disabled on edit. A field keying an upsert cannot be create-only. Strapi (its
+  update and Content Manager take a new value) and the Filament MCP server's update tool report
+  `createOnlyField`.
+- IR `onDelete` on a content type's own manyToOne or oneToOne relation: `restrict` refuses deleting
+  the linked entry while a row links to it (409, nothing deleted), `cascade` deletes the linking
+  rows with it, `setNull` empties their link (an optional relation only); unset keeps each target's
+  behaviour (#100). A cascade deletes the linking rows whatever the caller's grants on them: the
+  option makes them part of the linked entry. Filament: the foreign key states it and the linked
+  entry's model (`GuardsDependents`) refuses or cascades in the delete's transaction, through each
+  dependent's own model (its files and links go too), on the API, the admin and the MCP tools; an
+  error where a row's delete is not its entry's (the linked type keeps drafts or locales) or on
+  Strapi's storage layout. Express: the foreign key states it; SQLite's refusal answers 409 as the
+  other databases' do, and a polymorphic link table's rows now go with the row holding them.
+  Strapi: `setNull` is what its link tables do; `restrict` and `cascade` are an error gap.
+- IR `mimeTypes` on a media field: the types of file it links, each exact or a whole kind as
+  `type/*`, within `CAMIS_UPLOAD_ALLOWED_TYPES` (#100). The Strapi API style refuses a link to a
+  file of another type with 400 `File type '<type>' is not allowed in <field>`, however it is
+  written (set, connect, a component's, GraphQL, the MCP tools, an upload linking itself with
+  `ref`/`refId`/`field`), and its admin picker lists and takes only those types. The Laravel API
+  style's admin upload takes only those; its API (a path as text), Express (text) and Strapi (kinds
+  alone) report `mediaMimeTypes`. `camis:import` restores links as they were exported.
+- The Strapi target's `config/api.ts` reads the REST default and maximum page size from
+  `CAMIS_REST_DEFAULT_LIMIT` and `CAMIS_REST_MAX_LIMIT` (25 and 100 when unset), as the Strapi API
+  style does.
 - IR endpoint `middlewares`: hand-written middlewares around an endpoint's handler, run once the
   caller is let through (Strapi's route `config.middlewares`, the Strapi API style's
   `CamisEndpoints`), seeded once; the Strapi import reads `global::` ones back.
@@ -41,7 +69,7 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   lists and counts scoped with `whereHas`, each read, update and delete checked on the linked
   entry as it is now, a create checked on the entry as written, and an update checked again after
   its write, both inside the write's transaction (403, nothing kept). Express: the same, the linked
-  entries read in one query per relation. Strapi: lists filtered through the relation, reads
+  entries read in one query per relation, also for an entry a polymorphic relation links. Strapi: lists filtered through the relation, reads
   checked on the populated entry; a create condition reading a path is an error gap (Strapi cannot
   look before the entry is written) and an update moving the relation is `apiRelationPathMove`.
   The Laravel API style reports any condition as `laravelApiCondition`.
@@ -107,6 +135,13 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - The MCP server's tool `argumentsSchema` describes a dynamic zone's typed members (#128).
 - A generated Express project typechecks with its own `typecheck` script (`tsc --noEmit`, Bundler
   resolution) (#128).
+- The Express routes of a type whose only writable fields are polymorphic relations typecheck (their
+  field list had a hole).
+- The media library keeps a file's `focal_point`, `formats` and `provider_metadata` as `jsonb` on
+  PostgreSQL, as Strapi does: the admin's media picker failed there whenever a file was picked
+  (Filament selects distinct files, which PostgreSQL cannot compare by a json column). A new
+  project's migration has it; on an existing PostgreSQL database change the three columns by hand
+  (`ALTER TABLE files ALTER COLUMN formats TYPE jsonb USING formats::jsonb`, and the others).
 
 ### Security
 

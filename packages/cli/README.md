@@ -489,7 +489,10 @@ database made before this keeps its string columns until a migration changes the
   through `strapi::security`, drops `strapi::poweredBy`, and reports the rest (`securityHeaders`)
   and `contentApiThrottle`; the Strapi storage layout serves the headers and
   `CAMIS_FORCE_HTTPS` but not the throttle (`contentApiThrottle`) or API tokens. DEPLOY.md's
-  Production settings list them with the rest of a production `.env`.
+  Production settings list them with the rest of a production `.env`. The Strapi target also reads
+  `CAMIS_UPLOAD_ALLOWED_TYPES` and `CAMIS_UPLOAD_DENIED_TYPES` (the upload plugin's `security`, in
+  `config/plugins.ts`) and `CAMIS_REST_DEFAULT_LIMIT` and `CAMIS_REST_MAX_LIMIT` (25 and 100, in
+  `config/api.ts`), as the Strapi API style does.
   Each controller is a generated base under
   `app/Http/Controllers/Api/Generated/` plus a seed-mode subclass you may override. The Strapi
   API style adds a NOT NULL unique `username` column to `users`; run its migration against an

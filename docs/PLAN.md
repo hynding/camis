@@ -4977,7 +4977,7 @@ test; what is not fixed is reported as a gap or left to its own issue.
   create is checked by the new `store` ability on the written entry and an update re-checked after
   its write, in the write's transaction (`RelationConditionsTest` on SQLite, MySQL and
   PostgreSQL). Express reads linked entries per relation (`src/permissions/related.ts`,
-  `smoke:relations`). Strapi filters through the relation and populates it for reads; a create
+  `smoke:relations`), also for an entry a polymorphic relation links. Strapi filters through the relation and populates it for reads; a create
   condition reading a path is an error gap, an update that may move it the `apiRelationPathMove`
   downgrade. The Laravel API style reports `laravelApiCondition`.
 - **Unknown field keys and `json` bounds (100.1).** Field variants are strict: an unknown key is
@@ -4985,9 +4985,29 @@ test; what is not fixed is reported as a gap or left to its own issue.
   encodes it with unescaped slashes, unicode and line terminators). Express (`src/values.ts`) and
   `StrapiValidator::json` refuse it, cross-checked under PHP against Node's count; Strapi, the
   Laravel API style and the Filament admin form report `jsonMaxBytes`.
-- **Upload security on Strapi (100.2, in part).** `config/plugins.ts` sets `plugin::upload`'s
-  `security` from `CAMIS_UPLOAD_ALLOWED_TYPES`/`CAMIS_UPLOAD_DENIED_TYPES`. A media field's own
-  MIME types or extensions (beyond `allowedTypes`' kinds) are not in the IR yet.
+- **Upload types (100.2).** On Strapi `config/plugins.ts` sets `plugin::upload`'s `security` from
+  `CAMIS_UPLOAD_ALLOWED_TYPES`/`CAMIS_UPLOAD_DENIED_TYPES`, the project's outer bound. A media
+  field's `mimeTypes` (exact, or `type/*`; extensions follow from the stored type, so the IR names
+  none) narrow it per field: the Strapi API style checks each link where `StrapiRelations` reads it
+  (API, GraphQL, MCP, component items) and an upload linking itself, and its picker lists and takes
+  only those; the Laravel API style's admin upload takes only those. Where a field holds a path or
+  text (Laravel API style API, Express) or narrows by kind alone (Strapi), `mediaMimeTypes` is
+  reported. The files table's JSON columns are `jsonb`, so the picker works on PostgreSQL
+  (`MediaTypesTest` on all three databases).
+- **Relation `onDelete` (100.3).** `restrict | cascade | setNull` on an owning manyToOne or oneToOne
+  (`setNull` only when optional; `invalid_on_delete` otherwise). A cascade deletes dependents
+  whatever the caller's grants on them, as documented. Filament states it on the foreign key, and
+  `GuardsDependents` on the linked model refuses (409) or cascades through each dependent's model in
+  the delete's transaction (`OnDeleteTest` on all three databases); it is an error on Strapi's
+  storage layout and where the linked type keeps drafts or locales. Express states it on the
+  foreign key (`smoke:values`; SQLite's restrict refusal mapped to 409). Strapi's link tables
+  already unlink (`setNull`); `restrict` and `cascade` are an error gap there: a document service
+  middleware cannot tell an entry's delete from a version's, and could not be verified here.
+- **Create-only fields (100.4).** `writable: "create"`: the Strapi API style and Express refuse it
+  in an update (`Invalid key`), the Laravel API style takes it on create alone, the admin form
+  disables it on edit; Strapi and the Filament MCP update tool report `createOnlyField`. Field
+  rules on Filament stay the `fieldRule` gap: a create-only field does not cover role-dependent
+  access. Express now refuses a server-owned key as well.
 - **Per-target protected folders (100.5).** `targets[].protected` replaces the project's folder for
   that target (one mirror record per output, so the two are not merged).
 - **Strapi bootstrap (100.6)** seeds an admin permission only where its role lacks it.
@@ -4999,15 +5019,15 @@ test; what is not fixed is reported as a gap or left to its own issue.
   (`readValues`, `smoke:values` on all three databases) and maps foreign key failures to 400/409;
   unique texts are indexable string columns; the Laravel style's bound check requires a string;
   MCP `argumentsSchema` covers typed zones; generated Express projects typecheck.
+- **Strapi REST limits.** The Strapi target's `config/api.ts` reads `CAMIS_REST_DEFAULT_LIMIT` and
+  `CAMIS_REST_MAX_LIMIT` (25, 100), as the Strapi API style does.
 
-Not done here, each for its own issue: a relation's `onDelete` (100.3), a create-only field and
-field rules on Filament (100.4, still the `fieldRule` gap), per-field MIME types (100.2), and admin
-roles named after the API's `public`/`authenticated` (100.6, by design every role has its admin
-copy).
+Not done here, for its own issue: admin roles named after the API's `public`/`authenticated`
+(100.6, by design every role has its admin copy).
 
-Exit: unit tests and goldens in each package; `RelationConditionsTest`, `PaginationBoundsTest`
-and `JsonObjectsTest` on all three databases; `smoke:relations` and `smoke:values` in the Express
-boot workflow.
+Exit: unit tests and goldens in each package; `RelationConditionsTest`, `PaginationBoundsTest`,
+`JsonObjectsTest`, `OnDeleteTest` and `MediaTypesTest` on all three databases; `smoke:relations`
+and `smoke:values` in the Express boot workflow.
 
 ---
 
