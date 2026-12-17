@@ -190,6 +190,19 @@ describe("toAttributes", () => {
   });
 });
 
+// Strapi refuses a non-writable attribute in a content API body (Invalid key) and sets it itself.
+describe("toAttribute — writable", () => {
+  it("writes writable: false on a field the server owns, and nothing on any other", () => {
+    expect(toAttribute({ type: "string", name: "apiKey", writable: false })).toEqual({
+      type: "string",
+      writable: false,
+    });
+    expect(toAttribute({ type: "string", name: "name", writable: true })).toEqual({
+      type: "string",
+    });
+  });
+});
+
 describe("toAttribute — private and regex", () => {
   it("writes private on a scalar, a relation and a component", () => {
     expect(toAttribute({ type: "string", name: "notes", private: true })).toEqual({

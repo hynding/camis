@@ -433,6 +433,29 @@ describe("private fields", () => {
   });
 });
 
+describe("a field the server owns", () => {
+  it("is reported, since the Express target takes a client's value for it", () => {
+    const result = expressAdapter.generate(
+      {
+        document: {
+          version: 1,
+          contentTypes: [
+            {
+              name: "Client",
+              kind: "collection",
+              fields: [{ type: "string", name: "apiKey", writable: false }],
+            },
+          ],
+          components: [],
+        },
+        roles: [],
+      },
+      { projectName: "blog" },
+    );
+    expect(result.gaps.gaps.filter((g) => g.feature === "serverOwnedField")).toHaveLength(1);
+  });
+});
+
 describe("polymorphic relations", () => {
   const polymorphic: IrBundle = {
     document: {

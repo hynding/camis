@@ -350,6 +350,36 @@ describe("irField — what strapi-php projects carry", () => {
   });
 });
 
+// Strapi sets a non-writable attribute itself and refuses it in a content API body; the IR holds
+// that for a content type's own scalar field, and an import says what it could not keep.
+describe("irField — writable", () => {
+  it("keeps writable: false on a scalar", () => {
+    expect(irField("apiKey", { type: "string", writable: false }, loc).field).toEqual({
+      type: "string",
+      name: "apiKey",
+      writable: false,
+    });
+    expect(irField("name", { type: "string", writable: true }, loc).field).toEqual({
+      type: "string",
+      name: "name",
+    });
+  });
+
+  it("reports writable: false on a relation, which it imports writable", () => {
+    const imported = irField(
+      "owner",
+      { type: "relation", relation: "manyToOne", target: "api::author.author", writable: false },
+      loc,
+    );
+    expect(imported.field).not.toHaveProperty("writable");
+    expect(imported.gap).toMatchObject({
+      feature: "serverOwnedField",
+      location: { contentType: "Article", field: "owner" },
+      severity: "downgrade",
+    });
+  });
+});
+
 describe("irField — private and regex", () => {
   it("keeps private on a scalar, a relation and a component", () => {
     expect(irField("notes", { type: "text", private: true }, loc).field).toEqual({

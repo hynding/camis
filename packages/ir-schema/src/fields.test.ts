@@ -339,6 +339,19 @@ describe("a field's name on the API", () => {
   });
 });
 
+// A field the server issues and no client sets or changes (#131): writable: false.
+describe("writable", () => {
+  it("keeps writable: false, which says only the server writes the field", () => {
+    const parsed = parse({ type: "string", name: "apiKey", writable: false });
+    expect(parsed.success && parsed.data).toEqual({
+      type: "string",
+      name: "apiKey",
+      writable: false,
+    });
+    expect(parse({ type: "string", name: "apiKey", writable: "no" }).success).toBe(false);
+  });
+});
+
 describe("private fields and patterns", () => {
   it("accepts private on any field: kept out of every API answer, still written", () => {
     expect(parse({ type: "string", name: "notes", private: true }).success).toBe(true);
