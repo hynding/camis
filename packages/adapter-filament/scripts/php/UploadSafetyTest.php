@@ -84,6 +84,10 @@ class UploadSafetyTest extends TestCase
         $this->assertRefused($this->upload('lib.inc', '<?php echo 1;'), "File extension '.inc' is not allowed");
         $this->assertRefused($this->upload('shell.php.png', self::png()), "File extension '.php' is not allowed");
         $this->assertRefused($this->upload('run.cgi', '#!/bin/sh'), "File extension '.cgi' is not allowed");
+        // A type map, an image map and a file sent as it is: handlers Debian's Apache maps by name.
+        $this->assertRefused($this->upload('page.var', "URI: ../index.php\nContent-type: text/html\n"), "File extension '.var' is not allowed");
+        $this->assertRefused($this->upload('nav.map', "default ../index.php\n"), "File extension '.map' is not allowed");
+        $this->assertRefused($this->upload('raw.asis', "Status: 200 OK\n\nx"), "File extension '.asis' is not allowed");
         $this->assertRefused($this->upload('.htaccess', 'AddType application/x-httpd-php .png'), "File name '.htaccess' is not allowed");
         $this->assertRefused($this->upload('.user.ini', 'auto_prepend_file=x'), "File name '.user.ini' is not allowed");
         $this->assertRefused($this->upload('web.config', '<configuration/>'), "File name 'web.config' is not allowed");

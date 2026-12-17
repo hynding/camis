@@ -35,6 +35,9 @@ const PNG = Buffer.from(
   "hex",
 );
 
+const optional = (name: string, file: string): string =>
+  existsSync(join(MODULES, file)) ? `LoadModule ${name} ${MODULES}/${file}\n` : "";
+
 const available = existsSync(APACHE) && existsSync(join(MODULES, "mod_rewrite.so"));
 
 describe.runIf(available)("public/.htaccess under Apache", () => {
@@ -71,6 +74,15 @@ describe.runIf(available)("public/.htaccess under Apache", () => {
       "uploads/photo.heic": "heic",
       "uploads/model.stl": "stl",
       "uploads/blob": "bytes",
+      // Type maps, image maps and send-as-is files, which Debian's Apache runs by their names.
+      "uploads/front.var": "URI: ../index.php\nContent-type: text/html\n",
+      "uploads/inline.var":
+        "Content-type: text/html\nBody:----x--\n<script>alert(1)</script>\n----x--\n",
+      "uploads/other.var": "URI: photo.png\nContent-type: text/html\n",
+      "uploads/nav.map": "default ../index.php\n",
+      "uploads/raw.asis": "Status: 200 OK\nContent-type: text/html\n\n<script>alert(1)</script>\n",
+      // A handler no list names: the folder's own (an unknown future one) must not run it either.
+      "uploads/plain.camisrun": "<script>alert(1)</script>",
       "uploads/sub/.htaccess": "# left by an archive",
       ".well-known/security.txt": "Contact: x",
     };
@@ -92,7 +104,10 @@ LoadModule dir_module ${MODULES}/mod_dir.so
 LoadModule rewrite_module ${MODULES}/mod_rewrite.so
 LoadModule headers_module ${MODULES}/mod_headers.so
 LoadModule negotiation_module ${MODULES}/mod_negotiation.so
-TypesConfig /etc/mime.types
+${optional("imagemap_module", "mod_imagemap.so")}${optional("asis_module", "mod_asis.so")}TypesConfig /etc/mime.types
+# Handlers Debian's Apache maps by name, and one standing for any handler a host adds.
+AddHandler type-map var
+${existsSync(join(MODULES, "mod_imagemap.so")) ? "AddHandler imap-file map\n" : ""}${existsSync(join(MODULES, "mod_asis.so")) ? "AddHandler send-as-is asis\n" : ""}AddHandler type-map camisrun
 PidFile ${root}/httpd.pid
 ErrorLog ${root}/error.log
 DocumentRoot "${pub}"
@@ -194,6 +209,21 @@ DocumentRoot "${pub}"
     const routed = await fetch(url("/api/articles"));
     expect(await routed.text()).toContain("the front controller");
     expect(routed.headers.get("x-frame-options")).toBeNull();
+  });
+
+  it("runs no type map, image map or send-as-is file, nor a handler no list names", async () => {
+    for (const path of [
+      "/uploads/front.var",
+      "/uploads/inline.var",
+      "/uploads/other.var",
+      "/uploads/nav.map",
+      "/uploads/raw.asis",
+    ])
+      expect(await status(path), path).toBe(404);
+    const unknown = await fetch(url("/uploads/plain.camisrun"));
+    expect(unknown.status).toBe(200);
+    expect(unknown.headers.get("content-type")).toBe("application/octet-stream");
+    expect(await unknown.text()).toBe("<script>alert(1)</script>");
   });
 
   it("gives a refusal the security headers", async () => {

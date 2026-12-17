@@ -119,6 +119,10 @@ describe("public/.htaccess", () => {
       "x.xml",
       "x.js",
       "x.phtm",
+      "x.var",
+      "x.map",
+      "x.asis",
+      "x.var.png",
     ];
     const dir = mkdtempSync(join(tmpdir(), "camis-run-names-"));
     try {
@@ -134,6 +138,9 @@ describe("public/.htaccess", () => {
       expect(names.filter((_, i) => refused[i])).toEqual(
         names.filter((name) => served.test(`uploads/${name}`)),
       );
+      // A type map, an image map and a file sent as it is are handlers a host enables too.
+      for (const name of ["x.var", "x.map", "x.asis", "x.var.png"])
+        expect(served.test(`uploads/${name}`), name).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -147,6 +154,15 @@ describe("public/.htaccess", () => {
       `Header always set X-Content-Type-Options "nosniff" "expr=%{REQUEST_FILENAME} !~ m#/index\\.php$#"`,
     );
     expect(htaccess).toContain("Header always unset X-Powered-By");
+  });
+
+  // A handler an Apache host maps to an extension no list names yet still serves the file as it is.
+  it("hands no file Apache serves but index.php to a handler", () => {
+    expect(emitPublicHtaccess()).toContain(
+      `<If "-f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} !~ m#/index\\.php$#">
+    SetHandler default-handler
+</If>`,
+    );
   });
 
   it("is the same file whatever the content model accepts", () => {
