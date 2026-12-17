@@ -64,7 +64,10 @@ const SUPPORTED = new Set<string>([
 ]);
 export const isSupportedField = (t: string): boolean => SUPPORTED.has(t);
 
-/** A pattern's source as a PCRE: delimited by `~`, with every unescaped `~` in it escaped. */
+/**
+ * A pattern's source as a PCRE: delimited by `~`, with every unescaped `~` in it escaped, and D so
+ * `$` matches only at the very end, as JavaScript's does, not before a final newline.
+ */
 const pcre = (source: string): string => {
   let out = "";
   let escaped = false;
@@ -72,7 +75,7 @@ const pcre = (source: string): string => {
     out += ch === "~" && !escaped ? "\\~" : ch;
     escaped = ch === "\\" && !escaped;
   }
-  return `~${out}~`;
+  return `~${out}~D`;
 };
 
 const phpDefault = (v: unknown): string =>

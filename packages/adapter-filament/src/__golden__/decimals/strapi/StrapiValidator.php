@@ -16,8 +16,8 @@ final class StrapiValidator
 
     private const LINKS = ['relation', 'media'];
 
-    /** yup's email, as Strapi's string().email() checks it. */
-    private const EMAIL = '/^[a-zA-Z0-9.!#$%&\'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/';
+    /** yup's email, as Strapi's string().email() checks it; D, so no newline may follow it, as in JavaScript. */
+    private const EMAIL = '/^[a-zA-Z0-9.!#$%&\'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/D';
 
     /** A uid without a regex of its own holds only these. */
     private const UID = '^[A-Za-z0-9-_.~]*$';
@@ -633,9 +633,10 @@ final class StrapiValidator
         return preg_replace('#(?<!\\\\)/#', '\\/', $regex) ?? $regex;
     }
 
+    /** D: `$` matches only at the very end, as JavaScript's does, never before a final newline. */
     private static function matches(string $regex, string $value): bool
     {
-        return preg_match('/' . self::source($regex) . '/u', $value) === 1;
+        return preg_match('/' . self::source($regex) . '/uD', $value) === 1;
     }
 
     private static function mismatch(array $path, string $regex, string $value): array
