@@ -136,7 +136,8 @@ final class StrapiMimeTypes
         $extension = strtolower($clientExtension);
         $plain = preg_match(self::PLAIN_EXTENSION, $extension) === 1;
         $types = MimeTypes::getDefault();
-        $detected = $sniffed === null || str_starts_with($sniffed, 'text/') || in_array($sniffed, self::UNDETECTED, true) ? null : $sniffed;
+        $text = $sniffed !== null && str_starts_with($sniffed, 'text/');
+        $detected = $sniffed === null || $text || in_array($sniffed, self::UNDETECTED, true) ? null : $sniffed;
         if ($detected !== null) {
             $own = $types->getExtensions($detected);
             if ($plain && (in_array($extension, $own, true) || self::holds($detected, $extension))) {
@@ -150,7 +151,6 @@ final class StrapiMimeTypes
 
             return $plain ? $extension : null;
         }
-        $text = $sniffed !== null && str_starts_with($sniffed, 'text/');
         if ($extension === '') {
             return '';
         }
