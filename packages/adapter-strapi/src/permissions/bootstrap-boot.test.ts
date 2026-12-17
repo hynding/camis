@@ -32,7 +32,18 @@ const sqliteAdminPermissionCreate = async ({ data }: { data: Record<string, unkn
   return { id: 1 };
 };
 
-const runBootstrap = async (bundle: IrBundle): Promise<Record<string, unknown>[]> => {
+/** Whether `row` holds every value `where` names (Strapi's query engine's equality). */
+const matches = (row: Record<string, unknown>, where: Record<string, unknown>): boolean =>
+  Object.entries(where).every(([key, value]) => row[key] === value);
+
+/**
+ * Runs the bootstrap once against `stored`, the admin permission rows earlier boots left, which
+ * it adds the rows it creates to.
+ */
+const runBootstrap = async (
+  bundle: IrBundle,
+  stored: Record<string, unknown>[] = [],
+): Promise<Record<string, unknown>[]> => {
   const index = fileContent(bundle, "src/index.ts");
   const js = ts
     .transpileModule(index, {
@@ -45,13 +56,15 @@ const runBootstrap = async (bundle: IrBundle): Promise<Record<string, unknown>[]
   };
   const created: Record<string, unknown>[] = [];
   const query = (uid: string) => ({
-    findOne: async () => null,
+    findOne: async ({ where }: { where: Record<string, unknown> }) =>
+      uid === "admin::permission" ? (stored.find((row) => matches(row, where)) ?? null) : null,
     findMany: async () => [],
     delete: async () => undefined,
     create: async ({ data }: { data: Record<string, unknown> }) => {
       if (uid !== "admin::permission") return { id: 1 };
       const row = await sqliteAdminPermissionCreate({ data });
       created.push(data);
+      stored.push(data);
       return row;
     },
   });
@@ -86,6 +99,16 @@ describe("generated bootstrap boots", () => {
       expect(created.length).toBeGreaterThan(0);
       for (const data of created) expect(Array.isArray(data.conditions)).toBe(true);
     });
+  });
+
+  // Strapi keeps the admin permissions in its database between boots: a second boot finds each
+  // one it seeded and adds none again (#100).
+  it("seeds each admin permission once, however often the project boots", async () => {
+    const stored: Record<string, unknown>[] = [];
+    const first = await runBootstrap(someConditionsBundle, stored);
+    expect(first.length).toBeGreaterThan(0);
+    expect(await runBootstrap(someConditionsBundle, stored)).toEqual([]);
+    expect(stored).toHaveLength(first.length);
   });
 
   it("keeps a grant's condition on its admin permission", async () => {
