@@ -15,7 +15,7 @@ const bundle: IrBundle = {
         fields: [
           { type: "string", name: "apiKey", unique: true },
           { type: "string", name: "name" },
-          { type: "component", name: "contact", component: "Contact" },
+          { type: "component", name: "contact", component: "Contact", repeatable: false },
         ],
       },
       {

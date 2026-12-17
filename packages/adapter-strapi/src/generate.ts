@@ -22,6 +22,15 @@ import {
 import { emitScheduleFiles } from "./hooks/schedules";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
+import { uniqueIndexGaps, withUniqueIndexes } from "./unique-index";
+
+const withSchemaIndexes = (
+  ct: ContentType,
+  schema: Record<string, unknown>,
+): Record<string, unknown> => ({
+  ...schema,
+  attributes: withUniqueIndexes(ct, schema.attributes as Record<string, Record<string, unknown>>),
+});
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
@@ -49,7 +58,9 @@ const typeFiles = (
   return [
     {
       path: `src/api/${names.singularName}/content-types/${names.singularName}/schema.json`,
-      content: stableJson(contentTypeSchema(ct, extraAttributes, builtinUsers, uids)),
+      content: stableJson(
+        withSchemaIndexes(ct, contentTypeSchema(ct, extraAttributes, builtinUsers, uids)),
+      ),
     },
     ...apiFactoryFiles(names, router),
   ];
@@ -179,6 +190,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...strapiStringLengthGaps(doc),
           ...softDeleteGaps(doc),
           ...endpointGuardGaps(doc),
+          ...uniqueIndexGaps(doc),
           ...serverOwnedFieldGaps(
             doc,
             "Strapi's content API refuses a client's value for it, but its admin panel (the Content Manager) still lets an editor change it",

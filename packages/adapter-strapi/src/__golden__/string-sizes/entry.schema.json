@@ -54,7 +54,8 @@
         "type": "string",
         "args": [
           300
-        ]
+        ],
+        "unique": true
       }
     },
     "handle": {
@@ -65,7 +66,8 @@
         "type": "string",
         "args": [
           673
-        ]
+        ],
+        "unique": true
       }
     },
     "unbounded": {
