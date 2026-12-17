@@ -10,7 +10,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -489,7 +489,6 @@ const main = async (): Promise<void> => {
       makeDir: async (p) => {
         await mkdir(p, { recursive: true });
       },
-      copyDir: (s, d) => cp(s, d, { recursive: true, force: true }),
       mirror: mirrorProtected,
       exec: (cmd, args, cwd) =>
         new Promise((resolvePromise, rejectPromise) => {

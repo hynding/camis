@@ -64,7 +64,6 @@ const fakeIo = (opts: {
     },
     materialize: () => Promise.resolve(),
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
-    copyDir: () => Promise.resolve(),
     makeDir: (p) => {
       madeDirs.push(p);
       return Promise.resolve();

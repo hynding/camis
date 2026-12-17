@@ -5,8 +5,6 @@ export interface Io {
   /** Write a file, creating its parent directories. */
   writeFile(path: string, content: string): Promise<void>;
   materialize(result: GenerationResult, destDir: string): Promise<void>;
-  /** Recursively copy a directory tree, overwriting files that already exist. */
-  copyDir(src: string, dest: string): Promise<void>;
   /**
    * Mirror the protected folder over an output the generator has written (`mirrorProtected`):
    * removes what an earlier mirror copied and is gone, names what replaces a generated file.
@@ -28,4 +26,6 @@ export const NOTHING_MIRRORED: MirrorReport = {
   removed: [],
   keptChanged: [],
   replacedGenerated: [],
+  skippedLinks: [],
+  refusedRecorded: [],
 };

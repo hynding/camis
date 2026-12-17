@@ -10,7 +10,6 @@ const fakeIo = (files: Record<string, string>): Io => ({
   materialize: () => Promise.resolve(),
   makeDir: () => Promise.resolve(),
   mirror: () => Promise.resolve(NOTHING_MIRRORED),
-  copyDir: () => Promise.resolve(),
   exec: () => Promise.resolve(0),
   out: () => {},
   cwd: "/proj",

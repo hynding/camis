@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { materialize, mirrorProtected } from "@camis/adapter-kernel";
 import type { Io } from "./io";
@@ -12,7 +12,6 @@ const io: Io = {
     await writeFile(p, c);
   },
   materialize,
-  copyDir: (s, d) => cp(s, d, { recursive: true, force: true }),
   mirror: mirrorProtected,
   makeDir: async (p) => {
     await mkdir(p, { recursive: true });

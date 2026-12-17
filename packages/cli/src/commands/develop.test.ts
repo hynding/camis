@@ -40,7 +40,6 @@ const fakeIo = (
   materialize: () => Promise.resolve(),
   makeDir: () => Promise.resolve(),
   mirror: () => Promise.resolve(NOTHING_MIRRORED),
-  copyDir: () => Promise.resolve(),
   exec: (cmd, args, cwd) => {
     ran.push({ cmd, args, cwd });
     return Promise.resolve(0);

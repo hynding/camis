@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { NOTHING_MIRRORED } from "./io";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,7 +25,6 @@ const realIo = (cwd: string): Io => ({
     await mkdir(p, { recursive: true });
   },
   mirror: mirrorProtected,
-  copyDir: (s, d) => cp(s, d, { recursive: true, force: true }),
   exec: () => Promise.resolve(0),
   out: (l) => lines.push(l),
   cwd,
@@ -39,7 +38,6 @@ describe("run", () => {
       materialize: () => Promise.resolve(),
       makeDir: () => Promise.resolve(),
       mirror: () => Promise.resolve(NOTHING_MIRRORED),
-      copyDir: () => Promise.resolve(),
       exec: () => Promise.resolve(0),
       out: (l) => lines.push(l),
       cwd: "/p",
@@ -314,7 +312,6 @@ describe("run — scaffold --storage", () => {
       materialize: () => Promise.resolve(),
       makeDir: () => Promise.resolve(),
       mirror: () => Promise.resolve(NOTHING_MIRRORED),
-      copyDir: () => Promise.resolve(),
       exec: (cmd, args) => {
         execCalls.push([cmd, ...args]);
         return Promise.resolve(0);

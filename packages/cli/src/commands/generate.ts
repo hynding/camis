@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { GenerationResult } from "@camis/adapter-kernel";
+import { PROTECTED_RECORD_PATH, type GenerationResult } from "@camis/adapter-kernel";
 import type { CapabilityGap } from "@camis/ir-schema";
 import { validate } from "@camis/ir-core";
 import { parseRolesFile, validateBundle, type Role } from "@camis/permissions";
@@ -124,6 +124,16 @@ export const generateCommand = async (
         for (const path of mirrored.replacedGenerated) {
           io.out(
             `⚠ ${t.target}: ${protectedDir}/${path} replaces the file camis generates at ${path}; compare the two after each camis upgrade`,
+          );
+        }
+        for (const path of mirrored.skippedLinks) {
+          io.out(
+            `⚠ ${t.target}: ${protectedDir}/${path} is a link, not copied: protect the file itself`,
+          );
+        }
+        for (const path of mirrored.refusedRecorded) {
+          io.out(
+            `⚠ ${t.target}: ${t.out}/${PROTECTED_RECORD_PATH} names ${path}, which no mirror writes (outside the output, not a plain path, or through a link): not deleted`,
           );
         }
       }
