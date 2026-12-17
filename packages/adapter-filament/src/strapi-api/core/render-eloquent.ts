@@ -33,6 +33,10 @@ const stmt = (node: WhereNode, q: string, user: string, or: boolean): string => 
     }
     return `${q}->${method}(${phpSingleQuoted(node.column)}, '=', ${phpLit(node.value)});`;
   }
+  if (node.kind === "has") {
+    const inner = stmt(node.node, "$q", user, false);
+    return `${q}->${or ? "orWhereHas" : "whereHas"}(${phpSingleQuoted(node.relation)}, function ($q) use (${user}) { ${inner} });`;
+  }
   if (node.kind === "creatorSharesRole") {
     return `${q}->${or ? "orWhereIn" : "whereIn"}('created_by_id', \\App\\Models\\AdminUser::query()->select('id')->whereHas('roles', fn ($role) => $role->whereKey(${user}->roles->modelKeys())));`;
   }

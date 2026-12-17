@@ -11,7 +11,7 @@ import {
   TOKEN_IMPORT_ENGINE_PATH,
 } from "./admin/token-import";
 import { filamentNames } from "../names";
-import { projectFilamentPermissions } from "../permissions/project";
+import { projectFilamentPermissions, writtenChecks } from "../permissions/project";
 import {
   API_TOKENS_MIGRATION_PATH,
   emitApiTokenModel,
@@ -374,7 +374,12 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       content: emitSerializer(shape),
     });
     const scope = secured
-      ? emitApiScopeMethod(ct, perm.apiReadScopes.get(ct.name), { guests, tokens: true, open })
+      ? emitApiScopeMethod(ct, perm.apiReadScopes.get(ct.name), {
+          guests,
+          tokens: true,
+          open,
+          types: doc.contentTypes,
+        })
       : undefined;
     files.push({
       path: `app/Http/Controllers/Api/Generated/${names.model}ApiController.php`,
@@ -388,6 +393,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
         rules: entity.constant,
         unique: entity.unique,
         exactScope: scope?.exact === true,
+        writtenChecks: writtenChecks("policies" in perm ? perm.policies : [], ct.name),
       }),
     });
     files.push({
@@ -398,7 +404,10 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     if (scope !== undefined) {
       gaps.push(...scope.gaps);
       const adminScope = perm.adminReadScopes.get(ct.name);
-      const admin = adminScope === undefined ? undefined : emitAdminScopeMethod(ct, adminScope);
+      const admin =
+        adminScope === undefined
+          ? undefined
+          : emitAdminScopeMethod(ct, adminScope, doc.contentTypes);
       if (admin !== undefined) {
         adminScoped.add(ct.name);
         gaps.push(...admin.gaps);

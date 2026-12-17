@@ -17,8 +17,13 @@ const roleList = (roles: string[]): string => `[${roles.map(phpSingleQuoted).joi
  * the type, the rows its condition holds for. A condition SQL cannot express lists nothing for
  * its roles, as listing every row would show entries the account may not open.
  */
-export const emitAdminScopeMethod = (ct: ContentType, scope: AdminReadScope): AdminScopeEmit => {
-  const context = whereContext(ct, "laravel", true);
+export const emitAdminScopeMethod = (
+  ct: ContentType,
+  scope: AdminReadScope,
+  /** The document's types, whose entries a condition's relation paths read. */
+  types: readonly ContentType[] = [],
+): AdminScopeEmit => {
+  const context = whereContext(ct, "laravel", true, types);
   const gaps: CapabilityGap[] = [];
   const tries: string[] = [];
   for (const group of scope.conditions) {

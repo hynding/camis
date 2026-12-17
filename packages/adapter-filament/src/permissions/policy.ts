@@ -2,7 +2,13 @@ import type { StorageLayout } from "@camis/adapter-kernel";
 import { emitPhp } from "@camis/expr-php-emit";
 import type { ContentType } from "@camis/ir-schema";
 import { freeVars } from "@camis/expr";
-import { CREATED_BY, CREATOR_SHARES_ROLE, PUBLIC_ROLE } from "@camis/permissions";
+import {
+  CREATED_BY,
+  CREATOR_SHARES_ROLE,
+  PUBLIC_ROLE,
+  relationPathVariables,
+  type RecordVariable,
+} from "@camis/permissions";
 import { filamentNames, snakeColumn } from "../names";
 import { phpSingleQuoted } from "../php-literal";
 import type { PolicyMethodSpec, PolicySpec } from "./project";
@@ -67,6 +73,41 @@ const recordData = (
     : []),
 ];
 
+/** How a policy reads a record variable off `row`, a model of the layout. */
+const columnRead = (row: string, read: RecordVariable, layout: StorageLayout): string =>
+  read.relation
+    ? `${row}->${layout === "strapi" ? `${read.field}Id` : `${snakeColumn(read.field)}_id`}`
+    : `${row}->${snakeColumn(read.field)}`;
+
+const capitalize = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1);
+
+/**
+ * The relation paths `names` reads, each relation's entry loaded afresh (so a check after a write
+ * sees the entry it now holds, not one cached before) and bound only where it holds one: where it
+ * holds none the path is absent and a condition reading it denies.
+ */
+const relationData = (
+  ct: ContentType,
+  types: readonly ContentType[],
+  layout: StorageLayout,
+  names: readonly string[],
+): string[] => {
+  const paths = relationPathVariables(ct, types);
+  const byRelation = new Map<string, string[]>();
+  for (const name of [...new Set(names)].sort()) {
+    const path = paths.get(name);
+    if (path === undefined) continue;
+    const via = `$via${capitalize(path.relation)}`;
+    const entries = byRelation.get(path.relation) ?? [];
+    entries.push(`${phpSingleQuoted(name)} => ${columnRead(via, path.read, layout)}`);
+    byRelation.set(path.relation, entries);
+  }
+  return [...byRelation].map(
+    ([relation, entries]) =>
+      `            ...(($via${capitalize(relation)} = $record->${relation}()->first()) === null ? [] : [${entries.join(", ")}]),`,
+  );
+};
+
 /**
  * No role holds the key, so nothing the method could evaluate can grant it. Wrapping a condition
  * in `if (! false)` would leave unreachable code reading as if the condition still decided.
@@ -112,6 +153,7 @@ const method = (
   ct: ContentType,
   layout: StorageLayout,
   guests: boolean,
+  types: readonly ContentType[],
 ): string => {
   const user = `${userType(layout)}${guests ? "|null" : ""} $user`;
   const sig = m.record
@@ -129,6 +171,14 @@ const method = (
   const data = [
     ...(guests ? guestData(layout) : userData(layout)),
     ...(m.record ? recordData(ct, layout, creator, sharesRole) : []),
+    ...(m.record
+      ? relationData(
+          ct,
+          types,
+          layout,
+          groups.flatMap((g) => freeVars(g.condition)),
+        )
+      : []),
   ].join("\n");
   const head = `${sig}
     {
@@ -171,13 +221,15 @@ export const emitPolicy = (
   ct: ContentType,
   layout: StorageLayout = "laravel",
   guests = false,
+  /** The document's types, whose entries a condition's relation paths read. */
+  types: readonly ContentType[] = [],
 ): string => {
   const hasCondition = spec.methods.some((m) => evaluatesCondition(m));
   const supportUses = [
     ...(guests ? ["use App\\Support\\PublicRole;\n"] : []),
     ...(hasCondition ? ["use App\\Support\\Ring1;\n"] : []),
   ].join("");
-  const body = spec.methods.map((m) => method(m, ct, layout, guests)).join("\n\n");
+  const body = spec.methods.map((m) => method(m, ct, layout, guests, types)).join("\n\n");
   return `<?php
 
 declare(strict_types=1);

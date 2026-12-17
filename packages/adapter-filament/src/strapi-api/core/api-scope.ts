@@ -28,6 +28,8 @@ export interface ApiScopeOptions {
   tokens: boolean;
   /** Types serve public actions (StrapiPublicRoute), whose routes read every row too. */
   open: boolean;
+  /** The document's types, whose entries a condition's relation paths read. */
+  types?: readonly ContentType[];
 }
 
 const roleList = (roles: string[]): string => `[${roles.map(phpSingleQuoted).join(", ")}]`;
@@ -85,7 +87,7 @@ export const emitApiScopeMethod = (
   if (scope === undefined) {
     return { php: `${signature}\n        return $q;\n    }`, gaps: [], exact: true };
   }
-  const context = whereContext(ct, "laravel");
+  const context = whereContext(ct, "laravel", false, options.types ?? []);
   const gaps: CapabilityGap[] = [];
   const tries: string[] = [];
   for (const group of scope.conditions) {

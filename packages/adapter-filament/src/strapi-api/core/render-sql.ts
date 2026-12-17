@@ -31,6 +31,12 @@ export const renderSql = (node: WhereNode, userId: number): string => {
     if (node.value.kind === "lit" && node.value.value === null) return `(${node.column} IS NULL)`;
     return `(${node.column} = ${sqlLit(node.value, userId)})`;
   }
+  if (node.kind === "has") {
+    if (node.join === undefined)
+      throw new Error("renderSql joins a relation on the laravel layout only");
+    const { table, owner, column } = node.join;
+    return `EXISTS (SELECT 1 FROM ${table} WHERE ${table}.id = ${owner}.${column} AND ${renderSql(node.node, userId)})`;
+  }
   if (node.kind === "creatorSharesRole") {
     throw new Error("renderSql has no user's roles to compare a creator's with");
   }

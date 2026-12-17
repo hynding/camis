@@ -1,7 +1,13 @@
 import type { Expression } from "@camis/expr";
 import { freeVars } from "@camis/expr";
 import type { CapabilityGap, ContentType, IrDocument } from "@camis/ir-schema";
-import { CREATED_BY, CREATOR_SHARES_ROLE, SERVICES, type Role } from "@camis/permissions";
+import {
+  CREATED_BY,
+  CREATOR_SHARES_ROLE,
+  relationPathVariables,
+  SERVICES,
+  type Role,
+} from "@camis/permissions";
 import { filamentNames } from "../names";
 import { permissionKey, POLICY_METHODS, serviceKey, USER_CONTEXT } from "./keys";
 
@@ -133,7 +139,12 @@ export const projectFilamentPermissions = (
         // with the caller.
         const creator =
           options.creators === true && role.admin === true ? [CREATED_BY, CREATOR_SHARES_ROLE] : [];
-        const allowed = new Set<string>([...USER_CONTEXT, ...recordVars(ct), ...creator]);
+        const allowed = new Set<string>([
+          ...USER_CONTEXT,
+          ...recordVars(ct),
+          ...relationPathVariables(ct, doc.contentTypes).keys(),
+          ...creator,
+        ]);
         const escaping = freeVars(grant.condition).filter((v) => !allowed.has(v));
         if (escaping.length > 0) {
           gaps.push({
@@ -227,6 +238,10 @@ export const projectFilamentPermissions = (
             ...(conditions ? { conditions } : {}),
           });
         }
+        // A create's condition reads the entry it makes: the content API checks it on the entry
+        // as written, before the write commits.
+        if (action === "create" && groups.length > 0)
+          methods.push({ method: "store", key, record: true, roles: holders, conditions: groups });
       }
       return {
         contentType: ctName,
@@ -264,4 +279,18 @@ const readScopes = (
     });
   }
   return scopes;
+};
+
+/** The writes of `contentType` whose conditions are checked again on the entry as written. */
+export const writtenChecks = (
+  policies: FilamentPermissions["policies"],
+  contentType: string,
+): ("store" | "update")[] => {
+  const methods = policies.find((p) => p.contentType === contentType)?.methods ?? [];
+  return [
+    ...(methods.some((m) => m.method === "store") ? (["store"] as const) : []),
+    ...(methods.some((m) => m.method === "update" && m.conditions !== undefined)
+      ? (["update"] as const)
+      : []),
+  ];
 };
