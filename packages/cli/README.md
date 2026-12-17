@@ -413,7 +413,10 @@ database made before this keeps its string columns until a migration changes the
 
 - `protected` (optional) is a directory mirrored into every target's `out` after generation —
   the home for hand-written seams (`routes/api-custom.php`, protected controller subclasses,
-  hook implementations) so the generated app itself can stay git-ignored.
+  hook implementations) so the generated app itself can stay git-ignored. A target may name its
+  own `protected` (resolved like the project's), mirrored into it in place of the project's, so
+  PHP seams stay out of the Strapi project and TypeScript seams out of the PHP one
+  (`"targets": [{ "target": "strapi", "out": "./generated/strapi", "protected": "./protected/strapi" }]`).
 - `apiStyle` (filament only): `laravel` (default) or `strapi`. The Strapi style makes the
   generated JSON API a drop-in for a Strapi 5 client: `{ data }` envelope and
   `{ error: { status, name, message } }` errors, camelCase keys with components re-nested,

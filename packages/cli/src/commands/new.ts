@@ -139,7 +139,8 @@ ${targets.join(", ")}.
 - \`roles.json\` holds the roles and their grants: \`public\` and \`authenticated\`, as in Strapi, and
   \`super-admin\`, the role that may sign in to the admin (\`php artisan camis:admin <email>\` makes one).
 - \`camis.config.json\` names the targets and where each one is generated.
-- \`protected/\` is copied into every target after generation; hand-written code lives there.
+- \`protected/\` is copied into every target after generation; hand-written code lives there. A
+  target in \`camis.config.json\` may name a \`protected\` folder of its own, copied in its place.
 - \`generated/\` is rebuilt by \`camis build\` and is not committed.
 
 \`\`\`sh
