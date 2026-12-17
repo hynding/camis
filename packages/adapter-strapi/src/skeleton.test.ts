@@ -107,4 +107,33 @@ describe("skeletonFiles", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  // The Strapi API style reads its REST limits from CAMIS_REST_DEFAULT_LIMIT and
+  // CAMIS_REST_MAX_LIMIT (25 and 100 unset); the Strapi target fixed them, so a project capping its
+  // page size had to replace config/api.ts from protected/.
+  it("reads the REST limits from the CAMIS_REST_* variables the Strapi API style reads", async () => {
+    const api = skeletonFiles("blog").find((f) => f.path === "config/api.ts")!;
+    const dir = await mkdtemp(join(tmpdir(), "camis-api-"));
+    try {
+      await writeFile(join(dir, "api.mjs"), api.content);
+      type Env = ((name: string) => string | undefined) & {
+        int: (name: string, fallback: number) => number;
+      };
+      const config = (
+        (await import(join(dir, "api.mjs"))) as { default: (helpers: { env: Env }) => unknown }
+      ).default;
+      const withEnv = (vars: Record<string, string>) => {
+        const env = ((name: string) => vars[name]) as Env;
+        env.int = (name, fallback) =>
+          vars[name] === undefined ? fallback : parseInt(vars[name], 10);
+        return config({ env });
+      };
+      expect(withEnv({})).toEqual({ rest: { defaultLimit: 25, maxLimit: 100, withCount: true } });
+      expect(withEnv({ CAMIS_REST_DEFAULT_LIMIT: "10", CAMIS_REST_MAX_LIMIT: "50" })).toEqual({
+        rest: { defaultLimit: 10, maxLimit: 50, withCount: true },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
