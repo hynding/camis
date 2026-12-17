@@ -157,7 +157,10 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       content: emitSchemaFile(doc.contentTypes, dialect, rel, expansions, links),
     });
     if (links.own.size > 0)
-      files.push({ path: "src/morphs.ts", content: emitMorphsFile(doc, links) });
+      files.push({
+        path: "src/morphs.ts",
+        content: emitMorphsFile(doc, links, secured && relationPathTypes.size > 0),
+      });
     if (secured || links.own.size > 0) files.push(atomicFile(dialect));
     if (hasMaxLengths(doc.contentTypes)) files.push(lengthsFile());
     files.push(valuesFile(dialect));
