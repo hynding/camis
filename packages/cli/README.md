@@ -469,9 +469,9 @@ database made before this keeps its string columns until a migration changes the
   `CAMIS_HSTS_INCLUDE_SUBDOMAINS`, `CAMIS_HSTS_PRELOAD` opt in). `bootstrap/app.php` hands the app
   to `App\Support\CamisBootstrap`, which sends them, and turns `APP_DEBUG` off unless `APP_ENV` is
   `local`, `development` or `testing`, before any provider registers. `public/.htaccess` (Apache)
-  answers 404 for dot-files and for any script but `index.php`, and serves `uploads/` and
-  `storage/` only as the kinds the media fields accept, with a fixed type, documents as
-  downloads. `CAMIS_FORCE_HTTPS=true`
+  answers 404 for dot-files and for any script but `index.php` (names the upload API refuses too),
+  and serves every file under `uploads/` and `storage/` as a fixed type, inline only as an image,
+  a video or a sound, anything else as a download. `CAMIS_FORCE_HTTPS=true`
   redirects a plain http read with 308, refuses a write in Strapi's error body and makes URLs
   https, behind a proxy only once `trustProxies` trusts it. `camis scaffold` registers both in
   `bootstrap/app.php`, and `camis upgrade` patches an app scaffolded before (`camis build` warns

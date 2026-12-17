@@ -1,94 +1,72 @@
 import type { GeneratedFile } from "@camis/adapter-kernel";
-import type { IrDocument } from "@camis/ir-schema";
+import { RUN_EXTENSIONS } from "./upload-names";
 
 export const PUBLIC_HTACCESS_PATH = "public/.htaccess";
 
-export type UploadKind = "image" | "video" | "audio" | "file";
-
-const UPLOAD_KINDS: readonly UploadKind[] = ["image", "video", "audio", "file"];
-
 /**
- * Each kind's extensions, as a pattern, and the one type each is served as. None is a kind a
- * browser runs (HTML, SVG, XML, JavaScript): an upload of such a kind is never served.
+ * The type each upload is served as, by its extension (a pattern), whatever the host would guess,
+ * and whether a browser may show it in the page (an image, a video, a sound) rather than download
+ * it. None is a kind a browser runs (HTML, SVG, XML, JavaScript): such a file, which a deployment
+ * may still allow, is served as bytes, downloaded, as is any other file.
  */
-const SERVED_AS: Record<UploadKind, readonly (readonly [string, string])[]> = {
-  image: [
-    ["png", "image/png"],
-    ["jpe?g", "image/jpeg"],
-    ["gif", "image/gif"],
-    ["webp", "image/webp"],
-    ["avif", "image/avif"],
-    ["tiff?", "image/tiff"],
-    ["bmp", "image/bmp"],
-  ],
-  video: [
-    ["mp4", "video/mp4"],
-    ["webm", "video/webm"],
-    ["mov", "video/quicktime"],
-    ["ogv", "video/ogg"],
-  ],
-  audio: [
-    ["mp3", "audio/mpeg"],
-    ["wav", "audio/wav"],
-    ["og[ga]", "audio/ogg"],
-    ["m4a", "audio/mp4"],
-    ["flac", "audio/flac"],
-  ],
-  file: [
-    ["pdf", "application/pdf"],
-    ["txt", "text/plain"],
-    ["csv", "text/csv"],
-    ["zip", "application/zip"],
-    ["docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
-    ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
-    ["pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
-    ["odt", "application/vnd.oasis.opendocument.text"],
-    ["ods", "application/vnd.oasis.opendocument.spreadsheet"],
-    ["odp", "application/vnd.oasis.opendocument.presentation"],
-  ],
-};
+const SERVED_AS: readonly (readonly [extension: string, type: string, inline: boolean])[] = [
+  ["png", "image/png", true],
+  ["jpe?g", "image/jpeg", true],
+  ["gif", "image/gif", true],
+  ["webp", "image/webp", true],
+  ["avif", "image/avif", true],
+  ["tiff?", "image/tiff", true],
+  ["bmp", "image/bmp", true],
+  ["ico", "image/vnd.microsoft.icon", true],
+  ["hei[cf]", "image/heic", false],
+  ["mp4", "video/mp4", true],
+  ["webm", "video/webm", true],
+  ["mov", "video/quicktime", true],
+  ["ogv", "video/ogg", true],
+  ["mp3", "audio/mpeg", true],
+  ["wav", "audio/wav", true],
+  ["og[ga]", "audio/ogg", true],
+  ["m4a", "audio/mp4", true],
+  ["flac", "audio/flac", true],
+  ["pdf", "application/pdf", false],
+  ["txt", "text/plain", false],
+  ["csv", "text/csv", false],
+  ["md", "text/markdown", false],
+  ["json", "application/json", false],
+  ["rtf", "application/rtf", false],
+  ["zip", "application/zip", false],
+  ["doc", "application/msword", false],
+  ["xls", "application/vnd.ms-excel", false],
+  ["ppt", "application/vnd.ms-powerpoint", false],
+  ["docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", false],
+  ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", false],
+  ["pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", false],
+  ["odt", "application/vnd.oasis.opendocument.text", false],
+  ["ods", "application/vnd.oasis.opendocument.spreadsheet", false],
+  ["odp", "application/vnd.oasis.opendocument.presentation", false],
+];
 
-/**
- * The kinds of upload the content model accepts: those its media fields name, every kind for a
- * field that names none, and every kind for a model without one, since the upload API takes a file
- * whatever the model holds.
- */
-export const uploadKinds = (document: IrDocument): UploadKind[] => {
-  const media = [...document.contentTypes, ...document.components].flatMap((type) =>
-    type.fields.flatMap((field) => (field.type === "media" ? [field] : [])),
-  );
-  if (media.length === 0 || media.some((field) => field.allowedTypes === undefined))
-    return [...UPLOAD_KINDS];
-  const named = new Set(media.flatMap((field) => field.allowedTypes ?? []));
-  return UPLOAD_KINDS.filter((kind) => named.has(kind));
-};
-
-// What a host may hand to a handler and run: PHP, CGI, server-side includes, a page.
-const RUN = "php\\d*|phtml|phar|pht|phps|pgif|shtml?|inc|cgi|pl|py|sh|asp|aspx|jsp|html?|xhtml";
 // What the app itself ships under public/: styles, scripts, fonts and images.
 const SHIPPED = "css|js|mjs|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico";
 const DATA_POLICY = "default-src 'none'; frame-ancestors 'none'";
 const PERMISSIONS =
   "accelerometer=(), ambient-light-sensor=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()";
 
-const uploadRules = (kinds: readonly UploadKind[]): string => {
-  const served = kinds.flatMap((kind) => SERVED_AS[kind]);
-  const typed = served
-    .map(
-      ([extension, type]) => `    RewriteCond %{REQUEST_FILENAME} -f
+const UPLOADS = "^(?:uploads|storage)/";
+const DOWNLOAD = "E=CAMIS_DOWNLOAD:1";
+
+// Every upload is served: by its extension as its own type, any other as bytes to download.
+const uploadRules = (): string =>
+  [
+    `    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteCond %{REQUEST_FILENAME} !\\.(?:${SERVED_AS.map(([extension]) => extension).join("|")})$ [NC]
+    RewriteRule ${UPLOADS} - [T=application/octet-stream,${DOWNLOAD}]`,
+    ...SERVED_AS.map(
+      ([extension, type, inline]) => `    RewriteCond %{REQUEST_FILENAME} -f
     RewriteCond %{REQUEST_FILENAME} \\.${extension}$ [NC]
-    RewriteRule ^(?:uploads|storage)/ - [T=${type}]`,
-    )
-    .join("\n");
-  const documents = kinds.includes("file")
-    ? `
-    RewriteCond %{REQUEST_FILENAME} \\.(?:${SERVED_AS.file.map(([extension]) => extension).join("|")})$ [NC]
-    RewriteRule ^(?:uploads|storage)/ - [E=CAMIS_DOWNLOAD:1]`
-    : "";
-  return `    RewriteCond %{REQUEST_FILENAME} !\\.(?:${served.map(([extension]) => extension).join("|")})$ [NC]
-    RewriteRule ^(?:uploads|storage)/ - [R=404,L]
-${typed}${documents}`;
-};
+    RewriteRule ${UPLOADS} - [T=${type}${inline ? "" : `,${DOWNLOAD}`}]`,
+    ),
+  ].join("\n");
 
 const header = (name: string, value: string): string =>
   `    Header always set ${name} "${value}" "expr=%{REQUEST_FILENAME} !~ m#/index\\.php$#"`;
@@ -96,15 +74,14 @@ const header = (name: string, value: string): string =>
 /**
  * public/.htaccess for Apache: Laravel's own rules, and refusals that keep a host from running or
  * serving what it should not, whatever lands under public/ (an upload, a leftover, an archive's
- * dot-file). `kinds` are the upload kinds the content model accepts.
+ * dot-file). The same for every project: the upload API takes a file whatever the model holds.
  */
-export const emitPublicHtaccess = (
-  kinds: readonly UploadKind[],
-): string => `# @camis:generated — do not edit; regenerated by camis
+export const emitPublicHtaccess =
+  (): string => `# @camis:generated — do not edit; regenerated by camis
 # The public folder for Apache: Laravel's own rules, and refusals so that Apache runs no script but
 # index.php, serves no dot-file but .well-known/, serves only the kinds of file the app ships here
-# (styles, scripts, fonts, images, favicon.ico and robots.txt) and the uploads (uploads/, storage/)
-# only as the kinds the content model accepts, each as one fixed type. Apache's own answers get the
+# (styles, scripts, fonts, images, favicon.ico and robots.txt), and the uploads (uploads/, storage/)
+# each as one fixed type, downloaded unless an image, a video or a sound. Apache's own answers get the
 # security headers the app gives its own. It needs what Laravel's own .htaccess needs: AllowOverride
 # All, or FileInfo and Options=Indexes,MultiViews. Changes belong in the server's configuration,
 # since camis rewrites this file.
@@ -127,14 +104,15 @@ Options -Indexes
     # reads the path asked for; the second the file Apache found for it, so a path after a script's
     # name (which a handler takes as its path info, running the script whatever that path ends
     # with) is refused too, index.php's included: every request reaches index.php rewritten.
-    RewriteRule ^(?!index\\.php$).*\\.(?:${RUN})(?:\\.[^/]*)?$ - [NC,R=404,L]
-    RewriteCond %{REQUEST_FILENAME} \\.(?:${RUN})(?:\\.[^/]*)?$ [NC]
+    RewriteRule ^(?!index\\.php$).*\\.(?:${RUN_EXTENSIONS})(?:\\.[^/]*)?$ - [NC,R=404,L]
+    RewriteCond %{REQUEST_FILENAME} \\.(?:${RUN_EXTENSIONS})(?:\\.[^/]*)?$ [NC]
     RewriteRule !^index\\.php$ - [R=404,L]
 
-    # An upload is served only as a kind the content model accepts, as its type whatever the host
-    # would guess from its name, and never sniffed (nosniff below); a document is downloaded rather
-    # than shown. Any other upload is missing.
-${uploadRules(kinds)}
+    # An upload is served as its type by its extension, whatever the host would guess from its name,
+    # and never sniffed (nosniff below): an image, a video or a sound in the page, anything else
+    # (a document, data, an SVG a deployment allowed, a name with no type here) downloaded, as bytes
+    # unless its type is listed. The upload API stores no name the rules above refuse.
+${uploadRules()}
 
     # Any other file is served only as a kind the app ships, or as put in .well-known/; any other
     # (a backup, an archive, a dump, an editor's copy) is missing.
@@ -172,11 +150,12 @@ ${header("X-Content-Type-Options", "nosniff")}
 ${header("Referrer-Policy", "no-referrer")}
 ${header("X-Frame-Options", "DENY")}
 ${header("Permissions-Policy", PERMISSIONS)}
-${header("Content-Security-Policy", DATA_POLICY)}${kinds.includes("file") ? '\n    Header always set Content-Disposition "attachment" env=CAMIS_DOWNLOAD' : ""}
+${header("Content-Security-Policy", DATA_POLICY)}
+    Header always set Content-Disposition "attachment" env=CAMIS_DOWNLOAD
 </IfModule>
 `;
 
-export const publicHtaccessFile = (document: IrDocument): GeneratedFile => ({
+export const publicHtaccessFile = (): GeneratedFile => ({
   path: PUBLIC_HTACCESS_PATH,
-  content: emitPublicHtaccess(uploadKinds(document)),
+  content: emitPublicHtaccess(),
 });

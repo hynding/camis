@@ -4912,10 +4912,15 @@ A security review of a deployed Strapi API style app (#147) and the IR's open se
 (#131) found places where the generated output was unsafe by default. Each fix started from a
 failing test exercising the refused path.
 
-- **Uploads and imports (147.1–147.4).** An upload is stored under a name camis makes, with the
-  extension of the type its bytes are (finfo), never the client's; types a browser would run
-  (html, svg, xml, js, …) are refused unless `CAMIS_UPLOAD_ALLOWED_TYPES` names them; a name over
-  the column's size is cut, not a 500. `camis:import` refuses dot-files, paths outside the assets
+- **Uploads and imports (147.1–147.4).** An upload is stored under a name camis makes (a slug of
+  at most 180 characters and a random suffix). Its extension is one the content can be: the
+  client's only when it is short and plain (`[a-z0-9]{1,16}`) and fits the type finfo detects in
+  the bytes (or an Office/OpenDocument container's), else the detected type's own (ZIP bytes named
+  `.mp3` are stored as `.zip`) or `txt` for text; a name that fits none is refused, and an image or
+  PDF name on other content is refused. Names a host runs (`.php`, `.html`, … in any part, trailing
+  spaces ignored) are refused whatever the type lists say; types a browser would run (svg, xml,
+  js, …) are refused unless `CAMIS_UPLOAD_ALLOWED_TYPES` names them; a name over the column's 255
+  characters is refused, not a 500. `camis:import` refuses dot-files, paths outside the assets
   folder and stored names it would not have made, and names each skipped row in its summary.
 - **CORS (147.5).** One listed origin is no longer sent to every caller: each listed origin is an
   exact pattern, so only the asking origin is named and every answer varies by `Origin`.
@@ -4927,8 +4932,9 @@ failing test exercising the refused path.
 - **Filament's export downloads (147.8)** answer 404 instead of a 500 (their table is not made).
 - **The Strapi target (147.9)** configures `strapi::security` from the same variables and drops
   `strapi::poweredBy`; the rest stays the `securityHeaders` gap.
-- **`public/.htaccess` (147.10)** is written for Apache: no dot-files, no script but `index.php`,
-  uploads only as the kinds the media fields accept, documents as downloads. Tested against a real
+- **`public/.htaccess` (147.10)** is written for Apache: no dot-files, no script but `index.php`
+  (the names the upload API refuses, one shared list), every upload as a fixed type, inline only as
+  an image, a video or a sound, anything else as a download. Tested against a real
   Apache where one is installed.
 - **Protected code (147.11, 131.8).** `camis build` records what it mirrors from `protected/`,
   deletes what it mirrored before and a project removed, and says when a protected file replaces a

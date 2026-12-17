@@ -612,7 +612,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...emitScheduleFiles(doc),
       ...perm.files,
       ...aiGenFiles,
-      publicHtaccessFile(doc),
+      publicHtaccessFile(),
       deployFile(storage, {
         graphql: options.graphql === true && apiStyle === "strapi" && storage !== "strapi",
         documentation:

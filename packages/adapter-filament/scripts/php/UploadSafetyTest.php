@@ -92,16 +92,18 @@ class UploadSafetyTest extends TestCase
 
     public function test_a_type_a_browser_runs_is_refused_while_no_types_are_listed(): void
     {
-        $this->assertRefused($this->upload('page.html', '<!doctype html><html><body>x</body></html>'), "File type 'text/html' is not allowed");
+        $this->assertRefused($this->upload('page.html', '<!doctype html><html><body>x</body></html>'), "File extension '.html' is not allowed");
         $this->assertRefused($this->upload('page.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"></html>'));
         $this->assertRefused($this->upload('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'));
         $this->assertRefused($this->upload('feed.xml', '<?xml version="1.0"?><feed/>'));
         $this->assertRefused($this->upload('app.js', 'alert(1)'));
         $this->assertSame([], Storage::disk('camis-test-uploads')->allFiles());
 
-        // A deployment that lists a type takes it: the list is its own choice.
-        config(['camis.upload.allowed_types' => ['image/*']]);
+        // A deployment that lists a type takes it: the list is its own choice. A page is still
+        // refused by its name, which public/.htaccess will not serve either.
+        config(['camis.upload.allowed_types' => ['image/*', 'text/html']]);
         $this->upload('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>')->assertCreated();
+        $this->assertRefused($this->upload('page.htm', '<!doctype html><html><body>x</body></html>'), "File extension '.htm' is not allowed");
     }
 
     public function test_an_image_named_as_itself_and_a_text_file_are_stored(): void

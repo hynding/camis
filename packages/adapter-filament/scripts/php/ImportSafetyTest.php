@@ -123,7 +123,7 @@ class ImportSafetyTest extends TestCase
         $this->assertSame("File name '.htaccess' is not allowed", $skipped['asset .htaccess'] ?? null);
         $this->assertSame("File name '.htaccess' is not allowed", $skipped['asset sub/.htaccess'] ?? null);
         $this->assertSame("File name '.user.ini' is not allowed", $skipped['asset .user.ini'] ?? null);
-        $this->assertSame("File type 'text/html' is not allowed", $skipped['asset page.html'] ?? null);
+        $this->assertSame("File extension '.html' is not allowed", $skipped['asset page.html'] ?? null);
         $this->assertSame("File type 'image/svg+xml' is not allowed", $skipped['asset logo.svg'] ?? null);
         $this->assertSame("File extension '.php' is not allowed", $skipped['asset shell.php.png'] ?? null);
         $this->assertSame("File extension '.inc' is not allowed", $skipped['asset lib.inc'] ?? null);
