@@ -88,6 +88,24 @@ describe("loadConfig — apiStyle + protected", () => {
     expect(r.value.protected).toBe("/proj/overlay");
     expect(r.value.targets[0]?.apiStyle).toBe("strapi");
   });
+  // #100: one protected folder went into every target, PHP seams into the Strapi project.
+  it("resolves a target's own protected folder relative to the config", async () => {
+    const io = fakeIo({
+      "/proj/camis.config.json": JSON.stringify({
+        ir: "./camis.json",
+        protected: "./protected/shared",
+        targets: [
+          { target: "strapi", out: "./strapi", protected: "./protected/strapi" },
+          { target: "filament", out: "./laravel" },
+        ],
+      }),
+    });
+    const r = await loadConfig(io, "camis.config.json");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.targets[0]?.protected).toBe("/proj/protected/strapi");
+    expect(r.value.targets[1]?.protected).toBeUndefined();
+  });
   it("rejects an unknown apiStyle", async () => {
     const io = fakeIo({
       "/proj/camis.config.json": JSON.stringify({
