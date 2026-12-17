@@ -109,6 +109,16 @@ describe("the response headers and https on the Strapi API style", () => {
     expect(php).toContain("afterBootstrapping(LoadConfiguration::class");
   });
 
+  // Their rows live in tables a camis app never makes, so the lookup failed with a 500 for anyone.
+  it("answer Filament's export and import downloads 404, under Filament's route names", () => {
+    const php = emitCamisBootstrap();
+    expect(php).toContain("'filament.exports.download' => '/exports/{export}/download',");
+    expect(php).toContain(
+      "'filament.imports.failed-rows.download' => '/imports/{import}/failed-rows/download',",
+    );
+    expect(php).toContain("static fn () => abort(404)");
+  });
+
   it("CamisBootstrap golden", async () => {
     await expect(emitCamisBootstrap()).toMatchFileSnapshot(
       "../__golden__/strapi-api/CamisBootstrap.php",
