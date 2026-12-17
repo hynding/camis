@@ -71,6 +71,23 @@ export const validateInvariants = (doc: IrDocument): IrError[] => {
     upsertBy?: string,
   ) => {
     for (const f of fields) {
+      if (f.type === "relation" && f.onDelete !== undefined) {
+        const refusal =
+          location.component !== undefined
+            ? `relation "${f.name}" is in a component: only a content type's own relation states onDelete`
+            : f.relationKind !== "manyToOne" && f.relationKind !== "oneToOne"
+              ? `relation "${f.name}" is ${f.relationKind}: only a manyToOne or oneToOne relation, whose entry holds the link, states onDelete`
+              : f.onDelete === "setNull" && f.required === true
+                ? `relation "${f.name}" is required, so deleting its entry cannot leave it empty (onDelete: setNull)`
+                : undefined;
+        if (refusal !== undefined)
+          errors.push({
+            code: "invalid_on_delete",
+            message: refusal,
+            location: { ...location, field: f.name },
+            path: [],
+          });
+      }
       if (f.type === "relation") {
         if (typeByName.get(f.target)?.builtin === "file") {
           errors.push({

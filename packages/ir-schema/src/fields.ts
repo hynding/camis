@@ -34,6 +34,9 @@ export type FieldType = (typeof FIELD_TYPES)[number];
 export const RELATION_KINDS = ["oneToOne", "oneToMany", "manyToOne", "manyToMany"] as const;
 export type RelationKind = (typeof RELATION_KINDS)[number];
 
+export const ON_DELETE = ["restrict", "cascade", "setNull"] as const;
+export type OnDelete = (typeof ON_DELETE)[number];
+
 const common = {
   name: fieldName,
   /** The key the field goes by on the API when it is not its name: an imported project's own. */
@@ -296,6 +299,13 @@ const relationField = fieldVariant({
   inverse: fieldName.optional(),
   /** The key the inverse goes by on the API when it is not its name: an imported project's own. */
   inverseNames: z.object({ api: apiName }).optional(),
+  /**
+   * What deleting the linked entry does to this entry (a content type's own manyToOne or oneToOne):
+   * `restrict` refuses the delete while any entry links to it, `cascade` deletes those entries too
+   * (whatever the caller's grants on them: the option makes them part of the linked entry), and
+   * `setNull` empties the relation (an optional one). Unset, each target keeps its own default.
+   */
+  onDelete: z.enum(ON_DELETE).optional(),
 });
 /** Links to entries of any content type, each link naming its entry's type. */
 const polymorphicRelationField = fieldVariant({
