@@ -52,6 +52,13 @@ describe.runIf(available)("public/.htaccess under Apache", () => {
       "uploads/page.html": "<script>alert(1)</script>",
       "uploads/drawing.svg": "<svg/>",
       "uploads/clip.mp4": "mp4",
+      "uploads/letter.doc": "doc",
+      "uploads/sheet.xls": "xls",
+      "uploads/note.rtf": "{\\rtf1}",
+      "uploads/data.json": "{}",
+      "uploads/photo.heic": "heic",
+      "uploads/model.stl": "stl",
+      "uploads/blob": "bytes",
       "uploads/sub/.htaccess": "# left by an archive",
       ".well-known/security.txt": "Contact: x",
     };
@@ -80,6 +87,8 @@ DocumentRoot "${pub}"
 <Directory "${pub}">
     AllowOverride FileInfo Options=Indexes,MultiViews
     Require all granted
+    # As a handler that takes a path after a script's name (PHP's) would.
+    AcceptPathInfo On
 </Directory>
 `,
     );
@@ -122,7 +131,7 @@ DocumentRoot "${pub}"
     expect(await status("/.well-known/security.txt")).toBe(200);
   });
 
-  it("serves an upload only as an accepted kind, with its fixed type, and a document as a download", async () => {
+  it("serves an image or a video inline as its fixed type, a document as a download, no page", async () => {
     const png = await fetch(url("/uploads/photo.png"));
     expect(png.status).toBe(200);
     expect(png.headers.get("content-type")).toBe("image/png");
@@ -132,8 +141,32 @@ DocumentRoot "${pub}"
     expect(pdf.headers.get("content-type")).toBe("application/pdf");
     expect(pdf.headers.get("content-disposition")).toBe("attachment");
     expect(png.headers.get("content-disposition")).toBeNull();
-    for (const path of ["/uploads/page.html", "/uploads/drawing.svg", "/uploads/clip.mp4"])
-      expect(await status(path), path).toBe(404);
+    expect(await status("/uploads/page.html")).toBe(404);
+    const clip = await fetch(url("/uploads/clip.mp4"));
+    expect(clip.headers.get("content-type")).toBe("video/mp4");
+    expect(clip.headers.get("content-disposition")).toBeNull();
+  });
+
+  // Whatever the upload API stores is fetched, so a file it took is never missing: a document or
+  // data as its type, downloaded; anything else (an SVG a deployment allowed, a model, a file
+  // without an extension) as bytes, downloaded.
+  it("serves every other upload as a download of a fixed type", async () => {
+    for (const [path, type] of [
+      ["/uploads/letter.doc", "application/msword"],
+      ["/uploads/sheet.xls", "application/vnd.ms-excel"],
+      ["/uploads/note.rtf", "application/rtf"],
+      ["/uploads/data.json", "application/json"],
+      ["/uploads/photo.heic", "image/heic"],
+      ["/uploads/drawing.svg", "application/octet-stream"],
+      ["/uploads/model.stl", "application/octet-stream"],
+      ["/uploads/blob", "application/octet-stream"],
+    ] as const) {
+      const answer = await fetch(url(path));
+      expect(answer.status, path).toBe(200);
+      expect(answer.headers.get("content-type"), path).toBe(type);
+      expect(answer.headers.get("content-disposition"), path).toBe("attachment");
+      expect(answer.headers.get("x-content-type-options"), path).toBe("nosniff");
+    }
   });
 
   it("serves only the kinds of file the app ships, and sends the rest to Laravel", async () => {

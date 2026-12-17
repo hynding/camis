@@ -1,31 +1,17 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { IrDocument } from "@camis/ir-schema";
 import { filamentAdapter } from "./generate";
 import { catalog } from "./__fixtures__/catalog";
 import { strapiApiBundle } from "./strapi-api/__fixtures__/strapi-api";
 import { storageBundle } from "./strapi-api/storage/__fixtures__/storage";
-import { emitPublicHtaccess, PUBLIC_HTACCESS_PATH, uploadKinds } from "./htaccess";
+import { emitPublicHtaccess, PUBLIC_HTACCESS_PATH } from "./htaccess";
+import { emitStrapiMimeTypes } from "./strapi-api/upload/upload-security";
 
 const htaccessOf = (result: ReturnType<typeof filamentAdapter.generate>): string | undefined =>
   result.files.find((f) => f.path === PUBLIC_HTACCESS_PATH)?.content;
-
-type Kind = "image" | "video" | "audio" | "file";
-
-/** The catalog with its media fields accepting the kinds given, or without any when `null`. */
-const withMedia = (allowedTypes: Kind[] | undefined | null): IrDocument =>
-  ({
-    ...catalog.document,
-    contentTypes: catalog.document.contentTypes.map((contentType) => ({
-      ...contentType,
-      fields: contentType.fields.flatMap((field): unknown[] =>
-        field.type !== "media"
-          ? [field]
-          : allowedTypes === null
-            ? []
-            : [{ ...field, ...(allowedTypes === undefined ? {} : { allowedTypes }) }],
-      ),
-    })),
-  }) as unknown as IrDocument;
 
 // Laravel's skeleton .htaccess serves whatever lies under public/ and hands any script a host runs
 // to its handler: an upload named x.php, or x.php/a.png. camis writes its own, on every project.
@@ -47,7 +33,7 @@ describe("public/.htaccess", () => {
   });
 
   it("keeps Laravel's own rules: the Authorization header and the front controller", () => {
-    const htaccess = emitPublicHtaccess(["image"]);
+    const htaccess = emitPublicHtaccess();
     expect(htaccess).toContain("RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]");
     expect(htaccess).toContain("RewriteRule ^ index.php [L]");
   });
@@ -55,7 +41,7 @@ describe("public/.htaccess", () => {
   // The first rule reads the path asked for; the second the file Apache resolved it to, so a path
   // after a script's name (which a handler takes as path info, and runs the script) is refused too.
   it("runs no script but index.php, by the path asked for and by the file it resolves to", () => {
-    const htaccess = emitPublicHtaccess(["image"]);
+    const htaccess = emitPublicHtaccess();
     expect(htaccess).toContain("RewriteRule ^(?!index\\.php$).*\\.(?:");
     expect(htaccess).toContain("RewriteCond %{REQUEST_FILENAME} \\.(?:");
     expect(htaccess).toContain("RewriteRule !^index\\.php$ - [R=404,L]");
@@ -64,64 +50,112 @@ describe("public/.htaccess", () => {
   });
 
   it("answers a dot-file in any folder but .well-known 404", () => {
-    expect(emitPublicHtaccess(["image"])).toContain(
+    expect(emitPublicHtaccess()).toContain(
       "RewriteRule (?:^|/)\\.(?!well-known(?:/|$)) - [R=404,L]",
     );
   });
 
-  it("serves an upload only as a kind the content model accepts, each as its fixed type", () => {
-    const images = emitPublicHtaccess(["image"]);
-    expect(images).toContain("RewriteRule ^(?:uploads|storage)/ - [T=image/png]");
-    expect(images).toContain("RewriteRule ^(?:uploads|storage)/ - [T=image/jpeg]");
-    expect(images).not.toContain("application/pdf");
-    expect(images).not.toContain("video/mp4");
-    // Never a kind a browser runs, whatever the model accepts.
-    const everything = emitPublicHtaccess(["image", "video", "audio", "file"]);
-    for (const type of ["image/svg", "text/html", "/xml", "+xml", "javascript"])
-      expect(everything).not.toContain(type);
-    expect(everything).toContain("[T=application/pdf]");
-    expect(everything).toContain("[T=video/mp4]");
-    expect(everything).toContain("[T=audio/mpeg]");
-  });
-
-  // A document someone uploaded is never shown in the site's own origin.
-  it("has a document downloaded rather than shown", () => {
-    const htaccess = emitPublicHtaccess(["file"]);
+  // The upload API takes a file whatever the media fields accept (the Media Library, rich text),
+  // so every upload it stores is served: as its fixed type where one is known, inline only as an
+  // image, a video or a sound, and anything else downloaded as bytes.
+  it("serves every upload the API stores, each as a fixed type, only media inline", () => {
+    const htaccess = emitPublicHtaccess();
+    expect(htaccess).toContain("RewriteRule ^(?:uploads|storage)/ - [T=image/png]");
+    expect(htaccess).toContain("RewriteRule ^(?:uploads|storage)/ - [T=video/mp4]");
+    expect(htaccess).toContain(
+      "RewriteRule ^(?:uploads|storage)/ - [T=application/pdf,E=CAMIS_DOWNLOAD:1]",
+    );
+    expect(htaccess).toContain(
+      "RewriteRule ^(?:uploads|storage)/ - [T=application/msword,E=CAMIS_DOWNLOAD:1]",
+    );
+    expect(htaccess).toContain(
+      "RewriteRule ^(?:uploads|storage)/ - [T=application/octet-stream,E=CAMIS_DOWNLOAD:1]",
+    );
     expect(htaccess).toContain(
       'Header always set Content-Disposition "attachment" env=CAMIS_DOWNLOAD',
     );
-    expect(emitPublicHtaccess(["image"])).not.toContain("CAMIS_DOWNLOAD");
+    for (const type of ["image/svg", "text/html", "/xml", "+xml", "javascript"])
+      expect(htaccess).not.toContain(type);
+  });
+
+  // public/.htaccess refuses a name a host runs; the upload API must refuse exactly those, or it
+  // would store a file no one can fetch, or one the server would run.
+  it("refuses exactly the names the upload API refuses as a host's to run", () => {
+    const run = /RewriteRule \^\(\?!index\\\.php\$\)\.\*\\\.\(\?:([^)]+)\)/.exec(
+      emitPublicHtaccess(),
+    );
+    expect(run).not.toBeNull();
+    const served = new RegExp(`^(?!index\\.php$).*\\.(?:${run![1]!})(?:\\.[^/]*)?$`, "i");
+    const names = [
+      "x.php",
+      "x.PHP5",
+      "x.phtml",
+      "x.phar",
+      "x.pht",
+      "x.phps",
+      "x.pgif",
+      "x.inc",
+      "x.cgi",
+      "x.pl",
+      "x.py",
+      "x.sh",
+      "x.asp",
+      "x.aspx",
+      "x.jsp",
+      "x.shtml",
+      "x.shtm",
+      "x.html",
+      "x.htm",
+      "x.xhtml",
+      "x.php.png",
+      "x.png",
+      "x.svg",
+      "x.doc",
+      "x.json",
+      "x.heic",
+      "x.txt",
+      "x.mp4",
+      "x.phpx",
+      "x.xml",
+      "x.js",
+      "x.phtm",
+    ];
+    const dir = mkdtempSync(join(tmpdir(), "camis-run-names-"));
+    try {
+      writeFileSync(join(dir, "StrapiMimeTypes.php"), emitStrapiMimeTypes());
+      const refused = JSON.parse(
+        execFileSync("php", [
+          "-r",
+          `require $argv[1]; echo json_encode(array_map(fn ($n) => App\\Support\\StrapiMimeTypes::nameRefusal($n) !== null, json_decode($argv[2])));`,
+          join(dir, "StrapiMimeTypes.php"),
+          JSON.stringify(names),
+        ]).toString(),
+      ) as boolean[];
+      expect(names.filter((_, i) => refused[i])).toEqual(
+        names.filter((name) => served.test(`uploads/${name}`)),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   // PHP's answers carry the headers config/camis-http.php sets (an emptied one included); Apache's
   // own answers and the files it serves get the defaults.
   it("gives Apache's own answers the security headers, leaving index.php's to the app", () => {
-    const htaccess = emitPublicHtaccess(["image"]);
+    const htaccess = emitPublicHtaccess();
     expect(htaccess).toContain(
       `Header always set X-Content-Type-Options "nosniff" "expr=%{REQUEST_FILENAME} !~ m#/index\\.php$#"`,
     );
     expect(htaccess).toContain("Header always unset X-Powered-By");
   });
 
-  it("accepts the kinds the media fields accept, every kind for a field that names none", () => {
-    expect(uploadKinds(withMedia(["image"]))).toEqual(["image"]);
-    expect(uploadKinds(withMedia(["image", "file"]))).toEqual(["image", "file"]);
-    expect(uploadKinds(withMedia(undefined))).toEqual(["image", "video", "audio", "file"]);
-    // The upload API takes a file whatever the model holds: no media field accepts every kind.
-    expect(uploadKinds(withMedia(null))).toEqual(["image", "video", "audio", "file"]);
-    expect(
-      htaccessOf(
-        filamentAdapter.generate(
-          { ...catalog, document: withMedia(["image"]) },
-          { projectName: "blog" },
-        ),
-      ),
-    ).toBe(emitPublicHtaccess(["image"]));
+  it("is the same file whatever the content model accepts", () => {
+    expect(htaccessOf(filamentAdapter.generate(catalog, { projectName: "blog" }))).toBe(
+      emitPublicHtaccess(),
+    );
   });
 
   it("golden", async () => {
-    await expect(emitPublicHtaccess(["image", "video", "audio", "file"])).toMatchFileSnapshot(
-      "./__golden__/public.htaccess",
-    );
+    await expect(emitPublicHtaccess()).toMatchFileSnapshot("./__golden__/public.htaccess");
   });
 });
