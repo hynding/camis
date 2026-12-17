@@ -105,6 +105,31 @@ describe("express endpoint guards", () => {
   });
 });
 
+describe("express endpoint middlewares", () => {
+  it("names an endpoint's middlewares in its gap, which it does not run either", () => {
+    const wrapped: IrBundle = {
+      ...bundle,
+      document: {
+        ...bundle.document,
+        endpoints: [
+          {
+            name: "ArticleShare",
+            contentType: "Article",
+            method: "POST",
+            path: "/articles/:id/share",
+            maxBodyBytes: 4096,
+            middlewares: ["ShareQuota", "AuditShare"],
+          },
+        ],
+      },
+    };
+    const gaps = expressAdapter.generate(wrapped, { projectName: "blog" }).gaps.gaps;
+    expect(gaps.filter((g) => g.feature === "endpoint").map((g) => g.message)).toEqual([
+      'the Express target runs no endpoints; "ArticleShare" (POST /articles/:id/share) and its guards (maxBodyBytes) and middlewares (ShareQuota, AuditShare) are not wired',
+    ]);
+  });
+});
+
 describe("express content API actions", () => {
   it("reports a type serving only some actions, since it routes every one", () => {
     const restricted: IrBundle = {

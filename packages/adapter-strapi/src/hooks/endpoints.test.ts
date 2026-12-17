@@ -28,6 +28,23 @@ describe("strapi endpoints", () => {
     );
   });
 
+  it("runs an endpoint's middlewares on its route, after its role is checked", () => {
+    const routes = file("src/api/article/routes/01-endpoints.ts")!.content;
+    expect(routes).toContain(
+      'config: { middlewares: ["global::like-quota", "global::audit-trail"] },',
+    );
+  });
+
+  it("seeds each middleware an endpoint names once, sharing one a content route names", async () => {
+    const quota = result.files.filter((f) => f.path === "src/middlewares/like-quota.ts");
+    expect(quota.map((f) => f.mode)).toEqual(["seed"]);
+    await expect(quota[0]!.content).toMatchFileSnapshot(
+      "./__golden__/like-quota.middleware.ts.txt",
+    );
+    expect(result.files.filter((f) => f.path === "src/middlewares/audit-trail.ts")).toHaveLength(1);
+    expect(result.gaps.gaps.filter((g) => g.location.rule === "ArticleLike")).toEqual([]);
+  });
+
   it("lets a role that lists an endpoint call its handler", () => {
     const apiRoles = JSON.parse(file("src/permissions/api-roles.json")!.content);
     expect(apiRoles.roles).toEqual([

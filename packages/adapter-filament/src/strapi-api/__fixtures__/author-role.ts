@@ -81,11 +81,18 @@ export const authorRoleBundle: IrBundle = {
       },
     ],
     components: [],
-    // Strapi custom routes beside Memo: one its users may call, one anyone may (EndpointsTest),
+    // Strapi custom routes beside Memo: one its users may call, in a middleware, one anyone may
+    // (EndpointsTest),
     // two browsers on any origin call on one path, one behind every declared guard and one with
     // other request headers, and one whose path parameter is named endpoint (EndpointGuardsTest).
     endpoints: [
-      { name: "MemoPin", contentType: "Memo", method: "POST", path: "/memos/:id/pin" },
+      {
+        name: "MemoPin",
+        contentType: "Memo",
+        method: "POST",
+        path: "/memos/:id/pin",
+        middlewares: ["MemoAudit"],
+      },
       { name: "MemoCount", contentType: "Memo", method: "GET", path: "/memos/count", public: true },
       {
         name: "MemoIngest",

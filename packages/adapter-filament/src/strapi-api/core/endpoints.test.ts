@@ -35,7 +35,28 @@ describe("filament endpoints", () => {
     await expect(stub.content).toMatchFileSnapshot("./__golden__/MemoPin.php");
   });
 
-  it("lets only the roles that list an endpoint call it, and anyone a public one", async () => {
+  it("seeds each middleware an endpoint names once against a contract it keeps", async () => {
+    const contract = file("app/Hooks/Contracts/MemoAuditMiddleware.php")!;
+    expect(contract.mode).toBeUndefined();
+    await expect(contract.content).toMatchFileSnapshot("./__golden__/MemoAuditMiddleware.php");
+    const stub = strapi.files.filter((f) => f.path === "app/Hooks/MemoAudit.php");
+    expect(stub.map((f) => f.mode)).toEqual(["seed"]);
+    await expect(stub[0]!.content).toMatchFileSnapshot("./__golden__/MemoAudit.php");
+    // One a content route names too is the same class, seeded once.
+    const shared = generate("strapi", {
+      ...authorRoleBundle,
+      document: {
+        ...authorRoleBundle.document,
+        middlewares: [{ name: "MemoAudit", contentType: "Memo" }],
+      },
+    });
+    expect(shared.files.filter((f) => f.path === "app/Hooks/MemoAudit.php")).toHaveLength(1);
+    expect(
+      shared.files.filter((f) => f.path === "app/Hooks/Contracts/MemoAuditMiddleware.php"),
+    ).toHaveLength(1);
+  });
+
+  it("lets only the roles that list an endpoint call it, and anyone a public one, then runs its middlewares", async () => {
     await expect(file("app/Http/Controllers/Api/CamisEndpoints.php")!.content).toMatchFileSnapshot(
       "./__golden__/CamisEndpoints.php",
     );
@@ -60,7 +81,7 @@ describe("filament endpoints", () => {
         location: { contentType: "Memo", rule: "MemoPin" },
         severity: "downgrade",
         message:
-          'endpoint "MemoPin" (POST /memos/:id/pin) is served only by apiStyle "strapi" on the laravel storage layout; its route is not generated',
+          'endpoint "MemoPin" (POST /memos/:id/pin) is served only by apiStyle "strapi" on the laravel storage layout; its route and its middlewares (MemoAudit) are not generated',
       },
       {
         feature: "endpoint",

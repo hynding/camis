@@ -78,7 +78,14 @@ export const customCodeDoc: IrDocument = {
     { name: "PruneDrafts", cron: "*/30 * * * *" },
   ],
   endpoints: [
-    { name: "ArticleLike", contentType: "Article", method: "POST", path: "/articles/:id/like" },
+    // Wrapped in a middleware of its own and in one the content routes share.
+    {
+      name: "ArticleLike",
+      contentType: "Article",
+      method: "POST",
+      path: "/articles/:id/like",
+      middlewares: ["LikeQuota", "AuditTrail"],
+    },
     {
       name: "ArticleTrending",
       contentType: "Article",

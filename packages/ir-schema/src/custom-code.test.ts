@@ -169,6 +169,52 @@ describe("endpoints", () => {
   });
 });
 
+describe("endpoint middlewares", () => {
+  const like = {
+    name: "ArticleLike",
+    contentType: "Article",
+    method: "POST",
+    path: "/articles/:id/like",
+  };
+
+  it("wraps an endpoint in hand-written middlewares, one a content route may share", () => {
+    const doc = {
+      ...base,
+      middlewares: [{ name: "AuditTrail", contentType: "Article" }],
+      endpoints: [{ ...like, middlewares: ["RateGuard", "AuditTrail"] }],
+    };
+    expect(issues(doc)).toEqual([]);
+    expect(irDocument.parse(doc).endpoints?.[0]?.middlewares).toEqual(["RateGuard", "AuditTrail"]);
+  });
+
+  it("rejects a middleware named twice on one endpoint, or none at all", () => {
+    expect(issues({ ...base, endpoints: [{ ...like, middlewares: ["A", "B", "A"] }] })).toEqual([
+      { code: "duplicate_endpoint_middleware", path: ["endpoints", 0, "middlewares", 2] },
+    ]);
+    expect(endpoint.safeParse({ ...like, middlewares: [] }).success).toBe(false);
+    expect(endpoint.safeParse({ ...like, middlewares: ["not a name"] }).success).toBe(false);
+  });
+
+  it("rejects a middleware named as a hook, policy, schedule or endpoint, whose class it would be", () => {
+    expect(
+      issues({
+        ...base,
+        policies: [{ name: "Guard", contentType: "Article" }],
+        schedules: [{ name: "Digest", cron: "0 * * * *" }],
+        endpoints: [
+          { ...like, middlewares: ["Guard", "Digest", "Ping"] },
+          { ...like, name: "Ping", method: "GET", path: "/ping", middlewares: ["Ping"] },
+        ],
+      }),
+    ).toEqual([
+      { code: "endpoint_middleware_name_taken", path: ["endpoints", 0, "middlewares", 0] },
+      { code: "endpoint_middleware_name_taken", path: ["endpoints", 0, "middlewares", 1] },
+      { code: "endpoint_middleware_name_taken", path: ["endpoints", 0, "middlewares", 2] },
+      { code: "endpoint_middleware_name_taken", path: ["endpoints", 1, "middlewares", 0] },
+    ]);
+  });
+});
+
 describe("endpoint guards", () => {
   const ingest = {
     name: "ArticleIngest",
