@@ -7,7 +7,11 @@ import type { Expression } from "@camis/expr";
 import { evaluate } from "@camis/expr-ts";
 import type { GeneratedFile } from "@camis/adapter-kernel";
 import { filamentAdapter } from "../../generate";
-import { ownsEventProperty, relationConditionsBundle } from "../__fixtures__/relation-conditions";
+import {
+  ownsEventProperty,
+  ownsParentTask,
+  relationConditionsBundle,
+} from "../__fixtures__/relation-conditions";
 import { renderEloquent, renderSql, toWhereNode, whereContext } from "./query-ast";
 
 const types = relationConditionsBundle.document.contentTypes;
@@ -163,6 +167,72 @@ describe("toWhereNode over a relation path", () => {
         const got = JSON.parse(execFileSync("php", [file], { encoding: "utf8" })) as number[];
         expect(got, c.name).toEqual(expected);
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// A relation path back to the type itself (Task.parent → Task): Laravel aliases the related
+// table inside the relation's subquery, so a column named by the table's own name would read the
+// outer row, the task itself, and list what the policy denies. The column is the alias's.
+describe("a relation path to the type itself", () => {
+  const task = types.find((c) => c.name === "Task")!;
+
+  it("names the target's column through the relation's own query, on both storage layouts", () => {
+    const laravel = toWhereNode(ownsParentTask, whereContext(task, "laravel", false, types));
+    expect(renderEloquent(laravel!, "$q", "$user")).toBe(
+      "$q->whereHas('parent', function ($q) use ($user) { $q->where($q->qualifyColumn('owner_id'), '=', $user->id); });",
+    );
+    const strapi = renderEloquent(
+      toWhereNode(ownsParentTask, whereContext(task, "strapi", false, types))!,
+      "$q",
+      "$user",
+    );
+    expect(strapi).toContain("$q->qualifyColumn('id')");
+    expect(strapi).not.toContain("'tasks.id'");
+  });
+
+  it("lists through the relation's own query in the generated model", () => {
+    expect(generated().file("app/Models/Task.php")).toContain(
+      "$q->whereHas('parent', function ($q) use ($user) { $q->where($q->qualifyColumn('owner_id'), '=', $user->id); });",
+    );
+  });
+
+  // Alice's task under Bob's, Bob's under Alice's, a root and one under a parent nobody owns.
+  const tasks = [
+    { id: 1, owner_id: 7, parent_id: null },
+    { id: 2, owner_id: 8, parent_id: null },
+    { id: 3, owner_id: 7, parent_id: 2 },
+    { id: 4, owner_id: 8, parent_id: 1 },
+    { id: 5, owner_id: 7, parent_id: 6 },
+    { id: 6, owner_id: null, parent_id: null },
+  ];
+  const ALICE = 7;
+
+  it.skipIf(!hasPhp())("selects exactly the rows the Ring 1 evaluator accepts, on SQLite", () => {
+    const node = toWhereNode(ownsParentTask, whereContext(task, "laravel", false, types));
+    const expected = tasks
+      .filter((t) => {
+        const parent = tasks.find((x) => x.id === t.parent_id);
+        const r = evaluate(ownsParentTask, {
+          "user.id": ALICE,
+          ...(parent === undefined ? {} : { "record.parent.ownerId": parent.owner_id }),
+        });
+        return r.ok && r.value === true;
+      })
+      .map((t) => t.id);
+    expect(expected).toEqual([4]);
+    const dir = mkdtempSync(join(tmpdir(), "self-relation-"));
+    try {
+      const sql = (x: number | null): string => (x === null ? "NULL" : String(x));
+      const inserts = tasks
+        .map((t) => `INSERT INTO tasks VALUES (${t.id}, ${sql(t.owner_id)}, ${sql(t.parent_id)});`)
+        .join(" ");
+      const php = `<?php $db = new PDO('sqlite::memory:'); $db->exec("CREATE TABLE tasks (id INTEGER, owner_id INTEGER, parent_id INTEGER); ${inserts}"); echo json_encode(array_map('intval', $db->query("SELECT id FROM tasks WHERE ${renderSql(node!, ALICE)} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN)));`;
+      const file = join(dir, "q.php");
+      writeFileSync(file, php);
+      expect(JSON.parse(execFileSync("php", [file], { encoding: "utf8" }))).toEqual(expected);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

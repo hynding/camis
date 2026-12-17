@@ -17,12 +17,20 @@ export const ownsEventProperty: Expression = {
   right: caller,
 };
 
+/** The signed-in account owns the task's parent: a relation path back to the same type. */
+export const ownsParentTask: Expression = {
+  kind: "eq",
+  left: { kind: "var", name: "record.parent.ownerId" },
+  right: caller,
+};
+
 /**
  * A condition one owning relation deep (issue #99): an account reads, edits and deletes the events
  * of the properties it owns, and creates one only at a property it owns. Every account sees every
  * property (a directory), so linking an event to another's property is refused by the condition,
  * not by the link. CI's relation-conditions job overlays it (scripts/overlay.ts --bundle
- * relation-conditions) and runs RelationConditionsTest.
+ * relation-conditions) and runs RelationConditionsTest. A task is read under its parent's owner, a
+ * relation to the type itself, whose table Laravel aliases in a relation's subquery.
  */
 export const relationConditionsBundle: IrBundle = {
   document: {
@@ -61,6 +69,16 @@ export const relationConditionsBundle: IrBundle = {
           },
         ],
       },
+      {
+        name: "Task",
+        kind: "collection",
+        names: { plural: "Tasks" },
+        fields: [
+          { type: "string", name: "title", required: true },
+          { type: "relation", name: "owner", relationKind: "manyToOne", target: "User" },
+          { type: "relation", name: "parent", relationKind: "manyToOne", target: "Task" },
+        ],
+      },
     ],
     components: [],
   },
@@ -80,6 +98,7 @@ export const relationConditionsBundle: IrBundle = {
           actions: ["create", "read", "update", "delete"],
           condition: ownsEventProperty,
         },
+        { contentType: "Task", actions: ["read"], condition: ownsParentTask },
       ],
     },
   ],

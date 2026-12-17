@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\Event;
 use App\Models\Property;
+use App\Models\Task;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
@@ -15,7 +16,8 @@ use Tests\TestCase;
  * A condition one owning relation deep (the relation-conditions fixture, issue #99): an account
  * reads, edits and deletes only the events of the properties it owns, and creates or moves one
  * only to a property it owns. An event at another's property, at a property nobody owns or at none
- * is neither listed, counted, filtered on, populated, read, changed nor deleted. CI's
+ * is neither listed, counted, filtered on, populated, read, changed nor deleted. A task is read
+ * under its parent's owner, a relation to its own type, listed exactly as it is read. CI's
  * relation-conditions job copies this into the scaffolded app's tests/Feature, once per database.
  */
 class RelationConditionsTest extends TestCase
@@ -149,6 +151,22 @@ class RelationConditionsTest extends TestCase
         $this->assertTrue(Event::query()->whereKey($this->events['bob']->id)->exists());
         $this->as($this->alice, 'DELETE', 'events/'.$this->events['alice']->document_id)->assertNoContent();
         $this->assertFalse(Event::query()->whereKey($this->events['alice']->id)->exists());
+    }
+
+    public function test_a_task_is_listed_and_read_only_under_a_parent_the_caller_owns(): void
+    {
+        $bobRoot = Task::forceCreate(['title' => 'bob root', 'owner_id' => $this->bob->id]);
+        $aliceRoot = Task::forceCreate(['title' => 'alice root', 'owner_id' => $this->alice->id]);
+        // Alice owns this one, but not its parent: the condition reads the parent's owner.
+        $aliceUnderBob = Task::forceCreate(['title' => 'alice under bob', 'owner_id' => $this->alice->id, 'parent_id' => $bobRoot->id]);
+        $bobUnderAlice = Task::forceCreate(['title' => 'bob under alice', 'owner_id' => $this->bob->id, 'parent_id' => $aliceRoot->id]);
+
+        $page = $this->as($this->alice, 'GET', 'tasks')->assertOk();
+        $this->assertSame(['bob under alice'], array_column($page->json('data'), 'title'));
+        $this->assertSame(1, $page->json('meta.pagination.total'));
+        $this->as($this->alice, 'GET', 'tasks/'.$aliceUnderBob->document_id)->assertNotFound();
+        $this->as($this->alice, 'GET', 'tasks/'.$bobUnderAlice->document_id)->assertOk();
+        $this->assertSame(['alice under bob'], array_column($this->as($this->bob, 'GET', 'tasks')->json('data'), 'title'));
     }
 
     public function test_a_property_changing_hands_takes_its_events_with_it(): void
