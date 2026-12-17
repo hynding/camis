@@ -51,5 +51,7 @@ jobs:
         run: pnpm --filter @camis/adapter-express smoke:lengths ${{ matrix.dialect }}
       - name: Value smoke (${{ matrix.dialect }})
         run: pnpm --filter @camis/adapter-express smoke:values ${{ matrix.dialect }}
+      - name: Relation condition smoke (${{ matrix.dialect }})
+        run: pnpm --filter @camis/adapter-express smoke:relations ${{ matrix.dialect }}
       - name: Boot smoke (${{ matrix.dialect }})
         run: pnpm --filter @camis/adapter-express smoke ${{ matrix.dialect }}
