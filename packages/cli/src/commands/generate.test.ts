@@ -30,7 +30,6 @@ const io = (lines: string[], materializeSpy = vi.fn(() => Promise.resolve())): I
   materialize: materializeSpy,
   makeDir: () => Promise.resolve(),
   mirror: () => Promise.resolve(NOTHING_MIRRORED),
-  copyDir: () => Promise.resolve(),
   exec: () => Promise.resolve(0),
   out: (l) => lines.push(l),
   cwd: "/p",
@@ -67,7 +66,6 @@ describe("printGaps", () => {
       materialize: () => Promise.resolve(),
       makeDir: () => Promise.resolve(),
       mirror: () => Promise.resolve(NOTHING_MIRRORED),
-      copyDir: () => Promise.resolve(),
       exec: () => Promise.resolve(0),
       out: (l) => lines.push(l),
       cwd: "/p",
@@ -118,7 +116,6 @@ describe("generateCommand — roles", () => {
     materialize: () => Promise.resolve(),
     makeDir: () => Promise.resolve(),
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
-    copyDir: () => Promise.resolve(),
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
     cwd: "/p",
@@ -210,7 +207,6 @@ describe("generateCommand strapi style", () => {
     writeFile: () => Promise.resolve(),
     materialize: materializeSpy,
     makeDir: () => Promise.resolve(),
-    copyDir: () => Promise.resolve(),
     mirror: mirrorSpy,
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
@@ -248,6 +244,8 @@ describe("generateCommand strapi style", () => {
         removed: ["app/Summary/SummaryNoStore.php"],
         keptChanged: ["app/Old.php"],
         replacedGenerated: ["public/.htaccess"],
+        skippedLinks: ["app/Linked.php"],
+        refusedRecorded: ["../outside.txt"],
       }),
     );
     await generateCommand("camis.config.json", mk(lines, undefined, mirror), { write: true });
@@ -261,6 +259,12 @@ describe("generateCommand strapi style", () => {
     );
     expect(said).toContain(
       "⚠ filament: /p/overlay/public/.htaccess replaces the file camis generates at public/.htaccess; compare the two after each camis upgrade",
+    );
+    expect(said).toContain(
+      "⚠ filament: /p/overlay/app/Linked.php is a link, not copied: protect the file itself",
+    );
+    expect(said).toContain(
+      "⚠ filament: /p/laravel/.camis/protected.json names ../outside.txt, which no mirror writes (outside the output, not a plain path, or through a link): not deleted",
     );
   });
   it("passes alwaysPopulateComponents through to the Filament target", async () => {
@@ -323,7 +327,6 @@ describe("generateCommand on a Filament app whose bootstrap/providers.php lost c
     materialize: () => Promise.resolve(),
     makeDir: () => Promise.resolve(),
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
-    copyDir: () => Promise.resolve(),
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
     cwd: "/p",
@@ -390,7 +393,6 @@ describe("generateCommand — names a target reserves", () => {
     materialize,
     makeDir: () => Promise.resolve(),
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
-    copyDir: () => Promise.resolve(),
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
     cwd: "/p",
