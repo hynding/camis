@@ -278,6 +278,8 @@ describe("a condition the Laravel API style does not enforce", () => {
       ["Event", "authenticated", "error"],
       ["Property", "authenticated", "error"],
       ["Task", "authenticated", "error"],
+      ["Viewing", "authenticated", "error"],
+      ["Viewing", "authenticated", "error"],
     ]);
     expect(gaps.gaps.find((g) => g.feature === "laravelApiCondition")?.message).toBe(
       'role "authenticated" creates "Event" under a condition, which the Laravel API style does not check (it creates without an entry to check it on); use apiStyle "strapi"',
