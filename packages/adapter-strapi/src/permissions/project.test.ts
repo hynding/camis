@@ -449,3 +449,48 @@ describe("projectApiRoles", () => {
     expect(out.roles).toEqual([{ type: "R", actions: [] }]);
   });
 });
+
+// Strapi's content API sanitizer (removeRestrictedRelations, @strapi/utils 5.48) removes from a
+// write every relation whose target the caller may not find, whatever the target (#100).
+describe("projectApiRoles: a relation written to a type the role cannot read", () => {
+  const doc: IrDocument = {
+    version: 1,
+    contentTypes: [
+      { name: "Tag", kind: "collection", fields: [{ type: "string", name: "label" }] },
+      {
+        name: "Note",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          { type: "relation", name: "tags", relationKind: "manyToMany", target: "Tag" },
+        ],
+      },
+    ],
+    components: [],
+  } as IrDocument;
+  const gapsOf = (grants: Role["grants"]) =>
+    projectApiRoles(doc, [{ name: "member", grants }]).gaps.filter(
+      (g) => g.feature === "unreadableRelationWrite",
+    );
+
+  it("is reported where the role writes the type but cannot find the relation's target", () => {
+    expect(gapsOf([{ contentType: "Note", actions: ["create", "read"] }])).toEqual([
+      {
+        feature: "unreadableRelationWrite",
+        location: { contentType: "Note", field: "tags", rule: "member" },
+        severity: "downgrade",
+        message:
+          '"member" writes "Note" but cannot read "Tag": Strapi drops "tags" from each of its writes, as the content API removes a relation to a type its caller may not find',
+      },
+    ]);
+  });
+  it("is not reported where the role reads the target, or does not write", () => {
+    expect(
+      gapsOf([
+        { contentType: "Note", actions: ["create", "update"] },
+        { contentType: "Tag", actions: ["read"] },
+      ]),
+    ).toEqual([]);
+    expect(gapsOf([{ contentType: "Note", actions: ["read"] }])).toEqual([]);
+  });
+});
