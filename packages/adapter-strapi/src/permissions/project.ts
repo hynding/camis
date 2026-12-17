@@ -194,6 +194,18 @@ export const projectApiRoles = (doc: IrDocument, roles: Role[]): ApiRoleProjecti
     return userRelations(name).some((f) => !assigned.has(f));
   };
   const WRITE_ACTIONS: Action[] = ["create", "update"];
+  const reads = (role: Role, name: string): boolean =>
+    role.grants.some((g) => g.contentType === name && g.actions.includes("read"));
+  /**
+   * The relations of `name` to a type the role cannot read, besides the built-in user's (which
+   * the role is given find on instead): Strapi's sanitizer drops each from the role's writes.
+   */
+  const unreadableRelations = (role: Role, name: string): { field: string; target: string }[] =>
+    (byName.get(name)?.fields ?? []).flatMap((f) =>
+      f.type === "relation" && !builtinUsers.has(f.target) && !reads(role, f.target)
+        ? [{ field: f.name, target: f.target }]
+        : [],
+    );
 
   const projected = roles.map((role): ApiRoleGrant => {
     const actions = new Set<string>();
@@ -236,6 +248,20 @@ export const projectApiRoles = (doc: IrDocument, roles: Role[]): ApiRoleProjecti
         });
       }
     }
+    const written = new Set(
+      role.grants
+        .filter((g) => g.actions.some((act) => WRITE_ACTIONS.includes(act)))
+        .map((g) => g.contentType)
+        .filter((name) => byName.get(name)?.builtin === undefined),
+    );
+    for (const name of [...written].sort())
+      for (const { field, target } of unreadableRelations(role, name))
+        gaps.push({
+          feature: "unreadableRelationWrite",
+          location: { contentType: name, field, rule: role.name },
+          severity: "downgrade",
+          message: `"${role.name}" writes "${name}" but cannot read "${target}": Strapi drops "${field}" from each of its writes, as the content API removes a relation to a type its caller may not find`,
+        });
     for (const name of role.endpoints ?? []) {
       const endpoint = (doc.endpoints ?? []).find((e) => e.name === name);
       const ct = endpoint === undefined ? undefined : byName.get(endpoint.contentType);
