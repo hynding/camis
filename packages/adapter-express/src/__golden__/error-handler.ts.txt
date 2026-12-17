@@ -40,12 +40,17 @@ const FOREIGN_KEY_CODES = new Set([
   "23503",
 ]);
 
+// SQLite refuses a delete its ON DELETE RESTRICT forbids as it runs, under the trigger code; the
+// message alone tells that refusal from one of a trigger's own.
+const isSqliteRestrict = (error: HttpError & { code?: unknown }): boolean =>
+  error.code === "SQLITE_CONSTRAINT_TRIGGER" && error.message === "FOREIGN KEY constraint failed";
+
 /** A foreign key refused: the client's error, 400 on a write and 409 on a delete. */
 const foreignKeyRefusal = (
   error: HttpError & { code?: unknown },
   method: string,
 ): { status: number; error: string } | undefined => {
-  if (!FOREIGN_KEY_CODES.has(String(error.code))) return undefined;
+  if (!FOREIGN_KEY_CODES.has(String(error.code)) && !isSqliteRestrict(error)) return undefined;
   return method === "DELETE"
     ? { status: 409, error: "other entries link to this entry" }
     : { status: 400, error: "a linked entry does not exist" };
