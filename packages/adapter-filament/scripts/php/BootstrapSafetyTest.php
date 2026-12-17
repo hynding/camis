@@ -122,10 +122,14 @@ class BootstrapSafetyTest extends TestCase
      */
     public function test_a_served_answer_carries_each_security_header_once_and_no_x_powered_by(): void
     {
-        $socket = stream_socket_server('tcp://127.0.0.1:0');
-        self::assertNotFalse($socket);
-        $port = (int) substr((string) strrchr((string) stream_socket_get_name($socket, false), ':'), 1);
-        fclose($socket);
+        $port = (int) getenv('CAMIS_SERVE_PORT');
+        if ($port === 0) {
+            // A port no other process holds, unless CAMIS_SERVE_PORT names one.
+            $socket = stream_socket_server('tcp://127.0.0.1:0');
+            self::assertNotFalse($socket);
+            $port = (int) substr((string) strrchr((string) stream_socket_get_name($socket, false), ':'), 1);
+            fclose($socket);
+        }
         $server = proc_open(
             [PHP_BINARY, '-d', 'expose_php=On', '-S', "127.0.0.1:{$port}", '-t', public_path(), public_path('index.php')],
             [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']],
