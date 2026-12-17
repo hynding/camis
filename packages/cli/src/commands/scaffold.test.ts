@@ -877,3 +877,119 @@ describe("scaffoldCommand — storage strapi", () => {
     expect(calls).toHaveLength(6);
   });
 });
+
+// #147: the scaffold resolved Laravel ^12 and Filament ^5 at run time, so two scaffolds of one
+// project could differ. A version can be pinned, and a lock from an earlier scaffold reproduced.
+describe("scaffoldCommand — pinned and locked versions", () => {
+  const appFiles = {
+    "/proj/app/app/Models/User.php": STOCK_USER,
+    "/proj/app/app/Providers/Filament/AdminPanelProvider.php": STOCK_PANEL,
+    "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP,
+  };
+  const lockOf = (...names: string[]): string =>
+    JSON.stringify({ packages: names.map((name) => ({ name, version: "v1.0.0" })) });
+  const FULL_LOCK = lockOf(
+    "laravel/framework",
+    "filament/filament",
+    "laravel/sanctum",
+    "spatie/laravel-permission",
+  );
+
+  it("takes the Laravel skeleton and Filament at the versions given", async () => {
+    const { io, calls } = fakeIo({ files: appFiles });
+    const code = await scaffoldCommand("filament", "app", io, {
+      versions: { laravel: "12.4.1", filament: "5.0.3" },
+    });
+    expect(code).toBe(0);
+    expect(calls[0]!.args).toEqual([
+      "create-project",
+      "laravel/laravel:12.4.1",
+      "/proj/app",
+      "--no-interaction",
+    ]);
+    expect(calls[1]!.args).toEqual(["require", "filament/filament:5.0.3", "--no-interaction"]);
+  });
+
+  it("installs exactly the packages a lock names, and puts that lock back after the artisan steps", async () => {
+    const { io, calls, written, lines } = fakeIo({
+      files: {
+        ...appFiles,
+        "/locks/composer.lock": FULL_LOCK,
+        "/locks/composer.json": '{"require":{}}',
+      },
+    });
+    const code = await scaffoldCommand("filament", "app", io, { lock: "/locks/composer.lock" });
+    expect(code).toBe(0);
+    expect(calls.map((c) => [c.cmd, ...c.args].join(" "))).toEqual([
+      "composer create-project laravel/laravel:^12 /proj/app --no-interaction",
+      "composer install --no-interaction",
+      "php artisan filament:install --panels --no-interaction",
+      "php artisan install:api --no-interaction",
+      "php artisan vendor:publish --provider=Spatie\\Permission\\PermissionServiceProvider --no-interaction",
+      "composer install --no-interaction",
+    ]);
+    expect(calls.some((c) => c.args[0] === "require")).toBe(false);
+    expect(written["/proj/app/composer.lock"]).toBe(FULL_LOCK);
+    expect(written["/proj/app/composer.json"]).toBe('{"require":{}}');
+    expect(lines).toContain("✓ installed the packages /locks/composer.lock names");
+  });
+
+  it("refuses a lock without a package the target needs, or without its composer.json, before running anything", async () => {
+    const cases: [Record<string, string>, { graphql?: boolean; storage?: "strapi" }, string][] = [
+      [
+        { "/locks/composer.lock": lockOf("laravel/framework"), "/locks/composer.json": "{}" },
+        {},
+        "✗ /locks/composer.lock does not lock filament/filament, laravel/sanctum, spatie/laravel-permission, which this scaffold needs",
+      ],
+      [
+        { "/locks/composer.lock": FULL_LOCK, "/locks/composer.json": "{}" },
+        { graphql: true },
+        "✗ /locks/composer.lock does not lock webonyx/graphql-php, which this scaffold needs",
+      ],
+      [
+        { "/locks/composer.lock": lockOf("laravel/framework"), "/locks/composer.json": "{}" },
+        { storage: "strapi" },
+        "✗ /locks/composer.lock does not lock firebase/php-jwt, visus/cuid2, which this scaffold needs",
+      ],
+      [
+        { "/locks/composer.lock": FULL_LOCK },
+        {},
+        "✗ cannot read /locks/composer.json, which a lock is installed with",
+      ],
+      [
+        { "/locks/composer.lock": "not json", "/locks/composer.json": "{}" },
+        {},
+        "✗ /locks/composer.lock is not a Composer lock file",
+      ],
+    ];
+    for (const [files, options, message] of cases) {
+      const { io, calls, lines } = fakeIo({ files: { ...appFiles, ...files } });
+      expect(
+        await scaffoldCommand("filament", "app", io, { ...options, lock: "/locks/composer.lock" }),
+      ).toBe(1);
+      expect(lines).toContain(message);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("refuses a Filament version beside a lock, which decides it", async () => {
+    const { io, calls, lines } = fakeIo({ files: appFiles });
+    const code = await scaffoldCommand("filament", "app", io, {
+      lock: "/locks/composer.lock",
+      versions: { filament: "5.0.3" },
+    });
+    expect(code).toBe(1);
+    expect(lines).toContain(
+      "✗ scaffold takes --filament or --lock, not both: the lock decides Filament's version",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("says how to scaffold the same versions again", async () => {
+    const { io, lines } = fakeIo({ files: appFiles });
+    expect(await scaffoldCommand("filament", "app", io)).toBe(0);
+    expect(lines).toContain(
+      "  keep app/composer.lock: camis scaffold filament <dir> --lock app/composer.lock installs the same versions again",
+    );
+  });
+});

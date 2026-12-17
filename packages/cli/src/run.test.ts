@@ -343,6 +343,31 @@ describe("run — scaffold --storage", () => {
     ]);
   });
 
+  it("passes --laravel and --filament through to scaffoldCommand", async () => {
+    const { io, execCalls } = fakeIo();
+    await run(["scaffold", "filament", "app", "--laravel", "12.4.1", "--filament", "5.0.3"], io);
+    expect(execCalls[0]).toEqual([
+      "composer",
+      "create-project",
+      "laravel/laravel:12.4.1",
+      "/proj/app",
+      "--no-interaction",
+    ]);
+    expect(execCalls[1]).toEqual([
+      "composer",
+      "require",
+      "filament/filament:5.0.3",
+      "--no-interaction",
+    ]);
+  });
+
+  it("passes --lock through to scaffoldCommand, resolved from the working folder", async () => {
+    const { io } = fakeIo();
+    const code = await run(["scaffold", "filament", "app", "--lock", "locks/composer.lock"], io);
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain("✗ /proj/locks/composer.lock is not a Composer lock file");
+  });
+
   it("defaults --storage to laravel when omitted", async () => {
     const { io, execCalls } = fakeIo();
     const code = await run(["scaffold", "filament", "app"], io);
