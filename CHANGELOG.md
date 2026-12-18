@@ -208,7 +208,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   list leaves out and the one a one-to-one link displaces: on the Strapi API style's REST, GraphQL
   and MCP tools each must pass the writer's `update` before the write and as written, inside the
   write's transaction (403 in Strapi's error envelope, nothing written), as the Filament admin's
-  picker already did. On the Strapi target the content API refuses such a link (403) to a role
+  picker already did. A component's items (a repeatable's, a zone's, those nested in them) link
+  as the same writer, the admin account included. On the Strapi target the content API refuses such a link (403) to a role
   that does not update the other type, or updates it under a condition reading that relation
   (`apiInverseRelationWrite`), and an inverse the admin-panel copy of a role writes where it does
   not update the other type outright is an error (`adminInverseRelationWrite`): Strapi's content
@@ -219,8 +220,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   `adminInverseRelationWrite` error.
 - An admin zone item's picker offered the link to an entry the account cannot read that another
   item of the same zone held, so a second item could take it: each item is now offered only what
-  it holds itself (matched by its stored row). An admin duplicate copied such links onto the new
-  entry: it now drops them and says some links were not copied.
+  it holds itself (matched by its stored row, at the item the zone names, so a repeatable's item
+  keyed as another zone item reaches none of that item's links). An admin duplicate copied such
+  links onto the new entry: it now drops them and says some links were not copied.
 - The admin's json editor answered 500 on a number past a double (`1e400`): it is stored as null,
   as the API stores it.
 - A json field's `maxBytes` on the Strapi API style counted an object keyed 0, 1, ... as a list,
