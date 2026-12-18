@@ -89,6 +89,23 @@ describe("a relation path condition on the Filament target", () => {
     expect(file("app/Filament/Resources/Tasks/Pages/CreateTask.php")).not.toContain("afterCreate");
   });
 
+  // An admin picker offers, and its validation accepts, only the entries the role reads: the
+  // related model's forAdmin scope, as the Content Manager lists them.
+  it("scopes an admin relation picker and its filter to the entries the role reads", () => {
+    const { file } = generated();
+    const form = file("app/Filament/Resources/Bookings/Schemas/BookingForm.php");
+    expect(form).toContain(
+      "Select::make('event_id')->relationship(name: 'event', titleAttribute: 'title', modifyQueryUsing: fn ($query) => $query->forAdmin(\\Filament\\Facades\\Filament::auth()->user()))",
+    );
+    expect(file("app/Filament/Resources/Bookings/Schemas/BookingsTable.php")).toContain(
+      "IsRelatedToOperator::make()->titleAttribute('title')->modifyRelationshipQueryUsing(fn ($query) => $query->forAdmin(\\Filament\\Facades\\Filament::auth()->user()))",
+    );
+    // A type every admin role reading it reads outright is offered whole, as before.
+    expect(file("app/Filament/Resources/Events/Schemas/EventForm.php")).toContain(
+      "Select::make('property_id')->relationship(name: 'property', titleAttribute: 'name'),",
+    );
+  });
+
   it("checks a create's condition on the written row inside its transaction on Strapi's storage too", () => {
     const result = filamentAdapter.generate(relationConditionsBundle, {
       apiStyle: "strapi",

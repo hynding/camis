@@ -32,7 +32,9 @@ export const ownsParentTask: Expression = {
  * relation-conditions) and runs RelationConditionsTest. A task is read under its parent's owner, a
  * relation to the type itself, whose table Laravel aliases in a relation's subquery. A viewing is
  * an event that keeps a draft and a published version, written through the versioned path. A
- * steward is an admin role held to the same condition in the admin panel and its MCP tools.
+ * steward is an admin role held to the same condition in the admin panel and its MCP tools: it
+ * reads every viewing but updates, publishes, unpublishes, discards and deletes only those at its
+ * own properties, and a booking's event picker offers only the events it reads.
  */
 export const relationConditionsBundle: IrBundle = {
   document: {
@@ -82,6 +84,15 @@ export const relationConditionsBundle: IrBundle = {
         ],
       },
       {
+        name: "Booking",
+        kind: "collection",
+        names: { plural: "Bookings" },
+        fields: [
+          { type: "string", name: "note", required: true },
+          { type: "relation", name: "event", relationKind: "manyToOne", target: "Event" },
+        ],
+      },
+      {
         name: "Task",
         kind: "collection",
         names: { plural: "Tasks" },
@@ -128,6 +139,13 @@ export const relationConditionsBundle: IrBundle = {
           actions: ["create", "read", "update", "delete"],
           condition: ownsEventProperty,
         },
+        { contentType: "Viewing", actions: ["read"] },
+        {
+          contentType: "Viewing",
+          actions: ["update", "delete", "publish"],
+          condition: ownsEventProperty,
+        },
+        { contentType: "Booking", actions: ["create", "read", "update", "delete"] },
       ],
     },
   ],

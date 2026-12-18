@@ -4,15 +4,18 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\Bookings\Pages\CreateBooking;
 use App\Filament\Resources\Events\Pages\CreateEvent;
 use App\Filament\Resources\Events\Pages\EditEvent;
 use App\Models\AdminUser;
+use App\Models\Booking;
 use App\Models\Event;
 use App\Models\Property;
 use App\Models\Task;
 use App\Models\User;
 use App\Models\Viewing;
 use App\Support\StrapiAdminTokens;
+use App\Support\StrapiDocuments;
 use App\Support\StrapiMcpServer;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -216,7 +219,7 @@ class RelationConditionsTest extends TestCase
      */
     private function mcp(AdminUser $owner, string $tool, array $arguments): array
     {
-        ['token' => $token] = StrapiAdminTokens::create($owner, ['name' => uniqid('mcp '), 'admin_permissions' => ['event.create', 'event.read', 'event.update', 'event.delete']]);
+        ['token' => $token] = StrapiAdminTokens::create($owner, ['name' => uniqid('mcp '), 'admin_permissions' => ['event.create', 'event.read', 'event.update', 'event.delete', 'viewing.read', 'viewing.update', 'viewing.delete', 'viewing.publish']]);
 
         return (new StrapiMcpServer($token, $owner))->handle([
             'jsonrpc' => '2.0',
@@ -288,5 +291,74 @@ class RelationConditionsTest extends TestCase
         $this->assertTrue($this->mcp($steward, 'get_event', ['documentId' => $bobs->document_id])['isError'] ?? false);
         $listed = $this->mcp($steward, 'list_event', []);
         $this->assertNotContains('bob open day', array_column($listed['structuredContent']['results'] ?? [], 'title'));
+    }
+
+    /** A viewing at $who's property with a published version and a draft changed since. */
+    private function viewing(string $who): Viewing
+    {
+        $draft = Viewing::forceCreate(['title' => "{$who} tour", 'property_id' => $this->properties[$who]->id]);
+        StrapiDocuments::publish($draft, \App\Http\Serializers\ViewingSerializer::class);
+        $draft->forceFill(['title' => "{$who} tour, changed"])->save();
+
+        return $draft;
+    }
+
+    /** @return list<string> the titles of $draft's document's versions, its draft first */
+    private static function versions(Viewing $draft): array
+    {
+        return Viewing::query()->where('document_id', $draft->document_id)->orderByRaw('published_at is not null')->pluck('title')->all();
+    }
+
+    public function test_an_admin_roles_mcp_tools_publish_unpublish_and_discard_only_what_it_may_update(): void
+    {
+        $steward = $this->steward();
+        $bobs = $this->viewing('bob');
+        $before = self::versions($bobs);
+        $this->assertSame(['bob tour, changed', 'bob tour'], $before);
+
+        foreach (['publish_viewing' => [], 'unpublish_viewing' => [], 'discard_draft_viewing' => []] as $tool => $more) {
+            $this->assertSame('bob tour, changed', $this->mcp($steward, 'get_viewing', ['documentId' => $bobs->document_id])['structuredContent']['data']['title'] ?? null, 'the steward reads it');
+            $this->assertTrue($this->mcp($steward, $tool, ['documentId' => $bobs->document_id, ...$more])['isError'] ?? false, $tool);
+            $this->assertSame($before, self::versions($bobs), "{$tool} leaves it as it was");
+        }
+
+        $alices = $this->viewing('alice');
+        $this->assertArrayNotHasKey('isError', $this->mcp($steward, 'publish_viewing', ['documentId' => $alices->document_id]));
+        $this->assertSame(['alice tour, changed', 'alice tour, changed'], self::versions($alices));
+        $this->assertArrayNotHasKey('isError', $this->mcp($steward, 'unpublish_viewing', ['documentId' => $alices->document_id]));
+        $this->assertSame(['alice tour, changed'], self::versions($alices));
+    }
+
+    public function test_an_admin_roles_mcp_delete_takes_only_what_its_delete_condition_allows(): void
+    {
+        $steward = $this->steward();
+        $bobs = $this->viewing('bob');
+        $this->assertTrue($this->mcp($steward, 'delete_viewing', ['documentId' => $bobs->document_id])['isError'] ?? false);
+        $this->assertSame(2, Viewing::query()->where('document_id', $bobs->document_id)->count(), 'neither version is deleted');
+
+        $alices = $this->viewing('alice');
+        $this->assertArrayNotHasKey('isError', $this->mcp($steward, 'delete_viewing', ['documentId' => $alices->document_id]));
+        $this->assertSame(0, Viewing::query()->where('document_id', $alices->document_id)->count());
+    }
+
+    public function test_a_relation_picker_offers_and_links_only_the_entries_the_admin_role_reads(): void
+    {
+        $this->actingAs($this->steward(), 'admin');
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+        $page = Livewire::test(CreateBooking::class);
+        $offered = $page->instance()->form->getFlatFields()['event_id']->getOptions();
+        $this->assertSame(['alice open day'], array_values($offered), 'only the events of its own property, by title');
+
+        $page->fillForm(['note' => 'planted', 'event_id' => $this->events['bob']->id])
+            ->call('create')
+            ->assertHasFormErrors(['event_id']);
+        $this->assertSame(0, Booking::query()->count(), 'no link to an entry it cannot read');
+
+        Livewire::test(CreateBooking::class)
+            ->fillForm(['note' => 'mine', 'event_id' => $this->events['alice']->id])
+            ->call('create')
+            ->assertHasNoFormErrors();
+        $this->assertSame($this->events['alice']->id, Booking::query()->sole()->event_id);
     }
 }
