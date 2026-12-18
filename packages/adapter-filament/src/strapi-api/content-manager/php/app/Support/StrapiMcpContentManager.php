@@ -510,16 +510,20 @@ final class StrapiMcpContentManager
         $model = $this->type['model'];
         $query = $model::query();
 
-        return method_exists($model, 'scopeForAdmin') ? $query->forAdmin($this->owner) : $query;
+        return $this->owner->heldToRoles() && method_exists($model, 'scopeForAdmin') ? $query->forAdmin($this->owner) : $query;
     }
 
     /**
      * Refuses unless the owner may act as $ability on the row, as the admin's own pages check it. A
      * type with no policy (a project without roles), or with no such method (a create no condition
-     * holds, which the token's grant decides), has nothing to decide on the row.
+     * holds, which the token's grant decides), has nothing to decide on the row, nor has an owner
+     * holding none of the IR's admin roles, which its token's grant decides.
      */
     private function allow(string $ability, Model $row): void
     {
+        if (! $this->owner->heldToRoles()) {
+            return;
+        }
         $policy = Gate::getPolicyFor($row);
         if ($policy === null || ! method_exists($policy, $ability)) {
             return;
