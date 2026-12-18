@@ -21,6 +21,7 @@ import {
   withoutAssigned,
   writePlan,
   writeShape,
+  writesRefusedInverse,
   type Caller,
   type RecordAction,
   type RelationRef,
@@ -275,6 +276,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
       }
       const data = withoutAssigned(caller, sent);
       if (createVerdict(rules, caller, data) === "forbidden") return ctx.forbidden();
+      if (writesRefusedInverse(rules, caller, data)) return ctx.forbidden();
       if (reach !== null && (await writeRefused(ctx, reach, data, null))) return undefined;
       replaceData(ctx, data);
       const assigned = assignedValues(caller);
@@ -313,7 +315,8 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
       if (answer === "forbidden") return ctx.forbidden();
       const documentId = String(ctx.params?.id ?? "");
       const data = withoutAssigned(caller, sent);
-      if (movesPath(caller, data)) return ctx.forbidden();
+      if (movesPath(caller, data) || writesRefusedInverse(rules, caller, data))
+        return ctx.forbidden();
       if (await writeRefused(ctx, reach, data, documentId)) return undefined;
       replaceData(ctx, data);
       const scoped = await query(this, ctx, reach);

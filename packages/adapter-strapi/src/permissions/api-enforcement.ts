@@ -21,7 +21,7 @@ import { projectReach, typeKey } from "./api-reach";
 import { builtinWriteGaps } from "./api-builtin-writes";
 import { projectUploads, type ApiUploads } from "./api-upload-enforcement";
 import { linkWritten, projectShapes, type ApiAttributeShape } from "./api-shapes";
-import { projectRelationWrites, relationWriteGaps } from "./api-relation-writes";
+import { inverseWriteGaps, projectRelationWrites, relationWriteGaps } from "./api-relation-writes";
 import { conditionName } from "./condition-name";
 import { codePointOrder } from "./code-point-order";
 
@@ -86,6 +86,8 @@ export interface ApiRelationWrite {
   toOne: boolean;
   /** The other side holds one entry at most: linking it takes it from its last holder. */
   exclusive: boolean;
+  /** The roles that may not write it: an inverse whose moves the controllers cannot check. */
+  refusedTo?: string[];
 }
 
 /** A content type or component that reaches a conditioned type, by its Strapi uid. */
@@ -408,10 +410,11 @@ export const projectApiEnforcement = (doc: IrDocument, roles: Role[]): ApiEnforc
   gaps.push(
     ...reach.gaps,
     ...relationWriteGaps(doc, roles, types),
+    ...inverseWriteGaps(doc, roles),
     ...builtinWriteGaps(doc, roles),
     ...uploads.gaps,
   );
-  const writes = projectRelationWrites(doc, enforced);
+  const writes = projectRelationWrites(doc, enforced, roles);
   const openOf = (ct: ContentType): string[] =>
     (ct.options?.publicApiActions ?? [])
       .map((a) => CORE_ACTIONS[ct.kind][a])

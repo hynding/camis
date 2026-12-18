@@ -70,7 +70,7 @@ const typeRules = (t: ApiTypeRules): string => {
   const relations = Object.entries(t.relations)
     .map(
       ([attribute, r]) =>
-        `      ${key(attribute)}: { target: ${key(r.target)}, mirrored: ${String(r.mirrored)}, toOne: ${String(r.toOne)}, exclusive: ${String(r.exclusive)} },`,
+        `      ${key(attribute)}: { target: ${key(r.target)}, mirrored: ${String(r.mirrored)}, toOne: ${String(r.toOne)}, exclusive: ${String(r.exclusive)}${r.refusedTo === undefined ? "" : `, refusedTo: ${list(r.refusedTo)}`} },`,
     )
     .join("\n");
   return `  ${key(t.uid)}: {

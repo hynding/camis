@@ -60,6 +60,12 @@ export interface RelationWrite {
   toOne: boolean;
   /** The other side holds one entry at most: linking it takes it from its last holder. */
   exclusive: boolean;
+  /**
+   * The roles that may not write it: an inverse that moves entries of a type the role does not
+   * update, or updates under a condition reading the moved link, which only a check of the entry
+   * as written would decide.
+   */
+  refusedTo?: readonly string[];
 }
 
 export interface TypeRules {
@@ -495,6 +501,18 @@ export const movesPath = (caller: Caller, data: Record<string, unknown>): boolea
   (caller.rules?.pathRelations ?? []).some((relation) => own(data, relation) !== undefined);
 
 /** Each assigned relation set to the session user; left unset when there is none. */
+/** Whether the data writes an inverse the caller's role may not write. */
+export const writesRefusedInverse = (
+  rules: TypeRules,
+  caller: Caller,
+  data: Record<string, unknown>,
+): boolean =>
+  caller.kind === "role" &&
+  Object.entries(rules.relations).some(
+    ([attribute, write]) =>
+      (write.refusedTo ?? []).includes(caller.role) && own(data, attribute) !== undefined,
+  );
+
 export const assignedValues = (caller: Caller): Record<string, unknown> => {
   if (caller.kind === "refused" || caller.user === null || caller.user.documentId === null)
     return {};

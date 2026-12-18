@@ -6,7 +6,8 @@ import {
   type IrDocument,
   type RelationKind,
 } from "@camis/ir-schema";
-import type { Role } from "@camis/permissions";
+import { freeVars } from "@camis/expr";
+import { recordVariables, relationPathVariables, type Role } from "@camis/permissions";
 import { dual, strapiNames } from "@camis/strapi-schema";
 import type { ApiRelationWrite, ApiTypeRules } from "./api-enforcement";
 import { codePointOrder } from "./code-point-order";
@@ -30,6 +31,8 @@ interface RelationAttribute {
   target: ContentType;
   kind: RelationKind;
   mirrored: boolean;
+  /** The IR field at the other end that holds the link, when this attribute is its inverse. */
+  inverseOf?: string;
 }
 
 const attributesOf = (doc: IrDocument): RelationAttribute[] => {
@@ -55,6 +58,7 @@ const attributesOf = (doc: IrDocument): RelationAttribute[] => {
           target: ct,
           kind: dual(f.relationKind),
           mirrored: true,
+          inverseOf: f.name,
         });
     }
   }
@@ -68,26 +72,144 @@ const writeOf = (a: RelationAttribute): ApiRelationWrite => ({
   exclusive: a.mirrored && ONE_TO_ANY.includes(a.kind),
 });
 
+const writes = (role: Role, type: string, outright = false): boolean =>
+  role.grants.some(
+    (g) =>
+      g.contentType === type &&
+      (g.actions.includes("create") || g.actions.includes("update")) &&
+      (!outright || g.condition === undefined),
+  );
+
+const updatesOutright = (role: Role, type: string): boolean =>
+  role.grants.some(
+    (g) => g.contentType === type && g.actions.includes("update") && g.condition === undefined,
+  );
+
+/**
+ * How a role's update of `target` decides on the link `field` holds: "none" where it holds no
+ * update of it, "reads" where a condition of its update reads that relation (its id, or a path
+ * through it), so a move would change the verdict only a check after the write could see.
+ */
+const updateOfMoved = (
+  doc: IrDocument,
+  role: Role,
+  target: ContentType,
+  field: string,
+): "none" | "reads" | undefined => {
+  const updates = role.grants.filter(
+    (g) => g.contentType === target.name && g.actions.includes("update"),
+  );
+  if (updates.length === 0) return "none";
+  const variables = recordVariables(target);
+  const paths = relationPathVariables(target, doc.contentTypes);
+  const reads = updates.some((g) =>
+    (g.condition === undefined ? [] : freeVars(g.condition)).some(
+      (name) => variables.get(name)?.field === field || paths.get(name)?.relation === field,
+    ),
+  );
+  return reads ? "reads" : undefined;
+};
+
+/** An inverse a non-admin role writes, refused to it, and why. */
+interface InverseRefusal {
+  attribute: RelationAttribute;
+  role: Role;
+  why: "none" | "reads";
+}
+
+/**
+ * The inverses each non-admin role may not write. A link written from the side that holds no key
+ * is an update of each entry it links or unlinks, which the controllers can check only before the
+ * write: a role that does not update the other type may not write it, nor one whose update there
+ * reads the relation, since the entry as moved (to another holder, or to none) is never checked.
+ */
+const inverseRefusals = (doc: IrDocument, roles: readonly Role[]): InverseRefusal[] =>
+  attributesOf(doc).flatMap((attribute) => {
+    const field = attribute.inverseOf;
+    if (field === undefined) return [];
+    if (attribute.holder.builtin !== undefined || attribute.target.builtin !== undefined) return [];
+    return roles
+      .filter((role) => role.admin !== true && writes(role, attribute.holder.name))
+      .flatMap((role) => {
+        const why = updateOfMoved(doc, role, attribute.target, field);
+        return why === undefined ? [] : [{ attribute, role, why }];
+      });
+  });
+
 /**
  * Per content type, the relation attributes whose writes change an entry the generated
- * controllers guard: one a type with rules shows (a mirrored link into it), or one taken from a
- * last holder that has rules itself (an exclusive link of a type with rules).
+ * controllers guard: one a type with rules shows (a mirrored link into it), one taken from a
+ * last holder that has rules itself (an exclusive link of a type with rules), or an inverse some
+ * role may not write.
  */
 export const projectRelationWrites = (
   doc: IrDocument,
   own: ReadonlySet<string>,
+  roles: readonly Role[],
 ): Map<string, Record<string, ApiRelationWrite>> => {
+  const refused = inverseRefusals(doc, roles);
   const out = new Map<string, Record<string, ApiRelationWrite>>();
   const sorted = [...attributesOf(doc)].sort((a, b) => codePointOrder(a.attribute, b.attribute));
   for (const a of sorted) {
     if (a.holder.builtin !== undefined || a.target.builtin !== undefined) continue;
-    const write = writeOf(a);
+    const refusedTo = refused
+      .filter((r) => r.attribute.holder === a.holder && r.attribute.attribute === a.attribute)
+      .map((r) => r.role.name)
+      .sort(codePointOrder);
+    const write = { ...writeOf(a), ...(refusedTo.length > 0 ? { refusedTo } : {}) };
     const guarded =
-      (own.has(a.target.name) && write.mirrored) || (own.has(a.holder.name) && write.exclusive);
+      (own.has(a.target.name) && write.mirrored) ||
+      (own.has(a.holder.name) && write.exclusive) ||
+      refusedTo.length > 0;
     if (!guarded) continue;
     out.set(a.holder.name, { ...(out.get(a.holder.name) ?? {}), [a.attribute]: write });
   }
   return out;
+};
+
+/**
+ * Each inverse refused to a role on the content API (a downgrade: Strapi itself would let it), or
+ * one Strapi serves unchecked there (a single type's controller; an error). And each inverse the
+ * admin-panel copy of a role writes where it does not update the other type outright: Strapi's
+ * content manager links from the inverse without checking the moved entries (an error). There an
+ * admin role's conditions hold, while a non-admin role's deny every entry (they read `record.*`,
+ * which its admin-panel copy cannot), so only its writes no condition narrows reach the inverse.
+ */
+export const inverseWriteGaps = (doc: IrDocument, roles: readonly Role[]): CapabilityGap[] => {
+  const api = inverseRefusals(doc, roles).map(({ attribute: a, role, why }): CapabilityGap => {
+    const moved = `role "${role.name}" writes "${a.holder.name}", whose inverse "${a.attribute}" moves entries of "${a.target.name}"`;
+    const single = a.holder.kind === "single";
+    const reason =
+      why === "none"
+        ? "which it does not update"
+        : `which it updates only under a condition reading "${a.inverseOf}"`;
+    return {
+      feature: "apiInverseRelationWrite",
+      location: { contentType: a.holder.name, field: a.attribute, rule: role.name },
+      severity: single ? "error" : "downgrade",
+      message: single
+        ? `${moved}, ${reason}; Strapi's own single-type controller serves that write unchecked`
+        : why === "none"
+          ? `${moved}, ${reason}: the role may not write "${a.attribute}" (refused with 403); Strapi itself would let it`
+          : `${moved}, ${reason}: the Strapi content API checks an entry before the write, so the role may not write "${a.attribute}" (refused with 403); Strapi itself would let it`,
+    };
+  });
+  const admin = attributesOf(doc).flatMap((a): CapabilityGap[] => {
+    if (a.inverseOf === undefined) return [];
+    if (a.holder.builtin !== undefined || a.target.builtin !== undefined) return [];
+    return roles
+      .filter(
+        (role) =>
+          writes(role, a.holder.name, role.admin !== true) && !updatesOutright(role, a.target.name),
+      )
+      .map((role) => ({
+        feature: "adminInverseRelationWrite",
+        location: { contentType: a.holder.name, field: a.attribute, rule: role.name },
+        severity: "error",
+        message: `the admin-panel copy of role "${role.name}" writes "${a.holder.name}", whose inverse "${a.attribute}" moves entries of "${a.target.name}", which it does not update outright; Strapi's content manager links from the inverse without checking the moved entries, and camis cannot change it`,
+      }));
+  });
+  return [...api, ...admin];
 };
 
 /**
