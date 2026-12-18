@@ -406,7 +406,10 @@ class RelationConditionsTest extends TestCase
         $booking = Booking::forceCreate(['note' => 'theirs', 'event_id' => $bobs->id]);
         $page = Livewire::test(EditBooking::class, ['record' => $booking->getRouteKey()]);
         $page->assertDontSee('bob open day');
-        $this->assertSame('An entry you cannot read', $page->instance()->form->getFlatFields()['event_id']->getOptionLabel());
+        $picker = $page->instance()->form->getFlatFields()['event_id'];
+        $this->assertSame('An entry you cannot read', $picker->getOptionLabel());
+        $this->assertNotContains('bob open day', $picker->getOptions(), 'it is offered, unnamed, as the link it holds');
+        $this->assertSame([], $picker->getSearchResults('bob'), 'a search finds only what the role reads');
         $page->fillForm(['note' => 'renamed'])->call('save')->assertHasNoFormErrors();
         $this->assertSame(['renamed', $bobs->id], [$booking->fresh()->note, $booking->fresh()->event_id], 'the forward link is kept');
 

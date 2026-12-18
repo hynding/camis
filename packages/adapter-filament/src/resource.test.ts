@@ -26,6 +26,21 @@ describe("emitResourceFiles", () => {
       "app/Filament/Resources/Articles/Schemas/ArticlesTable.php",
     ]);
   });
+  // An inverse picker's save moves rows of another type, each checked: a refusal keeps nothing.
+  it("writes a transactional type's create and edit in a transaction, once", () => {
+    const page = (p: string, options: Parameters<typeof emitResourceFiles>[4]): string =>
+      emitResourceFiles(article, [], [], [], options).find((f) => f.path.endsWith(p))!.content;
+    const TRANSACTION = "protected ?bool $hasDatabaseTransactions = true;";
+    for (const p of ["Pages/CreateArticle.php", "Pages/EditArticle.php"]) {
+      expect(page(p, {})).not.toContain(TRANSACTION);
+      expect(page(p, { transactional: true })).toContain(TRANSACTION);
+      const both = page(p, { transactional: true, writtenChecks: ["store", "update"] });
+      expect(both.split(TRANSACTION)).toHaveLength(2);
+    }
+    expect(page("Pages/EditArticle.php", { transactional: true, versioned: true })).toContain(
+      TRANSACTION,
+    );
+  });
   it("resource wires model, form, table, pages", () => {
     const r = byPath("app/Filament/Resources/Articles/ArticleResource.php");
     expect(r).toContain("protected static ?string $model = Article::class;");

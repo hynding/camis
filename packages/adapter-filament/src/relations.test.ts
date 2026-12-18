@@ -177,6 +177,10 @@ describe("resolveRelations — the side holding many in the admin", () => {
     });
   });
 
+  it("names the types holding such a picker, whose save moves another type's rows", () => {
+    expect([...r.inverseHolders]).toEqual(["Author"]);
+  });
+
   it("picks a one-to-many's entries on the side that declares it", () => {
     const r2 = resolveRelations({
       version: 1,
