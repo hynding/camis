@@ -67,17 +67,33 @@ final class AdminPickable
     }
 
     /**
-     * The keys a dynamic zone of `$record` holds in `$field` of its `$uid` items (and of the
-     * repeatables inside them), as stored: what the edited entry links there now.
+     * The keys the zone item (or the repeatable's item inside it) whose picker is at `$statePath`
+     * holds there, as stored: an item of `$uid` read back by `StrapiZones::builder`, keyed by its
+     * stored row, so another item of the zone is never offered the links this one holds. A new
+     * item holds none.
      *
      * @param  array<string, array<string, mixed>>  $members
      * @return list<int|string>
      */
-    public static function zoneHeld(?Model $record, array $members, string $uid, string $field): array
+    public static function zoneHeld(?Model $record, array $members, string $uid, string $statePath): array
     {
-        $items = array_filter(StrapiZones::builder($record, $members), fn (array $item): bool => $item['type'] === $uid);
+        $state = StrapiZones::builder($record, $members);
+        $path = explode('.', $statePath);
+        $field = array_pop($path);
+        foreach ($path as $at => $segment) {
+            $item = $state[$segment] ?? null;
+            if (is_array($item) && ($item['type'] ?? null) === $uid) {
+                $node = $item['data'] ?? [];
+                // The item's data, then the path through the repeatables inside it.
+                foreach (array_slice($path, $at + 2) as $step) {
+                    $node = is_array($node) ? ($node[$step] ?? null) : null;
+                }
 
-        return array_values(array_unique(self::collect(array_column($items, 'data'), $field)));
+                return is_array($node) ? self::keys($node[$field] ?? null) : [];
+            }
+        }
+
+        return [];
     }
 
     /**
@@ -110,25 +126,9 @@ final class AdminPickable
         return array_values($link->pluck($link->getRelated()->getQualifiedKeyName())->all());
     }
 
-    /**
-     * @param  array<mixed>  $state
-     * @return list<int|string>
-     */
-    private static function collect(array $state, string $field): array
+    /** @return list<int|string> the keys a picker's stored value holds */
+    private static function keys(mixed $value): array
     {
-        $found = [];
-        foreach ($state as $name => $value) {
-            if ($name === $field) {
-                foreach (is_array($value) ? $value : [$value] as $key) {
-                    if (is_int($key) || is_string($key)) {
-                        $found[] = $key;
-                    }
-                }
-            } elseif (is_array($value)) {
-                array_push($found, ...self::collect($value, $field));
-            }
-        }
-
-        return $found;
+        return array_values(array_filter(is_array($value) ? $value : [$value], fn (mixed $key): bool => is_int($key) || is_string($key)));
     }
 }

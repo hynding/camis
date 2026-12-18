@@ -22,7 +22,6 @@ export const emitStrapiZones = (componentUids: readonly string[], positions = fa
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Str;
 
 final class StrapiZones
 {
@@ -98,9 +97,10 @@ final class StrapiZones
     }
 
     /**
-     * A zone's items as the admin's Builder holds them: [uuid => ['type' => uid, 'data' => ...]],
-     * each item's data its columns, its picked files and to-many targets by id, and the items of
-     * the repeatables inside it, held the same way.
+     * A zone's items as the admin's Builder holds them: [key => ['type' => uid, 'data' => ...]],
+     * each keyed by its stored row (its relation and id), each item's data its columns, its picked
+     * files and to-many targets by id, and the items of the repeatables inside it, held the same
+     * way (keyed row-<id>), so a picker finds the links its own item holds.
      */
     public static function builder(?Model $m, array $members): array
     {
@@ -111,13 +111,13 @@ final class StrapiZones
         foreach ($members as $uid => $member) {
             foreach ($m->{$member['relation']}()->get() as $item) {
                 $data = Arr::except(self::state($item, self::node($member)), ['position']);
-                $items[] = [$item->getAttribute('position'), ['type' => $uid, 'data' => $data]];
+                $items[] = [$item->getAttribute('position'), "{$member['relation']}-{$item->getKey()}", ['type' => $uid, 'data' => $data]];
             }
         }
         usort($items, fn (array $a, array $b) => $a[0] <=> $b[0]);
         $state = [];
-        foreach ($items as [, $item]) {
-            $state[(string) Str::uuid()] = $item;
+        foreach ($items as [, $key, $item]) {
+            $state[$key] = $item;
         }
 
         return $state;
@@ -141,7 +141,7 @@ final class StrapiZones
         return $rows;
     }
 
-    /** One item's form state: its columns, its picks by id, and its nested items by uuid. */
+    /** One item's form state: its columns, its picks by id, and its nested items by stored row. */
     private static function state(Model $item, array $node): array
     {
         $data = Arr::only($item->getAttributes(), $item->getFillable());
@@ -157,7 +157,7 @@ final class StrapiZones
         foreach ($node['children'] as $child) {
             $nested = [];
             foreach ($item->{$child['component']}()->orderBy('id')->get() as $row) {
-                $nested[(string) Str::uuid()] = self::state($row, self::node($child));
+                $nested["row-{$row->getKey()}"] = self::state($row, self::node($child));
             }
             $data[$child['component']] = $nested;
         }

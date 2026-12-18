@@ -215,13 +215,15 @@ export const componentRelationOptions = (
         ]
       : []),
   ];
-  const args =
-    localized.has(r.target.name) || scoped
-      ? "?\\Illuminate\\Database\\Eloquent\\Model $record"
-      : "";
+  const args = [
+    ...(localized.has(r.target.name) || scoped
+      ? ["?\\Illuminate\\Database\\Eloquent\\Model $record"]
+      : []),
+    ...(scoped ? ["Select $component"] : []),
+  ].join(", ");
   const query = `\\App\\Models\\${filamentNames(r.target).model}::query()${narrow.join("")}`;
   const listed = scoped
-    ? `\\App\\Support\\AdminPickable::options(${query}, \\App\\Support\\AdminPickable::zoneHeld($record, ${zone.members}, '${zone.block}', '${field}'), '${label}')`
+    ? `\\App\\Support\\AdminPickable::options(${query}, \\App\\Support\\AdminPickable::zoneHeld($record, ${zone.members}, '${zone.block}', $component->getStatePath()), '${label}')`
     : `${query}->pluck('${label}', 'id')->all()`;
   const options = `->options(fn (${args}) => ${listed})->searchable()`;
   return r.pivot === null
