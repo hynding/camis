@@ -904,10 +904,13 @@ describe("a relation write needs update on every entry it changes", () => {
     );
     expect(await write(categories(), reviewer(), "c2", { label: "renamed" })).toBe(undefined);
   });
-  // A tag is pinned on one note at most: pinning it on mine takes it from theirs.
+  // A tag is pinned on one note at most: pinning it on mine takes it from theirs. A note's pins are
+  // the inverse of each tag's pinnedOn, so pinning from the note updates the tag, which a member
+  // does not update: refused even for a tag on its own note, which it pins from the tag instead.
   it("refuses to take a pinned tag from another member's note", async () => {
     expect(await write(notes(), member(), "mine", { pinned: { connect: ["t1"] } })).toBe(403);
-    expect(await write(notes(), member(), "mine", { pinned: { connect: ["t3"] } })).toBe(undefined);
+    expect(await write(notes(), member(), "mine", { pinned: { connect: ["t3"] } })).toBe(403);
+    expect(calls).toEqual([]);
   });
   it("refuses a tag that pins itself on another member's note, which shows the link", async () => {
     expect(await write(tags(), member(), undefined, { label: "x", pinnedOn: "theirs" })).toBe(403);

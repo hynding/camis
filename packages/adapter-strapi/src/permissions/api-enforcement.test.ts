@@ -85,10 +85,18 @@ describe("projectApiEnforcement", () => {
   });
   // A write through a relation both sides show changes the entry on the other side too; one
   // through a relation whose other side holds one entry at most takes it from its last holder.
+  // A note's pins are the inverse of each tag's pinnedOn: writing them updates the tags, which no
+  // role but the admin updates, so the API refuses them to every other role that writes notes.
   it("lists the relations whose writes change another entry: shown on a conditioned type, or taken from a holder", () => {
     const relationsOf = (name: string) => out.types.find((t) => t.contentType === name)!.relations;
     expect(relationsOf("Note")).toEqual({
-      pinned: { target: "api::tag.tag", mirrored: true, toOne: false, exclusive: true },
+      pinned: {
+        target: "api::tag.tag",
+        mirrored: true,
+        toOne: false,
+        exclusive: true,
+        refusedTo: ["contributor", "member", "reviewer"],
+      },
     });
     expect(relationsOf("Category")).toEqual({
       notes: { target: "api::note.note", mirrored: true, toOne: false, exclusive: true },
@@ -212,8 +220,19 @@ describe("projectApiEnforcement", () => {
   it("assigns, for callers with no role, every field some grant assigns", () => {
     expect(note.assign).toEqual(["owner"]);
   });
-  it("reports no error for an enforceable model", () => {
-    expect(out.gaps.filter((g) => g.severity === "error")).toEqual([]);
+  // The reviewer files any note under a category it writes outright, and the manager pins any tag
+  // on a note: Strapi's content manager makes both links unchecked, which the content API refuses.
+  it("reports as errors only the inverses the admin panel writes unchecked", () => {
+    expect(
+      out.gaps
+        .filter((g) => g.severity === "error")
+        .map(
+          (g) => `${g.feature} ${g.location.contentType}.${g.location.field}.${g.location.rule}`,
+        ),
+    ).toEqual([
+      "adminInverseRelationWrite Category.notes.reviewer",
+      "adminInverseRelationWrite Note.pinned.manager",
+    ]);
   });
   it("reports no populate gap: the reach is enforced", () => {
     expect(out.gaps.map((g) => g.feature)).not.toContain("apiPopulateScope");
@@ -1125,7 +1144,10 @@ describe("a polymorphic relation no role reaches", () => {
   };
   it("is served, with every type leading to it, its populate a polymorphic link", () => {
     const out = projectApiEnforcement(shelf, roles);
-    expect(out.gaps.filter((g) => g.severity === "error")).toEqual([]);
+    expect(out.gaps.filter((g) => g.severity === "error").map((g) => g.feature)).toEqual([
+      "adminInverseRelationWrite",
+      "adminInverseRelationWrite",
+    ]);
     expect(out.holders["api::board.board"]).toEqual({
       populatable: ["subjects"],
       unwalked: ["createdBy", "updatedBy"],
@@ -1513,9 +1535,20 @@ describe("projectApiEnforcement: a relation path", () => {
         },
       ]);
     });
+    // The admin-panel copy of a non-admin role cannot read record.*, so a write its condition
+    // narrows is denied there on every entry; one no condition narrows reaches the inverse.
     it("fails the build for the admin panel, whose content manager links from the inverse unchecked", () => {
       expect(
         errors(withInverse, broaderRead).filter((g) => g.feature === "adminInverseRelationWrite"),
+      ).toEqual([]);
+      const createsOutright = broaderRead.map((r) => ({
+        ...r,
+        grants: [...r.grants, { contentType: "Property", actions: ["create"] }],
+      })) as Role[];
+      expect(
+        errors(withInverse, createsOutright).filter(
+          (g) => g.feature === "adminInverseRelationWrite",
+        ),
       ).toEqual([
         {
           feature: "adminInverseRelationWrite",
@@ -1532,6 +1565,12 @@ describe("projectApiEnforcement: a relation path", () => {
             'the admin-panel copy of role "member" writes "Property", whose inverse "rooms" moves entries of "Room", which it does not update outright; Strapi\'s content manager links from the inverse without checking the moved entries, and camis cannot change it',
         },
       ]);
+      const admin = createsOutright.map((r) => ({ ...r, admin: true })) as Role[];
+      expect(
+        errors(withInverse, admin)
+          .filter((g) => g.feature === "adminInverseRelationWrite")
+          .map((g) => g.location.field),
+      ).toEqual(["events", "rooms"]);
     });
     it("leaves the inverse to a role that updates the other type outright, and checks a condition that does not read the relation before the write", () => {
       const outright = projectApiEnforcement(
