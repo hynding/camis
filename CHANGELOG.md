@@ -48,7 +48,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - The Strapi target's `config/api.ts` reads the REST default and maximum page size from
   `CAMIS_REST_DEFAULT_LIMIT` and `CAMIS_REST_MAX_LIMIT` (25 and 100 when unset), as the Strapi API
   style does. On both, a value that is no whole number (and a default below 1) is the unset one, a
-  maximum of 0 or below caps nothing as before, and a default above the maximum is held to it.
+  maximum of 0 or below caps nothing as before (written to Strapi as -1, the only maximum its
+  `withMaxLimit` reads as no cap), and a default above the maximum is held to it.
 - IR endpoint `middlewares`: hand-written middlewares around an endpoint's handler, run once the
   caller is let through (Strapi's route `config.middlewares`, the Strapi API style's
   `CamisEndpoints`), seeded once; the Strapi import reads `global::` ones back.
@@ -68,27 +69,32 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   from `protected/` before then by hand.
 - `camis scaffold --laravel <constraint> --filament <constraint> --lock <composer.lock>` pins the
   framework or installs exactly a lock's versions.
-- A grant's condition may read the entry a relation links to: `record.<relation>.<field>` (one
-  hop, an owning manyToOne or oneToOne, a field of the target's own), so `record.property.ownerId
-  == user.id` grants an event's owner without copying the owner onto it (#99). An entry whose
-  relation links nothing is denied under every operator. Deeper paths are refused
-  (`relation_path_too_deep`), as is a path naming no such relation or field
-  (`unknown_relation_path`), in a condition and a field rule's `when`. Filament (Strapi API style):
-  lists and counts scoped with `whereHas`, each read, update and delete checked on the linked
-  entry as it is now, a create checked on the entry as written, and an update checked again after
-  its write, both inside the write's transaction (403, nothing kept). Express: the same, the linked
-  entries read in one query per relation, also for an entry a polymorphic relation links. Strapi: lists filtered through the relation, reads
-  checked on the populated entry; a create condition reading a path is an error gap (Strapi cannot
-  look before the entry is written), and a role whose update condition reads a path may not write
-  that relation (403; `apiRelationPathMove` says only a role no condition restricts moves the
-  entry). The Laravel API style reports, as the error `laravelApiCondition`, each non-admin role
-  that reads or creates under a condition (any condition, a path or not); an update or delete
-  condition it checks. An admin role's condition holds in the Filament admin and its MCP tools on
-  the Strapi API style over Laravel storage: the create and edit pages check the entry as written in
-  their transaction; every relation picker, relation filter, dynamic zone relation and media picker
-  offers, and so links, only the entries the account reads; the MCP tools reach only the rows the
-  admin lists, check a create and an update on the entry as written, a delete on each row, publish
-  and unpublish as update and publish (as the REST publish does), and discard as update.
+- A grant's condition may read the entry a relation links to: `record.<relation>.<field>` (one hop,
+  an owning manyToOne or oneToOne, a field of the target's own), so `record.property.ownerId ==
+  user.id` grants an event's owner without copying the owner onto it (#99). An entry whose relation
+  links nothing is denied under every operator. Deeper paths are refused (`relation_path_too_deep`),
+  as is a path naming no such relation or field (`unknown_relation_path`), in a condition and a
+  field rule's `when`. Filament (Strapi API style): lists and counts scoped with `whereHas`, each
+  read, update and delete checked on the linked entry as it is now, a create checked on the entry as
+  written, and an update checked again after its write, both inside the write's transaction (403,
+  nothing kept). Express: the same, the linked entries read in one query per relation, also for an
+  entry a polymorphic relation links. Strapi: lists filtered through the relation, reads checked on
+  the populated entry; a create condition reading a path is an error gap (Strapi cannot look before
+  the entry is written), and a role whose update condition reads a path may not write that relation
+  (403; `apiRelationPathMove` says only a role no condition restricts moves the entry). The Laravel
+  API style reports, as the error `laravelApiCondition`, each non-admin role that reads or creates
+  under a condition (any condition, a path or not); an update or delete condition it checks. An
+  admin role's condition holds in the Filament admin and its MCP tools on the Strapi API style over
+  Laravel storage: the create and edit pages check the entry as written in their transaction; every
+  relation picker, relation filter, dynamic zone relation and media picker offers, and so newly
+  links, only the entries the account reads, while a link the entry already holds to one it cannot
+  read is kept by a save that leaves it, shown as `An entry you cannot read` and never found by a
+  search; a relation picked on its side that holds no key (a property's events) moves a row of the
+  other type only where the account may update it, checked before the write and on the row as
+  written, the save rolled back otherwise (the REST API's writes of that side check only that the
+  rows are readable, as Strapi's do); the MCP tools reach only the rows the admin lists, check a
+  create and an update on the entry as written, a delete on each row, publish and unpublish as
+  update and publish (as the REST publish does), and discard as update.
 - IR `maxBytes` on a json field: the most bytes its value's JSON takes in UTF-8. Express and the
   Strapi API style refuse a longer value with 400 (`<field> must be at most <n> bytes as JSON`), a
   component's too, counting the value as JavaScript's `JSON.stringify` writes it: an object as the
@@ -145,9 +151,11 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   may cause a 503 (pinned in `DatabaseFailureTest`).
 - The Strapi bootstrap seeds each admin permission once per role, action and subject: a restart
   no longer adds rows (#100).
-- On the Strapi API style a json value holding a number past a double (`1e400`) is refused with 400
-  (`<field> must hold finite numbers only`), bounded or not: it failed with 500, and with
-  `maxBytes` raised a PHP warning.
+- On the Strapi API style a json value holding a number past a double (`1e400`) is stored with null
+  there, as Strapi stores it (JavaScript reads it as Infinity, which its JSON writes as null), and
+  `maxBytes` counts it as null (the shared vectors `JSON_STORED_VECTORS`): it failed with 500, and
+  with `maxBytes` raised a PHP warning. A multipart body is refused with 400 before anything is
+  counted, as Strapi 5 refuses it.
 - Express answers a wrong value for a column's kind (an object for a string, a NUL, a string for a
   number, a date not written `YYYY-MM-DD`, ...) with 400 on every write instead of a database
   failure or a value stored as another; a foreign key no row holds is 400, a delete another row
@@ -176,19 +184,25 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - The Strapi target's generated rules read a relation path (`record.<relation>.<field>`) as the
   related entry's field: they read the relation's own id before, so a condition comparing a path
   with `user.id` matched whichever entry's id equalled the caller's (#99).
-- The Strapi bootstrap seeded only the first admin permission of an action and subject, so a
-  second grant's conditions or fields were lost; it now compares whole permissions and revokes one
-  an earlier boot seeded that the IR no longer holds (#100). **Upgrading:** a project an earlier
-  camis built has rows no boot recorded, which are never deleted on their own: each boot logs a
-  warning naming, per role, the rows the IR does not grant and camis did not record seeding. Review
-  them, then delete them or boot once with `CAMIS_ADOPT_ADMIN_PERMISSIONS=true` (read once at boot)
-  to claim every row of the roles camis made and revoke those the IR does not grant; a role Strapi
-  or an administrator made, which carries a code, is never adopted. The project's `DEPLOY.md` says
-  so.
+- The Strapi bootstrap seeded only the first admin permission of an action and subject, so a second
+  grant's conditions or fields were lost; it now compares whole permissions and revokes one an
+  earlier boot seeded that the IR no longer holds (#100). **Upgrading:** a project an earlier camis
+  built has rows no boot recorded, which are never deleted on their own: each boot logs a warning
+  naming, per role, the rows the IR does not grant and camis did not record seeding. Review them,
+  then delete them or boot once with `CAMIS_ADOPT_ADMIN_PERMISSIONS=true` (read once at boot) to
+  claim every row of the roles camis made and revoke those the IR does not grant; a role camis made
+  is one with no `code`, which Strapi's role service always sets, so a role Strapi or an
+  administrator made is never adopted (its unclaimed rows, such as Strapi's defaults on an IR role
+  named Editor, are named once and again only when they change), while one a seed script or a plugin
+  wrote straight to the database has none and would be. The project's `DEPLOY.md` says so.
 - On the Strapi API style an admin role's MCP publish, unpublish and discard went by its read
   condition alone, so a role reading more than it may update published, unpublished or discarded
   entries it could only read; and an admin relation picker showed, and linked to, entries of a
   type the role reads only under a condition (#99).
+- The Filament admin's picker of a relation's side that holds no key (a property's events, on either
+  API style) unlinked and linked rows of the other type without checking that the account may update
+  them: it now checks each row it moves before the write and as written, and the holder's create and
+  edit pages write in a transaction, so a refused move keeps nothing of the save.
 - A json field's `maxBytes` on the Strapi API style counted an object keyed 0, 1, ... as a list,
   shorter than JavaScript writes it, so a value over the bound was stored.
 - Uploads are stored under an extension their content can be: the client's only when short and
