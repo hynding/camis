@@ -33,7 +33,27 @@ final class JsonText
             return null;
         }
 
-        return json_validate($text) ? json_decode($text) : $text;
+        return json_validate($text) ? self::finite(json_decode($text)) : $text;
+    }
+
+    /**
+     * Each number past a double (1e400, which PHP decodes to INF) as null, as the API stores it:
+     * JavaScript's JSON writes the Infinity it reads there as null, and PHP cannot encode INF.
+     */
+    private static function finite(mixed $value): mixed
+    {
+        if (is_float($value)) {
+            return is_finite($value) ? $value : null;
+        }
+        if ($value instanceof \\stdClass) {
+            foreach (get_object_vars($value) as $key => $member) {
+                $value->{$key} = self::finite($member);
+            }
+
+            return $value;
+        }
+
+        return is_array($value) ? array_map(self::finite(...), $value) : $value;
     }
 }
 `;
