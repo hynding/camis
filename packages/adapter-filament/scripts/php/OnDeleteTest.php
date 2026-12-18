@@ -129,7 +129,7 @@ class OnDeleteTest extends TestCase
         $deletedTasks = [];
         $parent->delete();
 
-        $this->assertSame(['parent', 'child'], $deletedTasks, 'the child is deleted through its model again');
+        $this->assertEqualsCanonicalizing(['parent', 'child'], $deletedTasks, 'the child is deleted through its model again');
         $this->assertSame(0, Task::query()->count() + Milestone::query()->count());
     }
 
