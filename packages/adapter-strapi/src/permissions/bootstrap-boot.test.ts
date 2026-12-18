@@ -41,12 +41,17 @@ interface Stored {
   roles: Map<string, number>;
   permissions: Record<string, unknown>[];
   store?: Map<string, unknown>;
+  /** A role's code, which Strapi gives its own roles and those an administrator makes. */
+  codes?: Map<string, string>;
+  /** What the bootstrap logged as a warning. */
+  warnings?: string[];
 }
 
 /** Runs the bootstrap once against `stored`, which keeps what it creates for a later boot. */
 const runBootstrap = async (
   bundle: IrBundle,
   stored: Stored = { roles: new Map(), permissions: [] },
+  env: Record<string, string> = {},
 ): Promise<Record<string, unknown>[]> => {
   const index = fileContent(bundle, "src/index.ts");
   const js = ts
@@ -65,7 +70,9 @@ const runBootstrap = async (
       if (uid === "admin::permission")
         return stored.permissions.find((row) => matches(row, where)) ?? null;
       const id = uid === "admin::role" ? stored.roles.get(where.name as string) : undefined;
-      return id === undefined ? null : { id };
+      return id === undefined
+        ? null
+        : { id, code: stored.codes?.get(where.name as string) ?? null };
     },
     findMany: async ({ where }: { where: Record<string, unknown> }) =>
       uid === "admin::permission" ? stored.permissions.filter((row) => matches(row, where)) : [],
@@ -90,6 +97,7 @@ const runBootstrap = async (
   });
   const strapi = {
     query,
+    log: { warn: (message: string) => (stored.warnings ??= []).push(message) },
     store: ({ name }: { name: string }) => ({
       get: async ({ key }: { key: string }) => store.get(`${name}:${key}`) ?? null,
       set: async ({ key, value }: { key: string; value: unknown }) => {
@@ -103,7 +111,16 @@ const runBootstrap = async (
     : undefined;
   const roles: unknown = JSON.parse(fileContent(bundle, "src/permissions/roles.json"));
   const apiRoles: unknown = JSON.parse(fileContent(bundle, "src/permissions/api-roles.json"));
-  await module(conditions, roles, apiRoles).bootstrap({ strapi });
+  const saved = { ...process.env };
+  Object.assign(process.env, env);
+  try {
+    await module(conditions, roles, apiRoles).bootstrap({ strapi });
+  } finally {
+    for (const key of Object.keys(env)) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  }
   return created;
 };
 
@@ -198,5 +215,56 @@ describe("generated bootstrap boots", () => {
     await expect(fileContent(publicReadBundle, "src/index.ts")).toMatchFileSnapshot(
       "../__golden__/permissions.public-read.index.ts.txt",
     );
+  });
+
+  // A project upgraded from a camis that recorded nothing: the role's rows are its earlier
+  // seeds, or an administrator's, and the bootstrap cannot tell which. It deletes none, and
+  // warns of each that no wanted permission matches, for the operator to review.
+  const upgraded = (codes?: Map<string, string>): Stored => {
+    const stored: Stored = { roles: new Map([["editor", 7]]), permissions: [], store: new Map() };
+    if (codes !== undefined) stored.codes = codes;
+    stored.permissions.push({
+      id: 1,
+      role: 7,
+      action: "plugin::content-manager.explorer.read",
+      subject: "api::note.note",
+      properties: {},
+      conditions: [],
+    });
+    return stored;
+  };
+  it("warns of a row an earlier camis may have seeded that no wanted permission matches, and keeps it", async () => {
+    const stored = upgraded();
+    await runBootstrap(twoConditions(1, 2), stored);
+    expect(readsOf(stored)).toHaveLength(3);
+    expect(readsOf(stored)).toContain("");
+    expect(stored.warnings).toHaveLength(1);
+    const [warning] = stored.warnings!;
+    expect(warning).toContain('admin role "editor"');
+    expect(warning).toContain('["plugin::content-manager.explorer.read","api::note.note",{},[]]');
+    expect(warning).toContain("CAMIS_ADOPT_ADMIN_PERMISSIONS=true");
+    // A row it seeded itself is recorded, and no reason to warn on the next boot.
+    stored.warnings = [];
+    await runBootstrap(twoConditions(1, 2), stored);
+    expect(stored.warnings).toHaveLength(1);
+  });
+
+  it("adopts a role's rows when CAMIS_ADOPT_ADMIN_PERMISSIONS is true, revoking those the IR no longer grants", async () => {
+    const stored = upgraded();
+    await runBootstrap(twoConditions(1, 2), stored, { CAMIS_ADOPT_ADMIN_PERMISSIONS: "true" });
+    expect(readsOf(stored)).toHaveLength(2);
+    expect(readsOf(stored)).not.toContain("");
+    expect(stored.warnings ?? []).toEqual([]);
+    // Adopted, every row is recorded: a later boot without the variable reconciles them alone.
+    await runBootstrap(twoConditions(1, 3), stored);
+    expect(readsOf(stored)).toHaveLength(2);
+    expect(stored.warnings ?? []).toEqual([]);
+  });
+
+  it("adopts no row of a role Strapi or an administrator made, which carries a code", async () => {
+    const stored = upgraded(new Map([["editor", "strapi-editor"]]));
+    await runBootstrap(twoConditions(1, 2), stored, { CAMIS_ADOPT_ADMIN_PERMISSIONS: "true" });
+    expect(readsOf(stored)).toHaveLength(3);
+    expect(stored.warnings).toHaveLength(1);
   });
 });
