@@ -278,9 +278,9 @@ export const contentManagerResourceMembers = (
     /** Strapi's fields that keep an entry from being duplicated directly. */
     public const PROHIBITED_CLONING_FIELDS = [${options.prohibited.map(phpSingleQuoted).join(", ")}];
 
-    public static function duplicate(${n.model} $record): ${n.model}
+    public static function duplicate(${n.model} $record, bool &$dropped = false): ${n.model}
     {
-        return StrapiDocuments::duplicate($record, ${n.model}Serializer::class);
+        return StrapiDocuments::duplicate($record, ${n.model}Serializer::class, $dropped);
     }`
     : "";
   return `${contentManagerConstant(ct, attributes)}${configure}${duplicating}`;
@@ -299,8 +299,11 @@ export const duplicateAction = (
                     ->icon('heroicon-o-document-duplicate')
                     ${visible}
                     ->action(function (${n.model} $record, $livewire): void {
-                        $copy = ${n.resourceClass}::duplicate(${record});
-                        Notification::make()->success()->title('Duplicated')->send();
+                        $dropped = false;
+                        $copy = ${n.resourceClass}::duplicate(${record}, $dropped);
+                        $dropped
+                            ? Notification::make()->warning()->title('Duplicated: some links were not copied, to entries you cannot read')->send()
+                            : Notification::make()->success()->title('Duplicated')->send();
                         $livewire->redirect(${n.resourceClass}::getUrl('edit', ['record' => $copy]));
                     })`
     : `Action::make('duplicate')
