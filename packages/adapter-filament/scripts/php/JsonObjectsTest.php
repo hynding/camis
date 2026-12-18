@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\Layouts\Pages\CreateLayout;
+use App\Models\AdminUser;
+use App\Models\Layout;
 use App\Models\User;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 /**
@@ -269,6 +274,27 @@ class JsonObjectsTest extends TestCase
         $this->send('POST', 'layouts', '{"title":"U","limits":['.implode(',', array_fill(0, 7, '1e400')).']}')
             ->assertStatus(400)
             ->assertJsonPath('error.message', 'limits must be at most 32 bytes as JSON');
+    }
+
+    /**
+     * The admin's json editor stores a number past a double as the API does: null there, the entry
+     * saved (its encoding of PHP's INF threw, a 500).
+     */
+    public function test_the_admin_json_editor_stores_a_number_past_a_double_as_null(): void
+    {
+        $admin = AdminUser::query()->forceCreate(['firstname' => 'A', 'email' => 'a@example.test', 'is_active' => true]);
+        $admin->givePermissionTo(['layout.create', 'layout.read', 'layout.update']);
+        $this->actingAs($admin, 'admin');
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        foreach (['value' => ['[1e400]', '[null]'], 'limits' => ['{"a":{"b":-1e400}}', '{"a":{"b":null}}']] as $field => [$text, $stored]) {
+            Livewire::test(CreateLayout::class)
+                ->fillForm(['title' => "admin {$field}", $field => $text])
+                ->call('create')
+                ->assertHasNoFormErrors();
+            $raw = Layout::query()->where('title', "admin {$field}")->value($field);
+            $this->assertIsString($raw, $field);
+            $this->assertEquals(json_decode($stored), json_decode($raw), $field);
+        }
     }
 
     /**
