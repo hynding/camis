@@ -217,6 +217,12 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   update grant on the type holding the key now gets 403 there: grant it that update, or link
   from the owning side (an event's `property`); on the Strapi target, regenerate and resolve each
   `adminInverseRelationWrite` error.
+- An admin zone item's picker offered the link to an entry the account cannot read that another
+  item of the same zone held, so a second item could take it: each item is now offered only what
+  it holds itself (matched by its stored row). An admin duplicate copied such links onto the new
+  entry: it now drops them and says some links were not copied.
+- The admin's json editor answered 500 on a number past a double (`1e400`): it is stored as null,
+  as the API stores it.
 - A json field's `maxBytes` on the Strapi API style counted an object keyed 0, 1, ... as a list,
   shorter than JavaScript writes it, so a value over the bound was stored.
 - Uploads are stored under an extension their content can be: the client's only when short and
