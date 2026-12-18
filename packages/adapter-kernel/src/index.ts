@@ -29,6 +29,7 @@ export { endpointLeftOut, endpointOnlyMiddlewares } from "./endpoint-middlewares
 export { fieldEditorGaps } from "./field-editors";
 export { jsonMaxBytesGaps } from "./json-max-bytes";
 export { JSON_BYTES_VECTORS } from "./json-bytes-vectors";
+export { JSON_STORED_VECTORS } from "./json-stored-vectors";
 export { mediaMimeTypesGaps } from "./media-mime-types";
 export { privateFieldGaps } from "./private-fields";
 export { createOnlyFieldGaps, serverOwnedFieldGaps } from "./server-owned-fields";

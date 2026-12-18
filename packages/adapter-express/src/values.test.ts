@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { JSON_BYTES_VECTORS } from "@camis/adapter-kernel";
+import { JSON_BYTES_VECTORS, JSON_STORED_VECTORS } from "@camis/adapter-kernel";
 import type { ContentType } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
 import { blog } from "./__fixtures__/blog";
@@ -142,6 +142,20 @@ describe("readValues, the generated check of a body's values", () => {
         error: "settings must be at most 16 bytes as JSON",
       });
     }
+  });
+
+  // A number past a double is taken, and stored as JSON.stringify writes it (null), as Strapi does.
+  it("stores a json value as the shared vectors store it", () => {
+    for (const dialect of ["sqlite", "pgsql", "mysql"] as const)
+      for (const { json, stored } of JSON_STORED_VECTORS) {
+        const read = readValues[dialect]!(
+          { settings: JSON.parse(json) },
+          {
+            settings: { maxBytes: 64 },
+          },
+        );
+        expect("values" in read && JSON.stringify(read.values.settings), json).toBe(stored);
+      }
   });
 
   // The Strapi API style's validator counts the same vectors under PHP.
