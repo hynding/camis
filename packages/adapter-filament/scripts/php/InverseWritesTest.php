@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\Properties\Pages\EditProperty;
 use App\Models\AdminUser;
 use App\Models\Agenda;
 use App\Models\Event;
@@ -12,8 +13,10 @@ use App\Models\Property;
 use App\Models\User;
 use App\Support\StrapiAdminTokens;
 use App\Support\StrapiMcpServer;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 /**
@@ -168,6 +171,31 @@ class InverseWritesTest extends TestCase
             $this->assertSame('Alice House', $this->properties['alice']->fresh()->name, $what);
         }
         $this->assertArrayNotHasKey('isError', $call(['name' => 'Alice House', 'events' => ['connect' => [$this->doc('cottage')]]]));
+        $this->assertSame($this->properties['alice']->id, (int) $this->events['cottage']->fresh()->property_id);
+    }
+
+    /**
+     * The admin's picker of a property's events: an event at no property is one the steward reads
+     * (its read is outright) but may not update (its update holds at a property it owns), so it is
+     * refused before the write, although as written it would be at the steward's own property.
+     */
+    public function test_the_admin_picker_refuses_an_event_at_no_property_before_the_write(): void
+    {
+        $steward = AdminUser::query()->forceCreate(['id' => $this->alice->id, 'firstname' => 'S', 'email' => 's@example.test', 'is_active' => true]);
+        $steward->assignRole('steward');
+        $this->actingAs($steward, 'admin');
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $before = $this->where();
+        Livewire::test(EditProperty::class, ['record' => $this->properties['alice']->getRouteKey()])
+            ->fillForm(['name' => 'Renamed', 'events' => [$this->events['alice']->id, $this->events['none']->id]])
+            ->call('save')
+            ->assertHasErrors();
+        $this->assertSame($before, $this->where());
+        $this->assertSame('Alice House', $this->properties['alice']->fresh()->name);
+        Livewire::test(EditProperty::class, ['record' => $this->properties['alice']->getRouteKey()])
+            ->fillForm(['events' => [$this->events['alice']->id, $this->events['cottage']->id]])
+            ->call('save')
+            ->assertHasNoErrors();
         $this->assertSame($this->properties['alice']->id, (int) $this->events['cottage']->fresh()->property_id);
     }
 }
