@@ -5,6 +5,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Models\AdminUser;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -287,13 +288,17 @@ final class StrapiRelations
 
     /**
      * Refuses (403) unless $writer may update each row, as it is now. A type with no policy (a
-     * project without roles), or none deciding updates, has nothing to decide on a row.
+     * project without roles), or none deciding updates, has nothing to decide on a row, nor has an
+     * admin account holding none of the IR's admin roles, which its token's permissions decide.
      *
      * @param list<int> $keys
      */
     private static function mayUpdate(array $relation, array $keys, ?Authenticatable $writer): void
     {
         $model = $relation['model'];
+        if ($writer instanceof AdminUser && ! $writer->heldToRoles()) {
+            return;
+        }
         $policy = $keys === [] ? null : Gate::getPolicyFor($model);
         if ($policy === null || ! method_exists($policy, 'update')) {
             return;
