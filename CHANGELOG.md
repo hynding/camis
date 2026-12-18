@@ -35,8 +35,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   for each relation stating onDelete, the migration to add under `protected/database/migrations`
   (drop the foreign key, add it again with the new rule); on Express apply the schema as usual
   (`npm run db:push`). A cycle of cascades (a task's parent task, two types cascading from each
-  other) ends: one delete reaches each entry once. On Filament a relation to the built-in user
-  that restricts or cascades is an error, the app's own user model applying neither.
+  other) ends: one delete reaches each entry once, and a delete that failed and was rolled back
+  leaves the next delete of the same entry whole. On Filament a relation to the built-in user that
+  restricts or cascades is an error, the app's own user model applying neither.
 - IR `mimeTypes` on a media field: the types of file it links, each exact or a whole kind as
   `type/*`, within `CAMIS_UPLOAD_ALLOWED_TYPES` (#100). The Strapi API style refuses a link to a
   file of another type with 400 `File type '<type>' is not allowed in <field>`, however it is
@@ -46,7 +47,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   alone) report `mediaMimeTypes`. `camis:import` restores links as they were exported.
 - The Strapi target's `config/api.ts` reads the REST default and maximum page size from
   `CAMIS_REST_DEFAULT_LIMIT` and `CAMIS_REST_MAX_LIMIT` (25 and 100 when unset), as the Strapi API
-  style does.
+  style does. On both, a value that is no whole number (and a default below 1) is the unset one, a
+  maximum of 0 or below caps nothing as before, and a default above the maximum is held to it.
 - IR endpoint `middlewares`: hand-written middlewares around an endpoint's handler, run once the
   caller is let through (Strapi's route `config.middlewares`, the Strapi API style's
   `CamisEndpoints`), seeded once; the Strapi import reads `global::` ones back.
@@ -81,12 +83,17 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   that relation (403; `apiRelationPathMove` says only a role no condition restricts moves the
   entry). The Laravel API style reports, as the error `laravelApiCondition`, each non-admin role
   that reads or creates under a condition (any condition, a path or not); an update or delete
-  condition it checks. An admin role's condition holds in the Filament admin (its create and edit
-  pages check the entry as written in their transaction) and its MCP tools (they reach only the
-  rows the admin lists, and check a create, an update and a delete).
+  condition it checks. An admin role's condition holds in the Filament admin and its MCP tools on
+  the Strapi API style over Laravel storage: the create and edit pages check the entry as written in
+  their transaction; every relation picker, relation filter, dynamic zone relation and media picker
+  offers, and so links, only the entries the account reads; the MCP tools reach only the rows the
+  admin lists, check a create and an update on the entry as written, a delete on each row, publish
+  and unpublish as update and publish (as the REST publish does), and discard as update.
 - IR `maxBytes` on a json field: the most bytes its value's JSON takes in UTF-8. Express and the
   Strapi API style refuse a longer value with 400 (`<field> must be at most <n> bytes as JSON`), a
-  component's too; Strapi, the Laravel API style and the Filament admin form report
+  component's too, counting the value as JavaScript's `JSON.stringify` writes it: an object as the
+  object sent even where its keys run 0, 1, ..., and a number as JavaScript writes it (the shared
+  vectors `JSON_BYTES_VECTORS`); Strapi, the Laravel API style and the Filament admin form report
   `jsonMaxBytes` (#100).
 - A target in `camis.config.json` may name its own `protected` folder, mirrored into it in place
   of the project's, so PHP seams stay out of the Strapi project and TypeScript ones out of the PHP
@@ -138,6 +145,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   may cause a 503 (pinned in `DatabaseFailureTest`).
 - The Strapi bootstrap seeds each admin permission once per role, action and subject: a restart
   no longer adds rows (#100).
+- On the Strapi API style a json value holding a number past a double (`1e400`) is refused with 400
+  (`<field> must hold finite numbers only`), bounded or not: it failed with 500, and with
+  `maxBytes` raised a PHP warning.
 - Express answers a wrong value for a column's kind (an object for a string, a NUL, a string for a
   number, a date not written `YYYY-MM-DD`, ...) with 400 on every write instead of a database
   failure or a value stored as another; a foreign key no row holds is 400, a delete another row
@@ -168,7 +178,19 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   with `user.id` matched whichever entry's id equalled the caller's (#99).
 - The Strapi bootstrap seeded only the first admin permission of an action and subject, so a
   second grant's conditions or fields were lost; it now compares whole permissions and revokes one
-  an earlier boot seeded that the IR no longer holds (#100).
+  an earlier boot seeded that the IR no longer holds (#100). **Upgrading:** a project an earlier
+  camis built has rows no boot recorded, which are never deleted on their own: each boot logs a
+  warning naming, per role, the rows the IR does not grant and camis did not record seeding. Review
+  them, then delete them or boot once with `CAMIS_ADOPT_ADMIN_PERMISSIONS=true` (read once at boot)
+  to claim every row of the roles camis made and revoke those the IR does not grant; a role Strapi
+  or an administrator made, which carries a code, is never adopted. The project's `DEPLOY.md` says
+  so.
+- On the Strapi API style an admin role's MCP publish, unpublish and discard went by its read
+  condition alone, so a role reading more than it may update published, unpublished or discarded
+  entries it could only read; and an admin relation picker showed, and linked to, entries of a
+  type the role reads only under a condition (#99).
+- A json field's `maxBytes` on the Strapi API style counted an object keyed 0, 1, ... as a list,
+  shorter than JavaScript writes it, so a value over the bound was stored.
 - Uploads are stored under an extension their content can be: the client's only when short and
   plain and it fits the detected type, else the detected type's or `txt`; a name that fits none is
   refused (it answered 500). Names a host runs (`.php`, `.html`, … in any part, trailing spaces
