@@ -116,7 +116,7 @@ describe("a relation path condition on the Filament target", () => {
     for (const relation of ["events", "event", "leadEvent"])
       expect(agenda).toContain(held(relation));
     expect(agenda).toContain(
-      "Select::make('event_id')->options(fn (?\\Illuminate\\Database\\Eloquent\\Model $record, Select $component) => \\App\\Support\\AdminPickable::options(\\App\\Models\\Event::query(), \\App\\Support\\AdminPickable::zoneHeld($record, AgendaSerializer::ZONES['blocks'], 'shared.slot', $component->getStatePath()), 'title'))->searchable()",
+      "Select::make('event_id')->options(fn (?\\Illuminate\\Database\\Eloquent\\Model $record, Select $component) => \\App\\Support\\AdminPickable::options(\\App\\Models\\Event::query(), \\App\\Support\\AdminPickable::zoneHeld($record, AgendaSerializer::ZONES['blocks'], 'blocks', 'shared.slot', $component->getStatePath()), 'title'))->searchable()",
     );
     const property = file("app/Filament/Resources/Properties/Schemas/PropertyForm.php");
     expect(property).toContain(
