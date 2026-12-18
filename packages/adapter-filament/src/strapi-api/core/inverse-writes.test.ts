@@ -38,4 +38,25 @@ describe("a link written from its inverse side", () => {
       "$response = app($controller)->{$method}($inner, ...$arguments);",
     );
   });
+
+  // A component's item links as the entry's writer does, at any depth of repeatables and zones.
+  it("links a component's items as the entry's writer", () => {
+    const agenda = file("app/Http/Controllers/Api/Generated/AgendaApiController.php");
+    const syncs = agenda.match(/::syncChildren\([^;]*;/g) ?? [];
+    expect(syncs.length).toBeGreaterThan(0);
+    for (const sync of syncs)
+      expect(sync).toBe("::syncChildren($m, $wire['children'], $request->user());");
+    expect(file("app/Http/Serializers/AgendaSerializer.php")).toContain(
+      "public static function syncChildren(Agenda $m, array $children, ?Authenticatable $writer = null): void",
+    );
+    const items = file("app/Support/StrapiItems.php");
+    expect(items).toContain("StrapiRelations::link($item, $links, $writer);");
+    expect(items).toContain("self::sync($item->{$relation}(), $rows, true, $relation, $writer);");
+    expect(file("app/Support/StrapiZones.php")).toContain(
+      "StrapiItems::write($item, $row, $writer);",
+    );
+    expect(file("app/Support/StrapiMcpContentManager.php")).toContain(
+      "$serializer::syncChildren($row, $wire['children'], $this->owner);",
+    );
+  });
 });
