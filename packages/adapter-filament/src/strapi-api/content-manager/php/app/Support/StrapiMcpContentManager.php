@@ -165,6 +165,7 @@ final class StrapiMcpContentManager
     private function publish(array $args): array
     {
         $draft = $this->draftOf($args);
+        $this->allowPublish($draft);
         $published = StrapiDocuments::publish($draft, $this->serializer());
 
         return $this->answer($published->fresh(), links: false);
@@ -180,6 +181,7 @@ final class StrapiMcpContentManager
         if ($published === null || $draft === null) {
             throw StrapiMcpError::notFound();
         }
+        $this->allowPublish($draft);
         $answer = $this->answer($published, links: false);
         StrapiDocuments::unpublish($draft);
         if (($args['discardDraft'] ?? false) === true) {
@@ -203,6 +205,7 @@ final class StrapiMcpContentManager
         if ($this->version((string) $draft->getAttribute('document_id'), $this->locale($args), true) === null) {
             throw StrapiMcpError::notFound();
         }
+        $this->allow('update', $draft);
 
         return $this->answer(StrapiDocuments::discard($draft, $this->serializer())->fresh(), links: false);
     }
@@ -524,6 +527,16 @@ final class StrapiMcpContentManager
         if (Gate::forUser($this->owner)->denies($ability, $row)) {
             throw new StrapiMcpError(0, 'Forbidden.');
         }
+    }
+
+    /**
+     * Publishing or unpublishing a document changes it: as the REST API's publish, the draft must
+     * be one the owner may update, and publish.
+     */
+    private function allowPublish(Model $draft): void
+    {
+        $this->allow('update', $draft);
+        $this->allow('publish', $draft);
     }
 
     /** @return class-string */

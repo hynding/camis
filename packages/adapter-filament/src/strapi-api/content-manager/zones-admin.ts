@@ -79,7 +79,7 @@ const blockFields = (
     child.component,
     childFields(child, {
       media: mediaIds,
-      relation: (r) => componentRelationOptions(r, pickers.versioned, pickers.localized),
+      relation: (r) => componentRelationOptions(r, pickers),
       child: (n) =>
         `Repeater::make('${n.relationName}')->schema(${blockFields(n, pickers, components, `${pad}    `)})`,
     }),

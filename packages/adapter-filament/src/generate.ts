@@ -85,7 +85,7 @@ import {
 } from "./strapi-api/upload/media";
 import { mediaRelationMethod } from "./strapi-api/upload/media-runtime";
 import { contentManagerSorts, USER_DISPLAY_NAME } from "./strapi-api/admin/admin-navigation";
-import { emitStrapiApi } from "./strapi-api/emit";
+import { adminScopedTypes, emitStrapiApi } from "./strapi-api/emit";
 import { emitMorphTableMigration, morphColumns, morphPlan } from "./strapi-api/core/morphs";
 import { linkOrdersConstant } from "./strapi-api/core/link-order";
 import { emitStrapiStorage } from "./strapi-api/storage/emit";
@@ -121,11 +121,18 @@ export const filamentAdapter: GenerateAdapter = {
     const { guests, gaps: guestGaps } = guestsPlan(ir.roles, apiStyle, storage);
     const publicActions = publicActionsPlan(doc, apiStyle, storage);
     const endpoints = endpointsPlan(doc, apiStyle, storage);
+    // The Strapi API style over Laravel storage lists an admin role's conditional reads through
+    // forAdmin, and offers them so in every admin picker.
+    const adminScoped =
+      apiStyle === "strapi" && storage !== "strapi"
+        ? adminScopedTypes(doc, ir.roles)
+        : new Set<string>();
     const rel = resolveRelations(
       doc,
       versioned,
       localized,
       apiStyle === "strapi" && storage !== "strapi",
+      adminScoped,
     );
     const hooks = emitHookFiles(doc);
     const routeHooks = emitRouteHookFiles(doc, apiStyle === "strapi");
@@ -344,7 +351,7 @@ export const filamentAdapter: GenerateAdapter = {
       );
       const ownKeys = ownRelations.flatMap((r) => (r.foreignKey === null ? [] : [r.foreignKey]));
       if (ownKeys.length > 0) componentKeys.set(ct.name, ownKeys);
-      const pickers = relationPickers(ct, versioned, localized);
+      const pickers = relationPickers(ct, versioned, localized, adminScoped);
       const linkOrders = strapi?.linkOrders?.get(ct.name);
       const guarded = guardedModel(doc, ct.name);
       // With a media library a media field is a link to its files, not a column; a dynamic zone
@@ -433,9 +440,7 @@ export const filamentAdapter: GenerateAdapter = {
           columns,
           [
             ...(rel.formFields.get(ct.name) ?? []),
-            ...ownRelations.map((r) =>
-              componentRelationPicker(r, versioned, localized, pickers.locale(0)),
-            ),
+            ...ownRelations.map((r) => componentRelationPicker(r, pickers, pickers.locale(0))),
           ],
           embeddedEmits,
           [

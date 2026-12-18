@@ -8,7 +8,7 @@ import {
 } from "@camis/ir-schema";
 import { strapiNames } from "@camis/strapi-schema";
 import { phpSingleQuoted } from "../../php-literal";
-import type { AdminRelation } from "../../relations";
+import { ADMIN_READABLE, type AdminRelation } from "../../relations";
 import { componentUid } from "../core/names";
 
 /**
@@ -118,8 +118,18 @@ const relationConstraint = (
   title: string,
   multiple: boolean,
   drafts = false,
-): string =>
-  `RelationshipConstraint::make('${relation}')${multiple ? "->multiple()" : ""}->selectable(IsRelatedToOperator::make()->titleAttribute('${title}')${drafts ? "->modifyRelationshipQueryUsing(fn ($query) => $query->whereNull('published_at'))" : ""}->searchable()->multiple())`;
+  scoped = false,
+): string => {
+  const narrow = [
+    ...(scoped ? [ADMIN_READABLE] : []),
+    ...(drafts ? ["->whereNull('published_at')"] : []),
+  ];
+  const offered =
+    narrow.length === 0
+      ? ""
+      : `->modifyRelationshipQueryUsing(fn ($query) => $query${narrow.join("")})`;
+  return `RelationshipConstraint::make('${relation}')${multiple ? "->multiple()" : ""}->selectable(IsRelatedToOperator::make()->titleAttribute('${title}')${offered}->searchable()->multiple())`;
+};
 
 /** The admin account an admin write records, as Strapi's createdBy and updatedBy. */
 const creator = (name: string, relation: string): ContentManagerAttribute => ({
@@ -249,7 +259,7 @@ const relationListing = (
   column: r.multiple
     ? `TextColumn::make('${r.relation}_count')->counts('${r.relation}')`
     : `TextColumn::make('${r.relation}.${r.titleAttribute}')->sortable()`,
-  constraint: relationConstraint(r.relation, r.titleAttribute, r.multiple, r.drafts),
+  constraint: relationConstraint(r.relation, r.titleAttribute, r.multiple, r.drafts, r.scoped),
 });
 
 const phpBool = (b: boolean): string => (b ? "true" : "false");

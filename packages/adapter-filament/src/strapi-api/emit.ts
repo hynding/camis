@@ -318,6 +318,23 @@ export interface StrapiApiEmission {
   linkOrders?: Map<string, Record<string, string>>;
 }
 
+/**
+ * The types an admin role reads only under a condition: their model has a forAdmin scope, which
+ * the Content Manager lists through and every admin picker of them offers through.
+ */
+export const adminScopedTypes = (doc: IrDocument, roles: IrBundle["roles"]): Set<string> => {
+  if (roles.length === 0) return new Set();
+  const scopes = projectFilamentPermissions(doc, roles, {
+    creators: true,
+    services: true,
+  }).adminReadScopes;
+  return new Set(
+    doc.contentTypes
+      .filter((ct) => ct.builtin === undefined && scopes.has(ct.name))
+      .map((ct) => ct.name),
+  );
+};
+
 export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   const { doc, bundle, emitted, fkNames } = input;
   const versioned = input.versioned ?? new Set<string>();
@@ -339,7 +356,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   const files: GeneratedFile[] = [];
   const gaps: CapabilityGap[] = [];
   const scopeMethods = new Map<string, string>();
-  const adminScoped = new Set<string>();
+  const adminScoped = adminScopedTypes(doc, bundle.roles);
   const fileModel = input.media === undefined ? undefined : filamentNames(input.media).model;
 
   // A nullable key that would block a delete (one with no ON DELETE of its own) is cleared first.
@@ -408,10 +425,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
         adminScope === undefined
           ? undefined
           : emitAdminScopeMethod(ct, adminScope, doc.contentTypes);
-      if (admin !== undefined) {
-        adminScoped.add(ct.name);
-        gaps.push(...admin.gaps);
-      }
+      if (admin !== undefined) gaps.push(...admin.gaps);
       scopeMethods.set(ct.name, admin === undefined ? scope.php : `${scope.php}\n\n${admin.php}`);
     }
   }

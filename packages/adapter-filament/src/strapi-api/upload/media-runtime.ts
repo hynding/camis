@@ -889,6 +889,7 @@ use App\\Support\\StrapiMimeTypes;
 use App\\Support\\StrapiUpload;
 use Closure;
 use Filament\\Actions\\Action;
+use Filament\\Facades\\Filament;
 use Filament\\Forms\\Components\\FileUpload;
 use Filament\\Forms\\Components\\Select;
 use Filament\\Forms\\Components\\TextInput;
@@ -1091,11 +1092,18 @@ final class MediaPicker
     }
 
     /**
+     * The files a picker offers: of the kinds and types the field takes, those the admin account
+     * reads, where an admin role reads files only under a condition (the model's forAdmin scope,
+     * which the media library lists through), so no other file's name is shown or linked.
+     *
      * @param list<string>|null $allowedTypes
      * @param list<string>|null $mimeTypes each exact, or a whole kind as type/*
      */
     private static function only(Builder $query, ?array $allowedTypes, ?array $mimeTypes = null): Builder
     {
+        if (method_exists($query->getModel(), 'scopeForAdmin')) {
+            $query->forAdmin(Filament::auth()->user());
+        }
         if ($mimeTypes !== null) {
             $query->where(function (Builder $where) use ($mimeTypes): void {
                 foreach ($mimeTypes as $type) {

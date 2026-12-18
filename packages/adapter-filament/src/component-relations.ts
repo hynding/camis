@@ -2,7 +2,8 @@ import type { ExpandedRelation } from "@camis/adapter-kernel";
 import type { Component, ContentType, IrDocument } from "@camis/ir-schema";
 import { constrainedTo, uniqueOn } from "./identifiers";
 import { filamentNames, snake, snakeColumn } from "./names";
-import type { ForeignKeyColumn, RelationMethod } from "./relations";
+import type { RelationPickers } from "./components";
+import { ADMIN_READABLE, type ForeignKeyColumn, type RelationMethod } from "./relations";
 
 const studlySegment = (segment: string): string =>
   segment.charAt(0).toUpperCase() + segment.slice(1);
@@ -153,13 +154,13 @@ return new class extends Migration
  */
 export const componentRelationPicker = (
   r: ComponentRelation,
-  versioned: ReadonlySet<string>,
-  localized: ReadonlySet<string>,
+  { versioned, localized, adminScoped }: Omit<RelationPickers, "locale">,
   locale: string | null,
 ): string => {
   const main = r.target.fields.find((f) => f.type === "string");
   const label = main === undefined ? "id" : snakeColumn(main.name);
   const narrow = [
+    ...(adminScoped.has(r.target.name) ? [ADMIN_READABLE] : []),
     ...(versioned.has(r.target.name) ? ["->whereNull('published_at')"] : []),
     ...(localized.has(r.target.name)
       ? [
@@ -184,12 +185,12 @@ export const componentRelationPicker = (
  */
 export const componentRelationOptions = (
   r: ComponentRelation,
-  versioned: ReadonlySet<string>,
-  localized: ReadonlySet<string>,
+  { versioned, localized, adminScoped }: Omit<RelationPickers, "locale">,
 ): string => {
   const main = r.target.fields.find((f) => f.type === "string");
   const label = main === undefined ? "id" : snakeColumn(main.name);
   const narrow = [
+    ...(adminScoped.has(r.target.name) ? [ADMIN_READABLE] : []),
     ...(versioned.has(r.target.name) ? ["->whereNull('published_at')"] : []),
     ...(localized.has(r.target.name)
       ? [

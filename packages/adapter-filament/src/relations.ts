@@ -100,6 +100,8 @@ export interface AdminRelation {
   kind: RelationKind;
   /** The target keeps drafts, which links go through, so a filter offers its drafts only. */
   drafts: boolean;
+  /** An admin role reads the target only under a condition: a filter offers what it reads. */
+  scoped: boolean;
 }
 
 export interface ResolvedRelations {
@@ -144,16 +146,25 @@ export const oneToManyKeyColumn = (owner: string, field: RelationField): string 
   `${snakeColumn(field.inverse ?? snake(owner))}_id`;
 
 /**
- * Admin pickers offer the rows a link may hold: a draft-and-publish target's drafts, which every
- * link goes through, and a localized target's rows in the record's locale (the default locale,
- * from a type that is not localized).
+ * The rows an admin account may read of a type some admin role reads under a condition: its
+ * model's forAdmin scope, which the Content Manager lists through. A picker offering more would
+ * show the titles of entries the account may not open, and link to them.
+ */
+export const ADMIN_READABLE = "->forAdmin(\\Filament\\Facades\\Filament::auth()->user())";
+
+/**
+ * Admin pickers offer the rows a link may hold, of those the account reads (`targetScoped`): a
+ * draft-and-publish target's drafts, which every link goes through, and a localized target's rows
+ * in the record's locale (the default locale, from a type that is not localized).
  */
 const pickable = (
   targetVersioned: boolean,
   targetLocalized: boolean,
   sourceLocalized: boolean,
+  targetScoped: boolean,
 ): string => {
   const narrow = [
+    ...(targetScoped ? [ADMIN_READABLE] : []),
     ...(targetVersioned ? ["->whereNull('published_at')"] : []),
     ...(targetLocalized
       ? [
@@ -213,17 +224,24 @@ const inversePicker = (
  * `versioned` names the draft-and-publish content types: their published versions come and go
  * (unpublish deletes one), so a nullable foreign key to such a row unlinks rather than blocks.
  * `linkOrder` says the pivots keep Strapi's link order (the Strapi API style's `*_ord` columns).
+ * `adminScoped` names the types an admin role reads under a condition (`adminScopedTypes`).
  */
 export const resolveRelations = (
   doc: IrDocument,
   versioned: ReadonlySet<string> = new Set(),
   localized: ReadonlySet<string> = new Set(),
   linkOrder = false,
+  adminScoped: ReadonlySet<string> = new Set(),
 ): ResolvedRelations => {
   // A to-one or a pivot to a row whose version or locale can go away unlinks rather than blocks.
   const removable = (name: string): boolean => versioned.has(name) || localized.has(name);
   const picker = (target: string, source: string): string =>
-    pickable(versioned.has(target), localized.has(target), localized.has(source));
+    pickable(
+      versioned.has(target),
+      localized.has(target),
+      localized.has(source),
+      adminScoped.has(target),
+    );
   const out: ResolvedRelations = {
     methods: new Map(),
     formFields: new Map(),
@@ -271,6 +289,7 @@ export const resolveRelations = (
       multiple,
       kind,
       drafts: versioned.has(rows),
+      scoped: adminScoped.has(rows),
     });
   };
 
@@ -314,6 +333,7 @@ export const resolveRelations = (
           multiple: false,
           kind,
           drafts: versioned.has(target),
+          scoped: adminScoped.has(target),
         });
         if (f.inverse !== undefined) {
           push(
@@ -357,6 +377,7 @@ export const resolveRelations = (
             multiple: false,
             kind: "manyToOne",
             drafts: versioned.has(owner),
+            scoped: adminScoped.has(owner),
           });
         }
       } else {
@@ -394,6 +415,7 @@ export const resolveRelations = (
           multiple: true,
           kind,
           drafts: versioned.has(target),
+          scoped: adminScoped.has(target),
         });
         if (f.inverse !== undefined) {
           push(
@@ -421,6 +443,7 @@ export const resolveRelations = (
             multiple: true,
             kind,
             drafts: versioned.has(owner),
+            scoped: adminScoped.has(owner),
           });
         }
         if (!seenPivot.has(pivot)) {

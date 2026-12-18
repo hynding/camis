@@ -334,8 +334,7 @@ export const repeaterComponent = (
   const pad = "    ".repeat(depth - 1);
   const fields = childFields(child, {
     media: (m) => `MediaPicker::make('${m.method}', ${mediaPickerArguments(m)})`,
-    relation: (r) =>
-      componentRelationPicker(r, pickers.versioned, pickers.localized, pickers.locale(depth)),
+    relation: (r) => componentRelationPicker(r, pickers, pickers.locale(depth)),
     child: (_, i) => nested[i]!.component,
   });
   // On the Strapi-style admin the item's own view lays its fields out.
@@ -379,6 +378,8 @@ export const childFields = (
 export interface RelationPickers {
   versioned: ReadonlySet<string>;
   localized: ReadonlySet<string>;
+  /** The types an admin role reads under a condition, offered through their forAdmin scope. */
+  adminScoped: ReadonlySet<string>;
   /** The record's locale field seen from `depth` repeaters down, or null when it keeps none. */
   locale: (depth: number) => string | null;
 }
@@ -386,6 +387,7 @@ export interface RelationPickers {
 export const NO_PICKERS: RelationPickers = {
   versioned: new Set(),
   localized: new Set(),
+  adminScoped: new Set(),
   locale: () => null,
 };
 
@@ -394,8 +396,10 @@ export const relationPickers = (
   ct: ContentType,
   versioned: ReadonlySet<string>,
   localized: ReadonlySet<string>,
+  adminScoped: ReadonlySet<string> = new Set(),
 ): RelationPickers => ({
   versioned,
   localized,
+  adminScoped,
   locale: (depth) => (localized.has(ct.name) ? `${"../".repeat(2 * depth)}locale` : null),
 });
