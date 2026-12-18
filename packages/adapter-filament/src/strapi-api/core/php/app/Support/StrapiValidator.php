@@ -438,19 +438,73 @@ final class StrapiValidator
     /**
      * A json field's maxBytes (camis's, which Strapi has no counterpart of): the bytes of the value's
      * JSON in UTF-8, written as JavaScript's JSON.stringify writes it, so the Express target counts
-     * the same: no slash, non-ASCII character or line terminator escaped, and a whole float without
-     * its ".0". The value was decoded from the request's JSON, so it encodes.
+     * the same (the shared vectors of adapter-kernel's JSON_BYTES_VECTORS): no slash, non-ASCII
+     * character or line terminator escaped, and a number as JavaScript writes it. An object whose
+     * keys are 0, 1, ... in order decodes to a list, and is counted, and stored, as one.
      */
     private static function json(mixed $value, array $rule, array $path): array
     {
         if (! isset($rule['maxBytes'])) {
             return [];
         }
-        $encoded = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR);
 
-        return strlen($encoded) > $rule['maxBytes']
+        return strlen(self::javascriptJson($value)) > $rule['maxBytes']
             ? [self::error($path, "{path} must be at most {$rule['maxBytes']} bytes as JSON", $value)]
             : [];
+    }
+
+    /** A value decoded from JSON, written as JavaScript's JSON.stringify writes it. */
+    private static function javascriptJson(mixed $value): string
+    {
+        if (is_float($value)) {
+            return self::javascriptNumber($value);
+        }
+        if (! is_array($value)) {
+            return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR);
+        }
+        if (array_is_list($value)) {
+            return '['.implode(',', array_map(self::javascriptJson(...), $value)).']';
+        }
+        $members = [];
+        foreach ($value as $key => $inner) {
+            $members[] = self::javascriptJson((string) $key).':'.self::javascriptJson($inner);
+        }
+
+        return '{'.implode(',', $members).'}';
+    }
+
+    /**
+     * A float as JavaScript's Number toString writes it: the fewest digits that read back as it,
+     * placed as ECMAScript places them, in full from 1e-6 up to 1e21 and in exponent form beyond,
+     * a whole number with no fraction, and -0 as 0. Found by sprintf, so php.ini's
+     * serialize_precision has no say.
+     */
+    private static function javascriptNumber(float $number): string
+    {
+        if ($number == 0.0) {
+            return '0';
+        }
+        for ($precision = 0; $precision < 17; $precision++) {
+            $shortest = sprintf("%.{$precision}e", $number);
+            if ((float) $shortest === $number) {
+                break;
+            }
+        }
+        // d.ddde±x: the digits, and the exponent of the first.
+        preg_match('/^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/', $shortest, $parts);
+        [, $sign, $first] = $parts;
+        $digits = rtrim($first.($parts[3] ?? ''), '0');
+        $k = strlen($digits);
+        // The number is 0.<digits> times ten to the $n.
+        $n = (int) $parts[4] + 1;
+        $written = match (true) {
+            $k <= $n && $n <= 21 => $digits.str_repeat('0', $n - $k),
+            0 < $n && $n <= 21 => substr($digits, 0, $n).'.'.substr($digits, $n),
+            -6 < $n && $n <= 0 => '0.'.str_repeat('0', -$n).$digits,
+            default => $digits[0].($k > 1 ? '.'.substr($digits, 1) : '').'e'.($n - 1 < 0 ? '-' : '+').abs($n - 1),
+        };
+
+        return $sign.$written;
     }
 
     /**

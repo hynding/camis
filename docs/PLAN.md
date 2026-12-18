@@ -4981,10 +4981,12 @@ test; what is not fixed is reported as a gap or left to its own issue.
   condition reading a path is an error gap, an update that may move it the `apiRelationPathMove`
   downgrade. The Laravel API style reports `laravelApiCondition`.
 - **Unknown field keys and `json` bounds (100.1).** Field variants are strict: an unknown key is
-  `unknown_field_key`. `maxBytes` bounds a json value's UTF-8 JSON (JSON.stringify's form; PHP
-  encodes it with unescaped slashes, unicode and line terminators). Express (`src/values.ts`) and
-  `StrapiValidator::json` refuse it, cross-checked under PHP against Node's count; Strapi, the
-  Laravel API style and the Filament admin form report `jsonMaxBytes`.
+  `unknown_field_key`. `maxBytes` bounds a json value's UTF-8 JSON (JSON.stringify's form: no
+  slash, non-ASCII character or line terminator escaped, a number as JavaScript writes it, so 1e21
+  is `1e+21`, -0.0 is `0` and 10.0 is `10`; PHP writes it so itself rather than with json_encode).
+  Express (`src/values.ts`) and `StrapiValidator::json` refuse it, both tested against
+  adapter-kernel's shared `JSON_BYTES_VECTORS` (PHP decoding each vector's own JSON text); Strapi,
+  the Laravel API style and the Filament admin form report `jsonMaxBytes`.
 - **Upload types (100.2).** On Strapi `config/plugins.ts` sets `plugin::upload`'s `security` from
   `CAMIS_UPLOAD_ALLOWED_TYPES`/`CAMIS_UPLOAD_DENIED_TYPES`, the project's outer bound. A media
   field's `mimeTypes` (exact, or `type/*`; extensions follow from the stored type, so the IR names
