@@ -455,6 +455,29 @@ class RelationConditionsTest extends TestCase
         $this->assertSame([$bobs, $this->events['alice']->id], array_map('intval', $agenda->fresh()->blocksSlot()->orderBy('position')->pluck('event_id')->all()), 'the held item keeps its link beside a readable one');
     }
 
+    /**
+     * A duplicate copies the links the account reads and drops each to an entry it cannot read, at
+     * any depth (a to-many, a to-one, a repeatable's item, a zone's item), saying so: the copy is a
+     * new entry, which takes no link it could not pick.
+     */
+    public function test_a_duplicate_drops_the_links_to_entries_the_admin_role_cannot_read(): void
+    {
+        $this->inPanel();
+        $mine = $this->agenda('mine', $this->events['alice']);
+        Livewire::test(EditAgenda::class, ['record' => $mine->getRouteKey()])->callAction('duplicate')->assertNotified('Duplicated');
+        $copy = Agenda::query()->where('title', 'mine')->whereKeyNot($mine->getKey())->sole();
+        $this->assertSame(self::agendaLinks($mine), self::agendaLinks($copy), 'the links it reads are copied');
+
+        $theirs = $this->agenda('theirs', $this->events['bob']);
+        $before = self::agendaLinks($theirs);
+        Livewire::test(EditAgenda::class, ['record' => $theirs->getRouteKey()])
+            ->callAction('duplicate')
+            ->assertNotified('Duplicated: some links were not copied, to entries you cannot read');
+        $copy = Agenda::query()->where('title', 'theirs')->whereKeyNot($theirs->getKey())->sole();
+        $this->assertSame(['events' => [], 'slots' => [null], 'lead' => [null], 'blocks' => [null]], self::agendaLinks($copy));
+        $this->assertSame($before, self::agendaLinks($theirs), 'the original keeps its links');
+    }
+
     public function test_a_picker_takes_no_new_link_to_an_entry_the_admin_role_cannot_read(): void
     {
         $this->inPanel();
