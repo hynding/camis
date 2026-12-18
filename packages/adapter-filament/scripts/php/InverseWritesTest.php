@@ -167,7 +167,7 @@ class InverseWritesTest extends TestCase
             $this->assertSame($before, $this->where(), $what);
             $this->assertSame('Alice House', $this->properties['alice']->fresh()->name, $what);
         }
-        $this->assertArrayNotHasKey('isError', $call(['events' => ['connect' => [$this->doc('cottage')]]]));
+        $this->assertArrayNotHasKey('isError', $call(['name' => 'Alice House', 'events' => ['connect' => [$this->doc('cottage')]]]));
         $this->assertSame($this->properties['alice']->id, (int) $this->events['cottage']->fresh()->property_id);
     }
 }

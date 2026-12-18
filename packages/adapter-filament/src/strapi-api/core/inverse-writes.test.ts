@@ -24,7 +24,9 @@ describe("a link written from its inverse side", () => {
 
   it("checks the rows moved through a relation the other type holds, and only those", () => {
     const relations = file("app/Support/StrapiRelations.php");
-    expect(relations).toContain("if (($relation['holder'] ?? 'self') !== 'target' || ");
+    expect(relations).toContain(
+      "return ($relation['holder'] ?? 'self') === 'target' && in_array($relation['kind'], ['hasMany', 'hasOne', 'belongsToMany'], true);",
+    );
     expect(relations).toContain("throw new StrapiError(403, 'ForbiddenError', 'Forbidden');");
     expect(file("app/Support/StrapiMcpContentManager.php")).toContain(
       "StrapiRelations::link($row, $links, $this->owner);",
