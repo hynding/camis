@@ -1,3 +1,5 @@
+import { emitDeploy } from "./deploy";
+import { ADMIN_ROLES_DEPLOY } from "./permissions/admin-roles-deploy";
 import {
   buildManifest,
   createOnlyFieldGaps,
@@ -19,6 +21,7 @@ import { emitRouteHookFiles, routerConfig } from "./hooks/route-hooks";
 import { emitEndpointFiles } from "./hooks/endpoints";
 import {
   emitEndpointGuardFiles,
+  endpointGuardsDeploy,
   endpointGuardGaps,
   endpointGuardMiddlewares,
 } from "./hooks/endpoint-guards";
@@ -181,6 +184,10 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitRouteHookFiles(doc),
       ...emitEndpointFiles(doc),
       ...emitEndpointGuardFiles(doc),
+      ...emitDeploy([
+        endpointGuardsDeploy(doc),
+        ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
+      ]),
       ...emitScheduleFiles(doc),
       ...aiGenFiles,
     ];

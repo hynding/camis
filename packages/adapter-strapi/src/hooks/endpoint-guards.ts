@@ -556,10 +556,7 @@ ${GUARDS_RUNTIME}`);
 const REST_PREFIX = "/api";
 
 /** What an operator deploying the project needs to know of its guarded endpoints. */
-const deploy = (guarded: Endpoint[]): string => `<!-- @camis:generated — do not edit -->
-# Deploying this camis-generated Strapi project
-
-## Endpoint guards
+const deploy = (guarded: Endpoint[]): string => `## Endpoint guards
 
 These endpoints' declared guards are checked by two global middlewares in
 \`config/middlewares.ts\`: \`global::${ENDPOINT_CORS_MIDDLEWARE}\` (ahead of \`strapi::cors\`)
@@ -618,14 +615,19 @@ processed, while the middlewares listed ahead of the camis ones keep requests in
 middleware or route runs.
 `;
 
-/** The global middlewares, and DEPLOY.md, a project's guarded endpoints need; none without. */
+/** DEPLOY.md's section on a project's guarded endpoints; none without. */
+export const endpointGuardsDeploy = (doc: IrDocument): string | undefined => {
+  const guarded = guardedEndpoints(doc);
+  return guarded.length === 0 ? undefined : deploy(guarded);
+};
+
+/** The global middlewares a project's guarded endpoints need; none without. */
 export const emitEndpointGuardFiles = (doc: IrDocument): GeneratedFile[] => {
   const guarded = guardedEndpoints(doc);
   const crossOrigin = guarded.filter(answersOtherOrigins);
   const checks = guarded.filter(checked);
   if (guarded.length === 0) return [];
   return [
-    { path: "DEPLOY.md", content: deploy(guarded) },
     ...(crossOrigin.length === 0
       ? []
       : [
