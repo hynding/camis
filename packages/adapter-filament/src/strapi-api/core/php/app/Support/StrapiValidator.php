@@ -6,6 +6,8 @@ namespace App\Support;
 
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
+use stdClass;
 
 final class StrapiValidator
 {
@@ -48,6 +50,7 @@ final class StrapiValidator
             'draft' => $draft,
             'unique' => $unique,
             'strict' => (bool) config('camis.documents.strict_relations', true),
+            'sent' => self::sentData(),
         ];
         $errors = [];
         self::object($data, $rules, [], $context, null, $errors);
@@ -311,7 +314,7 @@ final class StrapiValidator
             $type === 'biginteger' => self::bigInteger($value, $path, $unique),
             $type === 'boolean' => self::boolean($value, $path),
             $type === 'blocks' => self::blocks($value, $path),
-            $type === 'json' => self::json($value, $rule, $path),
+            $type === 'json' => self::finite($value, $path) ?? self::json(self::sentAt($context['sent'], $path) ?? $value, $rule, $path),
             in_array($type, ['date', 'time', 'datetime', 'timestamp'], true) => $unique($value),
             default => [],
         });
@@ -436,11 +439,70 @@ final class StrapiValidator
     }
 
     /**
+     * The data of the request being validated, decoded with its objects kept (stdClass), which a
+     * json field is counted from: decoded to arrays, an object keyed 0, 1, ... reads as a list.
+     * Null outside a JSON request (the data then counts as given).
+     */
+    private static function sentData(): mixed
+    {
+        $request = function_exists('app') && app()->bound('request') ? app('request') : null;
+        if (! $request instanceof Request || ! $request->isJson()) {
+            return null;
+        }
+        $body = json_decode($request->getContent());
+
+        return $body instanceof stdClass && property_exists($body, 'data') ? $body->data : null;
+    }
+
+    /**
+     * The value at $path in the data sent (an object's member, or a list's item), or null where
+     * the data sent holds none there.
+     *
+     * @param  list<string>  $path
+     */
+    private static function sentAt(mixed $sent, array $path): mixed
+    {
+        foreach ($path as $segment) {
+            $sent = match (true) {
+                $sent instanceof stdClass && property_exists($sent, $segment) => $sent->{$segment},
+                is_array($sent) && ctype_digit($segment) && array_key_exists((int) $segment, $sent) => $sent[(int) $segment],
+                default => null,
+            };
+        }
+
+        return $sent;
+    }
+
+    /**
+     * A number past a double (1e400 decodes to INF) is no JSON a column can store: JavaScript would
+     * write it as null, so the value is refused rather than stored changed. Its value is left out of
+     * the error, whose own JSON could not hold it either.
+     *
+     * @param  list<string>  $path
+     */
+    private static function finite(mixed $value, array $path): ?array
+    {
+        return self::holdsFiniteNumbers($value)
+            ? null
+            : [self::failure($path, self::label($path).' must hold finite numbers only')];
+    }
+
+    private static function holdsFiniteNumbers(mixed $value): bool
+    {
+        return match (true) {
+            is_float($value) => is_finite($value),
+            is_array($value) => array_filter($value, fn (mixed $member): bool => ! self::holdsFiniteNumbers($member)) === [],
+            default => true,
+        };
+    }
+
+    /**
      * A json field's maxBytes (camis's, which Strapi has no counterpart of): the bytes of the value's
      * JSON in UTF-8, written as JavaScript's JSON.stringify writes it, so the Express target counts
      * the same (the shared vectors of adapter-kernel's JSON_BYTES_VECTORS): no slash, non-ASCII
-     * character or line terminator escaped, and a number as JavaScript writes it. An object whose
-     * keys are 0, 1, ... in order decodes to a list, and is counted, and stored, as one.
+     * character or line terminator escaped, a number as JavaScript writes it (null for one past a
+     * double), and an object (stdClass, as the body sent it) as an object even where its keys run
+     * 0, 1, ....
      */
     private static function json(mixed $value, array $rule, array $path): array
     {
@@ -459,28 +521,42 @@ final class StrapiValidator
         if (is_float($value)) {
             return self::javascriptNumber($value);
         }
+        if ($value instanceof stdClass) {
+            return self::javascriptObject(get_object_vars($value));
+        }
         if (! is_array($value)) {
             return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR);
         }
         if (array_is_list($value)) {
             return '['.implode(',', array_map(self::javascriptJson(...), $value)).']';
         }
-        $members = [];
-        foreach ($value as $key => $inner) {
-            $members[] = self::javascriptJson((string) $key).':'.self::javascriptJson($inner);
+
+        return self::javascriptObject($value);
+    }
+
+    /** @param  array<array-key, mixed>  $members */
+    private static function javascriptObject(array $members): string
+    {
+        $written = [];
+        foreach ($members as $key => $inner) {
+            $written[] = self::javascriptJson((string) $key).':'.self::javascriptJson($inner);
         }
 
-        return '{'.implode(',', $members).'}';
+        return '{'.implode(',', $written).'}';
     }
 
     /**
      * A float as JavaScript's Number toString writes it: the fewest digits that read back as it,
      * placed as ECMAScript places them, in full from 1e-6 up to 1e21 and in exponent form beyond,
-     * a whole number with no fraction, and -0 as 0. Found by sprintf, so php.ini's
+     * a whole number with no fraction, -0 as 0, and one past a double as JSON.stringify writes it
+     * (null). Found by sprintf, so php.ini's
      * serialize_precision has no say.
      */
     private static function javascriptNumber(float $number): string
     {
+        if (! is_finite($number)) {
+            return 'null';
+        }
         if ($number == 0.0) {
             return '0';
         }
