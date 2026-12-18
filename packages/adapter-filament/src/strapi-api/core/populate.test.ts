@@ -246,7 +246,7 @@ describe("controllers render through populate and write relations", () => {
     expect(book).toContain(
       "$links = StrapiRelations::read((array) $request->input('data', []), BookSerializer::FIELDS, $request->user());",
     );
-    expect(book).toContain("StrapiRelations::link($m, $links);");
+    expect(book).toContain("StrapiRelations::link($m, $links, $request->user());");
   });
   it("lets list filters and sort reach relations as the caller", () => {
     expect(book).toContain(

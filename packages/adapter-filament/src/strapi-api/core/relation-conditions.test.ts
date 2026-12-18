@@ -169,7 +169,7 @@ describe("a relation path condition on the Filament target", () => {
     );
     const update = controller.slice(controller.indexOf("public function update"));
     const body = update.slice(0, update.indexOf("public function", 10));
-    const written = body.indexOf("StrapiRelations::link($m, $links);");
+    const written = body.indexOf("StrapiRelations::link($m, $links, $request->user());");
     expect(written).toBeGreaterThan(-1);
     expect(body.indexOf("$this->authorize('update', $m);", written)).toBeGreaterThan(written);
   });
@@ -180,7 +180,7 @@ describe("a relation path condition on the Filament target", () => {
     );
     const update = controller.slice(controller.indexOf("public function update"));
     const body = update.slice(0, update.indexOf("public function", 10));
-    const written = body.indexOf("StrapiRelations::link($m, $links);");
+    const written = body.indexOf("StrapiRelations::link($m, $links, $request->user());");
     expect(written).toBeGreaterThan(-1);
     expect(body.indexOf("$this->authorize('update', $m);", written)).toBeGreaterThan(written);
   });
