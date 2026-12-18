@@ -7,6 +7,8 @@ namespace App\Support;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Gate;
 
 final class StrapiRelations
 {
@@ -198,8 +200,17 @@ final class StrapiRelations
         }
     }
 
-    /** Pivot rows and the other side's foreign keys: written once the row has its id. */
-    public static function link(Model $row, array $links): void
+    /**
+     * Pivot rows and the other side's foreign keys: written once the row has its id. A link written
+     * through a relation the other type holds (a one-to-many's many, a one-to-one's inverse, a
+     * many-to-many the other type declares) changes that type's rows, so it is an update of each
+     * row it links or unlinks (one a one-to-one displaces included): $writer must be allowed it
+     * on the row before the write and as written, or nothing is written (403). This goes further
+     * than Strapi, which links from the inverse side unchecked. A link the row itself holds (its
+     * own keys, pivots it declares, its polymorphic links) is an update of the row alone, which
+     * its write checks.
+     */
+    public static function link(Model $row, array $links, ?Authenticatable $writer = null): void
     {
         foreach ($links as $link) {
             $relation = $link['relation'];
@@ -223,21 +234,71 @@ final class StrapiRelations
             if (($link['fresh'] ?? false) && $link['set'] === null) {
                 $link['set'] = self::many([], $link);
             }
-            if (($relation['order'] ?? null) !== null) {
-                StrapiLinkOrder::write($row, $eloquent, $link);
-
-                continue;
-            }
             $current = array_map('intval', $eloquent->pluck($eloquent->getRelated()->getQualifiedKeyName())->all());
             $wanted = in_array($relation['kind'], ['hasOne', 'mediaOne'], true)
                 ? array_values(array_filter([self::single($current[0] ?? null, $link)]))
                 : self::many($current, $link);
-            if ($media) {
-                $eloquent->sync(self::ordered($wanted));
-            } elseif ($relation['kind'] === 'belongsToMany') {
-                $eloquent->sync($wanted);
+            $moved = self::heldByTarget($relation) ? self::moved($current, $wanted) : [];
+            self::mayUpdate($relation, $moved, $writer);
+            if (($relation['order'] ?? null) !== null) {
+                StrapiLinkOrder::write($row, $eloquent, $link);
             } else {
-                self::moveForeignKeys($row, $relation, $current, $wanted);
+                self::sync($row, $relation, $eloquent, $current, $wanted, $media);
+            }
+            self::mayUpdate($relation, $moved, $writer);
+        }
+    }
+
+    /**
+     * @param list<int> $current
+     * @param list<int> $wanted
+     */
+    private static function sync(Model $row, array $relation, Relation $eloquent, array $current, array $wanted, bool $media): void
+    {
+        if ($media) {
+            $eloquent->sync(self::ordered($wanted));
+        } elseif ($relation['kind'] === 'belongsToMany') {
+            $eloquent->sync($wanted);
+        } else {
+            self::moveForeignKeys($row, $relation, $current, $wanted);
+        }
+    }
+
+    /** Whether the other type holds the link: its rows' keys, or a pivot it declares. */
+    private static function heldByTarget(array $relation): bool
+    {
+        return ($relation['holder'] ?? 'self') === 'target' && in_array($relation['kind'], ['hasMany', 'hasOne', 'belongsToMany'], true);
+    }
+
+    /**
+     * The rows a write links or unlinks.
+     *
+     * @param list<int> $current
+     * @param list<int> $wanted
+     * @return list<int>
+     */
+    private static function moved(array $current, array $wanted): array
+    {
+        return array_values(array_unique([...array_diff($current, $wanted), ...array_diff($wanted, $current)]));
+    }
+
+    /**
+     * Refuses (403) unless $writer may update each row, as it is now. A type with no policy (a
+     * project without roles), or none deciding updates, has nothing to decide on a row.
+     *
+     * @param list<int> $keys
+     */
+    private static function mayUpdate(array $relation, array $keys, ?Authenticatable $writer): void
+    {
+        $model = $relation['model'];
+        $policy = $keys === [] ? null : Gate::getPolicyFor($model);
+        if ($policy === null || ! method_exists($policy, 'update')) {
+            return;
+        }
+        $gate = Gate::forUser($writer);
+        foreach ($model::query()->whereKey($keys)->get() as $target) {
+            if ($gate->denies('update', $target)) {
+                throw new StrapiError(403, 'ForbiddenError', 'Forbidden');
             }
         }
     }

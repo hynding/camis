@@ -198,6 +198,8 @@ const laravelParts = (spec: ControllerSpec): ControllerParts => {
   const S = `${M}Serializer`;
   // The caller whose grants reach a relation's target; none in a project without roles.
   const viewer = secured ? "$request->user()" : "null";
+  // The caller each row a link moves on the other type's side is checked as.
+  const writer = secured ? ", $request->user()" : "";
   // syncChildren deletes the existing child rows before re-inserting them, so a failing insert
   // outside a transaction would leave the parent persisted with its children gone. The row, its
   // children and its relation links must commit or roll back together.
@@ -206,11 +208,11 @@ const laravelParts = (spec: ControllerSpec): ControllerParts => {
     indent: string = STMT,
     ability: "store" | "update" = "store",
   ): string =>
-    `${indent}DB::transaction(function () use ($m, $wire, $links): void {
+    `${indent}DB::transaction(function () use ($m, $wire, $links${secured ? ", $request" : ""}): void {
 ${indent}    ${fill}StrapiRelations::associate($m, $links);
 ${indent}    $m->save();
 ${indent}    ${S}::syncChildren($m, $wire['children']);
-${indent}    StrapiRelations::link($m, $links);
+${indent}    StrapiRelations::link($m, $links${writer});
 ${writtenCheck(spec, ability, indent)}${indent}});`;
   const readLinks = `${STMT}$links = StrapiRelations::read(${LINK_DATA}, ${S}::FIELDS, ${viewer}${assignedArg(spec.assigns)});${itemLinks(shape, viewer)}`;
   const auth = authLine(secured);
@@ -305,6 +307,7 @@ const documentParts = (
   const versioned = shape.draftPublish;
   const localized = shape.localized;
   const viewer = secured ? "$request->user()" : "null";
+  const writer = secured ? ", $request->user()" : "";
   const auth = authLine(secured);
   const assign = spec.assigns
     .map((name) => `${STMT}$m->${snakeColumn(name)}_id = $request->user()?->id;`)
@@ -324,11 +327,11 @@ ${STMT}    }
   const persist = (
     fill: string,
     ability: "store" | "update" = "store",
-  ): string => `${STMT}$m = DB::transaction(function () use (${versioned ? "$request, " : ""}$m, $wire, $links): ${M} {
+  ): string => `${STMT}$m = DB::transaction(function () use (${versioned || secured ? "$request, " : ""}$m, $wire, $links): ${M} {
 ${fill}${STMT}    StrapiRelations::associate($m, $links);
 ${STMT}    $m->save();
 ${STMT}    ${S}::syncChildren($m, $wire['children']);
-${STMT}    StrapiRelations::link($m, $links);
+${STMT}    StrapiRelations::link($m, $links${writer});
 ${writtenCheck(spec, ability, STMT)}${publish}${STMT}    return $m;
 ${STMT}});`;
   const lookup = versioned

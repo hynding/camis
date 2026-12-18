@@ -109,7 +109,7 @@ final class StrapiMcpContentManager
             StrapiRelations::associate($row, $links);
             $row->save();
             $serializer::syncChildren($row, $wire['children']);
-            StrapiRelations::link($row, $links);
+            StrapiRelations::link($row, $links, $this->owner);
             $this->allow('store', $row);
 
             return $row;
@@ -453,7 +453,7 @@ final class StrapiMcpContentManager
             StrapiRelations::associate($row, $links);
             $row->save();
             $serializer::syncChildren($row, $wire['children']);
-            StrapiRelations::link($row, $links);
+            StrapiRelations::link($row, $links, $this->owner);
             $this->allow('update', $row);
         });
 

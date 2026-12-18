@@ -75,11 +75,11 @@ class NoteApiController extends Controller
         $links = StrapiRelations::read((array) $request->input('data', []), NoteSerializer::FIELDS, $request->user(), assigned: ['owner']);
         $m = new Note($wire['columns']);
         $m->owner_id = $request->user()?->id;
-        DB::transaction(function () use ($m, $wire, $links): void {
+        DB::transaction(function () use ($m, $wire, $links, $request): void {
             StrapiRelations::associate($m, $links);
             $m->save();
             NoteSerializer::syncChildren($m, $wire['children']);
-            StrapiRelations::link($m, $links);
+            StrapiRelations::link($m, $links, $request->user());
         });
 
         return response()->json(['data' => $this->wire($request, $m->fresh()), 'meta' => new \stdClass()], 201);
@@ -99,12 +99,12 @@ class NoteApiController extends Controller
         $m = $this->scoped($request)->where(self::KEY, $key)->first();
         if ($m !== null && Gate::allows('view', $m)) {
             $this->authorize('update', $m);
-            DB::transaction(function () use ($m, $wire, $links): void {
+            DB::transaction(function () use ($m, $wire, $links, $request): void {
                 $m->fill($wire['columns']);
                 StrapiRelations::associate($m, $links);
                 $m->save();
                 NoteSerializer::syncChildren($m, $wire['children']);
-                StrapiRelations::link($m, $links);
+                StrapiRelations::link($m, $links, $request->user());
             });
 
             return response()->json(['data' => $this->wire($request, $m->fresh()), 'meta' => new \stdClass()]);
@@ -117,11 +117,11 @@ class NoteApiController extends Controller
         $m = new Note($wire['columns']);
         $m->{self::KEY} = $key;
         $m->owner_id = $request->user()?->id;
-        DB::transaction(function () use ($m, $wire, $links): void {
+        DB::transaction(function () use ($m, $wire, $links, $request): void {
             StrapiRelations::associate($m, $links);
             $m->save();
             NoteSerializer::syncChildren($m, $wire['children']);
-            StrapiRelations::link($m, $links);
+            StrapiRelations::link($m, $links, $request->user());
         });
 
         return response()->json(['data' => $this->wire($request, $m->fresh()), 'meta' => new \stdClass()], 200);
