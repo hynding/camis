@@ -265,6 +265,34 @@ describe("generated bootstrap boots", () => {
     expect(stored.warnings ?? []).toEqual([]);
   });
 
+  // An IR role named as one of Strapi's own (Editor, Author) maps onto it, whose default rows no
+  // boot recorded: camis cannot tell them from an earlier camis's seeds, and never adopts them, so
+  // it names them for the operator once, and again only when they change, not on every boot.
+  it("names the unclaimed rows of a role carrying a code once, and again only when they change", async () => {
+    const stored = upgraded(new Map([["editor", "strapi-editor"]]));
+    await runBootstrap(twoConditions(1, 2), stored);
+    expect(stored.warnings).toHaveLength(1);
+    const [warning] = stored.warnings!;
+    expect(warning).toContain('admin role "editor"');
+    expect(warning).toContain("carries a code");
+    expect(warning).toContain('["plugin::content-manager.explorer.read","api::note.note",{},[]]');
+    expect(warning).not.toContain("CAMIS_ADOPT_ADMIN_PERMISSIONS");
+    stored.warnings = [];
+    await runBootstrap(twoConditions(1, 2), stored);
+    expect(stored.warnings).toEqual([]);
+    stored.permissions.push({
+      id: 2,
+      role: 7,
+      action: "plugin::content-manager.explorer.delete",
+      subject: "api::note.note",
+      properties: {},
+      conditions: [],
+    });
+    await runBootstrap(twoConditions(1, 2), stored);
+    expect(stored.warnings).toHaveLength(1);
+    expect(stored.warnings![0]).toContain("explorer.delete");
+  });
+
   it("adopts no row of a role Strapi or an administrator made, which carries a code", async () => {
     const stored = upgraded(new Map([["editor", "strapi-editor"]]));
     await runBootstrap(twoConditions(1, 2), stored, { CAMIS_ADOPT_ADMIN_PERMISSIONS: "true" });

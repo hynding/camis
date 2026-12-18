@@ -19,12 +19,26 @@ describe("DEPLOY.md of a project seeding admin roles", () => {
       "`CAMIS_ADOPT_ADMIN_PERMISSIONS=true`",
       "read once at boot",
       "holds permissions the IR does not grant and camis did not record seeding",
-      "a role Strapi or an administrator made, which carries a code, is never adopted",
       "an administrator's own rows on a role camis made are revoked too",
       "Upgrading",
+      // What makes a role camis's: no code, which Strapi's role service always sets, so a role a
+      // seed script or plugin wrote straight to the database would be adopted too.
+      "A role camis made is one with no `code`",
+      "Strapi's role service always sets one",
+      "a seed script or a plugin",
+      "Review the boot's warning before",
+      "named once, and again only when they change",
     ])
       expect(prose).toContain(statement);
     for (const line of deploy(true)!.split("\n")) expect(line.length).toBeLessThanOrEqual(100);
+  });
+
+  // Every role of the IR is seeded as an admin role (Strapi's admin keeps a copy of each, whose
+  // permissions the bootstrap reconciles), so a project with roles, admin or not, has the section.
+  it("is written for every project with roles, as each is seeded as an admin role", () => {
+    const prose = deploy(true)!.replace(/\s+/g, " ");
+    expect(someConditionsBundle.roles.every((r) => r.admin !== true)).toBe(true);
+    expect(prose).toContain("each role of the IR as an admin role");
   });
 
   it("is not written for a project with no roles and no guarded endpoint", () => {
