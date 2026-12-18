@@ -14,6 +14,7 @@ import { jsonObjectsBundle } from "../src/strapi-api/__fixtures__/json-objects";
 import { onDeleteBundle } from "../src/strapi-api/__fixtures__/on-delete";
 import { mediaTypesBundle } from "../src/strapi-api/__fixtures__/media-types";
 import { relationConditionsBundle } from "../src/strapi-api/__fixtures__/relation-conditions";
+import { inverseWritesBundle } from "../src/strapi-api/__fixtures__/inverse-writes";
 import { morphRelationsBundle } from "../src/strapi-api/__fixtures__/morph-relations";
 import { storageBundle } from "../src/strapi-api/storage/__fixtures__/storage";
 import { decimalsBundle } from "../src/__fixtures__/decimals";
@@ -39,6 +40,7 @@ const BUNDLES = {
   "account-deletion": { bundle: accountDeletionBundle, projectName: "diary" },
   "json-objects": { bundle: jsonObjectsBundle, projectName: "boards" },
   "relation-conditions": { bundle: relationConditionsBundle, projectName: "estates" },
+  "inverse-writes": { bundle: inverseWritesBundle, projectName: "estates" },
   "on-delete": { bundle: onDeleteBundle, projectName: "estates" },
   "media-types": { bundle: mediaTypesBundle, projectName: "claims" },
 } as const;
@@ -50,7 +52,7 @@ if (
   (bundle !== undefined && (own === undefined || style !== "strapi" || storage !== undefined))
 ) {
   console.error(
-    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|null-clears|account-deletion|json-objects|relation-conditions|on-delete|media-types]]",
+    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|on-delete|media-types]]",
   );
   process.exit(1);
 }

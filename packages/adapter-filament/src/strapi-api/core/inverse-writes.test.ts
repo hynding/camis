@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import type { GeneratedFile } from "@camis/adapter-kernel";
+import { filamentAdapter } from "../../generate";
+import { inverseWritesBundle } from "../__fixtures__/inverse-writes";
+
+const file = (path: string): string =>
+  filamentAdapter
+    .generate(inverseWritesBundle, { apiStyle: "strapi", projectName: "estates", graphql: true })
+    .files.find((f: GeneratedFile) => f.path === path)?.content ?? "";
+
+// A link written from the side that holds no key is an update of each row it moves: StrapiRelations
+// checks it as the writer (the REST caller, which GraphQL's mutations run as through the same
+// controllers, or the MCP tool's owner) before the write and on the row as written.
+describe("a link written from its inverse side", () => {
+  it("is linked as the caller on every REST write, so each row it moves is checked", () => {
+    for (const model of ["Property", "Event"]) {
+      const controller = file(`app/Http/Controllers/Api/Generated/${model}ApiController.php`);
+      const writes = controller.match(/StrapiRelations::link\([^)]*\)\)?;/g) ?? [];
+      expect(writes.length, model).toBeGreaterThan(0);
+      for (const write of writes)
+        expect(write).toBe("StrapiRelations::link($m, $links, $request->user());");
+    }
+  });
+
+  it("checks the rows moved through a relation the other type holds, and only those", () => {
+    const relations = file("app/Support/StrapiRelations.php");
+    expect(relations).toContain("if (($relation['holder'] ?? 'self') !== 'target' || ");
+    expect(relations).toContain("throw new StrapiError(403, 'ForbiddenError', 'Forbidden');");
+    expect(file("app/Support/StrapiMcpContentManager.php")).toContain(
+      "StrapiRelations::link($row, $links, $this->owner);",
+    );
+  });
+
+  it("is written by GraphQL through the REST controllers", () => {
+    expect(file("app/GraphQL/StrapiGraphql.php")).toContain(
+      "$response = app($controller)->{$method}($inner, ...$arguments);",
+    );
+  });
+});
