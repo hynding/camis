@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\Agendas\Pages\CreateAgenda;
+use App\Filament\Resources\Agendas\Pages\EditAgenda;
 use App\Filament\Resources\Bookings\Pages\CreateBooking;
+use App\Filament\Resources\Bookings\Pages\EditBooking;
+use App\Filament\Resources\Properties\Pages\EditProperty;
 use App\Filament\Resources\Events\Pages\CreateEvent;
 use App\Filament\Resources\Events\Pages\EditEvent;
 use App\Models\AdminUser;
+use App\Models\Agenda;
 use App\Models\Booking;
 use App\Models\Event;
 use App\Models\Property;
@@ -360,5 +365,128 @@ class RelationConditionsTest extends TestCase
             ->call('create')
             ->assertHasNoFormErrors();
         $this->assertSame($this->events['alice']->id, Booking::query()->sole()->event_id);
+    }
+
+    /** The steward signed in to the admin panel. */
+    private function inPanel(): void
+    {
+        $this->actingAs($this->steward(), 'admin');
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+    }
+
+    /** An agenda linking $event in each of its pickers: to-many, a repeatable's item, its single component and a zone's item. */
+    private function agenda(string $title, Event $event): Agenda
+    {
+        $agenda = Agenda::forceCreate(['title' => $title, 'lead_label' => 'lead', 'lead_event_id' => $event->id]);
+        $agenda->events()->attach($event->id);
+        $agenda->slots()->create(['label' => 'slot', 'event_id' => $event->id]);
+        $agenda->blocksSlot()->create(['position' => 0, 'label' => 'block', 'event_id' => $event->id]);
+
+        return $agenda;
+    }
+
+    /** @return array<string, list<int|string|null>> what each of the agenda's pickers links */
+    private static function agendaLinks(Agenda $agenda): array
+    {
+        $agenda = $agenda->fresh();
+
+        return [
+            'events' => $agenda->events()->pluck('events.id')->all(),
+            'slots' => $agenda->slots()->pluck('event_id')->all(),
+            'lead' => [$agenda->lead_event_id],
+            'blocks' => $agenda->blocksSlot()->pluck('event_id')->all(),
+        ];
+    }
+
+    public function test_an_entry_linked_to_one_the_admin_role_cannot_read_saves_unchanged_without_naming_it(): void
+    {
+        $this->inPanel();
+        $bobs = $this->events['bob'];
+
+        $booking = Booking::forceCreate(['note' => 'theirs', 'event_id' => $bobs->id]);
+        $page = Livewire::test(EditBooking::class, ['record' => $booking->getRouteKey()]);
+        $page->assertDontSee('bob open day');
+        $this->assertSame('An entry you cannot read', $page->instance()->form->getFlatFields()['event_id']->getOptionLabel());
+        $page->fillForm(['note' => 'renamed'])->call('save')->assertHasNoFormErrors();
+        $this->assertSame(['renamed', $bobs->id], [$booking->fresh()->note, $booking->fresh()->event_id], 'the forward link is kept');
+
+        $agenda = $this->agenda('theirs', $bobs);
+        $before = self::agendaLinks($agenda);
+        Livewire::test(EditAgenda::class, ['record' => $agenda->getRouteKey()])
+            ->assertDontSee('bob open day')
+            ->fillForm(['title' => 'renamed'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+        $this->assertSame('renamed', $agenda->fresh()->title);
+        $this->assertSame($before, self::agendaLinks($agenda), 'the to-many, component and zone links are kept');
+
+        Livewire::test(EditProperty::class, ['record' => $this->properties['bob']->getRouteKey()])
+            ->assertDontSee('bob open day')
+            ->fillForm(['name' => 'Bob Home'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+        $this->assertSame(['Bob Home', $this->properties['bob']->id], [$this->properties['bob']->fresh()->name, $bobs->fresh()->property_id], 'the inverse link is kept');
+    }
+
+    public function test_a_picker_takes_no_new_link_to_an_entry_the_admin_role_cannot_read(): void
+    {
+        $this->inPanel();
+        $bobs = $this->events['bob']->id;
+
+        $booking = Booking::forceCreate(['note' => 'mine', 'event_id' => null]);
+        Livewire::test(EditBooking::class, ['record' => $booking->getRouteKey()])
+            ->fillForm(['event_id' => $bobs])->call('save')->assertHasFormErrors(['event_id']);
+        $this->assertNull($booking->fresh()->event_id);
+
+        $agenda = $this->agenda('mine', $this->events['alice']);
+        $before = self::agendaLinks($agenda);
+        $edit = fn () => Livewire::test(EditAgenda::class, ['record' => $agenda->getRouteKey()]);
+        $edit()->fillForm(['events' => [$this->events['alice']->id, $bobs]])->call('save')->assertHasErrors();
+        $edit()->fillForm(['lead_event_id' => $bobs])->call('save')->assertHasFormErrors(['lead_event_id']);
+        $slots = $edit();
+        $item = array_key_first($slots->get('data.slots'));
+        $slots->set("data.slots.{$item}.event_id", $bobs)->call('save')->assertHasErrors();
+        $blocks = $edit();
+        $block = array_key_first($blocks->get('data.blocks'));
+        $blocks->set("data.blocks.{$block}.data.event_id", $bobs)->call('save')->assertHasErrors();
+        $this->assertSame($before, self::agendaLinks($agenda), 'nothing links the event it cannot read');
+
+        Livewire::test(CreateAgenda::class)
+            ->fillForm(['title' => 'planted', 'events' => [$bobs]])->call('create')->assertHasErrors();
+        $this->assertSame(0, Agenda::query()->where('title', 'planted')->count());
+    }
+
+    public function test_a_property_inverse_picker_moves_an_event_only_as_the_event_may_be_updated(): void
+    {
+        $this->inPanel();
+        $bobHouse = $this->properties['bob'];
+
+        Livewire::test(EditProperty::class, ['record' => $bobHouse->getRouteKey()])
+            ->fillForm(['name' => 'Bob Home', 'events' => []])->call('save')->assertHasErrors();
+        $this->assertSame($bobHouse->id, $this->events['bob']->fresh()->property_id, 'an event it may not update is not unlinked');
+        $this->assertSame('Bob House', $bobHouse->fresh()->name, 'nothing of the refused save is kept');
+
+        Livewire::test(EditProperty::class, ['record' => $bobHouse->getRouteKey()])
+            ->fillForm(['events' => [$this->events['bob']->id, $this->events['alice']->id]])->call('save')->assertHasErrors();
+        $this->assertSame($this->properties['alice']->id, $this->events['alice']->fresh()->property_id, 'its event is not moved where its condition no longer holds');
+
+        $cottage = Property::forceCreate(['name' => 'Alice Cottage', 'owner_id' => $this->alice->id]);
+        $party = Event::forceCreate(['title' => 'cottage party', 'property_id' => $cottage->id]);
+        Livewire::test(EditProperty::class, ['record' => $this->properties['alice']->getRouteKey()])
+            ->fillForm(['events' => [$this->events['alice']->id, $party->id]])->call('save')->assertHasNoErrors();
+        $this->assertSame($this->properties['alice']->id, $party->fresh()->property_id, 'an event it may update, still under its condition, moves');
+    }
+
+    public function test_an_admin_roles_mcp_publish_and_unpublish_take_only_what_its_publish_condition_allows(): void
+    {
+        $steward = $this->steward();
+        $embargoed = $this->viewing('alice');
+        $embargoed->forceFill(['title' => 'embargoed'])->save();
+        $this->assertArrayNotHasKey('isError', $this->mcp($steward, 'update_viewing', ['documentId' => $embargoed->document_id, 'data' => ['title' => 'embargoed']]), 'it may update it');
+        $before = self::versions($embargoed);
+        foreach (['publish_viewing', 'unpublish_viewing'] as $tool) {
+            $this->assertTrue($this->mcp($steward, $tool, ['documentId' => $embargoed->document_id])['isError'] ?? false, $tool);
+            $this->assertSame($before, self::versions($embargoed), "{$tool} leaves it as it was");
+        }
     }
 }

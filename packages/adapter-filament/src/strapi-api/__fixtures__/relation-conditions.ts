@@ -17,6 +17,19 @@ export const ownsEventProperty: Expression = {
   right: caller,
 };
 
+/** A viewing at the account's own property that is not held back: publishing is stricter than updating. */
+const publishableViewing: Expression = {
+  kind: "and",
+  args: [
+    ownsEventProperty,
+    {
+      kind: "ne",
+      left: { kind: "var", name: "record.title" },
+      right: { kind: "lit", value: "embargoed" },
+    },
+  ],
+};
+
 /** The signed-in account owns the task's parent: a relation path back to the same type. */
 export const ownsParentTask: Expression = {
   kind: "eq",
@@ -33,8 +46,12 @@ export const ownsParentTask: Expression = {
  * relation to the type itself, whose table Laravel aliases in a relation's subquery. A viewing is
  * an event that keeps a draft and a published version, written through the versioned path. A
  * steward is an admin role held to the same condition in the admin panel and its MCP tools: it
- * reads every viewing but updates, publishes, unpublishes, discards and deletes only those at its
- * own properties, and a booking's event picker offers only the events it reads.
+ * reads every viewing but updates, discards and deletes only those at its own properties, and
+ * publishes or unpublishes only those of them not titled "embargoed". Every admin picker of events
+ * (a booking's, an agenda's to-many, a slot's in a repeatable, a single component and a dynamic
+ * zone, a property's inverse) offers only the events it reads, while an entry already linked to one
+ * it cannot read saves unchanged. Moving an event through a property's inverse picker is an update
+ * of the event, checked as one.
  */
 export const relationConditionsBundle: IrBundle = {
   document: {
@@ -93,6 +110,18 @@ export const relationConditionsBundle: IrBundle = {
         ],
       },
       {
+        name: "Agenda",
+        kind: "collection",
+        names: { plural: "Agendas" },
+        fields: [
+          { type: "string", name: "title", required: true },
+          { type: "relation", name: "events", relationKind: "manyToMany", target: "Event" },
+          { type: "component", name: "slots", component: "Slot", repeatable: true },
+          { type: "component", name: "lead", component: "Slot", repeatable: false },
+          { type: "dynamicZone", name: "blocks", components: ["Slot"] },
+        ],
+      },
+      {
         name: "Task",
         kind: "collection",
         names: { plural: "Tasks" },
@@ -103,7 +132,15 @@ export const relationConditionsBundle: IrBundle = {
         ],
       },
     ],
-    components: [],
+    components: [
+      {
+        name: "Slot",
+        fields: [
+          { type: "string", name: "label" },
+          { type: "relation", name: "event", relationKind: "manyToOne", target: "Event" },
+        ],
+      },
+    ],
   },
   roles: [
     {
@@ -133,7 +170,7 @@ export const relationConditionsBundle: IrBundle = {
       name: "steward",
       admin: true,
       grants: [
-        { contentType: "Property", actions: ["read"] },
+        { contentType: "Property", actions: ["read", "update"] },
         {
           contentType: "Event",
           actions: ["create", "read", "update", "delete"],
@@ -142,10 +179,12 @@ export const relationConditionsBundle: IrBundle = {
         { contentType: "Viewing", actions: ["read"] },
         {
           contentType: "Viewing",
-          actions: ["update", "delete", "publish"],
+          actions: ["update", "delete"],
           condition: ownsEventProperty,
         },
+        { contentType: "Viewing", actions: ["publish"], condition: publishableViewing },
         { contentType: "Booking", actions: ["create", "read", "update", "delete"] },
+        { contentType: "Agenda", actions: ["create", "read", "update", "delete"] },
       ],
     },
   ],
