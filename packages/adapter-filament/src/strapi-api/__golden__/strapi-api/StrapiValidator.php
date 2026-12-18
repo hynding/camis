@@ -315,7 +315,7 @@ final class StrapiValidator
             $type === 'biginteger' => self::bigInteger($value, $path, $unique),
             $type === 'boolean' => self::boolean($value, $path),
             $type === 'blocks' => self::blocks($value, $path),
-            $type === 'json' => self::finite($value, $path) ?? self::json(self::sentAt($context['sent'], $path) ?? $value, $rule, $path),
+            $type === 'json' => self::json(self::sentAt($context['sent'], $path) ?? $value, $rule, $path),
             in_array($type, ['date', 'time', 'datetime', 'timestamp'], true) => $unique($value),
             default => [],
         });
@@ -475,44 +475,22 @@ final class StrapiValidator
     }
 
     /**
-     * A number past a double (1e400 decodes to INF) is no JSON a column can store: JavaScript would
-     * write it as null, so the value is refused rather than stored changed. Its value is left out of
-     * the error, whose own JSON could not hold it either.
-     *
-     * @param  list<string>  $path
-     */
-    private static function finite(mixed $value, array $path): ?array
-    {
-        return self::holdsFiniteNumbers($value)
-            ? null
-            : [self::failure($path, self::label($path).' must hold finite numbers only')];
-    }
-
-    private static function holdsFiniteNumbers(mixed $value): bool
-    {
-        return match (true) {
-            is_float($value) => is_finite($value),
-            is_array($value) => array_filter($value, fn (mixed $member): bool => ! self::holdsFiniteNumbers($member)) === [],
-            default => true,
-        };
-    }
-
-    /**
      * A json field's maxBytes (camis's, which Strapi has no counterpart of): the bytes of the value's
      * JSON in UTF-8, written as JavaScript's JSON.stringify writes it, so the Express target counts
      * the same (the shared vectors of adapter-kernel's JSON_BYTES_VECTORS): no slash, non-ASCII
      * character or line terminator escaped, a number as JavaScript writes it (null for one past a
      * double), and an object (stdClass, as the body sent it) as an object even where its keys run
-     * 0, 1, ....
+     * 0, 1, .... The error holds the value as that JSON reads back, which an answer can encode.
      */
     private static function json(mixed $value, array $rule, array $path): array
     {
         if (! isset($rule['maxBytes'])) {
             return [];
         }
+        $written = self::javascriptJson($value);
 
-        return strlen(self::javascriptJson($value)) > $rule['maxBytes']
-            ? [self::error($path, "{path} must be at most {$rule['maxBytes']} bytes as JSON", $value)]
+        return strlen($written) > $rule['maxBytes']
+            ? [self::error($path, "{path} must be at most {$rule['maxBytes']} bytes as JSON", json_decode($written))]
             : [];
     }
 

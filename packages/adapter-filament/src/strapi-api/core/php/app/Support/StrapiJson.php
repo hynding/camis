@@ -93,9 +93,16 @@ final class StrapiJson
         return $value;
     }
 
-    /** $value with each object $sent holds kept an object where its array would read as a list. */
+    /**
+     * $value with each object $sent holds kept an object where its array would read as a list, and
+     * each number past a double (1e400, which PHP decodes to INF) null, as JavaScript's JSON writes
+     * the Infinity it decodes it to: Strapi stores the entry so.
+     */
     private static function restoreValue(mixed $value, mixed $sent): mixed
     {
+        if (is_float($value) && ! is_finite($value)) {
+            return null;
+        }
         $members = self::members($sent);
         if (! is_array($value) || $members === null) {
             return $value;
