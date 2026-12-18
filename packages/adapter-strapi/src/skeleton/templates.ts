@@ -129,15 +129,15 @@ export default ({ env }) => {
 `;
 
 /**
- * The REST limits from the variables the Strapi API style reads, with the same defaults: a limit no
- * page could use (zero, negative or no number) is Strapi's own default, 0 caps nothing, and a
- * default above the largest is held to it.
+ * The REST limits from the variables the Strapi API style reads, with the same defaults: one that
+ * is no number, or a default no page could use, is Strapi's own default, a largest of 0 or below
+ * caps nothing, and a default above the largest is held to it.
  */
 export const API_TS = `const limit = (value, fallback, least) =>
   Number.isInteger(value) && value >= least ? value : fallback;
 
 export default ({ env }) => {
-  const maxLimit = limit(env.int('CAMIS_REST_MAX_LIMIT', 100), 100, 0);
+  const maxLimit = limit(env.int('CAMIS_REST_MAX_LIMIT', 100), 100, -Infinity);
   const defaultLimit = limit(env.int('CAMIS_REST_DEFAULT_LIMIT', 25), 25, 1);
   return {
     rest: {

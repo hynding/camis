@@ -586,7 +586,7 @@ final class StrapiQuery
      */
     private static function paginationInfo(array $pagination): array
     {
-        $maxLimit = self::configuredLimit('camis.rest.max_limit', 100, 0);
+        $maxLimit = self::configuredLimit('camis.rest.max_limit', 100, PHP_INT_MIN);
         $defaultLimit = self::configuredLimit('camis.rest.default_limit', 25, 1);
         $maxLimit = $maxLimit > 0 ? $maxLimit : -1;
         if ($maxLimit !== -1) {
@@ -621,7 +621,8 @@ final class StrapiQuery
 
     /**
      * A limit the configuration sets: a whole number from $least, or Strapi's own default for one
-     * no page could use (zero or negative, or no number at all).
+     * that is not (no number at all, or a default no page could use). A largest of 0 or below caps
+     * nothing, as Strapi and earlier versions read it.
      */
     private static function configuredLimit(string $key, int $fallback, int $least): int
     {
