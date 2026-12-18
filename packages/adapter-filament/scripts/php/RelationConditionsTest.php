@@ -328,7 +328,7 @@ class RelationConditionsTest extends TestCase
         $moved = $this->mcp($owner, 'update_event', ['documentId' => $bobs->document_id, 'data' => ['title' => 'bob closed day']], $every);
         $this->assertArrayNotHasKey('isError', $moved, json_encode($moved));
         $this->assertSame('bob closed day', $bobs->fresh()->title);
-        $linked = $this->mcp($owner, 'update_property', ['documentId' => $this->properties['alice']->document_id, 'data' => ['events' => ['connect' => [$bobs->document_id]]]], $every);
+        $linked = $this->mcp($owner, 'update_property', ['documentId' => $this->properties['alice']->document_id, 'data' => ['name' => 'Alice House', 'events' => ['connect' => [$bobs->document_id]]]], $every);
         $this->assertArrayNotHasKey('isError', $linked, json_encode($linked));
         $this->assertSame($this->properties['alice']->id, $bobs->fresh()->property_id, 'a link from the inverse side moves the event');
         $deleted = $this->mcp($owner, 'delete_task', ['documentId' => $task->document_id], $every);
