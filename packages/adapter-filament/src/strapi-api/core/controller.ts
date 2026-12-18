@@ -211,7 +211,7 @@ const laravelParts = (spec: ControllerSpec): ControllerParts => {
     `${indent}DB::transaction(function () use ($m, $wire, $links${secured ? ", $request" : ""}): void {
 ${indent}    ${fill}StrapiRelations::associate($m, $links);
 ${indent}    $m->save();
-${indent}    ${S}::syncChildren($m, $wire['children']);
+${indent}    ${S}::syncChildren($m, $wire['children']${writer});
 ${indent}    StrapiRelations::link($m, $links${writer});
 ${writtenCheck(spec, ability, indent)}${indent}});`;
   const readLinks = `${STMT}$links = StrapiRelations::read(${LINK_DATA}, ${S}::FIELDS, ${viewer}${assignedArg(spec.assigns)});${itemLinks(shape, viewer)}`;
@@ -330,7 +330,7 @@ ${STMT}    }
   ): string => `${STMT}$m = DB::transaction(function () use (${versioned || secured ? "$request, " : ""}$m, $wire, $links): ${M} {
 ${fill}${STMT}    StrapiRelations::associate($m, $links);
 ${STMT}    $m->save();
-${STMT}    ${S}::syncChildren($m, $wire['children']);
+${STMT}    ${S}::syncChildren($m, $wire['children']${writer});
 ${STMT}    StrapiRelations::link($m, $links${writer});
 ${writtenCheck(spec, ability, STMT)}${publish}${STMT}    return $m;
 ${STMT}});`;

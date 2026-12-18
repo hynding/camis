@@ -8,6 +8,7 @@ use App\Filament\Resources\Ledgers\LedgerResource;
 use App\Http\Serializers\LedgerSerializer;
 use App\Support\StrapiContentManager;
 use App\Support\StrapiZones;
+use Filament\Facades\Filament;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\Repeater;
@@ -65,7 +66,7 @@ class LedgerForm
                     ->blockNumbers(false)
                     ->afterStateHydrated(fn (Builder $component, ?Model $record) => $component->state(StrapiZones::builder($record, LedgerSerializer::ZONES['lines'])))
                     ->dehydrated(false)
-                    ->saveRelationshipsUsing(fn (Model $record, ?array $state) => StrapiZones::sync($record, 'lines', LedgerSerializer::ZONES['lines'], StrapiZones::fromBuilder($state, LedgerSerializer::ZONES['lines']))),
+                    ->saveRelationshipsUsing(fn (Model $record, ?array $state) => StrapiZones::sync($record, 'lines', LedgerSerializer::ZONES['lines'], StrapiZones::fromBuilder($state, LedgerSerializer::ZONES['lines']), Filament::auth()->user())),
             ],
         ]);
     }

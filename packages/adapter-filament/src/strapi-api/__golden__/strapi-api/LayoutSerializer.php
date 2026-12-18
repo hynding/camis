@@ -9,6 +9,7 @@ use App\Models\Layout;
 use App\Support\StrapiItems;
 use App\Support\StrapiJson;
 use App\Support\StrapiZones;
+use Illuminate\Contracts\Auth\Authenticatable;
 
 final class LayoutSerializer
 {
@@ -198,16 +199,16 @@ final class LayoutSerializer
         return ['columns' => $columns, 'children' => $children];
     }
 
-    public static function syncChildren(Layout $m, array $children): void
+    public static function syncChildren(Layout $m, array $children, ?Authenticatable $writer = null): void
     {
         if (array_key_exists('frameTabs', $children)) {
-            StrapiItems::sync($m->frameTabs(), $children['frameTabs'], false, 'tabs');
+            StrapiItems::sync($m->frameTabs(), $children['frameTabs'], false, 'tabs', $writer);
         }
         if (array_key_exists('panels', $children)) {
-            StrapiItems::sync($m->panels(), $children['panels'], false, 'panels');
+            StrapiItems::sync($m->panels(), $children['panels'], false, 'panels', $writer);
         }
         if (array_key_exists('blocks', $children)) {
-            StrapiZones::sync($m, 'blocks', self::ZONES['blocks'], $children['blocks']);
+            StrapiZones::sync($m, 'blocks', self::ZONES['blocks'], $children['blocks'], $writer);
         }
     }
 

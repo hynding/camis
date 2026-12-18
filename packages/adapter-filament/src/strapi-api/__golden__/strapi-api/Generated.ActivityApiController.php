@@ -77,7 +77,7 @@ class ActivityApiController extends Controller
         DB::transaction(function () use ($m, $wire, $links, $request): void {
             StrapiRelations::associate($m, $links);
             $m->save();
-            ActivitySerializer::syncChildren($m, $wire['children']);
+            ActivitySerializer::syncChildren($m, $wire['children'], $request->user());
             StrapiRelations::link($m, $links, $request->user());
         });
 
@@ -102,7 +102,7 @@ class ActivityApiController extends Controller
                 $m->fill($wire['columns']);
                 StrapiRelations::associate($m, $links);
                 $m->save();
-                ActivitySerializer::syncChildren($m, $wire['children']);
+                ActivitySerializer::syncChildren($m, $wire['children'], $request->user());
                 StrapiRelations::link($m, $links, $request->user());
             });
 
@@ -119,7 +119,7 @@ class ActivityApiController extends Controller
         DB::transaction(function () use ($m, $wire, $links, $request): void {
             StrapiRelations::associate($m, $links);
             $m->save();
-            ActivitySerializer::syncChildren($m, $wire['children']);
+            ActivitySerializer::syncChildren($m, $wire['children'], $request->user());
             StrapiRelations::link($m, $links, $request->user());
         });
 

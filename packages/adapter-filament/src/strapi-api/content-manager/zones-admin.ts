@@ -62,11 +62,12 @@ ${blocks}
                 ->blockNumbers(false)
                 ->afterStateHydrated(fn (Builder $component, ?Model $record) => $component->state(StrapiZones::builder($record, ${members})))
                 ->dehydrated(false)
-                ->saveRelationshipsUsing(fn (Model $record, ?array $state) => StrapiZones::sync($record, '${key}', ${members}, StrapiZones::fromBuilder($state, ${members})))`,
+                ->saveRelationshipsUsing(fn (Model $record, ?array $state) => StrapiZones::sync($record, '${key}', ${members}, StrapiZones::fromBuilder($state, ${members}), Filament::auth()->user()))`,
     imports: [
       `App\\Http\\Serializers\\${filamentNames(ct).model}Serializer`,
       "App\\Support\\StrapiContentManager",
       "App\\Support\\StrapiZones",
+      "Filament\\Facades\\Filament",
       "Filament\\Forms\\Components\\Builder",
       "Filament\\Forms\\Components\\Builder\\Block",
       "Illuminate\\Database\\Eloquent\\Model",

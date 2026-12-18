@@ -7,6 +7,7 @@ namespace App\Http\Serializers;
 
 use App\Models\Consumable;
 use App\Support\StrapiItems;
+use Illuminate\Contracts\Auth\Authenticatable;
 
 final class ConsumableSerializer
 {
@@ -84,10 +85,10 @@ final class ConsumableSerializer
         return ['columns' => $columns, 'children' => $children];
     }
 
-    public static function syncChildren(Consumable $m, array $children): void
+    public static function syncChildren(Consumable $m, array $children, ?Authenticatable $writer = null): void
     {
         if (array_key_exists('factsAdditional', $children)) {
-            StrapiItems::sync($m->factsAdditional(), $children['factsAdditional'], false, 'additional');
+            StrapiItems::sync($m->factsAdditional(), $children['factsAdditional'], false, 'additional', $writer);
         }
     }
 

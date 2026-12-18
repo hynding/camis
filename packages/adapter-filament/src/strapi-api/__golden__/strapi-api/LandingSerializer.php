@@ -7,6 +7,7 @@ namespace App\Http\Serializers;
 
 use App\Models\Landing;
 use App\Support\StrapiZones;
+use Illuminate\Contracts\Auth\Authenticatable;
 
 final class LandingSerializer
 {
@@ -116,10 +117,10 @@ final class LandingSerializer
         return ['columns' => $columns, 'children' => $children];
     }
 
-    public static function syncChildren(Landing $m, array $children): void
+    public static function syncChildren(Landing $m, array $children, ?Authenticatable $writer = null): void
     {
         if (array_key_exists('blocks', $children)) {
-            StrapiZones::sync($m, 'blocks', self::ZONES['blocks'], $children['blocks']);
+            StrapiZones::sync($m, 'blocks', self::ZONES['blocks'], $children['blocks'], $writer);
         }
     }
 

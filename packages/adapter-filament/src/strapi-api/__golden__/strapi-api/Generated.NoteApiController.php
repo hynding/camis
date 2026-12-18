@@ -78,7 +78,7 @@ class NoteApiController extends Controller
         DB::transaction(function () use ($m, $wire, $links, $request): void {
             StrapiRelations::associate($m, $links);
             $m->save();
-            NoteSerializer::syncChildren($m, $wire['children']);
+            NoteSerializer::syncChildren($m, $wire['children'], $request->user());
             StrapiRelations::link($m, $links, $request->user());
         });
 
@@ -103,7 +103,7 @@ class NoteApiController extends Controller
                 $m->fill($wire['columns']);
                 StrapiRelations::associate($m, $links);
                 $m->save();
-                NoteSerializer::syncChildren($m, $wire['children']);
+                NoteSerializer::syncChildren($m, $wire['children'], $request->user());
                 StrapiRelations::link($m, $links, $request->user());
             });
 
@@ -120,7 +120,7 @@ class NoteApiController extends Controller
         DB::transaction(function () use ($m, $wire, $links, $request): void {
             StrapiRelations::associate($m, $links);
             $m->save();
-            NoteSerializer::syncChildren($m, $wire['children']);
+            NoteSerializer::syncChildren($m, $wire['children'], $request->user());
             StrapiRelations::link($m, $links, $request->user());
         });
 

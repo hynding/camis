@@ -7,6 +7,7 @@ namespace App\Http\Serializers;
 
 use App\Models\ActivitySession;
 use App\Support\StrapiItems;
+use Illuminate\Contracts\Auth\Authenticatable;
 
 final class ActivitySessionSerializer
 {
@@ -77,10 +78,10 @@ final class ActivitySessionSerializer
         return ['columns' => $columns, 'children' => $children];
     }
 
-    public static function syncChildren(ActivitySession $m, array $children): void
+    public static function syncChildren(ActivitySession $m, array $children, ?Authenticatable $writer = null): void
     {
         if (array_key_exists('quantities', $children)) {
-            StrapiItems::sync($m->quantities(), $children['quantities'], false, 'quantities');
+            StrapiItems::sync($m->quantities(), $children['quantities'], false, 'quantities', $writer);
         }
     }
 

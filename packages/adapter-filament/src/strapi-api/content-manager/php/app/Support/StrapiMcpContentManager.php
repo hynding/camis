@@ -108,7 +108,7 @@ final class StrapiMcpContentManager
         $row = DB::transaction(function () use ($row, $wire, $links, $serializer): Model {
             StrapiRelations::associate($row, $links);
             $row->save();
-            $serializer::syncChildren($row, $wire['children']);
+            $serializer::syncChildren($row, $wire['children'], $this->owner);
             StrapiRelations::link($row, $links, $this->owner);
             $this->allow('store', $row);
 
@@ -452,7 +452,7 @@ final class StrapiMcpContentManager
         DB::transaction(function () use ($row, $wire, $links, $serializer): void {
             StrapiRelations::associate($row, $links);
             $row->save();
-            $serializer::syncChildren($row, $wire['children']);
+            $serializer::syncChildren($row, $wire['children'], $this->owner);
             StrapiRelations::link($row, $links, $this->owner);
             $this->allow('update', $row);
         });

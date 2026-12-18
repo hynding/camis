@@ -464,7 +464,7 @@ const zoneSyncBody = (zones: WireZone[], indent: string): string =>
   zones
     .map(
       (z) => `${indent}if (array_key_exists('${z.key}', $children)) {
-${indent}${UNIT}StrapiZones::sync($m, '${z.key}', self::ZONES['${z.key}'], $children['${z.key}']);
+${indent}${UNIT}StrapiZones::sync($m, '${z.key}', self::ZONES['${z.key}'], $children['${z.key}'], $writer);
 ${indent}}`,
     )
     .join("\n");
@@ -507,7 +507,7 @@ const syncBody = (children: WireChild[], indent: string): string =>
     .map((c) =>
       c.sequenced === true
         ? `${indent}if (array_key_exists('${c.relation}', $children)) {
-${indent}${UNIT}StrapiItems::sync($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)}, '${c.key[c.key.length - 1]}');
+${indent}${UNIT}StrapiItems::sync($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)}, '${c.key[c.key.length - 1]}', $writer);
 ${indent}}`
         : !itemsLinkAnything(c)
           ? `${indent}if (array_key_exists('${c.relation}', $children)) {
@@ -515,7 +515,7 @@ ${indent}${UNIT}$m->${c.relation}()->delete();
 ${indent}${UNIT}$m->${c.relation}()->createMany($children['${c.relation}']);
 ${indent}}`
           : `${indent}if (array_key_exists('${c.relation}', $children)) {
-${indent}${UNIT}StrapiItems::replace($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)});
+${indent}${UNIT}StrapiItems::replace($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)}, $writer);
 ${indent}}`,
     )
     .join("\n");
@@ -791,6 +791,7 @@ declare(strict_types=1);
 namespace App\\Http\\Serializers;
 
 use App\\Models\\${shape.model};${zoneImport}
+use Illuminate\\Contracts\\Auth\\Authenticatable;
 
 final class ${shape.model}Serializer
 {${layout === "laravel" ? fieldsConstant(shape) : ""}${json ? jsonConstant(shape) : ""}
@@ -812,7 +813,7 @@ ${fromWireChildStatements(shape.children, l2)}${zones.length === 0 ? "" : `\n${f
         return ['columns' => $columns, 'children' => $children];
     }
 
-    public static function syncChildren(${shape.model} $m, array $children): void
+    public static function syncChildren(${shape.model} $m, array $children, ?Authenticatable $writer = null): void
     {${syncChildrenBody}
     }
 

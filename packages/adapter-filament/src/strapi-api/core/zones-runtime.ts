@@ -20,6 +20,7 @@ export const emitStrapiZones = (componentUids: readonly string[], positions = fa
   header +
   String.raw`
 use Closure;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 
@@ -57,12 +58,13 @@ final class StrapiZones
     }
 
     /**
-     * Replace a zone's items with $rows: an item naming an id keeps that row, updated; the rows
-     * no item names are deleted. Runs inside the write's transaction, so a refusal changes nothing.
+     * Replace a zone's items with $rows, their links written as $writer: an item naming an id keeps
+     * that row, updated; the rows no item names are deleted. Runs inside the write's transaction,
+     * so a refusal changes nothing.
      *
      * @param array<string, list<array>> $rows
      */
-    public static function sync(Model $m, string $zone, array $members, array $rows): void
+    public static function sync(Model $m, string $zone, array $members, array $rows, ?Authenticatable $writer = null): void
     {
         $held = [];
         foreach ($members as $member) {
@@ -90,7 +92,7 @@ final class StrapiZones
                 $columns = array_diff_key($row, ['__links' => true, '__children' => true]);
                 // An item kept by its id keeps the links and nested items it leaves out.
                 $item = $id === null ? $m->{$relation}()->make($columns) : $held[$relation][(string) $id]->fill($columns);
-                StrapiItems::write($item, $row);
+                StrapiItems::write($item, $row, $writer);
             }
             $m->unsetRelation($relation);
         }
