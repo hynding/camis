@@ -77,8 +77,13 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   its write, both inside the write's transaction (403, nothing kept). Express: the same, the linked
   entries read in one query per relation, also for an entry a polymorphic relation links. Strapi: lists filtered through the relation, reads
   checked on the populated entry; a create condition reading a path is an error gap (Strapi cannot
-  look before the entry is written) and an update moving the relation is `apiRelationPathMove`.
-  The Laravel API style reports any condition as `laravelApiCondition`.
+  look before the entry is written), and a role whose update condition reads a path may not write
+  that relation (403; `apiRelationPathMove` says only a role no condition restricts moves the
+  entry). The Laravel API style reports, as the error `laravelApiCondition`, each non-admin role
+  that reads or creates under a condition (any condition, a path or not); an update or delete
+  condition it checks. An admin role's condition holds in the Filament admin (its create and edit
+  pages check the entry as written in their transaction) and its MCP tools (they reach only the
+  rows the admin lists, and check a create, an update and a delete).
 - IR `maxBytes` on a json field: the most bytes its value's JSON takes in UTF-8. Express and the
   Strapi API style refuse a longer value with 400 (`<field> must be at most <n> bytes as JSON`), a
   component's too; Strapi, the Laravel API style and the Filament admin form report
@@ -96,6 +101,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Changed
 
+- A Laravel API style project whose non-admin roles read or create a type under a condition no
+  longer builds: `laravelApiCondition` is an error, as its list served every row and its store
+  any create, whatever the condition. Use `apiStyle: "strapi"`, or hold those actions outright.
 - Debug is forced off unless `APP_ENV` is `local`, `development` or `testing`, whatever `APP_DEBUG`
   says (`bootstrap/app.php` hands the app to `App\Support\CamisBootstrap`, added by
   `camis upgrade`). A misspelt `APP_ENV` now runs without debug.
@@ -151,6 +159,16 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Security
 
+- On the Strapi API style a create condition was not enforced at all: any role holding create
+  under a condition created whatever entry it sent. The policy's new `store` ability checks it on
+  the entry as written, inside the create's transaction (403, nothing kept), on the API, GraphQL,
+  the admin and the MCP tools (#99).
+- The Strapi target's generated rules read a relation path (`record.<relation>.<field>`) as the
+  related entry's field: they read the relation's own id before, so a condition comparing a path
+  with `user.id` matched whichever entry's id equalled the caller's (#99).
+- The Strapi bootstrap seeded only the first admin permission of an action and subject, so a
+  second grant's conditions or fields were lost; it now compares whole permissions and revokes one
+  an earlier boot seeded that the IR no longer holds (#100).
 - Uploads are stored under an extension their content can be: the client's only when short and
   plain and it fits the detected type, else the detected type's or `txt`; a name that fits none is
   refused (it answered 500). Names a host runs (`.php`, `.html`, … in any part, trailing spaces
