@@ -63,6 +63,8 @@ export const emitResourceFiles = (
     contentManager?: ContentManagerInput;
     /** The writes whose conditions are checked again on the entry as written (writtenChecks). */
     writtenChecks?: readonly ("store" | "update")[];
+    /** Its create and edit pages write in a transaction (a save that moves other rows, checked one by one). */
+    transactional?: boolean;
   } = {},
 ): GeneratedFile[] => {
   const versioned = options.versioned === true;
@@ -410,6 +412,8 @@ class ${cls} extends ${base}
   const checks = options.writtenChecks ?? [];
   const createChecked = checks.includes("store");
   const editChecked = checks.includes("update");
+  const transactional = options.transactional === true;
+  const transaction = (checked: boolean): string => (transactional && !checked ? TRANSACTION : "");
 
   return [
     { path: `${dir}/${n.resourceClass}.php`, content: resource },
@@ -431,7 +435,7 @@ class ${cls} extends ${base}
         createPage,
         "CreateRecord",
         "Filament\\Resources\\Pages\\CreateRecord",
-        `${createChecked ? writtenCheck("afterCreate", "store") : ""}${createBody}`,
+        `${transaction(createChecked)}${createChecked ? writtenCheck("afterCreate", "store") : ""}${createBody}`,
         [
           ...(cmCollection ? DUPLICATE_CREATE_IMPORTS : []),
           ...(createChecked ? WRITTEN_CHECK_IMPORTS : []),
@@ -451,6 +455,7 @@ class ${cls} extends ${base}
               localized,
               deletable: navigation !== undefined,
               checked: editChecked,
+              transactional,
               ...(cm === undefined
                 ? {}
                 : { contentManager: { names: n, single, prohibited: cm.prohibited } }),
@@ -459,7 +464,7 @@ class ${cls} extends ${base}
               editPage,
               "EditRecord",
               "Filament\\Resources\\Pages\\EditRecord",
-              editChecked ? writtenCheck("afterSave", "update") : "",
+              `${transaction(editChecked)}${editChecked ? writtenCheck("afterSave", "update") : ""}`,
               editChecked ? WRITTEN_CHECK_IMPORTS : [],
             ),
     },
@@ -478,9 +483,14 @@ const WRITTEN_CHECK_IMPORTS = [
  * A page's check of the entry as written, which a condition reads (a field it sets, a relation it
  * moves): a refused write is rolled back, as the content API refuses one, so nothing of it is kept.
  */
-const writtenCheck = (hook: "afterCreate" | "afterSave", ability: "store" | "update"): string => `
+const TRANSACTION = `
 
-    protected ?bool $hasDatabaseTransactions = true;
+    protected ?bool $hasDatabaseTransactions = true;`;
+
+const writtenCheck = (
+  hook: "afterCreate" | "afterSave",
+  ability: "store" | "update",
+): string => `${TRANSACTION}
 
     protected function ${hook}(): void
     {
@@ -595,11 +605,14 @@ const editPageWithActions = (
     deletable: boolean;
     /** A save's condition is checked again on the entry as written. */
     checked?: boolean;
+    /** A save writes in a transaction without such a check (it moves other rows, checked one by one). */
+    transactional?: boolean;
     /** A Content Manager type duplicates (a collection type) or configures its view (a single one). */
     contentManager?: { names: Names; single: boolean; prohibited: readonly string[] };
   },
 ): string => {
-  const { secured, versioned, localized, deletable, contentManager, checked } = options;
+  const { secured, versioned, localized, deletable, contentManager, checked, transactional } =
+    options;
   const allowed = (ability: string, subject = "$this->record"): string =>
     secured ? `Gate::allows('${ability}', ${subject})` : "true";
   const published = "$this->record->publishedVersion()->exists()";
@@ -686,7 +699,7 @@ ${imports}
 
 class ${cls} extends EditRecord
 {
-    protected static string $resource = ${resourceClass}::class;${checked === true ? writtenCheck("afterSave", "update") : ""}
+    protected static string $resource = ${resourceClass}::class;${checked === true ? writtenCheck("afterSave", "update") : transactional === true ? TRANSACTION : ""}
 
     protected function getHeaderActions(): array
     {

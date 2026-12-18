@@ -86,6 +86,7 @@ import {
 import { mediaRelationMethod } from "./strapi-api/upload/media-runtime";
 import { contentManagerSorts, USER_DISPLAY_NAME } from "./strapi-api/admin/admin-navigation";
 import { adminScopedTypes, emitStrapiApi } from "./strapi-api/emit";
+import { emitAdminPickable } from "./strapi-api/core/admin-pickable";
 import { emitMorphTableMigration, morphColumns, morphPlan } from "./strapi-api/core/morphs";
 import { linkOrdersConstant } from "./strapi-api/core/link-order";
 import { emitStrapiStorage } from "./strapi-api/storage/emit";
@@ -139,7 +140,11 @@ export const filamentAdapter: GenerateAdapter = {
     const files: GeneratedFile[] =
       storage === "strapi"
         ? []
-        : [...emitCustomFields(doc, apiStyle === "strapi"), ...emitInverseLinks(rel.inverseLinks)];
+        : [
+            ...emitCustomFields(doc, apiStyle === "strapi"),
+            ...emitInverseLinks(rel.inverseHolders.size > 0),
+            ...emitAdminPickable(adminScoped),
+          ];
     const gaps: CapabilityGap[] = [
       ...filamentReservedNameGaps(normalized, apiStyle, storage, fileModel !== undefined),
       ...draftPublish.gaps,
@@ -464,6 +469,7 @@ export const filamentAdapter: GenerateAdapter = {
             secured: ir.roles.length > 0,
             adminScoped: strapi?.adminScoped?.has(ct.name) === true,
             writtenChecks: writtenChecks(writePolicies, ct.name),
+            transactional: rel.inverseHolders.has(ct.name),
             media: [
               ...mediaOf.map((f) => ({
                 field: f.name,

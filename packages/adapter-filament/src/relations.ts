@@ -112,8 +112,11 @@ export interface ResolvedRelations {
   fkColumns: Map<string, ForeignKeyColumn[]>;
   fkNames: Map<string, string[]>; // plain FK column names (for $fillable)
   pivots: PivotTable[];
-  /** Some type picks the side of a relation holding no key, which `InverseLinks` writes. */
-  inverseLinks: boolean;
+  /**
+   * The types picking the side of a relation holding no key, which `InverseLinks` writes: a save of
+   * one moves rows of another type, so its pages write in a transaction.
+   */
+  inverseHolders: Set<string>;
 }
 
 const push = <V>(m: Map<string, V[]>, k: string, v: V): void => {
@@ -147,24 +150,26 @@ export const oneToManyKeyColumn = (owner: string, field: RelationField): string 
 
 /**
  * The rows an admin account may read of a type some admin role reads under a condition: its
- * model's forAdmin scope, which the Content Manager lists through. A picker offering more would
- * show the titles of entries the account may not open, and link to them.
+ * model's forAdmin scope, which the Content Manager lists through and its relation filters offer.
+ * A filter offering more would show the titles of entries the account may not open.
  */
 export const ADMIN_READABLE = "->forAdmin(\\Filament\\Facades\\Filament::auth()->user())";
 
 /**
- * Admin pickers offer the rows a link may hold, of those the account reads (`targetScoped`): a
- * draft-and-publish target's drafts, which every link goes through, and a localized target's rows
- * in the record's locale (the default locale, from a type that is not localized).
+ * Admin pickers offer the rows a link may hold: a draft-and-publish target's drafts, which every
+ * link goes through, and a localized target's rows in the record's locale (the default locale,
+ * from a type that is not localized). Of a type an admin role reads under a condition
+ * (`targetScoped`) they offer those the account reads and those the record's `relation` already
+ * links (`AdminPickable`), so a save leaving such a link untouched keeps it.
  */
 const pickable = (
+  relation: string,
   targetVersioned: boolean,
   targetLocalized: boolean,
   sourceLocalized: boolean,
   targetScoped: boolean,
 ): string => {
   const narrow = [
-    ...(targetScoped ? [ADMIN_READABLE] : []),
     ...(targetVersioned ? ["->whereNull('published_at')"] : []),
     ...(targetLocalized
       ? [
@@ -174,10 +179,28 @@ const pickable = (
         ]
       : []),
   ];
-  if (narrow.length === 0) return "";
-  const args = targetLocalized && sourceLocalized ? "$query, $get" : "$query";
-  return `, modifyQueryUsing: fn (${args}) => $query${narrow.join("")}`;
+  if (narrow.length === 0 && !targetScoped) return "";
+  const args = [
+    "$query",
+    ...(targetLocalized && sourceLocalized ? ["$get"] : []),
+    ...(targetScoped ? ["$search", "$record"] : []),
+  ];
+  const query = targetScoped ? adminPickable(relation) : "$query";
+  return `, modifyQueryUsing: fn (${args.join(", ")}) => ${query}${narrow.join("")}`;
 };
+
+/** The rows of a type an admin role reads under a condition that a picker of `relation` offers. */
+export const adminPickable = (relation: string): string =>
+  `\\App\\Support\\AdminPickable::query($query, $search, $record, '${relation}')`;
+
+/**
+ * How such a picker labels what it offers: by `title`, but an entry the account cannot read (one
+ * the record already links) by a placeholder.
+ */
+export const adminPickableLabel = (scoped: boolean, title: string): string =>
+  scoped
+    ? `->getOptionLabelFromRecordUsing(fn (\\Illuminate\\Database\\Eloquent\\Model $record) => \\App\\Support\\AdminPickable::label($record, '${title}'))`
+    : "";
 
 /**
  * The rows `InverseLinks` reads and writes for a picker on the side of a relation that holds no
@@ -212,10 +235,11 @@ const inversePicker = (
   multiple: boolean,
   titleAttribute: string,
   picker: string,
+  scoped: boolean,
   narrow: string,
   required: boolean,
 ): string =>
-  `Select::make('${name}')${multiple ? "->multiple()" : ""}->relationship(name: '${name}', titleAttribute: '${titleAttribute}'${picker})` +
+  `Select::make('${name}')${multiple ? "->multiple()" : ""}->relationship(name: '${name}', titleAttribute: '${titleAttribute}'${picker})${adminPickableLabel(scoped, titleAttribute)}` +
   `->loadStateFromRelationshipsUsing(fn (Select $component, $record) => $component->state(\\App\\Support\\InverseLinks::linked($record->${name}()${narrow})))` +
   `->saveRelationshipsUsing(fn (Select $component, $record, $state) => \\App\\Support\\InverseLinks::sync($component, $record->${name}(), $state${narrow}${required ? ", required: true" : ""}))` +
   "->dehydrated(false)";
@@ -235,8 +259,9 @@ export const resolveRelations = (
 ): ResolvedRelations => {
   // A to-one or a pivot to a row whose version or locale can go away unlinks rather than blocks.
   const removable = (name: string): boolean => versioned.has(name) || localized.has(name);
-  const picker = (target: string, source: string): string =>
+  const picker = (target: string, source: string, relation: string): string =>
     pickable(
+      relation,
       versioned.has(target),
       localized.has(target),
       localized.has(source),
@@ -249,7 +274,7 @@ export const resolveRelations = (
     fkColumns: new Map(),
     fkNames: new Map(),
     pivots: [],
-    inverseLinks: false,
+    inverseHolders: new Set(),
   };
   const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
   const seenPivot = new Set<string>();
@@ -266,7 +291,7 @@ export const resolveRelations = (
     kind: "oneToMany" | "oneToOne",
     required: boolean,
   ): void => {
-    out.inverseLinks = true;
+    out.inverseHolders.add(holder);
     const multiple = kind === "oneToMany";
     push(
       out.formFields,
@@ -275,7 +300,8 @@ export const resolveRelations = (
         name,
         multiple,
         label(rows),
-        picker(rows, holder),
+        picker(rows, holder, name),
+        adminScoped.has(rows),
         narrowing(versioned.has(rows), localized.has(rows), localized.has(holder)),
         required,
       ),
@@ -322,7 +348,7 @@ export const resolveRelations = (
         push(
           out.formFields,
           owner,
-          `Select::make('${fk}')->relationship(name: '${f.name}', titleAttribute: '${label(target)}'${picker(target, owner)})`,
+          `Select::make('${fk}')->relationship(name: '${f.name}', titleAttribute: '${label(target)}'${picker(target, owner, f.name)})${adminPickableLabel(adminScoped.has(target), label(target))}`,
         );
         push(out.adminRelations, owner, {
           attribute: f.name,
@@ -366,7 +392,7 @@ export const resolveRelations = (
           push(
             out.formFields,
             target,
-            `Select::make('${fk}')->relationship(name: '${f.inverse}', titleAttribute: '${label(owner)}'${picker(owner, target)})`,
+            `Select::make('${fk}')->relationship(name: '${f.inverse}', titleAttribute: '${label(owner)}'${picker(owner, target, f.inverse)})${adminPickableLabel(adminScoped.has(owner), label(owner))}`,
           );
           push(out.adminRelations, target, {
             attribute: f.inverse,
@@ -404,7 +430,7 @@ export const resolveRelations = (
         push(
           out.formFields,
           owner,
-          `Select::make('${f.name}')->multiple()->relationship(name: '${f.name}', titleAttribute: '${label(target)}'${picker(target, owner)})`,
+          `Select::make('${f.name}')->multiple()->relationship(name: '${f.name}', titleAttribute: '${label(target)}'${picker(target, owner, f.name)})${adminPickableLabel(adminScoped.has(target), label(target))}`,
         );
         push(out.adminRelations, owner, {
           attribute: f.name,
@@ -432,7 +458,7 @@ export const resolveRelations = (
           push(
             out.formFields,
             target,
-            `Select::make('${f.inverse}')->multiple()->relationship(name: '${f.inverse}', titleAttribute: '${label(owner)}'${picker(owner, target)})`,
+            `Select::make('${f.inverse}')->multiple()->relationship(name: '${f.inverse}', titleAttribute: '${label(owner)}'${picker(owner, target, f.inverse)})${adminPickableLabel(adminScoped.has(owner), label(owner))}`,
           );
           push(out.adminRelations, target, {
             attribute: f.inverse,

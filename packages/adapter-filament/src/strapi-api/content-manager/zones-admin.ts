@@ -22,7 +22,8 @@ import { mediaPickerArguments } from "../upload/media";
  * written to the zone's rows through `StrapiZones`, as the REST API reads and writes them. With
  * a media library an item's media fields pick files by id, which `StrapiZones` links; an
  * item's relations pick targets by id, and the repeatables inside it are plain repeaters, all
- * written with the item. Each item is titled as Strapi titles it: its component's display name
+ * written with the item; a pick of a type an admin role reads under a condition offers the entries
+ * the account reads and those the zone already links. Each item is titled as Strapi titles it: its component's display name
  * and its main field's value, unnumbered.
  */
 export const zoneBuilder = (
@@ -41,8 +42,14 @@ export const zoneBuilder = (
   const components = context?.doc.components ?? [];
   const blocks = children
     .map(({ member, child }) => {
-      const schema = blockFields(child, pickers, components, "                    ");
       const uid = componentUid(member.component);
+      const schema = blockFields(
+        child,
+        pickers,
+        { members, block: uid },
+        components,
+        "                    ",
+      );
       const label = `StrapiContentManager::blockLabel('${uid}', ${phpSingleQuoted(componentDisplayName(member.component))}, $state)`;
       return `                    Block::make('${uid}')->label(fn (?array $state): string => ${label})->schema(${schema}),`;
     })
@@ -72,6 +79,7 @@ ${blocks}
 const blockFields = (
   child: ChildTableEmit,
   pickers: RelationPickers,
+  zone: { members: string; block: string },
   components: readonly Component[],
   pad: string,
 ): string =>
@@ -79,9 +87,9 @@ const blockFields = (
     child.component,
     childFields(child, {
       media: mediaIds,
-      relation: (r) => componentRelationOptions(r, pickers),
+      relation: (r) => componentRelationOptions(r, pickers, zone),
       child: (n) =>
-        `Repeater::make('${n.relationName}')->schema(${blockFields(n, pickers, components, `${pad}    `)})`,
+        `Repeater::make('${n.relationName}')->schema(${blockFields(n, pickers, zone, components, `${pad}    `)})`,
     }),
     components,
     pad,

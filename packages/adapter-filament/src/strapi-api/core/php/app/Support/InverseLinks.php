@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Support;
 
 use Closure;
+use Filament\Facades\Filament;
 use Filament\Forms\Components\Select;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -18,7 +21,9 @@ use Illuminate\Validation\ValidationException;
  * linked rows are read in link order; a save writes their keys one by one: each row picked that
  * was not linked joins the end of the list (its link order, where its type keeps one, as Strapi's
  * relation picker appends), and each row taken off is unlinked. Only the link changes: the rows'
- * own timestamps and events are left alone, as a link is not an edit of the linked entry.
+ * own timestamps and events are left alone. Yet moving a row changes its key, so it is an update
+ * of that row: each row linked or unlinked must be one the account may update, before the write
+ * and again as written (a condition reading the link), or nothing is written.
  *
  * $narrow keeps to the rows a link is made on (a draft-and-publish type's drafts, a localized
  * type's rows in the entry's locale).
@@ -42,10 +47,11 @@ final class InverseLinks
     }
 
     /**
-     * Links the rows the picker holds and unlinks the others. A required key cannot be emptied, so
-     * taking a row off is refused there: it has to be linked elsewhere first.
+     * Links the rows the picker holds and unlinks the others, in one transaction. A required key
+     * cannot be emptied, so taking a row off is refused there: it has to be linked elsewhere first.
      *
-     * @throws ValidationException when a required link would be taken off
+     * @throws ValidationException when a required link would be taken off, or a row moved is one
+     *                             the account may not update, before or after the move
      */
     public static function sync(Select $component, HasOneOrMany $relation, mixed $state, ?Closure $narrow = null, bool $required = false): void
     {
@@ -64,20 +70,51 @@ final class InverseLinks
                 $component->getStatePath() => 'An entry cannot be left without this relation: link it to another one from its own page first.',
             ]);
         }
-        if ($dropped !== []) {
-            self::rows($relation, $narrow)->whereIn($keyName, $dropped)->toBase()->update([$foreignKey => null] + ($order === null ? [] : [$order => null]));
-        }
+        // The rows picked that are linked elsewhere or nowhere, in the order picked.
+        $linkedElsewhere = array_map('strval', self::rows($relation, $narrow)->whereKey($picked)
+            ->where(fn (Builder $query) => $query->whereNull($foreignKey)->orWhere($foreignKey, '!=', $parent))
+            ->pluck($keyName)->all());
+        $added = array_values(array_filter($picked, fn (string $key): bool => in_array($key, $linkedElsewhere, true)));
+        $moved = [...$dropped, ...$added];
+        self::mayUpdate($component, $relation, $moved);
 
-        foreach ($picked as $key) {
-            $row = self::rows($relation, $narrow)->whereKey($key)->first();
-            if ($row === null || (string) $row->getAttribute($foreignKey) === (string) $parent) {
-                continue;
+        DB::transaction(function () use ($component, $relation, $narrow, $keyName, $foreignKey, $parent, $order, $dropped, $added, $moved): void {
+            if ($dropped !== []) {
+                self::rows($relation, $narrow)->whereIn($keyName, $dropped)->toBase()->update([$foreignKey => null] + ($order === null ? [] : [$order => null]));
             }
-            $values = [$foreignKey => $parent];
-            if ($order !== null) {
-                $values[$order] = (float) (self::rows($relation, null)->where($foreignKey, $parent)->max($order) ?? 0) + 1;
+            foreach ($added as $key) {
+                $values = [$foreignKey => $parent];
+                if ($order !== null) {
+                    $values[$order] = (float) (self::rows($relation, null)->where($foreignKey, $parent)->max($order) ?? 0) + 1;
+                }
+                self::rows($relation, $narrow)->whereKey($key)->toBase()->update($values);
             }
-            self::rows($relation, $narrow)->whereKey($key)->toBase()->update($values);
+            self::mayUpdate($component, $relation, $moved);
+        });
+    }
+
+    /**
+     * Refuses unless the account may update each of the rows (read as they are now), as the admin's
+     * own edit page checks an entry. A type with no policy (a project without roles), or none
+     * deciding updates, has nothing to decide on a row.
+     *
+     * @param  list<int|string>  $keys
+     *
+     * @throws ValidationException naming the picker
+     */
+    private static function mayUpdate(Select $component, HasOneOrMany $relation, array $keys): void
+    {
+        $policy = Gate::getPolicyFor($relation->getRelated());
+        if ($keys === [] || $policy === null || ! method_exists($policy, 'update')) {
+            return;
+        }
+        $gate = Gate::forUser(Filament::auth()->user());
+        foreach ($relation->getRelated()->newQuery()->whereKey($keys)->get() as $row) {
+            if ($gate->denies('update', $row)) {
+                throw ValidationException::withMessages([
+                    $component->getStatePath() => 'This action is unauthorized: an entry it links or unlinks is one you may not update.',
+                ]);
+            }
         }
     }
 
