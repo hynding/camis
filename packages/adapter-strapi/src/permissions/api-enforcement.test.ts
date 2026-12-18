@@ -24,10 +24,11 @@ describe("projectApiEnforcement", () => {
   });
   // A type that reaches a conditioned type through a relation serves that type's rows in a
   // populate, a relation filter or a relation write, so it gets a controller of its own too.
+  // Categories have rules of their own: the reviewer updates only one no one has locked.
   it("also serves every collection type that reaches a conditioned type, with no rules of its own", () => {
     expect(out.types.map((t) => [t.contentType, t.own])).toEqual([
       ["Note", true],
-      ["Category", false],
+      ["Category", true],
       ["Front", false],
       ["Tag", false],
     ]);
@@ -90,6 +91,7 @@ describe("projectApiEnforcement", () => {
   it("lists the relations whose writes change another entry: shown on a conditioned type, or taken from a holder", () => {
     const relationsOf = (name: string) => out.types.find((t) => t.contentType === name)!.relations;
     expect(relationsOf("Note")).toEqual({
+      category: { target: "api::category.category", mirrored: true, toOne: true, exclusive: false },
       pinned: {
         target: "api::tag.tag",
         mirrored: true,
@@ -1170,10 +1172,7 @@ describe("a polymorphic relation no role reaches", () => {
   };
   it("is served, with every type leading to it, its populate a polymorphic link", () => {
     const out = projectApiEnforcement(shelf, roles);
-    expect(out.gaps.filter((g) => g.severity === "error").map((g) => g.feature)).toEqual([
-      "adminInverseRelationWrite",
-      "adminInverseRelationWrite",
-    ]);
+    expect(out.gaps.filter((g) => g.severity === "error")).toEqual([]);
     expect(out.holders["api::board.board"]).toEqual({
       populatable: ["subjects"],
       unwalked: ["createdBy", "updatedBy"],

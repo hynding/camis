@@ -12,6 +12,13 @@ const shared: Expression = {
   right: { kind: "lit", value: true },
 };
 
+/** A category no one has locked. */
+const unlocked: Expression = {
+  kind: "ne",
+  left: { kind: "var", name: "record.label" },
+  right: { kind: "lit", value: "locked" },
+};
+
 /** A null literal: the note has no owner. */
 const unowned: Expression = {
   kind: "eq",
@@ -31,8 +38,11 @@ const unshared: Expression = {
  * notes (a note is shared unless it says otherwise) and read tags, drafters read the notes no one
  * owns, and the admin role does anything. Tags reach
  * notes directly, through a parent tag, and through a repeatable reference component. A note
- * belongs to a category (whose `notes` inverse a reviewer may write), pins tags (each tag pinned on
- * one note at most: `Tag.pinnedOn`, whose inverse is `Note.pinned`), and has an attachment; a
+ * belongs to a category (whose `notes` inverse a reviewer may write, on a category no one has
+ * locked: a condition, so the reviewer's admin-panel copy, which cannot read `record.*`, writes no
+ * category and so links no note from it unchecked), pins tags (each tag pinned on one note at
+ * most: `Tag.pinnedOn`, whose inverse is `Note.pinned`, which the admin role may write as it
+ * updates tags outright), and has an attachment; a
  * reference has an image. Members upload files and delete them, which the upload API allows only
  * on entries they may update or files they uploaded. A single type, the home page, features a
  * category; reviewers update it through Strapi's own single type controller.
@@ -151,7 +161,8 @@ export const ownershipBundle: IrBundle = {
       grants: [
         { contentType: "Note", actions: ["read"] },
         { contentType: "Note", actions: ["update", "delete"], condition: owned },
-        { contentType: "Category", actions: ["read", "update"] },
+        { contentType: "Category", actions: ["read"] },
+        { contentType: "Category", actions: ["update"], condition: unlocked },
         { contentType: "Front", actions: ["update"] },
         { contentType: "File", actions: ["read"] },
       ],
@@ -159,7 +170,10 @@ export const ownershipBundle: IrBundle = {
     {
       name: "manager",
       admin: true,
-      grants: [{ contentType: "Note", actions: ["create", "read", "update", "delete"] }],
+      grants: [
+        { contentType: "Note", actions: ["create", "read", "update", "delete"] },
+        { contentType: "Tag", actions: ["read", "update"] },
+      ],
     },
   ],
 };

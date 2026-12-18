@@ -755,6 +755,21 @@ const uploads = async (dir: string, alice: Account, bob: Account): Promise<void>
     JSON.stringify(held()) === JSON.stringify([mine.id]),
     held(),
   );
+  // The reviewer updates only a category no one has locked.
+  const locked = `locked-${Date.now()}`;
+  run(
+    dir,
+    "INSERT INTO categories (document_id, label, created_at, updated_at, published_at) VALUES (?, ?, ?, ?, ?)",
+    locked,
+    "locked",
+    Date.now(),
+    Date.now(),
+    Date.now(),
+  );
+  const unlock = await call("PUT", `/api/categories/${locked}`, rita.jwt, {
+    data: { label: "open" },
+  });
+  check("rita cannot update a locked category", unlock.status === 403, unlock);
 
   // Strapi's single type controller writes through the same database layer: a restricted
   // caller's __pivot there would name the join row's front_id or category_id.

@@ -1593,7 +1593,15 @@ const CONDITIONS: Record<string, Record<string, Condition>> = {
       filter: {"kind":"eq","variable":"record.ownerId","value":{"kind":"literal","value":null}},
     },
   },
-  "api::category.category": {},
+  "api::category.category": {
+    "camis-cond-5d239112": {
+      test: (data) => {
+        const result = r.ne(() => r.var(data, "record.label"), () => r.lit("locked"));
+        return result.ok === true && result.value === true;
+      },
+      filter: null,
+    },
+  },
   "api::front.front": {},
   "api::tag.tag": {},
 };
@@ -1605,6 +1613,7 @@ const RULES: Record<string, TypeRules> = {
     own: true,
     defaults: { "record.shared": true },
     relations: {
+      "category": { target: "api::category.category", mirrored: true, toOne: true, exclusive: false },
       "pinned": { target: "api::tag.tag", mirrored: true, toOne: false, exclusive: true, refusedTo: ["contributor", "member", "reviewer"] },
     },
     variables: {
@@ -1650,16 +1659,24 @@ const RULES: Record<string, TypeRules> = {
     },
   },
   "api::category.category": {
-    own: false,
+    own: true,
     defaults: {},
     relations: {
       "notes": { target: "api::note.note", mirrored: true, toOne: false, exclusive: true },
     },
-    variables: {},
+    variables: {
+      "record.label": { field: "label", relation: false },
+    },
     open: [],
     assign: [],
     admins: ADMIN_ROLES,
-    roles: {},
+    roles: {
+      "reviewer": {
+        read: true,
+        update: [CONDITIONS["api::category.category"]!["camis-cond-5d239112"]!],
+        assign: [],
+      },
+    },
   },
   "api::front.front": {
     own: false,
