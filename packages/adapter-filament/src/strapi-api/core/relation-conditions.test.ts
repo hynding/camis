@@ -7,6 +7,7 @@ import type { Expression } from "@camis/expr";
 import { evaluate } from "@camis/expr-ts";
 import type { GeneratedFile } from "@camis/adapter-kernel";
 import { filamentAdapter } from "../../generate";
+import { runtimePhp } from "../../runtime-php";
 import {
   ownsEventProperty,
   ownsParentTask,
@@ -89,13 +90,14 @@ describe("a relation path condition on the Filament target", () => {
     expect(file("app/Filament/Resources/Tasks/Pages/CreateTask.php")).not.toContain("afterCreate");
   });
 
-  // An admin picker offers, and its validation accepts, only the entries the role reads: the
-  // related model's forAdmin scope, as the Content Manager lists them.
+  // An admin picker offers, and its validation accepts, the entries the role reads (the related
+  // model's forAdmin scope, as the Content Manager lists them) and those the record already links,
+  // labelled by a placeholder where the role cannot read them; a search finds only the first.
   it("scopes an admin relation picker and its filter to the entries the role reads", () => {
     const { file } = generated();
     const form = file("app/Filament/Resources/Bookings/Schemas/BookingForm.php");
     expect(form).toContain(
-      "Select::make('event_id')->relationship(name: 'event', titleAttribute: 'title', modifyQueryUsing: fn ($query) => $query->forAdmin(\\Filament\\Facades\\Filament::auth()->user()))",
+      "Select::make('event_id')->relationship(name: 'event', titleAttribute: 'title', modifyQueryUsing: fn ($query, $search, $record) => \\App\\Support\\AdminPickable::query($query, $search, $record, 'event'))->getOptionLabelFromRecordUsing(fn (\\Illuminate\\Database\\Eloquent\\Model $record) => \\App\\Support\\AdminPickable::label($record, 'title'))",
     );
     expect(file("app/Filament/Resources/Bookings/Schemas/BookingsTable.php")).toContain(
       "IsRelatedToOperator::make()->titleAttribute('title')->modifyRelationshipQueryUsing(fn ($query) => $query->forAdmin(\\Filament\\Facades\\Filament::auth()->user()))",
@@ -104,6 +106,46 @@ describe("a relation path condition on the Filament target", () => {
     expect(file("app/Filament/Resources/Events/Schemas/EventForm.php")).toContain(
       "Select::make('property_id')->relationship(name: 'property', titleAttribute: 'name'),",
     );
+  });
+
+  it("keeps each kind of admin picker's held links: to-many, inverse, component and zone", () => {
+    const { file } = generated();
+    const held = (relation: string): string =>
+      `modifyQueryUsing: fn ($query, $search, $record) => \\App\\Support\\AdminPickable::query($query, $search, $record, '${relation}')`;
+    const agenda = file("app/Filament/Resources/Agendas/Schemas/AgendaForm.php");
+    for (const relation of ["events", "event", "leadEvent"])
+      expect(agenda).toContain(held(relation));
+    expect(agenda).toContain(
+      "Select::make('event_id')->options(fn (?\\Illuminate\\Database\\Eloquent\\Model $record) => \\App\\Support\\AdminPickable::options(\\App\\Models\\Event::query(), \\App\\Support\\AdminPickable::zoneHeld($record, AgendaSerializer::ZONES['blocks'], 'shared.slot', 'event_id'), 'title'))->searchable()",
+    );
+    const property = file("app/Filament/Resources/Properties/Schemas/PropertyForm.php");
+    expect(property).toContain(
+      `Select::make('events')->multiple()->relationship(name: 'events', titleAttribute: 'title', ${held("events")})->getOptionLabelFromRecordUsing(`,
+    );
+    expect(file("app/Support/AdminPickable.php")).toBe(
+      runtimePhp(new URL("./php/app/Support/AdminPickable.php", import.meta.url)),
+    );
+    // A type every admin role reads outright is offered as before, and needs no AdminPickable.
+    const open = filamentAdapter.generate(
+      {
+        ...relationConditionsBundle,
+        roles: relationConditionsBundle.roles.filter((r) => r.admin !== true),
+      },
+      { apiStyle: "strapi", projectName: "estates" },
+    );
+    expect(open.files.some((f) => f.path === "app/Support/AdminPickable.php")).toBe(false);
+  });
+
+  // Moving a row through the inverse picker is an update of that row: InverseLinks checks it before
+  // and after the write, and the holder's pages write in a transaction so nothing else is kept.
+  it("writes an inverse picker's holder in a transaction, the rows it moves checked", () => {
+    const { file } = generated();
+    for (const page of ["CreateProperty", "EditProperty"]) {
+      expect(file(`app/Filament/Resources/Properties/Pages/${page}.php`)).toContain(
+        "protected ?bool $hasDatabaseTransactions = true;",
+      );
+    }
+    expect(file("app/Support/InverseLinks.php")).toContain("if ($gate->denies('update', $row)) {");
   });
 
   it("checks a create's condition on the written row inside its transaction on Strapi's storage too", () => {
