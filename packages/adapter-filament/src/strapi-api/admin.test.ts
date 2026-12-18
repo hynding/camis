@@ -222,10 +222,12 @@ describe("the Strapi-like admin", () => {
   it("duplicates an entry as Strapi's Content Manager does", () => {
     const posts = content("app/Filament/Resources/Posts/Schemas/PostsTable.php");
     expect(posts).toContain("Action::make('duplicate')");
-    expect(posts).toContain("$copy = PostResource::duplicate($record);");
+    expect(posts).toContain("$copy = PostResource::duplicate($record, $dropped);");
     const post = content("app/Filament/Resources/Posts/PostResource.php");
     expect(post).toContain("public const PROHIBITED_CLONING_FIELDS = [];");
-    expect(post).toContain("return StrapiDocuments::duplicate($record, PostSerializer::class);");
+    expect(post).toContain(
+      "return StrapiDocuments::duplicate($record, PostSerializer::class, $dropped);",
+    );
     expect(content("app/Filament/Resources/Posts/Pages/EditPost.php")).toContain(
       "Action::make('duplicate')",
     );
@@ -246,7 +248,7 @@ describe("the Strapi-like admin", () => {
       "duplicate",
     );
     expect(content("app/Support/StrapiDocuments.php")).toContain(
-      "public static function duplicate(Model $from, string $serializer): Model",
+      "public static function duplicate(Model $from, string $serializer, bool &$dropped = false): Model",
     );
   });
 

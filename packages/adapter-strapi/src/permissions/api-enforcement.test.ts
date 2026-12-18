@@ -24,10 +24,11 @@ describe("projectApiEnforcement", () => {
   });
   // A type that reaches a conditioned type through a relation serves that type's rows in a
   // populate, a relation filter or a relation write, so it gets a controller of its own too.
+  // Categories have rules of their own: the reviewer updates only one no one has locked.
   it("also serves every collection type that reaches a conditioned type, with no rules of its own", () => {
     expect(out.types.map((t) => [t.contentType, t.own])).toEqual([
       ["Note", true],
-      ["Category", false],
+      ["Category", true],
       ["Front", false],
       ["Tag", false],
     ]);
@@ -85,10 +86,19 @@ describe("projectApiEnforcement", () => {
   });
   // A write through a relation both sides show changes the entry on the other side too; one
   // through a relation whose other side holds one entry at most takes it from its last holder.
+  // A note's pins are the inverse of each tag's pinnedOn: writing them updates the tags, which no
+  // role but the admin updates, so the API refuses them to every other role that writes notes.
   it("lists the relations whose writes change another entry: shown on a conditioned type, or taken from a holder", () => {
     const relationsOf = (name: string) => out.types.find((t) => t.contentType === name)!.relations;
     expect(relationsOf("Note")).toEqual({
-      pinned: { target: "api::tag.tag", mirrored: true, toOne: false, exclusive: true },
+      category: { target: "api::category.category", mirrored: true, toOne: true, exclusive: false },
+      pinned: {
+        target: "api::tag.tag",
+        mirrored: true,
+        toOne: false,
+        exclusive: true,
+        refusedTo: ["contributor", "member", "reviewer"],
+      },
     });
     expect(relationsOf("Category")).toEqual({
       notes: { target: "api::note.note", mirrored: true, toOne: false, exclusive: true },
@@ -234,6 +244,43 @@ describe("projectApiEnforcement", () => {
         severity: "downgrade",
         message:
           '"editor" is an admin role, which the content API does not restrict: its condition on "Note" applies to the admin panel only',
+      },
+    ]);
+  });
+});
+
+// The ownership roles as a reviewer that files any note under a category it updates outright, and
+// a manager that writes notes but updates no tag: Strapi's content manager makes both links from
+// the inverse unchecked, which the content API refuses.
+describe("an inverse the admin panel writes unchecked fails the build", () => {
+  const variant = roles.map((r): Role => {
+    if (r.name === "reviewer")
+      return {
+        ...r,
+        grants: [
+          ...r.grants.filter((g) => g.contentType !== "Category"),
+          { contentType: "Category", actions: ["read", "update"] },
+        ],
+      };
+    if (r.name === "manager")
+      return { ...r, grants: r.grants.filter((g) => g.contentType !== "Tag") };
+    return r;
+  });
+  it("names the reviewer's category notes and the manager's note pins", () => {
+    expect(errors(doc, variant)).toEqual([
+      {
+        feature: "adminInverseRelationWrite",
+        location: { contentType: "Category", field: "notes", rule: "reviewer" },
+        severity: "error",
+        message:
+          'the admin-panel copy of role "reviewer" writes "Category", whose inverse "notes" moves entries of "Note", which it does not update outright; Strapi\'s content manager links from the inverse without checking the moved entries, and camis cannot change it',
+      },
+      {
+        feature: "adminInverseRelationWrite",
+        location: { contentType: "Note", field: "pinned", rule: "manager" },
+        severity: "error",
+        message:
+          'the admin-panel copy of role "manager" writes "Note", whose inverse "pinned" moves entries of "Tag", which it does not update outright; Strapi\'s content manager links from the inverse without checking the moved entries, and camis cannot change it',
       },
     ]);
   });
@@ -1343,5 +1390,292 @@ describe("an IR with no roles", () => {
     expect(file(result, "src/api/gallery/controllers/gallery.ts")).not.toContain(
       "enforcedController",
     );
+  });
+});
+
+// Issue #99: a condition one owning relation deep, record.<relation>.<field>.
+describe("projectApiEnforcement: a relation path", () => {
+  const ownsProperty: Expression = {
+    kind: "eq",
+    left: v("record.property.ownerId"),
+    right: v("user.id"),
+  };
+  const estates: IrDocument = {
+    version: 1,
+    contentTypes: [
+      {
+        name: "User",
+        kind: "collection",
+        builtin: "user",
+        fields: [{ type: "email", name: "email" }],
+      },
+      {
+        name: "Property",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "name" },
+          { type: "relation", name: "owner", relationKind: "manyToOne", target: "User" },
+        ],
+      },
+      {
+        name: "Event",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          { type: "relation", name: "property", relationKind: "manyToOne", target: "Property" },
+        ],
+      },
+    ],
+    components: [],
+  } as IrDocument;
+  const holding = (actions: string[]): Role[] => [
+    {
+      name: "member",
+      grants: [
+        { contentType: "Property", actions: ["read"] },
+        { contentType: "Event", actions, condition: ownsProperty },
+      ],
+    } as Role,
+  ];
+
+  it("is enforced on a list, a read, an update and a delete, read through the relation", () => {
+    const out = projectApiEnforcement(estates, holding(["read", "update", "delete"]));
+    expect(out.gaps.filter((g) => g.severity === "error")).toEqual([]);
+    // As Strapi's own conditions, an update's is checked on the entry before it is written, so
+    // the role's update may not write the relation the path runs through.
+    expect(out.gaps.filter((g) => g.feature === "apiRelationPathMove")).toEqual([
+      {
+        feature: "apiRelationPathMove",
+        location: { contentType: "Event", rule: "member" },
+        severity: "downgrade",
+        message:
+          'role "member" may update "Event" under a condition that reads record.property.ownerId, which the Strapi content API checks on the entry before the write: its update may not write "property" (refused with 403), so only a role no condition restricts moves an entry to another "Property"',
+      },
+    ]);
+    const event = out.types.find((t) => t.contentType === "Event")!;
+    expect(event.roles.member!.pathRelations).toEqual(["property"]);
+    expect(event.variables).toEqual({
+      "record.property.ownerId": {
+        field: "property",
+        relation: true,
+        through: { field: "owner", relation: true },
+      },
+    });
+  });
+  it("is refused on a create, whose related entry the content API does not read before it writes", () => {
+    const refused = errors(estates, holding(["create"]));
+    expect(refused.map((g) => g.message)).toEqual([
+      'role "member" may create "Event" under a condition that reads record.property.ownerId, which the Strapi content API cannot know before the entry is written (assign the relation from user.id, or condition on fields only)',
+    ]);
+  });
+
+  // A link written from the side that holds no key moves each entry at the other end: an update
+  // of that entry, checked as the controllers can before the write. Where the role's update of the
+  // other type reads the relation itself, an entry could be moved where it would be refused (or
+  // dropped to none), which only a check after the write would see: the inverse is not written.
+  describe("a link written through the inverse", () => {
+    const withInverse: IrDocument = {
+      ...estates,
+      contentTypes: [
+        ...estates.contentTypes.map((ct) =>
+          ct.name === "Event"
+            ? {
+                ...ct,
+                fields: [
+                  { type: "string", name: "title" },
+                  {
+                    type: "relation",
+                    name: "property",
+                    relationKind: "manyToOne",
+                    target: "Property",
+                    inverse: "events",
+                  },
+                ],
+              }
+            : ct,
+        ),
+        {
+          name: "Room",
+          kind: "collection",
+          fields: [
+            { type: "string", name: "label" },
+            {
+              type: "relation",
+              name: "property",
+              relationKind: "manyToOne",
+              target: "Property",
+              inverse: "rooms",
+            },
+          ],
+        },
+      ],
+    } as IrDocument;
+    const ownsHere: Expression = { kind: "eq", left: v("record.ownerId"), right: v("user.id") };
+    const steward = (event: Role["grants"]): Role[] => [
+      {
+        name: "member",
+        grants: [
+          { contentType: "Property", actions: ["read", "create", "update"], condition: ownsHere },
+          { contentType: "Room", actions: ["read"] },
+          ...event,
+        ],
+      } as Role,
+    ];
+    const broaderRead = steward([
+      { contentType: "Event", actions: ["read"] },
+      { contentType: "Event", actions: ["update"], condition: ownsProperty },
+    ] as Role["grants"]);
+
+    it("refuses the inverse to a role whose update of the other type reads the relation, or that does not update it", () => {
+      const out = projectApiEnforcement(withInverse, broaderRead);
+      const property = out.types.find((t) => t.contentType === "Property")!;
+      expect(property.relations.events).toEqual({
+        target: "api::event.event",
+        mirrored: true,
+        toOne: false,
+        exclusive: true,
+        refusedTo: ["member"],
+      });
+      expect(property.relations.rooms).toEqual({
+        target: "api::room.room",
+        mirrored: true,
+        toOne: false,
+        exclusive: true,
+        refusedTo: ["member"],
+      });
+      expect(out.gaps.filter((g) => g.feature === "apiInverseRelationWrite")).toEqual([
+        {
+          feature: "apiInverseRelationWrite",
+          location: { contentType: "Property", field: "events", rule: "member" },
+          severity: "downgrade",
+          message:
+            'role "member" writes "Property", whose inverse "events" moves entries of "Event", which it updates only under a condition reading "property": the Strapi content API checks an entry before the write, so the role may not write "events" (refused with 403); Strapi itself would let it',
+        },
+        {
+          feature: "apiInverseRelationWrite",
+          location: { contentType: "Property", field: "rooms", rule: "member" },
+          severity: "downgrade",
+          message:
+            'role "member" writes "Property", whose inverse "rooms" moves entries of "Room", which it does not update: the role may not write "rooms" (refused with 403); Strapi itself would let it',
+        },
+      ]);
+    });
+    // The admin-panel copy of a non-admin role cannot read record.*, so a write its condition
+    // narrows is denied there on every entry; one no condition narrows reaches the inverse.
+    it("fails the build for the admin panel, whose content manager links from the inverse unchecked", () => {
+      expect(
+        errors(withInverse, broaderRead).filter((g) => g.feature === "adminInverseRelationWrite"),
+      ).toEqual([]);
+      const createsOutright = broaderRead.map((r) => ({
+        ...r,
+        grants: [...r.grants, { contentType: "Property", actions: ["create"] }],
+      })) as Role[];
+      expect(
+        errors(withInverse, createsOutright).filter(
+          (g) => g.feature === "adminInverseRelationWrite",
+        ),
+      ).toEqual([
+        {
+          feature: "adminInverseRelationWrite",
+          location: { contentType: "Property", field: "events", rule: "member" },
+          severity: "error",
+          message:
+            'the admin-panel copy of role "member" writes "Property", whose inverse "events" moves entries of "Event", which it does not update outright; Strapi\'s content manager links from the inverse without checking the moved entries, and camis cannot change it',
+        },
+        {
+          feature: "adminInverseRelationWrite",
+          location: { contentType: "Property", field: "rooms", rule: "member" },
+          severity: "error",
+          message:
+            'the admin-panel copy of role "member" writes "Property", whose inverse "rooms" moves entries of "Room", which it does not update outright; Strapi\'s content manager links from the inverse without checking the moved entries, and camis cannot change it',
+        },
+      ]);
+      const admin = createsOutright.map((r) => ({ ...r, admin: true })) as Role[];
+      expect(
+        errors(withInverse, admin)
+          .filter((g) => g.feature === "adminInverseRelationWrite")
+          .map((g) => g.location.field),
+      ).toEqual(["events", "rooms"]);
+    });
+    // Strapi's own single-type controller serves a single type's write, which camis only checks
+    // for its shape: an inverse there that the role may not write fails the build instead.
+    it("fails the build for an inverse of a single type, whose controller is Strapi's", () => {
+      const fronted: IrDocument = {
+        ...withInverse,
+        contentTypes: [
+          ...withInverse.contentTypes,
+          { name: "Front", kind: "single", fields: [{ type: "string", name: "headline" }] },
+          {
+            name: "Banner",
+            kind: "collection",
+            fields: [
+              {
+                type: "relation",
+                name: "front",
+                relationKind: "manyToOne",
+                target: "Front",
+                inverse: "banners",
+              },
+            ],
+          },
+        ],
+      } as IrDocument;
+      const editor = [
+        {
+          name: "editor",
+          grants: [
+            { contentType: "Front", actions: ["read", "update"] },
+            { contentType: "Banner", actions: ["read"] },
+          ],
+        },
+      ] as Role[];
+      expect(
+        errors(fronted, editor).filter((g) => g.feature === "apiInverseRelationWrite"),
+      ).toEqual([
+        {
+          feature: "apiInverseRelationWrite",
+          location: { contentType: "Front", field: "banners", rule: "editor" },
+          severity: "error",
+          message:
+            'role "editor" writes "Front", whose inverse "banners" moves entries of "Banner", which it does not update; Strapi\'s own single-type controller serves that write unchecked',
+        },
+      ]);
+    });
+    it("leaves the inverse to a role that updates the other type outright, and checks a condition that does not read the relation before the write", () => {
+      const outright = projectApiEnforcement(
+        withInverse,
+        steward([
+          { contentType: "Event", actions: ["read", "update"] },
+          { contentType: "Room", actions: ["update"] },
+        ] as Role["grants"]),
+      );
+      const property = outright.types.find((t) => t.contentType === "Property")!;
+      expect(property.relations.events?.refusedTo).toBeUndefined();
+      expect(property.relations.rooms?.refusedTo).toBeUndefined();
+      expect(outright.gaps.filter((g) => g.feature.endsWith("InverseRelationWrite"))).toEqual([]);
+      const titled = projectApiEnforcement(
+        withInverse,
+        steward([
+          { contentType: "Event", actions: ["read"] },
+          {
+            contentType: "Event",
+            actions: ["update"],
+            condition: {
+              kind: "eq",
+              left: v("record.title"),
+              right: { kind: "lit", value: "open" },
+            },
+          },
+          { contentType: "Room", actions: ["update"] },
+        ] as Role["grants"]),
+      );
+      expect(titled.types.find((t) => t.contentType === "Property")!.relations.events).toEqual({
+        target: "api::event.event",
+        mirrored: true,
+        toOne: false,
+        exclusive: true,
+      });
+      expect(titled.gaps.filter((g) => g.feature === "apiInverseRelationWrite")).toEqual([]);
+    });
   });
 });

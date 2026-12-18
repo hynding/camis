@@ -6,6 +6,7 @@ import { db } from "../db/client";
 import { entries } from "../db/schema";
 import { routeId } from "../ids";
 import { tooLong } from "../lengths";
+import { readValues, type ValueKind } from "../values";
 
 function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -18,6 +19,9 @@ const find = async (id: number) =>
 
 /** Each bounded field's maxLength, in characters. */
 const MAX_LENGTHS: Record<string, number> = { code: 40, body: 1000, notes: 2000, contact: 320, slug: 300 };
+
+/** Each writable column's kind, which every write checks its value against (`src/values.ts`). */
+const VALUES: Record<string, ValueKind> = { title: "string", code: "string", body: "string", notes: "string", contact: "string", slug: "string" };
 
 export const entriesRouter = Router();
 entriesRouter.param("id", routeId);
@@ -41,8 +45,13 @@ entriesRouter.post("/", asyncRoute(async (req, res) => {
     res.status(400).json({ error: longer });
     return;
   }
-  const data = pick(req.body, ["title", "code", "body", "notes", "contact", "slug"]);
-  const [{ id }] = await db.insert(entries).values(data).returning({ id: entries.id });
+  const read = readValues(pick(req.body, ["title", "code", "body", "notes", "contact", "slug"]), VALUES);
+  if ("error" in read) {
+    res.status(400).json({ error: read.error });
+    return;
+  }
+  const data = read.values;
+  const [{ id }] = await db.insert(entries).values(data as typeof entries.$inferInsert).returning({ id: entries.id });
   const row = await find(id);
   if (!row) throw new Error(`entries ${id} was written but could not be read back`);
   res.status(201).json(row);
@@ -55,7 +64,12 @@ entriesRouter.patch("/:id", asyncRoute(async (req, res) => {
     return;
   }
   const id = Number(req.params.id);
-  const data = pick(req.body, ["title", "code", "body", "notes", "contact", "slug"]);
+  const read = readValues(pick(req.body, ["title", "code", "body", "notes", "contact", "slug"]), VALUES);
+  if ("error" in read) {
+    res.status(400).json({ error: read.error });
+    return;
+  }
+  const data = read.values;
   if (Object.keys(data).length > 0)
     await db.update(entries).set(data).where(eq(entries.id, id));
   const row = await find(id);

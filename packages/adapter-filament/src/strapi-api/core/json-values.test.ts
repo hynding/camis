@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { JSON_STORED_VECTORS } from "@camis/adapter-kernel";
 import { filamentAdapter } from "../../generate";
 import { jsonObjectsBundle } from "../__fixtures__/json-objects";
 
@@ -39,11 +40,15 @@ describe("json fields on the Strapi API style", () => {
     const serializer = content("app/Http/Serializers/LayoutSerializer.php");
     expect(serializer).toContain(`    public const JSON = [
         ['value'],
+        ['limits'],
         ['frame', 'settings'],
+        ['frame', 'caps'],
         ['frame', 'tabs', '*', 'state'],
         ['panels', '*', 'settings'],
+        ['panels', '*', 'caps'],
         ['panels', '*', 'tabs', '*', 'state'],
         ['blocks', ['__component' => 'shared.panel'], 'settings'],
+        ['blocks', ['__component' => 'shared.panel'], 'caps'],
         ['blocks', ['__component' => 'shared.panel'], 'tabs', '*', 'state'],
     ];`);
   });
@@ -147,6 +152,16 @@ describe("json fields on the Strapi API style", () => {
       const pairs = JSON.parse(out) as [string, string][];
       expect(pairs).toHaveLength(TEXTS.length);
       for (const [i, [kept, objects]] of pairs.entries()) expect(kept, TEXTS[i]).toBe(objects);
+    }, 20_000);
+
+    // The shared vectors: a number past a double is stored as null, as Strapi (and the Express
+    // target) stores it, where it sits; a write never fails on it.
+    it("stores what the shared vectors store", () => {
+      const out = php(
+        `$out = []; foreach (json_decode(stream_get_contents(STDIN), true) as ['json' => $text]) { $out[] = json_encode(App\\Support\\StrapiJson::restore(['v' => json_decode($text, true)], json_decode('{"v":'.$text.'}'), [['v']])['v'], JSON_THROW_ON_ERROR); } echo json_encode($out);`,
+        JSON.stringify(JSON_STORED_VECTORS),
+      );
+      expect(JSON.parse(out)).toEqual(JSON_STORED_VECTORS.map(({ stored }) => stored));
     }, 20_000);
 
     it("restores the json fields at the paths named, and nothing else", () => {

@@ -3,6 +3,7 @@ import type { ContentType } from "@camis/ir-schema";
 import type { Dialect } from "./dialect";
 import { isSupportedField } from "./fields";
 import { maxLengths } from "./lengths";
+import { valueKinds, valuesConstant } from "./values";
 import { expressNames, snakeColumn } from "./names";
 
 export interface RouteOptions {
@@ -12,6 +13,8 @@ export interface RouteOptions {
   links?: "own" | "inverse" | "none";
   /** The project's database, whose columns decide the length each bounded field is checked at. */
   dialect?: Dialect;
+  /** The type's conditions read relation paths, loaded onto each row before it is checked. */
+  relationPaths?: boolean;
 }
 
 export const emitRoutes = (
@@ -22,6 +25,10 @@ export const emitRoutes = (
   const n = expressNames(ct);
   const t = n.table;
   const typeName = ct.name;
+  // A row with the relation paths its conditions and field rules' when read (permissions/related.ts),
+  // or the row itself.
+  const related = (row: string, executor = "db"): string =>
+    options.relationPaths === true ? `await withRelated(${executor}, "${typeName}", ${row})` : row;
   const aiSet = new Set(options.aiColumns ?? []);
   const cols = [
     ...ct.fields
@@ -37,9 +44,8 @@ export const emitRoutes = (
   const own = links === "own";
   const linkKeys = ct.fields
     .filter((f) => f.type === "polymorphicRelation")
-    .map((f) => `, "${snakeColumn(f.name)}"`)
-    .join("");
-  const writable = own ? `${cols}${linkKeys}` : cols;
+    .map((f) => `"${snakeColumn(f.name)}"`);
+  const writable = own ? [cols, ...linkKeys].filter((list) => list !== "").join(", ") : cols;
 
   const hasAi = aiSet.size > 0;
   const secured = options.secured === true;
@@ -82,6 +88,42 @@ export const emitRoutes = (
     return;
   }`;
   const lengthCheck = checkLengths("req.body");
+  // Every value a write keeps is checked against its column's kind first (src/values.ts).
+  const kinds = valueKinds(ct, fkColumns, options.aiColumns);
+  // A key the server alone writes is refused in any write, one given only on create in an update.
+  const serverOwned = ct.fields.filter((f) => f.writable === false).map((f) => snakeColumn(f.name));
+  const createOnly = ct.fields
+    .filter((f) => f.writable === "create")
+    .map((f) => snakeColumn(f.name));
+  const refuseKeys = (keys: readonly string[]): string =>
+    keys.length === 0
+      ? ""
+      : `
+  const invalid = invalidKey(req.body, [${keys.map((k) => `"${k}"`).join(", ")}]);
+  if (invalid !== null) {
+    res.status(400).json({ error: \`Invalid key \${invalid}\` });
+    return;
+  }`;
+  const createKeyRefusal = refuseKeys(serverOwned);
+  const updateKeyRefusal = refuseKeys([...serverOwned, ...createOnly]);
+  const valuesNames = [
+    ...(serverOwned.length + createOnly.length > 0 ? ["invalidKey"] : []),
+    ...(kinds.length > 0 ? ["readValues", "type ValueKind"] : []),
+  ];
+  const valuesImport =
+    valuesNames.length === 0 ? "" : `\nimport { ${valuesNames.join(", ")} } from "../values";`;
+  const valuesDeclaration = kinds.length === 0 ? "" : valuesConstant(kinds);
+  const readData = (expression: string) =>
+    kinds.length === 0
+      ? `
+  ${dataDecl} data = ${expression};`
+      : `
+  const read = readValues(${expression}, VALUES);
+  if ("error" in read) {
+    res.status(400).json({ error: read.error });
+    return;
+  }
+  ${dataDecl} data = read.values;`;
   // After the record condition refuses a row the role could not have written (403) and the field
   // rules strip what it may not write, so a stripped field past its bound is no 400.
   const permittedLengthCheck = checkLengths("data");
@@ -95,7 +137,7 @@ export const emitRoutes = (
   // A write must leave a row the role's condition for it holds on: a create may not make, and an
   // update may not turn its row into, one the role could not have written.
   const createRefusal = `
-  if (!recordAllowed(req, "${typeName}", "create", data)) {
+  if (!recordAllowed(req, "${typeName}", "create", ${related("data")})) {
     res.status(403).json({ error: "forbidden" });
     return;
   }`;
@@ -112,7 +154,7 @@ export const emitRoutes = (
   // RETURNING, so drizzle answers the id from the insert's result there. No write returns its row on
   // MySQL, so each write reads it back on every database, which keeps the answers the same.
   const insertedId = (executor: string) =>
-    `const [{ id }] = await ${executor}.insert(${t}).values(data)${
+    `const [{ id }] = await ${executor}.insert(${t}).values(data as typeof ${t}.$inferInsert)${
       options.dialect === "mysql" ? ".$returningId()" : `.returning({ id: ${t}.id })`
     };`;
   const update = (executor: string, data: string, indent: string) =>
@@ -167,17 +209,21 @@ const lockRow = async (tx: Executor, id: number) =>
     : `
   await db.delete(${t}).where(eq(${t}.id, id));`;
   const readBack = `
-  const row = await find(id);${notFound("!row")}`;
+  const row = ${related("await find(id)")};${notFound("!row")}`;
   // The write succeeded, so a row that is not there to read back is the server's failure, not a 404.
   const createdReadBack = `
-  const row = await find(id);
+  const row = ${related("await find(id)")};
   if (!row) throw new Error(\`${t} \${id} was written but could not be read back\`);`;
 
   const header = `import { asc, eq } from "drizzle-orm";
 import { asyncRoute } from "../async-route";
 import { db } from "../db/client";${atomicImport}
 import { ${t} } from "../db/schema";
-import { routeId } from "../ids";`;
+import { routeId } from "../ids";${
+    options.relationPaths === true
+      ? `\nimport { withRelated, withRelatedAll } from "../permissions/related";`
+      : ""
+  }`;
   const helpers = `function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of keys) if (k in obj) out[k] = obj[k];
@@ -186,6 +232,10 @@ import { routeId } from "../ids";`;
 
 const find = async (id: number) =>
   (await db.select().from(${t}).where(eq(${t}.id, id)).limit(1))[0];
+`;
+  // JavaScript's > on two column values, which may be null: a list's order.
+  const above = `
+const above = (x: unknown, y: unknown): boolean => (x as number | string) > (y as number | string);
 `;
   const listAll = `await db.select().from(${t}).orderBy(asc(${t}.id))`;
   const route = (method: string, path: string, req: string, body: string) =>
@@ -204,25 +254,21 @@ ${t}Router.param("id", routeId);`;
   const rows = ${listAll};
   res.json(await Promise.all(rows.map((row) => readLinks(db, "${typeName}", row, allowed))));`;
     const create = own
-      ? `
-  const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}
-  ${dataDecl} data = linkColumns("${typeName}", body);${createPop}${insert("body")}`
-      : `
-  ${dataDecl} data = pick(req.body, [${cols}]);${createPop}${insert("")}`;
+      ? `${createKeyRefusal}
+  const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}${readData(`linkColumns("${typeName}", body)`)}${createPop}${insert("body")}`
+      : `${createKeyRefusal}${readData(`pick(req.body, [${cols}])`)}${createPop}${insert("")}`;
     // The find answers a missing row before its links are checked or anything is generated; the
     // locked read inside the transaction decides.
     const patch = own
-      ? `
+      ? `${updateKeyRefusal}
   const id = Number(req.params.id);${notFound("!(await find(id))")}
-  const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}
-  ${dataDecl} data = linkColumns("${typeName}", body);${updatePop}${write("body")}`
-      : `
-  const id = Number(req.params.id);
-  ${dataDecl} data = pick(req.body, [${cols}]);${updatePop}${write("")}`;
+  const body = pick(req.body, [${writable}]);${refusal("body", "allowed")}${readData(`linkColumns("${typeName}", body)`)}${updatePop}${write("body")}`
+      : `${updateKeyRefusal}
+  const id = Number(req.params.id);${readData(`pick(req.body, [${cols}])`)}${updatePop}${write("")}`;
     return withMarker(`import { Router } from "express";
-${header}${aiImport}${linksImport}${lengthsImport}
+${header}${aiImport}${linksImport}${lengthsImport}${valuesImport}
 
-${helpers}${own ? lockRow : ""}${boundsConstant}${links === "none" ? "" : `\n// Without grants every caller reads every entry a link names.\nconst allowed: Allowed = () => true;\n`}
+${helpers}${own ? lockRow : ""}${boundsConstant}${valuesDeclaration}${links === "none" ? "" : `\n// Without grants every caller reads every entry a link names.\nconst allowed: Allowed = () => true;\n`}
 ${routerDeclaration}
 
 ${route("get", `"/"`, "_req", list)}
@@ -270,10 +316,8 @@ ${route(
   }`;
   const securedCreate = own
     ? `
-  const permitted = assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", proposed, proposed));${refusal("permitted", "allowed(req)")}
-  ${dataDecl} data = linkColumns("${typeName}", permitted);${createRefusal}${permittedLengthCheck}${createPop}${insert("permitted")}`
-    : `
-  ${dataDecl} data = assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", proposed, proposed));${createRefusal}${permittedLengthCheck}${createPop}${insert("")}`;
+  const permitted = assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", ${related("proposed")}, proposed));${refusal("permitted", "allowed(req)")}${readData(`linkColumns("${typeName}", permitted)`)}${createRefusal}${permittedLengthCheck}${createPop}${insert("permitted")}`
+    : `${readData(`assignOwners(req, "${typeName}", stripWrites(req, "${typeName}", ${related("proposed")}, proposed))`)}${createRefusal}${permittedLengthCheck}${createPop}${insert("")}`;
 
   const refusalOf = (condition: string, status: number, error: string) =>
     `  if (${condition}) return { status: ${status}, error: ${error} };`;
@@ -291,16 +335,22 @@ const permittedUpdate = async (
   existing: Row,
   incoming: Row,
 ): Promise<Refusal | { data: Row; permitted: Row }> => {
-${refusalOf(`!recordAllowed(req, "${typeName}", "update", existing)`, 404, `"not found"`)}
-  const permitted = stripWrites(req, "${typeName}", { ...existing, ...incoming }, incoming);${
+${refusalOf(`!recordAllowed(req, "${typeName}", "update", ${related("existing", "executor")})`, 404, `"not found"`)}
+  const permitted = stripWrites(req, "${typeName}", ${related("{ ...existing, ...incoming }", "executor")}, incoming);${
     own
       ? `
   const refused = await checkLinks(executor, "${typeName}", permitted, allowed(req));
   if (refused !== null) return { status: 400, error: refused };`
       : ""
   }
-  const data = ${own ? `linkColumns("${typeName}", permitted)` : "permitted"};
-${refusalOf(`!recordAllowed(req, "${typeName}", "update", { ...existing, ...data })`, 403, `"forbidden"`)}${
+${
+  kinds.length === 0
+    ? `  const data = ${own ? `linkColumns("${typeName}", permitted)` : "permitted"};`
+    : `  const read = readValues(${own ? `linkColumns("${typeName}", permitted)` : "permitted"}, VALUES);
+  if ("error" in read) return { status: 400, error: read.error };
+  const data = read.values;`
+}
+${refusalOf(`!recordAllowed(req, "${typeName}", "update", ${related("{ ...existing, ...data }", "executor")})`, 403, `"forbidden"`)}${
     bounds.length === 0
       ? ""
       : `
@@ -362,9 +412,9 @@ import {
   roleOf,
   sortColumn,
   stripWrites,
-} from "../permissions/enforce";${aiImport}${linksImport}${lengthsImport}
+} from "../permissions/enforce";${aiImport}${linksImport}${lengthsImport}${valuesImport}
 
-${helpers}${lockRow}${boundsConstant}${
+${helpers}${above}${lockRow}${boundsConstant}${valuesDeclaration}${
     links === "none"
       ? ""
       : `
@@ -385,11 +435,11 @@ ${route(
   `"/"`,
   "req",
   `${denied("read")}
-  const rows = ${listAll};
+  const rows = ${options.relationPaths === true ? `await withRelatedAll(db, "${typeName}", ${listAll})` : listAll};
   const all = rows.filter((row) => recordAllowed(req, "${typeName}", "read", row));
   const sort = sortColumn(req, "${typeName}", req.query._sort);
   const order = String(req.query._order ?? "ASC").toUpperCase() === "DESC" ? -1 : 1;
-  all.sort((a, b) => (a[sort as keyof typeof a] > b[sort as keyof typeof b] ? order : -order));
+  all.sort((a, b) => (above(a[sort as keyof typeof a], b[sort as keyof typeof b]) ? order : -order));
   const start = Number(req.query._start ?? 0);
   const end = Number(req.query._end ?? all.length);
   const page = ${shownAll("all.slice(start, end)")};
@@ -402,7 +452,7 @@ ${route(
   `"/:id"`,
   "req",
   `${denied("read")}
-  const row = await find(Number(req.params.id));${notFound(`!row || !recordAllowed(req, "${typeName}", "read", row)`)}
+  const row = ${related("await find(Number(req.params.id))")};${notFound(`!row || !recordAllowed(req, "${typeName}", "read", row)`)}
   res.json(${shown("row")});`,
 )}
 
@@ -410,7 +460,7 @@ ${route(
   "post",
   `"/"`,
   "req",
-  `${denied("create")}
+  `${denied("create")}${createKeyRefusal}
   const proposed = pick(req.body, [${writable}]);${securedCreate}${createdReadBack}
   res.status(201).json(${shown("row")});`,
 )}
@@ -419,7 +469,7 @@ ${route(
   "patch",
   `"/:id"`,
   "req",
-  `${denied("update")}
+  `${denied("update")}${updateKeyRefusal}
   const id = Number(req.params.id);
   const incoming = keepOwners(req, "${typeName}", pick(req.body, [${writable}]));${securedPatch}${readBack}
   res.json(${shown("row")});`,
@@ -433,7 +483,7 @@ ${route(
   const id = Number(req.params.id);
   const deleted = await atomic(async (tx) => {
     const existing = await lockRow(tx, id);
-    if (!existing || !recordAllowed(req, "${typeName}", "delete", existing)) return false;${
+    if (!existing || !recordAllowed(req, "${typeName}", "delete", ${related("existing", "tx")})) return false;${
       own
         ? `
     await dropLinks(tx, "${typeName}", id);`

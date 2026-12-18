@@ -61,8 +61,10 @@ export const verify = (req: Request, res: Response, next: NextFunction): void =>
   if (token) {
     let user: CamisUser | null = null;
     try {
-      const payload = jwt.verify(token, jwtSecret) as { sub: number };
-      user = getUser(payload.sub);
+      // login.ts signs the user's id as \`sub\`, a number, where jsonwebtoken's type says a string.
+      const payload = jwt.verify(token, jwtSecret) as { sub?: unknown } | string;
+      user =
+        typeof payload !== "string" && typeof payload.sub === "number" ? getUser(payload.sub) : null;
     } catch {
       user = null;
     }

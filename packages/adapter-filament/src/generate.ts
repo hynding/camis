@@ -5,7 +5,10 @@ import {
   buildManifest,
   columnField,
   expandComponents,
+  createOnlyFieldGaps,
   fieldEditorGaps,
+  jsonMaxBytesGaps,
+  mediaMimeTypesGaps,
   privateFieldGaps,
   type GenerateAdapter,
   type GeneratedFile,
@@ -51,6 +54,9 @@ import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
 import { emitPermissions } from "./permissions/emit";
+import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
+import { laravelApiConditionGaps } from "./laravel-api-conditions";
+import { guardedModel, guardsDependentsFiles, onDeleteGaps, onDeleteNotices } from "./on-delete";
 import {
   emitForeignKeysMigration,
   emitMigration,
@@ -72,14 +78,15 @@ import { publicActionsPlan } from "./strapi-api/core/public-actions";
 import { endpointsPlan } from "./hooks/endpoints";
 import { localizationPlan, sharedAcrossLocalesMethod } from "./strapi-api/i18n/localization";
 import {
-  mediaAllowedTypes,
+  mediaFileTypes,
   mediaComponentsConstant,
   mediaFields,
   mediaPlan,
 } from "./strapi-api/upload/media";
 import { mediaRelationMethod } from "./strapi-api/upload/media-runtime";
 import { contentManagerSorts, USER_DISPLAY_NAME } from "./strapi-api/admin/admin-navigation";
-import { emitStrapiApi } from "./strapi-api/emit";
+import { adminScopedTypes, emitStrapiApi } from "./strapi-api/emit";
+import { emitAdminPickable } from "./strapi-api/core/admin-pickable";
 import { emitMorphTableMigration, morphColumns, morphPlan } from "./strapi-api/core/morphs";
 import { linkOrdersConstant } from "./strapi-api/core/link-order";
 import { emitStrapiStorage } from "./strapi-api/storage/emit";
@@ -115,18 +122,29 @@ export const filamentAdapter: GenerateAdapter = {
     const { guests, gaps: guestGaps } = guestsPlan(ir.roles, apiStyle, storage);
     const publicActions = publicActionsPlan(doc, apiStyle, storage);
     const endpoints = endpointsPlan(doc, apiStyle, storage);
+    // The Strapi API style over Laravel storage lists an admin role's conditional reads through
+    // forAdmin, and offers them so in every admin picker.
+    const adminScoped =
+      apiStyle === "strapi" && storage !== "strapi"
+        ? adminScopedTypes(doc, ir.roles)
+        : new Set<string>();
     const rel = resolveRelations(
       doc,
       versioned,
       localized,
       apiStyle === "strapi" && storage !== "strapi",
+      adminScoped,
     );
     const hooks = emitHookFiles(doc);
     const routeHooks = emitRouteHookFiles(doc, apiStyle === "strapi");
     const files: GeneratedFile[] =
       storage === "strapi"
         ? []
-        : [...emitCustomFields(doc, apiStyle === "strapi"), ...emitInverseLinks(rel.inverseLinks)];
+        : [
+            ...emitCustomFields(doc, apiStyle === "strapi"),
+            ...emitInverseLinks(rel.inverseHolders.size > 0),
+            ...emitAdminPickable(adminScoped),
+          ];
     const gaps: CapabilityGap[] = [
       ...filamentReservedNameGaps(normalized, apiStyle, storage, fileModel !== undefined),
       ...draftPublish.gaps,
@@ -141,6 +159,23 @@ export const filamentAdapter: GenerateAdapter = {
         : fieldEditorGaps(doc, "the Filament admin", CUSTOM_FIELD_REGISTRATIONS_PATH)),
       // The Strapi API style keeps private fields out of its answers; the Laravel one cannot.
       ...(apiStyle === "strapi" ? [] : privateFieldGaps(doc, "the Laravel API style")),
+      ...(apiStyle === "strapi" ? [] : laravelApiConditionGaps(doc, ir.roles)),
+      ...(apiStyle === "strapi"
+        ? []
+        : mediaMimeTypesGaps(
+            doc,
+            "the Laravel API style's API takes a stored file's path as text, which it does not check (the admin's upload does)",
+          )),
+      ...(apiStyle === "strapi" && storage !== "strapi"
+        ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
+        : []),
+      ...onDeleteGaps(doc, storage, (type) => versioned.has(type) || localized.has(type)),
+      ...jsonMaxBytesGaps(
+        doc,
+        apiStyle === "strapi"
+          ? "the Filament admin's form takes a longer value"
+          : "the Laravel API style and the Filament admin's form take a longer value",
+      ),
       ...filamentDecimalGaps(doc, apiStyle, storage),
       ...filamentTextLengthGaps(doc, storage),
       ...filamentStringLengthGaps(doc, storage),
@@ -246,6 +281,8 @@ export const filamentAdapter: GenerateAdapter = {
           ? emitStrapiStorage(strapiInput)
           : emitStrapiApi(strapiInput)
         : undefined;
+    // The admin's create and edit pages check again, on the entry as written, what the policies do.
+    const writePolicies = projectFilamentPermissions(doc, ir.roles).policies;
     const children: { ct: (typeof emitted)[number]; child: ChildTableEmit }[] = [];
     const componentPivots: ComponentPivot[] = [];
     // Constraints on an entry's own component relation keys, added once every table exists.
@@ -319,8 +356,9 @@ export const filamentAdapter: GenerateAdapter = {
       );
       const ownKeys = ownRelations.flatMap((r) => (r.foreignKey === null ? [] : [r.foreignKey]));
       if (ownKeys.length > 0) componentKeys.set(ct.name, ownKeys);
-      const pickers = relationPickers(ct, versioned, localized);
+      const pickers = relationPickers(ct, versioned, localized, adminScoped);
       const linkOrders = strapi?.linkOrders?.get(ct.name);
+      const guarded = guardedModel(doc, ct.name);
       // With a media library a media field is a link to its files, not a column; a dynamic zone
       // lives in its members' tables.
       const mediaOf = fileModel === undefined ? [] : mediaFields(ct);
@@ -366,8 +404,10 @@ export const filamentAdapter: GenerateAdapter = {
               ? ["App\\Models\\Concerns\\HasMedia"]
               : []),
             ...(linkOrders === undefined ? [] : ["App\\Models\\Concerns\\HasLinkOrder"]),
+            ...(guarded === undefined ? [] : [guarded.trait]),
           ],
           [
+            ...(guarded === undefined ? [] : [guarded.member]),
             ...(linkOrders === undefined ? [] : [linkOrdersConstant(linkOrders)]),
             ...(localized.has(ct.name) ? [sharedAcrossLocalesMethod(ct)] : []),
             ...mediaOf.map((f) => mediaRelationMethod(f.name, f.name, fileModel)),
@@ -405,9 +445,7 @@ export const filamentAdapter: GenerateAdapter = {
           columns,
           [
             ...(rel.formFields.get(ct.name) ?? []),
-            ...ownRelations.map((r) =>
-              componentRelationPicker(r, versioned, localized, pickers.locale(0)),
-            ),
+            ...ownRelations.map((r) => componentRelationPicker(r, pickers, pickers.locale(0))),
           ],
           embeddedEmits,
           [
@@ -430,16 +468,18 @@ export const filamentAdapter: GenerateAdapter = {
             localized: localized.has(ct.name),
             secured: ir.roles.length > 0,
             adminScoped: strapi?.adminScoped?.has(ct.name) === true,
+            writtenChecks: writtenChecks(writePolicies, ct.name),
+            transactional: rel.inverseHolders.has(ct.name),
             media: [
               ...mediaOf.map((f) => ({
                 field: f.name,
                 multiple: f.multiple === true,
-                ...mediaAllowedTypes(f),
+                ...mediaFileTypes(f),
               })),
               ...embeddedMedia.map((s) => ({
                 field: camelPath(s.path),
                 multiple: s.field.type === "media" && s.field.multiple === true,
-                ...mediaAllowedTypes(s.field),
+                ...mediaFileTypes(s.field),
                 path: s.path,
               })),
             ],
@@ -495,6 +535,9 @@ export const filamentAdapter: GenerateAdapter = {
             ],
             {
               secured: ir.roles.length > 0,
+              createOnly: ct.fields
+                .filter((f) => f.writable === "create")
+                .map((f) => snakeColumn(f.name)),
               decimals: [...ownEmits, ...embeddedEmits].flatMap((e) =>
                 e.decimalDigits === undefined ? [] : [{ column: e.column, ...e.decimalDigits }],
               ),
@@ -613,6 +656,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...perm.files,
       ...aiGenFiles,
       publicHtaccessFile(),
+      ...guardsDependentsFiles(doc),
       deployFile(storage, {
         graphql: options.graphql === true && apiStyle === "strapi" && storage !== "strapi",
         documentation:
@@ -629,10 +673,12 @@ export const filamentAdapter: GenerateAdapter = {
         apiTokens: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
       }),
     ];
+    const notices = onDeleteNotices(doc, storage);
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),
       gaps: { target: "filament", gaps: [...gaps, ...perm.gaps, ...aiGaps] },
+      ...(notices.length > 0 ? { notices } : {}),
     };
   },
 };

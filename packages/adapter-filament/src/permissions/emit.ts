@@ -50,7 +50,13 @@ export const emitPermissions = (
   for (const spec of policies) {
     files.push({
       path: `app/Policies/${spec.model}Policy.php`,
-      content: emitPolicy(spec, byName.get(spec.contentType) as ContentType, layout, guests),
+      content: emitPolicy(
+        spec,
+        byName.get(spec.contentType) as ContentType,
+        layout,
+        guests,
+        doc.contentTypes,
+      ),
     });
   }
   if (guests) files.push({ path: "app/Support/PublicRole.php", content: emitPublicRole() });

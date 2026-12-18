@@ -17,6 +17,7 @@ import {
   stripWrites,
 } from "../permissions/enforce";
 import { checkLinks, dropLinks, linkColumns, readLinks, writeLinks, type Allowed } from "../morphs";
+import { readValues, type ValueKind } from "../values";
 
 function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -27,9 +28,14 @@ function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unkn
 const find = async (id: number) =>
   (await db.select().from(notes).where(eq(notes.id, id)).limit(1))[0];
 
+const above = (x: unknown, y: unknown): boolean => (x as number | string) > (y as number | string);
+
 /** The row, read inside a transaction, so that the checks on it and the write see the same row. */
 const lockRow = async (tx: Executor, id: number) =>
   (await tx.select().from(notes).where(eq(notes.id, id)).limit(1).for("update"))[0];
+
+/** Each writable column's kind, which every write checks its value against (`src/values.ts`). */
+const VALUES: Record<string, ValueKind> = { title: "string" };
 
 // A link names an entry the caller may read: its type's read grant, and its record condition.
 const allowed =
@@ -57,7 +63,9 @@ const permittedUpdate = async (
   const permitted = stripWrites(req, "Note", { ...existing, ...incoming }, incoming);
   const refused = await checkLinks(executor, "Note", permitted, allowed(req));
   if (refused !== null) return { status: 400, error: refused };
-  const data = linkColumns("Note", permitted);
+  const read = readValues(linkColumns("Note", permitted), VALUES);
+  if ("error" in read) return { status: 400, error: read.error };
+  const data = read.values;
   if (!recordAllowed(req, "Note", "update", { ...existing, ...data })) return { status: 403, error: "forbidden" };
   return { data, permitted };
 };
@@ -74,7 +82,7 @@ notesRouter.get("/", asyncRoute(async (req, res) => {
   const all = rows.filter((row) => recordAllowed(req, "Note", "read", row));
   const sort = sortColumn(req, "Note", req.query._sort);
   const order = String(req.query._order ?? "ASC").toUpperCase() === "DESC" ? -1 : 1;
-  all.sort((a, b) => (a[sort as keyof typeof a] > b[sort as keyof typeof b] ? order : -order));
+  all.sort((a, b) => (above(a[sort as keyof typeof a], b[sort as keyof typeof b]) ? order : -order));
   const start = Number(req.query._start ?? 0);
   const end = Number(req.query._end ?? all.length);
   const page = await Promise.all(all.slice(start, end).map((row) => view(req, row)));
@@ -107,13 +115,18 @@ notesRouter.post("/", asyncRoute(async (req, res) => {
     res.status(400).json({ error: refused });
     return;
   }
-  const data = linkColumns("Note", permitted);
+  const read = readValues(linkColumns("Note", permitted), VALUES);
+  if ("error" in read) {
+    res.status(400).json({ error: read.error });
+    return;
+  }
+  const data = read.values;
   if (!recordAllowed(req, "Note", "create", data)) {
     res.status(403).json({ error: "forbidden" });
     return;
   }
   const id = await atomic(async (tx) => {
-    const [{ id }] = await tx.insert(notes).values(data).$returningId();
+    const [{ id }] = await tx.insert(notes).values(data as typeof notes.$inferInsert).$returningId();
     await writeLinks(tx, "Note", id, permitted);
     return id;
   });

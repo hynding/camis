@@ -102,10 +102,10 @@ describe("the generated routers on every database", () => {
   it("takes an insert's id from RETURNING, or from MySQL's insert id, and reads the row back", () => {
     for (const dialect of ["sqlite", "pgsql"] as const)
       expect(emitRoutes(article, [], { dialect })).toContain(
-        "const [{ id }] = await db.insert(articles).values(data).returning({ id: articles.id });",
+        "const [{ id }] = await db.insert(articles).values(data as typeof articles.$inferInsert).returning({ id: articles.id });",
       );
     expect(emitRoutes(article, [], { dialect: "mysql" })).toContain(
-      "const [{ id }] = await db.insert(articles).values(data).$returningId();",
+      "const [{ id }] = await db.insert(articles).values(data as typeof articles.$inferInsert).$returningId();",
     );
     expect(emitRoutes(article, [], { dialect: "pgsql" })).toContain(
       "  const row = await find(id);\n  if (!row) throw new Error(`articles ${id} was written but could not be read back`);\n  res.status(201).json(row);",
@@ -177,7 +177,7 @@ describe("the generated routers on every database", () => {
     it("checks the record condition, the field rules and the bounds of what it writes", () => {
       const ts = emitRoutes(article, [], { secured: true, dialect: "pgsql" });
       expect(ts).toContain(
-        '  if (!recordAllowed(req, "Article", "update", existing)) return { status: 404, error: "not found" };\n  const permitted = stripWrites(req, "Article", { ...existing, ...incoming }, incoming);\n  const data = permitted;\n  if (!recordAllowed(req, "Article", "update", { ...existing, ...data })) return { status: 403, error: "forbidden" };\n  const longer = tooLong(data, MAX_LENGTHS);\n  if (longer !== null) return { status: 400, error: longer };',
+        '  if (!recordAllowed(req, "Article", "update", existing)) return { status: 404, error: "not found" };\n  const permitted = stripWrites(req, "Article", { ...existing, ...incoming }, incoming);\n  const read = readValues(permitted, VALUES);\n  if ("error" in read) return { status: 400, error: read.error };\n  const data = read.values;\n  if (!recordAllowed(req, "Article", "update", { ...existing, ...data })) return { status: 403, error: "forbidden" };\n  const longer = tooLong(data, MAX_LENGTHS);\n  if (longer !== null) return { status: 400, error: longer };',
       );
     });
     it("generates AI fields outside the transaction, writing them only if the locked row permits the same write", () => {
@@ -221,7 +221,7 @@ describe("the generated routers on every database", () => {
     const ts = emitRoutes(article, [], { links: "own", dialect: "pgsql" });
     expect(ts).toContain('import { atomic, type Executor } from "../db/atomic";');
     expect(ts).toContain(
-      '  const id = await atomic(async (tx) => {\n    const [{ id }] = await tx.insert(articles).values(data).returning({ id: articles.id });\n    await writeLinks(tx, "Article", id, body);\n    return id;\n  });',
+      '  const id = await atomic(async (tx) => {\n    const [{ id }] = await tx.insert(articles).values(data as typeof articles.$inferInsert).returning({ id: articles.id });\n    await writeLinks(tx, "Article", id, body);\n    return id;\n  });',
     );
   });
 });

@@ -27,8 +27,12 @@ export {
 } from "./endpoint-guards";
 export { endpointLeftOut, endpointOnlyMiddlewares } from "./endpoint-middlewares";
 export { fieldEditorGaps } from "./field-editors";
+export { jsonMaxBytesGaps } from "./json-max-bytes";
+export { JSON_BYTES_VECTORS } from "./json-bytes-vectors";
+export { JSON_STORED_VECTORS } from "./json-stored-vectors";
+export { mediaMimeTypesGaps } from "./media-mime-types";
 export { privateFieldGaps } from "./private-fields";
-export { serverOwnedFieldGaps } from "./server-owned-fields";
+export { createOnlyFieldGaps, serverOwnedFieldGaps } from "./server-owned-fields";
 export { stableJson } from "./stable-json";
 export { TS_MARKER, withMarker } from "./marker";
 export { buildManifest, MANIFEST_PATH, sha256 } from "./manifest";
@@ -69,7 +73,9 @@ export {
   isStringLike,
   stringColumn,
   stringsBeyondColumns,
+  uniqueTextColumn,
+  uniqueTextsBeyondIndex,
 } from "./string-size";
-export type { LocatedString, StringBound, StringColumn } from "./string-size";
+export type { LocatedString, LocatedUniqueText, StringBound, StringColumn } from "./string-size";
 export { characterCountVectors } from "./character-count";
 export type { CharacterCountVector } from "./character-count";

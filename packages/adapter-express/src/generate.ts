@@ -5,8 +5,8 @@ import { apiActionGaps, customCodeGaps, publicApiActionGaps } from "./custom-cod
 import {
   buildManifest,
   expandComponents,
+  mediaMimeTypesGaps,
   privateFieldGaps,
-  serverOwnedFieldGaps,
   type ExpandedContentType,
   type GenerateAdapter,
   type GeneratedFile,
@@ -24,6 +24,7 @@ import { isSupportedField } from "./fields";
 import { camisSchemaFile } from "./import";
 import { expressNames } from "./names";
 import { emitEnforce } from "./permissions/enforce";
+import { emitRelated, readsRelationPaths } from "./permissions/related";
 import { projectExpressPermissions, type ExpressPermissions } from "./permissions/project";
 import {
   conditionKey,
@@ -36,6 +37,7 @@ import { emitMorphsFile, morphLinks } from "./morphs";
 import { resolveRelations } from "./relations";
 import { emitRoutes } from "./routes";
 import { hasMaxLengths, lengthsFile } from "./lengths";
+import { valuesFile } from "./values";
 import { emitSchemaFile } from "./schema";
 import { skeletonFiles } from "./skeleton";
 import { expressReservedNameGaps } from "./reserved-names";
@@ -84,10 +86,13 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     const rel = resolveRelations(doc, dialect);
     const links = morphLinks(doc);
     const secured = ir.roles.length > 0;
+    // The types whose conditions read a relation path load each row's related entries first.
+    const relationPathTypes = new Set(
+      secured ? Object.keys(projectExpressPermissions(doc, ir.roles).paths ?? {}) : [],
+    );
     const gaps: CapabilityGap[] = [
       ...expressReservedNameGaps(doc),
       ...privateFieldGaps(doc, "the Express target"),
-      ...serverOwnedFieldGaps(doc, "the Express target takes a client's value for it"),
       ...customCodeGaps(doc),
       ...apiActionGaps(doc),
       ...publicApiActionGaps(doc),
@@ -95,6 +100,10 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       ...(dialect === "mysql" ? expressTextLengthGaps(doc) : []),
       ...expressStringLengthGaps(doc, dialect),
       ...expressTextDefaultGaps(doc, dialect),
+      ...mediaMimeTypesGaps(
+        doc,
+        "the Express target keeps a media field as text naming a file, which it does not check",
+      ),
     ];
     const files: GeneratedFile[] = [
       ...skeletonFiles(doc, options.projectName, dialect, { secured }),
@@ -141,6 +150,7 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
           aiColumns: aiColumnsOf(ct),
           links: links.own.has(ct.name) ? "own" : links.inverses.has(ct.name) ? "inverse" : "none",
           dialect,
+          relationPaths: secured && relationPathTypes.has(ct.name),
         }),
       });
     });
@@ -150,9 +160,13 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       content: emitSchemaFile(doc.contentTypes, dialect, rel, expansions, links),
     });
     if (links.own.size > 0)
-      files.push({ path: "src/morphs.ts", content: emitMorphsFile(doc, links) });
+      files.push({
+        path: "src/morphs.ts",
+        content: emitMorphsFile(doc, links, secured && relationPathTypes.size > 0),
+      });
     if (secured || links.own.size > 0) files.push(atomicFile(dialect));
     if (hasMaxLengths(doc.contentTypes)) files.push(lengthsFile());
+    files.push(valuesFile(dialect));
     files.push(camisSchemaFile(doc));
 
     if (hasAiField(doc)) files.push(...aiFiles(doc));
@@ -167,6 +181,8 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
         content: emitConditionsFile(namedConditions(perms)),
       });
       files.push({ path: "src/permissions/enforce.ts", content: emitEnforce(perms, doc) });
+      if (readsRelationPaths(perms))
+        files.push({ path: "src/permissions/related.ts", content: emitRelated(perms, doc) });
       files.push(...adminStaticFiles());
       files.push(...adminResourceFiles(doc));
     }

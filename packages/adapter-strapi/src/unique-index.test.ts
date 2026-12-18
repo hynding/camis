@@ -55,6 +55,43 @@ describe("a unique field on Strapi", () => {
     expect(attributes("client").name).toEqual({ type: "string" });
   });
 
+  // Strapi keeps a text in a TEXT column, on which MySQL refuses a key without a prefix length
+  // (ER 1170) and PostgreSQL refuses a value larger than its btree entry holds (#128).
+  it("has none on a text, and says so", () => {
+    const notes = strapiAdapter.generate(
+      {
+        document: {
+          version: 1,
+          contentTypes: [
+            {
+              name: "Note",
+              kind: "collection",
+              fields: [
+                { type: "text", name: "note", unique: true },
+                { type: "richText", name: "body", unique: true },
+              ],
+            },
+          ],
+          components: [],
+        },
+        roles: [],
+      },
+      { projectName: "notes" },
+    );
+    const schema = JSON.parse(
+      notes.files.find((f) => f.path === "src/api/note/content-types/note/schema.json")!.content,
+    ) as { attributes: Record<string, unknown> };
+    expect(schema.attributes.note).toEqual({ type: "text", unique: true });
+    expect(schema.attributes.body).toEqual({ type: "richtext", unique: true });
+    const gaps = notes.gaps.gaps.filter((g) => g.feature === "uniqueIndex");
+    expect(gaps.map((g) => g.location)).toEqual([
+      { contentType: "Note", field: "note" },
+      { contentType: "Note", field: "body" },
+    ]);
+    const gap = gaps[0];
+    expect(gap?.message).toContain("a text column, which a unique index cannot hold whole");
+  });
+
   // A draft and its published version, or each locale's row, hold the same value by design.
   it("has none where an entry has several rows, or in a component, and says so", () => {
     expect(attributes("post").slug).not.toHaveProperty("column");

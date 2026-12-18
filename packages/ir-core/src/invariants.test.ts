@@ -386,6 +386,37 @@ describe("writable invariants", () => {
     ]);
   });
 
+  it('holds writable: "create" to the same fields: a content type\'s own scalar, no upsert key', () => {
+    expect(located(doc([{ type: "string", name: "serial", writable: "create" }]))).toEqual([]);
+    expect(
+      located(
+        doc(
+          [{ type: "media", name: "logo", writable: "create" }],
+          [{ name: "Seo", fields: [{ type: "string", name: "token", writable: "create" }] }],
+        ),
+      ),
+    ).toEqual([
+      ["unwritable_field", "logo"],
+      ["unwritable_field", "token"],
+    ]);
+    expect(
+      validateInvariants({
+        version: 1,
+        contentTypes: [
+          {
+            name: "Client",
+            kind: "collection",
+            options: { upsertBy: "serial" },
+            fields: [{ type: "string", name: "serial", unique: true, writable: "create" }],
+          },
+        ],
+        components: [],
+      } as never).map((e) => e.message),
+    ).toEqual([
+      'field "serial" keys the upsert, which sends it on every update, so it cannot be writable: "create"',
+    ]);
+  });
+
   it("refuses it on the field an upsert is keyed by, which the client sends", () => {
     expect(
       validateInvariants({
@@ -401,5 +432,68 @@ describe("writable invariants", () => {
         components: [],
       } as never).map((e) => e.code),
     ).toContain("unwritable_field");
+  });
+});
+
+// #100: what deleting a linked entry does to the entries whose relation holds it.
+describe("onDelete invariants", () => {
+  const doc = (relation: object, components: object[] = []) =>
+    validateInvariants({
+      version: 1,
+      contentTypes: [
+        { name: "Property", kind: "collection", fields: [{ type: "string", name: "name" }] },
+        {
+          name: "Event",
+          kind: "collection",
+          fields: [{ type: "relation", name: "property", target: "Property", ...relation }],
+        },
+      ],
+      components,
+    } as never).map((e) => [e.code, e.location.field, e.message]);
+
+  it("takes restrict, cascade and setNull on a content type's own manyToOne or oneToOne", () => {
+    for (const onDelete of ["restrict", "cascade", "setNull"])
+      for (const relationKind of ["manyToOne", "oneToOne"])
+        expect(doc({ relationKind, onDelete })).toEqual([]);
+  });
+
+  it("refuses it on a relation whose entry does not hold the link, and setNull on a required one", () => {
+    expect(doc({ relationKind: "oneToMany", onDelete: "cascade" })).toEqual([
+      [
+        "invalid_on_delete",
+        "property",
+        'relation "property" is oneToMany: only a manyToOne or oneToOne relation, whose entry holds the link, states onDelete',
+      ],
+    ]);
+    expect(doc({ relationKind: "manyToOne", required: true, onDelete: "setNull" })).toEqual([
+      [
+        "invalid_on_delete",
+        "property",
+        'relation "property" is required, so deleting its entry cannot leave it empty (onDelete: setNull)',
+      ],
+    ]);
+  });
+
+  it("refuses it in a component", () => {
+    expect(
+      validateInvariants({
+        version: 1,
+        contentTypes: [{ name: "Property", kind: "collection", fields: [] }],
+        components: [
+          {
+            name: "Stay",
+            fields: [
+              {
+                type: "relation",
+                name: "property",
+                relationKind: "manyToOne",
+                target: "Property",
+                onDelete: "cascade",
+              },
+            ],
+          },
+        ],
+      } as never).map((e) => [e.code, e.location.component]),
+    ).toEqual([["invalid_on_delete", "Stay"]]);
   });
 });

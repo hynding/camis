@@ -18,6 +18,10 @@ const TAG = "api::tag.tag";
 const CATEGORY = "api::category.category";
 const BOOKMARK = "api::bookmark.bookmark";
 const FRONT = "api::front.front";
+const PROPERTY = "api::property.property";
+const EVENT = "api::event.event";
+const TASK = "api::task.task";
+const ROOM = "api::room.room";
 
 type Row = Record<string, unknown> & { id: number; documentId: string };
 type Filter = Record<string, unknown>;
@@ -40,6 +44,13 @@ const SCHEMA: Record<string, Record<string, { relation: string } | { component: 
   "shared.reference": { note: { relation: NOTE } },
   [BOOKMARK]: { parent: { relation: BOOKMARK } },
   [FRONT]: { featured: { relation: CATEGORY } },
+  [PROPERTY]: {
+    owner: { relation: "user" },
+    events: { relation: EVENT },
+    rooms: { relation: ROOM },
+  },
+  [EVENT]: { property: { relation: PROPERTY } },
+  [TASK]: { owner: { relation: "user" }, parent: { relation: TASK } },
 };
 
 /**
@@ -159,6 +170,21 @@ const seed = (): void => {
   const b1: Row = { id: 1, documentId: "b1", label: "b1", parent: null };
   tables[FRONT] = [{ id: 1, documentId: "front", headline: "hello", featured: c1 }];
   tables[BOOKMARK] = [b1, { id: 2, documentId: "b2", label: "b2", parent: b1 }];
+  const p1: Row = { id: 1, documentId: "p1", name: "home", owner: owner(10) };
+  const p2: Row = { id: 2, documentId: "p2", name: "away", owner: owner(11) };
+  tables[PROPERTY] = [p1, p2];
+  tables[EVENT] = [
+    { id: 1, documentId: "e1", title: "at home", property: p1 },
+    { id: 2, documentId: "e2", title: "away", property: p2 },
+  ];
+  const k1: Row = { id: 1, documentId: "k1", title: "root", owner: owner(10), parent: null };
+  const k2: Row = { id: 2, documentId: "k2", title: "under mine", owner: owner(11), parent: k1 };
+  const k3: Row = { id: 3, documentId: "k3", title: "under theirs", owner: owner(10), parent: k2 };
+  tables[TASK] = [k1, k2, k3];
+  tables[EVENT].push({ id: 3, documentId: "e3", title: "nowhere", property: null });
+  tables[ROOM] = [{ id: 1, documentId: "r1", label: "hall", property: p2 }];
+  p1.events = [tables[EVENT][0]!];
+  p2.events = [tables[EVENT][1]!];
 };
 const rowsOf = (uid: string): Row[] => tables[uid]!;
 const byDocument = (uid: string, documentId: unknown) =>
@@ -308,6 +334,142 @@ interface Body {
 type Action = (ctx: Context) => Promise<Body>;
 type Controller = Record<"find" | "findOne" | "create" | "update" | "delete", Action>;
 
+/**
+ * Members read every property, manage the events at a property they own, and read the tasks
+ * under a parent task they own: a relation path back to the type itself (issue #99).
+ */
+const estatesBundle: IrBundle = {
+  document: {
+    version: 1,
+    contentTypes: [
+      {
+        name: "User",
+        kind: "collection",
+        builtin: "user",
+        fields: [{ type: "email", name: "email" }],
+      },
+      {
+        name: "Property",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "name" },
+          { type: "relation", name: "owner", relationKind: "manyToOne", target: "User" },
+        ],
+      },
+      {
+        name: "Event",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          { type: "relation", name: "property", relationKind: "manyToOne", target: "Property" },
+        ],
+      },
+      {
+        name: "Task",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          { type: "relation", name: "owner", relationKind: "manyToOne", target: "User" },
+          { type: "relation", name: "parent", relationKind: "manyToOne", target: "Task" },
+        ],
+      },
+    ],
+    components: [],
+  },
+  roles: [
+    {
+      name: "member",
+      grants: [
+        { contentType: "Property", actions: ["read"] },
+        {
+          contentType: "Task",
+          actions: ["read"],
+          condition: {
+            kind: "eq",
+            left: { kind: "var", name: "record.parent.ownerId" },
+            right: { kind: "var", name: "user.id" },
+          },
+        },
+        {
+          contentType: "Event",
+          actions: ["read", "update", "delete"],
+          condition: {
+            kind: "eq",
+            left: { kind: "var", name: "record.property.ownerId" },
+            right: { kind: "var", name: "user.id" },
+          },
+        },
+      ],
+    },
+  ],
+};
+
+const ownsHere = {
+  kind: "eq",
+  left: { kind: "var", name: "record.ownerId" },
+  right: { kind: "var", name: "user.id" },
+} as const;
+const ownsEventProperty = {
+  kind: "eq",
+  left: { kind: "var", name: "record.property.ownerId" },
+  right: { kind: "var", name: "user.id" },
+} as const;
+
+/**
+ * The estates with each event's and room's property linked from the property too (an inverse):
+ * members manage the properties they own, read every event and room, and update an event only at
+ * a property they own (a read broader than the update) and no room at all.
+ */
+const inverseEstatesBundle: IrBundle = {
+  document: {
+    version: 1,
+    contentTypes: [
+      estatesBundle.document.contentTypes[0]!,
+      estatesBundle.document.contentTypes[1]!,
+      {
+        name: "Event",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          {
+            type: "relation",
+            name: "property",
+            relationKind: "manyToOne",
+            target: "Property",
+            inverse: "events",
+          },
+        ],
+      },
+      {
+        name: "Room",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "label" },
+          {
+            type: "relation",
+            name: "property",
+            relationKind: "manyToOne",
+            target: "Property",
+            inverse: "rooms",
+          },
+        ],
+      },
+    ],
+    components: [],
+  },
+  roles: [
+    {
+      name: "member",
+      grants: [
+        { contentType: "Property", actions: ["read", "create", "update"], condition: ownsHere },
+        { contentType: "Event", actions: ["read"] },
+        { contentType: "Event", actions: ["update"], condition: ownsEventProperty },
+        { contentType: "Room", actions: ["read"] },
+      ],
+    },
+  ],
+};
+
 let dir: string;
 const controllers: Record<string, Controller> = {};
 
@@ -396,6 +558,48 @@ beforeAll(async () => {
   ).enforcedController;
   controllers[BOOKMARK] = createCoreController(BOOKMARK, ({ strapi: s }) =>
     bookmarkController(s, BOOKMARK, bookmarkTables),
+  );
+  const estates = strapiAdapter.generate(estatesBundle, { projectName: "estates" });
+  await mkdir(join(dir, "estates"));
+  for (const name of [
+    "api-conditions.ts",
+    "api-controller.ts",
+    "api-uploads.ts",
+    "api-upload-controller.ts",
+  ]) {
+    const content = estates.files.find((f) => f.path === `src/permissions/${name}`)!.content;
+    await writeFile(join(dir, "estates", name), content);
+  }
+  const estateTables = (await import(pathToFileURL(join(dir, "estates", "api-conditions.ts")).href))
+    .TABLES;
+  const estateController = (
+    await import(pathToFileURL(join(dir, "estates", "api-controller.ts")).href)
+  ).enforcedController;
+  controllers[EVENT] = createCoreController(EVENT, ({ strapi: s }) =>
+    estateController(s, EVENT, estateTables),
+  );
+  controllers[TASK] = createCoreController(TASK, ({ strapi: s }) =>
+    estateController(s, TASK, estateTables),
+  );
+  const inverse = strapiAdapter.generate(inverseEstatesBundle, { projectName: "estates" });
+  await mkdir(join(dir, "inverse"));
+  for (const name of [
+    "api-conditions.ts",
+    "api-controller.ts",
+    "api-uploads.ts",
+    "api-upload-controller.ts",
+  ]) {
+    const content = inverse.files.find((f) => f.path === `src/permissions/${name}`)!.content;
+    await writeFile(join(dir, "inverse", name), content);
+  }
+  const inverseTables = (
+    await import(pathToFileURL(join(dir, "inverse", "api-conditions.ts")).href)
+  ).TABLES;
+  const inverseController = (
+    await import(pathToFileURL(join(dir, "inverse", "api-controller.ts")).href)
+  ).enforcedController;
+  controllers[PROPERTY] = createCoreController(PROPERTY, ({ strapi: s }) =>
+    inverseController(s, PROPERTY, inverseTables),
   );
 });
 afterAll(async () => {
@@ -700,10 +904,13 @@ describe("a relation write needs update on every entry it changes", () => {
     );
     expect(await write(categories(), reviewer(), "c2", { label: "renamed" })).toBe(undefined);
   });
-  // A tag is pinned on one note at most: pinning it on mine takes it from theirs.
+  // A tag is pinned on one note at most: pinning it on mine takes it from theirs. A note's pins are
+  // the inverse of each tag's pinnedOn, so pinning from the note updates the tag, which a member
+  // does not update: refused even for a tag on its own note, which it pins from the tag instead.
   it("refuses to take a pinned tag from another member's note", async () => {
     expect(await write(notes(), member(), "mine", { pinned: { connect: ["t1"] } })).toBe(403);
-    expect(await write(notes(), member(), "mine", { pinned: { connect: ["t3"] } })).toBe(undefined);
+    expect(await write(notes(), member(), "mine", { pinned: { connect: ["t3"] } })).toBe(403);
+    expect(calls).toEqual([]);
   });
   it("refuses a tag that pins itself on another member's note, which shows the link", async () => {
     expect(await write(tags(), member(), undefined, { label: "x", pinnedOn: "theirs" })).toBe(403);
@@ -926,5 +1133,102 @@ describe("a single type a restricted role writes, over Strapi's single type cont
       `core.find ${FRONT}`,
       `core.delete ${FRONT}`,
     ]);
+  });
+});
+
+describe("a condition read through a relation path: events at a property the member owns", () => {
+  const events = () => controllers[EVENT]!;
+  it("lists and reads only the events at the member's own property", async () => {
+    expect(documentIds(await events().find(context(member())))).toEqual(["e1"]);
+    const away = context(member(), { params: { id: "e2" } });
+    await events().findOne(away);
+    expect(away.status).toBe(404);
+  });
+  it("updates an event at its own property, but refuses moving it to another's", async () => {
+    const renamed = context(member(), {
+      params: { id: "e1" },
+      request: { body: { data: { title: "renamed" } } },
+    });
+    await events().update(renamed);
+    expect(renamed.status).toBeUndefined();
+    expect(byDocument(EVENT, "e1")!.title).toBe("renamed");
+    for (const property of ["p2", { connect: ["p2"] }, { set: [{ documentId: "p2" }] }, null]) {
+      const moved = context(member(), {
+        params: { id: "e1" },
+        request: { body: { data: { property } } },
+      });
+      await events().update(moved);
+      expect(moved.status).toBe(403);
+      expect((byDocument(EVENT, "e1")!.property as Row).documentId).toBe("p1");
+    }
+  });
+});
+
+describe("a relation path back to the type itself: tasks under a parent the member owns", () => {
+  const tasks = () => controllers[TASK]!;
+  it("lists and reads only the tasks whose parent the member owns, not those it owns itself", async () => {
+    expect(documentIds(await tasks().find(context(member())))).toEqual(["k2"]);
+    for (const id of ["k1", "k3"]) {
+      const read = context(member(), { params: { id } });
+      await tasks().findOne(read);
+      expect(read.status).toBe(404);
+    }
+    const under = context(member(), { params: { id: "k2" } });
+    await tasks().findOne(under);
+    expect(under.status).toBeUndefined();
+  });
+});
+
+describe("a link written through the inverse: the events and rooms of a property the member owns", () => {
+  const properties = () => controllers[PROPERTY]!;
+  const linked = () => ({
+    events: tables[EVENT]!.map((e) => [e.documentId, (e.property as Row | null)?.documentId]),
+    rooms: tables[ROOM]!.map((r) => [r.documentId, (r.property as Row | null)?.documentId]),
+  });
+  it("updates the property's own fields", async () => {
+    const renamed = context(member(), {
+      params: { id: "p1" },
+      request: { body: { data: { name: "renamed" } } },
+    });
+    await properties().update(renamed);
+    expect(renamed.status).toBeUndefined();
+    expect(byDocument(PROPERTY, "p1")!.name).toBe("renamed");
+  });
+  it("refuses every write of an inverse that moves an event or a room, on an update and a create", async () => {
+    const before = linked();
+    for (const events of [
+      { connect: ["e2"] },
+      { connect: ["e3"] },
+      { disconnect: ["e1"] },
+      { set: [{ documentId: "e1" }, { documentId: "e2" }] },
+      { set: [] },
+      ["e1"],
+      [],
+    ]) {
+      const moved = context(member(), {
+        params: { id: "p1" },
+        request: { body: { data: { name: "renamed", events } } },
+      });
+      await properties().update(moved);
+      expect(moved.status, JSON.stringify(events)).toBe(403);
+    }
+    const rooms = context(member(), {
+      params: { id: "p1" },
+      request: { body: { data: { rooms: { connect: ["r1"] } } } },
+    });
+    await properties().update(rooms);
+    expect(rooms.status).toBe(403);
+    for (const data of [
+      { name: "annex", owner: 10, events: { connect: ["e1"] } },
+      { name: "annex", owner: 10, rooms: { connect: ["r1"] } },
+    ]) {
+      const created = context(member(), { request: { body: { data } } });
+      await properties().create(created);
+      expect(created.status).toBe(403);
+    }
+    expect(calls).toEqual([]);
+    expect(linked()).toEqual(before);
+    expect(byDocument(PROPERTY, "p1")!.name).toBe("home");
+    expect(rowsOf(PROPERTY)).toHaveLength(2);
   });
 });

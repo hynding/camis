@@ -1,8 +1,13 @@
 import type { StorageLayout } from "@camis/adapter-kernel";
-import type { Expression } from "@camis/expr";
+import { freeVars, type Expression } from "@camis/expr";
 import type { ContentType, FieldType } from "@camis/ir-schema";
-import { CREATED_BY, CREATOR_SHARES_ROLE, recordEquality } from "@camis/permissions";
-import { snakeColumn } from "../../names";
+import {
+  CREATED_BY,
+  CREATOR_SHARES_ROLE,
+  recordEquality,
+  relationPathVariables,
+} from "@camis/permissions";
+import { filamentNames, snakeColumn } from "../../names";
 import { linkColumns, linkTable, strapiTable, type RelationField } from "../storage/names";
 
 export { renderEloquent } from "./render-eloquent";
@@ -26,14 +31,45 @@ export interface LinkInfo {
   owner: string;
 }
 
+/**
+ * How a row reaches the entry an owning relation holds, on the laravel layout: `owner.column` is
+ * the key of the `table` row. Only the test-only SQL renderer reads it; Eloquent follows the
+ * model's relation by name.
+ */
+export interface HasJoin {
+  table: string;
+  owner: string;
+  column: string;
+}
+
+/** Where a relation path's column lives: on the entry the row's owning `relation` holds. */
+export interface Through {
+  relation: string;
+  join?: HasJoin;
+}
+
 export type WhereNode =
   | { kind: "eq"; column: string; value: WhereValue; link?: LinkInfo }
+  /**
+   * The row's `relation` holds an entry `node` holds for: a relation path, which a row whose
+   * relation holds none never meets, as Ring 1 denies its unbound path. `node` names the related
+   * entry's columns bare (and its link's owner by the related table), each read through the
+   * relation's query.
+   */
+  | { kind: "has"; relation: string; join?: HasJoin; node: WhereNode }
   /** The row's creating admin account holds one of the user's roles (has-same-role-as-creator). */
   | { kind: "creatorSharesRole" }
   | { kind: "and" | "or"; args: WhereNode[] };
 
+export interface WhereColumn {
+  column: string;
+  type: FieldType;
+  link?: LinkInfo;
+  through?: Through;
+}
+
 export interface WhereContext {
-  columns: Map<string, { column: string; type: FieldType; link?: LinkInfo }>;
+  columns: Map<string, WhereColumn>;
   /** The table records each row's creating admin account. */
   creators?: boolean;
 }
@@ -58,13 +94,12 @@ export const whereContext = (
   layout: StorageLayout = "laravel",
   /** The table records the admin account that created each row (Strapi's createdBy). */
   creators = false,
+  /** The document's types, whose entries a relation path reads; none, no paths. */
+  types: readonly ContentType[] = [],
 ): WhereContext => {
-  const columns = new Map<string, { column: string; type: FieldType; link?: LinkInfo }>();
+  const columns = new Map<string, WhereColumn>();
   const collided = new Set<string>();
-  const claim = (
-    key: string,
-    entry: { column: string; type: FieldType; link?: LinkInfo },
-  ): void => {
+  const claim = (key: string, entry: WhereColumn): void => {
     if (columns.has(key)) collided.add(key);
     columns.set(key, entry);
   };
@@ -95,7 +130,36 @@ export const whereContext = (
   }
   if (creators) claim(CREATED_BY, { column: "created_by_id", type: "integer" });
   for (const key of collided) columns.delete(key);
+  for (const [name, path] of relationPathVariables(ct, types)) {
+    const target = types.find((t) => t.name === path.target)!;
+    const own = whereContext(target, layout).columns.get(path.variable);
+    if (own === undefined) continue;
+    columns.set(name, throughRelation(ct, target, path.relation, own, layout));
+  }
   return creators ? { columns, creators } : { columns };
+};
+
+/**
+ * A target's column as a relation path reads it: bare, named through the relation's own query by
+ * the renderers, since Laravel aliases the table of a relation to the type itself there.
+ */
+const throughRelation = (
+  ct: ContentType,
+  target: ContentType,
+  relation: string,
+  own: WhereColumn,
+  layout: StorageLayout,
+): WhereColumn => {
+  // The strapi layout's relation joins its link table into the subquery, beside the target's.
+  if (layout === "strapi") return { ...own, through: { relation } };
+  const table = filamentNames(target).table;
+  return {
+    ...own,
+    through: {
+      relation,
+      join: { table, owner: filamentNames(ct).table, column: `${snakeColumn(relation)}_id` },
+    },
+  };
 };
 
 /** Ring 1 predicate → WhereNode, or null when it cannot be expressed as SQL with identical semantics. */
@@ -112,6 +176,9 @@ const isSharesRole = (e: Expression, ctx: WhereContext): boolean =>
       e.left.kind === "lit" &&
       e.left.value === true));
 
+const readsPath = (expr: Expression, ctx: WhereContext): boolean =>
+  freeVars(expr).some((v) => ctx.columns.get(v)?.through !== undefined);
+
 export const toWhereNode = (expr: Expression, ctx: WhereContext): WhereNode | null => {
   if (isSharesRole(expr, ctx)) return { kind: "creatorSharesRole" };
   switch (expr.kind) {
@@ -124,12 +191,21 @@ export const toWhereNode = (expr: Expression, ctx: WhereContext): WhereNode | nu
         equality.value.kind === "user"
           ? { kind: "userId" }
           : { kind: "lit", value: equality.value.value };
-      return col.link !== undefined
-        ? { kind: "eq", column: col.column, value, link: col.link }
-        : { kind: "eq", column: col.column, value };
+      const eq: WhereNode =
+        col.link !== undefined
+          ? { kind: "eq", column: col.column, value, link: col.link }
+          : { kind: "eq", column: col.column, value };
+      if (col.through === undefined) return eq;
+      const { relation, join } = col.through;
+      return join === undefined
+        ? { kind: "has", relation, node: eq }
+        : { kind: "has", relation, join, node: eq };
     }
     case "and":
     case "or": {
+      // A relation path is unbound where its relation holds no entry, and Ring 1 answers an `or`
+      // with that error before a later part; SQL would go on to it (toRecordFilter's rule).
+      if (expr.kind === "or" && expr.args.slice(0, -1).some((a) => readsPath(a, ctx))) return null;
       const args: WhereNode[] = [];
       for (const a of expr.args) {
         const n = toWhereNode(a, ctx);
@@ -152,6 +228,12 @@ export const toWhereNode = (expr: Expression, ctx: WhereContext): WhereNode | nu
 export const withoutUser = (node: WhereNode): WhereNode | boolean => {
   if (node.kind === "eq") return node.value.kind === "userId" ? false : node;
   if (node.kind === "creatorSharesRole") return false;
+  if (node.kind === "has") {
+    // A part that holds for every entry still needs the relation to hold one, which no boolean
+    // says: false only denies more, and the policy re-checks every row besides.
+    const inner = withoutUser(node.node);
+    return typeof inner === "boolean" ? false : { ...node, node: inner };
+  }
   const absorbing = node.kind === "and" ? false : true;
   const args = node.args.map(withoutUser);
   if (args.includes(absorbing)) return absorbing;

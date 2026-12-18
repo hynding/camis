@@ -53,9 +53,11 @@ export const emitScopeMethod = (
   guests = false,
   tokens = false,
   open = false,
+  /** The document's types, whose entries a condition's relation paths read. */
+  types: readonly ContentType[] = [],
 ): ScopeEmit => {
   if (condition === undefined) return { php: method("        return $q;", guests, tokens) };
-  const node = toWhereNode(condition, whereContext(ct, layout));
+  const node = toWhereNode(condition, whereContext(ct, layout, false, types));
   if (node === null) {
     return {
       php: method("        return $q;", guests, tokens),

@@ -24,6 +24,8 @@ export interface ApiOptions {
   lengths?: BoundedColumn[];
   /** The columns of decimals stating their digits, each written as its column keeps it. */
   decimals?: DecimalColumn[];
+  /** The columns a client gives when it creates the entry and never in an update. */
+  createOnly?: readonly string[];
   /** Content types whose routes run the IR's route policies and middlewares. */
   hooked?: ReadonlySet<string>;
 }
@@ -42,10 +44,14 @@ export const emitApiController = (
   const fields = columns.map((c) => `'${c}'`).join(", ");
   const upsertBy = ct.options?.upsertBy;
   const decimals = options.decimals ?? [];
-  const payload =
+  const createOnly = new Set(options.createOnly ?? []);
+  const updateFields = columns.filter((c) => !createOnly.has(c));
+  const taken = (list: string) =>
     decimals.length === 0
-      ? "$request->only(self::FIELDS)"
-      : "self::withDecimals($request->only(self::FIELDS))";
+      ? `$request->only(self::${list})`
+      : `self::withDecimals($request->only(self::${list}))`;
+  const payload = taken("FIELDS");
+  const updatePayload = taken(createOnly.size === 0 ? "FIELDS" : "UPDATE_FIELDS");
   const auth = (line: string): string => (options.secured ? `        ${line}\n` : "");
   const lengths = options.lengths ?? [];
   const validate = lengths.length === 0 ? "" : "        $request->validate(self::RULES);\n";
@@ -78,7 +84,7 @@ use Illuminate\\Http\\Request;${decimals.length === 0 ? "" : "\nuse Illuminate\\
 class ${model}ApiController extends Controller
 {
 ${options.secured ? "    use AuthorizesRequests;\n\n" : ""}    private const FIELDS = [${fields}];
-${rulesConstant(lengths)}${decimalsConstant(decimals)}
+${createOnly.size === 0 ? "" : `    /** What an update takes: every field but those given only when the entry is created. */\n    private const UPDATE_FIELDS = [${updateFields.map((c) => `'${c}'`).join(", ")}];\n`}${rulesConstant(lengths)}${decimalsConstant(decimals)}
     public function index(): JsonResponse
     {
 ${auth(`$this->authorize('viewAny', ${model}::class);`)}        return response()->json(${model}::query()->paginate(50));
@@ -96,7 +102,7 @@ ${auth(`$this->authorize('create', ${model}::class);`)}${validate}${storeBody}
 
     public function update(Request $request, ${model} $${param}): JsonResponse
     {
-${auth(`$this->authorize('update', $${param});`)}${validate}        $${param}->update(${payload});
+${auth(`$this->authorize('update', $${param});`)}${validate}        $${param}->update(${updatePayload});
 
         return response()->json($${param});
     }
@@ -113,10 +119,12 @@ ${auth(`$this->authorize('delete', $${param});`)}        $${param}->delete();
 
 // Laravel's max rule counts a string's characters with mb_strlen, as the Strapi API style's
 // validator counts a maxLength; a value too long is refused as Laravel refuses an invalid field.
+// Its size of an array is the count of its items, so `string` comes first: a value that is not a
+// string (or null, which its column takes) is refused rather than reaching Eloquent.
 const rulesConstant = (lengths: BoundedColumn[]): string =>
   lengths.length === 0
     ? ""
-    : `\n    /** Each bounded field's rule: Laravel's max counts a string's characters, as mb_strlen does. */\n    private const RULES = [${lengths.map((l) => `'${l.column}' => ['max:${l.maxLength}']`).join(", ")}];\n`;
+    : `\n    /** Each bounded field's rule: Laravel's max counts a string's characters, as mb_strlen does. */\n    private const RULES = [${lengths.map((l) => `'${l.column}' => ['nullable', 'string', 'max:${l.maxLength}']`).join(", ")}];\n`;
 
 const decimalsConstant = (decimals: DecimalColumn[]): string =>
   decimals.length === 0

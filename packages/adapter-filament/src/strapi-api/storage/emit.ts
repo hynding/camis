@@ -1,7 +1,7 @@
 import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { CapabilityGap } from "@camis/ir-schema";
 import { filamentNames } from "../../names";
-import { projectFilamentPermissions } from "../../permissions/project";
+import { projectFilamentPermissions, writtenChecks } from "../../permissions/project";
 import { emitGeneratedController, emitProtectedController } from "../core/controller";
 import type { StrapiApiEmission, StrapiApiInput } from "../emit";
 import { emitStrapiErrorsMiddleware, emitStrapiJsonBody } from "../core/errors";
@@ -110,6 +110,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
         links: ownerLinks(ct),
         rules: entity.constant,
         unique: entity.unique,
+        writtenChecks: writtenChecks("policies" in perm ? perm.policies : [], ct.name),
       }),
     });
     files.push({
@@ -119,7 +120,15 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
     });
     let scopeMethod: string | undefined;
     if (secured) {
-      const scope = emitScopeMethod(ct, perm.readConditions.get(ct.name), "strapi");
+      const scope = emitScopeMethod(
+        ct,
+        perm.readConditions.get(ct.name),
+        "strapi",
+        false,
+        false,
+        false,
+        doc.contentTypes,
+      );
       scopeMethod = scope.php;
       scopeMethods.set(ct.name, scope.php);
       if (scope.gap) gaps.push(scope.gap);

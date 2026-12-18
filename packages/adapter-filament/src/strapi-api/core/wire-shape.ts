@@ -120,6 +120,8 @@ export interface WireRelation {
   /** Read through the target's links, never written from this side (a polymorphic inverse). */
   readOnly?: true;
   private?: true;
+  /** A media field's MIME types: a link to a file of another type is refused. */
+  mimeTypes?: readonly string[];
 }
 /** An order column: on the pivot for a many-to-many, else on the table holding the foreign key. */
 export interface LinkOrder {
@@ -227,6 +229,7 @@ export const wireShape = (
             camelPath(s.path),
             s.field.type === "media" && s.field.multiple === true,
             fileModel,
+            s.field.type === "media" ? s.field.mimeTypes : undefined,
           ),
           component: componentUid(tableComponent(doc, ct, s.path.slice(0, -1))),
           field: s.path.join("."),
@@ -234,7 +237,7 @@ export const wireShape = (
         }));
   // An item's file, linked from the item's row: Strapi links it from the component holding it.
   const itemMedia = (m: ChildMedia, item: Component, model: string): WireEmbeddedMedia => ({
-    ...mediaRelation(m.apiPath.join("."), m.method, m.multiple, model),
+    ...mediaRelation(m.apiPath.join("."), m.method, m.multiple, model, m.mimeTypes),
     component: componentUid(componentAlong(doc, item.fields, m.path.slice(0, -1)) ?? item),
     field: m.path.join("."),
   });
@@ -403,6 +406,7 @@ const mediaRelation = (
   relation: string,
   multiple: boolean,
   fileModel: string,
+  mimeTypes: readonly string[] | undefined,
 ): WireRelation => ({
   key,
   relation,
@@ -415,12 +419,13 @@ const mediaRelation = (
   localized: false,
   order: null,
   inverseOrder: null,
+  ...(mimeTypes === undefined ? {} : { mimeTypes }),
 });
 
 const mediaRelations = (ct: ContentType, fileModel: string): WireRelation[] =>
   ct.fields.flatMap((f) =>
     f.type === "media"
-      ? [mediaRelation(fieldApiName(f), f.name, f.multiple === true, fileModel)]
+      ? [mediaRelation(fieldApiName(f), f.name, f.multiple === true, fileModel, f.mimeTypes)]
       : [],
   );
 

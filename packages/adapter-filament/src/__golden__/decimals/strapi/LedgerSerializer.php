@@ -10,6 +10,7 @@ use App\Support\DecimalDigits;
 use App\Support\StrapiError;
 use App\Support\StrapiItems;
 use App\Support\StrapiZones;
+use Illuminate\Contracts\Auth\Authenticatable;
 
 final class LedgerSerializer
 {
@@ -133,13 +134,13 @@ final class LedgerSerializer
         return ['columns' => $columns, 'children' => $children];
     }
 
-    public static function syncChildren(Ledger $m, array $children): void
+    public static function syncChildren(Ledger $m, array $children, ?Authenticatable $writer = null): void
     {
         if (array_key_exists('entries', $children)) {
-            StrapiItems::sync($m->entries(), $children['entries'], false, 'entries');
+            StrapiItems::sync($m->entries(), $children['entries'], false, 'entries', $writer);
         }
         if (array_key_exists('lines', $children)) {
-            StrapiZones::sync($m, 'lines', self::ZONES['lines'], $children['lines']);
+            StrapiZones::sync($m, 'lines', self::ZONES['lines'], $children['lines'], $writer);
         }
     }
 

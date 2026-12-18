@@ -15,6 +15,7 @@ const PACKAGE_JSON = (projectName: string, spec: DialectSpec, secured: boolean):
         dev: "tsx watch src/index.ts",
         start: "tsx src/index.ts",
         "db:push": "drizzle-kit push",
+        typecheck: "tsc --noEmit",
       },
       dependencies: {
         ...spec.driverDep,
@@ -41,12 +42,13 @@ const TSCONFIG =
     {
       compilerOptions: {
         target: "ESNext",
-        module: "NodeNext",
-        moduleResolution: "NodeNext",
+        // tsx runs the project, resolving an import without its extension as a bundler does.
+        module: "ESNext",
+        moduleResolution: "Bundler",
         strict: true,
         esModuleInterop: true,
         skipLibCheck: true,
-        outDir: "dist",
+        noEmit: true,
       },
       include: ["src"],
     },
@@ -147,6 +149,33 @@ const logged = (error: unknown): string => {
   return \`\${what}\\n\${frames(error.stack)}\`;
 };
 
+// The codes better-sqlite3, mysql2 and postgres-js give a foreign key the database refuses: a
+// write naming a row that is not there, or (on a delete) a row others still link to.
+const FOREIGN_KEY_CODES = new Set([
+  "SQLITE_CONSTRAINT_FOREIGNKEY",
+  "ER_NO_REFERENCED_ROW",
+  "ER_NO_REFERENCED_ROW_2",
+  "ER_ROW_IS_REFERENCED",
+  "ER_ROW_IS_REFERENCED_2",
+  "23503",
+]);
+
+// SQLite refuses a delete its ON DELETE RESTRICT forbids as it runs, under the trigger code; the
+// message alone tells that refusal from one of a trigger's own.
+const isSqliteRestrict = (error: HttpError & { code?: unknown }): boolean =>
+  error.code === "SQLITE_CONSTRAINT_TRIGGER" && error.message === "FOREIGN KEY constraint failed";
+
+/** A foreign key refused: the client's error, 400 on a write and 409 on a delete. */
+const foreignKeyRefusal = (
+  error: HttpError & { code?: unknown },
+  method: string,
+): { status: number; error: string } | undefined => {
+  if (!FOREIGN_KEY_CODES.has(String(error.code)) && !isSqliteRestrict(error)) return undefined;
+  return method === "DELETE"
+    ? { status: 409, error: "other entries link to this entry" }
+    : { status: 400, error: "a linked entry does not exist" };
+};
+
 const clientStatus = (error: HttpError): number | undefined => {
   const status = error.status ?? error.statusCode;
   return typeof status === "number" && status >= 400 && status < 500 ? status : undefined;
@@ -154,13 +183,13 @@ const clientStatus = (error: HttpError): number | undefined => {
 
 /**
  * The last middleware, for an error a route or middleware hands on. A client error (express.json()'s
- * 400 for a body that does not parse, 413 for one too large) answers its message as JSON; any other
- * answers 500 with nothing of the error in it (no stack, query or path) and is logged on the server
- * without the values it carries.
+ * 400 for a body that does not parse, 413 for one too large) answers its message as JSON, and so
+ * does a foreign key the database refuses; any other answers 500 with nothing of the error in it
+ * (no stack, query or path) and is logged on the server without the values it carries.
  */
 export const errorHandler = (
   error: unknown,
-  _req: Request,
+  req: Request,
   res: Response,
   next: NextFunction,
 ): void => {
@@ -169,6 +198,11 @@ export const errorHandler = (
     return;
   }
   const details: HttpError = typeof error === "object" && error !== null ? error : {};
+  const refused = foreignKeyRefusal(details, req.method);
+  if (refused !== undefined) {
+    res.status(refused.status).json({ error: refused.error });
+    return;
+  }
   const status = clientStatus(details);
   if (status !== undefined) {
     const exposed = details.expose === true && typeof details.message === "string";

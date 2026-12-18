@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -15,11 +16,11 @@ final class StrapiItems
      *
      * @param list<array<string, mixed>> $rows each item's columns, its resolved '__links' and its '__children'
      */
-    public static function replace(HasMany $items, array $rows, bool $oneByOne): void
+    public static function replace(HasMany $items, array $rows, bool $oneByOne, ?Authenticatable $writer = null): void
     {
         $oneByOne ? $items->get()->each->delete() : $items->delete();
         foreach ($rows as $row) {
-            self::make($items, $row);
+            self::make($items, $row, $writer);
         }
     }
 
@@ -31,7 +32,7 @@ final class StrapiItems
      *
      * @param list<array<string, mixed>> $rows each item's place, id, columns, resolved '__links' and '__children'
      */
-    public static function sync(HasMany $items, array $rows, bool $oneByOne, string $key): void
+    public static function sync(HasMany $items, array $rows, bool $oneByOne, string $key, ?Authenticatable $writer = null): void
     {
         $held = $items->get()->keyBy(fn (Model $item): string => (string) $item->getKey());
         $kept = [];
@@ -56,28 +57,28 @@ final class StrapiItems
             $item = $id === null
                 ? $items->make(array_filter($columns, fn ($v) => $v !== null))
                 : $held->get((string) $id)->fill($columns);
-            self::write($item, $row);
+            self::write($item, $row, $writer);
         }
     }
 
     /** One item: its columns, its links and the items inside it. */
-    public static function make(HasMany $items, array $row): Model
+    public static function make(HasMany $items, array $row, ?Authenticatable $writer = null): Model
     {
         $item = $items->make(array_diff_key($row, ['__links' => true, '__children' => true]));
-        self::write($item, $row);
+        self::write($item, $row, $writer);
 
         return $item;
     }
 
-    /** Saves an item made or kept, with the links and nested items its row names. */
-    public static function write(Model $item, array $row): void
+    /** Saves an item made or kept, with the links and nested items its row names, as $writer. */
+    public static function write(Model $item, array $row, ?Authenticatable $writer = null): void
     {
         $links = $row['__links'] ?? [];
         StrapiRelations::associate($item, $links);
         $item->save();
-        StrapiRelations::link($item, $links);
+        StrapiRelations::link($item, $links, $writer);
         foreach ($row['__children'] ?? [] as $relation => $rows) {
-            self::sync($item->{$relation}(), $rows, true, $relation);
+            self::sync($item->{$relation}(), $rows, true, $relation, $writer);
         }
     }
 }

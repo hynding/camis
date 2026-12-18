@@ -75,6 +75,10 @@ const runBootstrap = async (
       };
     if (uid === "admin::permission")
       return {
+        // No admin permission was seeded before: each is created.
+        findOne: async () => null,
+        findMany: async () => [],
+        delete: async () => undefined,
         create: async ({ data }: { data: Record<string, unknown> }) => {
           db.adminPermissions?.push(data);
           return { id: 1 };

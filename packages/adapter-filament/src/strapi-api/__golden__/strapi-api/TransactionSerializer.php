@@ -6,6 +6,7 @@ declare(strict_types=1);
 namespace App\Http\Serializers;
 
 use App\Models\Transaction;
+use Illuminate\Contracts\Auth\Authenticatable;
 
 final class TransactionSerializer
 {
@@ -80,7 +81,7 @@ final class TransactionSerializer
         return ['columns' => $columns, 'children' => $children];
     }
 
-    public static function syncChildren(Transaction $m, array $children): void
+    public static function syncChildren(Transaction $m, array $children, ?Authenticatable $writer = null): void
     {
     }
 

@@ -295,4 +295,64 @@ export const vectors: Vector[] = [
     data: {},
     expect: { ok: true, value: null },
   },
+  {
+    name: "relation path bound equals user",
+    expr: { kind: "eq", left: v("record.property.ownerId"), right: v("user.id") },
+    data: { "record.property.ownerId": 7, "user.id": 7 },
+    expect: { ok: true, value: true },
+  },
+  {
+    name: "relation path bound to another owner",
+    expr: { kind: "eq", left: v("record.property.ownerId"), right: v("user.id") },
+    data: { "record.property.ownerId": 8, "user.id": 7 },
+    expect: { ok: true, value: false },
+  },
+  {
+    name: "relation path bound to null equals null",
+    expr: { kind: "eq", left: v("record.property.ownerId"), right: lit(null) },
+    data: { "record.property.ownerId": null },
+    expect: { ok: true, value: true },
+  },
+  {
+    name: "relation path unbound against user",
+    expr: { kind: "eq", left: v("record.property.ownerId"), right: v("user.id") },
+    data: { "user.id": 7 },
+    expect: { ok: false, error: "UNKNOWN_VAR" },
+  },
+  {
+    name: "relation path unbound against null",
+    expr: { kind: "eq", left: v("record.property.ownerId"), right: lit(null) },
+    data: {},
+    expect: { ok: false, error: "UNKNOWN_VAR" },
+  },
+  {
+    name: "relation path unbound not equal",
+    expr: { kind: "ne", left: v("record.property.ownerId"), right: v("user.id") },
+    data: { "user.id": 7 },
+    expect: { ok: false, error: "UNKNOWN_VAR" },
+  },
+  {
+    name: "relation path unbound before a true part of an or",
+    expr: {
+      kind: "or",
+      args: [{ kind: "eq", left: v("record.property.ownerId"), right: v("user.id") }, lit(true)],
+    },
+    data: { "user.id": 7 },
+    expect: { ok: false, error: "UNKNOWN_VAR" },
+  },
+  {
+    name: "relation path unbound after a true part of an or",
+    expr: {
+      kind: "or",
+      args: [lit(true), { kind: "eq", left: v("record.property.ownerId"), right: v("user.id") }],
+    },
+    data: { "user.id": 7 },
+    expect: { ok: true, value: true },
+  },
+  {
+    name: "relation path unbound in isNull",
+    expr: { kind: "call", fn: "isNull", args: [v("record.property.ownerId")] },
+    data: {},
+    expect: { ok: false, error: "UNKNOWN_VAR" },
+  },
 ];

@@ -33,6 +33,31 @@ describe("scalar fields", () => {
     expect(parse({ type: "integer", name: "rating", editor: { name: "" } }).success).toBe(false);
   });
 
+  it("rejects a key its field type does not take, also in a component", () => {
+    expect(parse({ type: "string", name: "title", maxBytes: 10 }).success).toBe(false);
+    expect(
+      parse({
+        type: "relation",
+        name: "owner",
+        relationKind: "manyToOne",
+        target: "User",
+        cascade: true,
+      }).success,
+    ).toBe(false);
+    expect(componentField.safeParse({ type: "boolean", name: "on", maxLength: 1 }).success).toBe(
+      false,
+    );
+  });
+
+  it("bounds a json field's encoded size in bytes", () => {
+    expect(parse({ type: "json", name: "settings", maxBytes: 4096 }).success).toBe(true);
+    expect(componentField.safeParse({ type: "json", name: "settings", maxBytes: 1 }).success).toBe(
+      true,
+    );
+    expect(parse({ type: "json", name: "settings", maxBytes: 0 }).success).toBe(false);
+    expect(parse({ type: "json", name: "settings", maxBytes: 1.5 }).success).toBe(false);
+  });
+
   it("accepts a string field with constraints", () => {
     expect(parse({ type: "string", name: "title", required: true, maxLength: 200 }).success).toBe(
       true,
@@ -287,16 +312,13 @@ describe("ai annotation on fields", () => {
       }).success,
     ).toBe(true);
   });
-  it("strips ai on an email field (email is not an AI field)", () => {
+  it("rejects ai on an email field (email is not an AI field) rather than dropping it", () => {
     const r = field.safeParse({
       type: "email",
       name: "contact",
       ai: { prompt: "{{x}}", trigger: "onCreate" },
     });
-    expect(r.success).toBe(true);
-    expect((r.success ? r.data : ({} as never)) as Record<string, unknown>).not.toHaveProperty(
-      "ai",
-    );
+    expect(r.success).toBe(false);
   });
 });
 
@@ -350,6 +372,17 @@ describe("writable", () => {
     });
     expect(parse({ type: "string", name: "apiKey", writable: "no" }).success).toBe(false);
   });
+
+  // #100: a value the client gives once, when the entry is created, and never changes after.
+  it('keeps writable: "create", which says a client writes the field only when creating the entry', () => {
+    const parsed = parse({ type: "string", name: "serial", writable: "create" });
+    expect(parsed.success && parsed.data).toEqual({
+      type: "string",
+      name: "serial",
+      writable: "create",
+    });
+    expect(parse({ type: "string", name: "serial", writable: "update" }).success).toBe(false);
+  });
 });
 
 describe("private fields and patterns", () => {
@@ -379,5 +412,44 @@ describe("private fields and patterns", () => {
     const r = parse({ type: "string", name: "code", pattern: "([a-z" });
     expect(r.success).toBe(false);
     expect(r.success ? [] : r.error.issues.map((i) => i.path.join("."))).toContain("pattern");
+  });
+});
+
+// #100: what deleting a linked entry does to the entries whose relation holds it.
+describe("onDelete", () => {
+  it("takes restrict, cascade or setNull on a relation, and nothing else", () => {
+    const relation = {
+      type: "relation",
+      name: "property",
+      relationKind: "manyToOne",
+      target: "Property",
+    };
+    for (const onDelete of ["restrict", "cascade", "setNull"])
+      expect(parse({ ...relation, onDelete }).success).toBe(true);
+    expect(parse({ ...relation, onDelete: "nullify" }).success).toBe(false);
+    expect(parse({ type: "string", name: "title", onDelete: "cascade" }).success).toBe(false);
+  });
+});
+
+describe("a media field's MIME types", () => {
+  it("takes a list of MIME types, a whole kind as type/*, also in a component", () => {
+    const media = { type: "media", name: "scan", mimeTypes: ["application/pdf", "image/*"] };
+    expect(parse(media).success).toBe(true);
+    expect(componentField.safeParse(media).success).toBe(true);
+  });
+
+  it("refuses an empty list, a bare extension, any type at all and a pattern within a name", () => {
+    for (const mimeTypes of [
+      [],
+      ["pdf"],
+      [".pdf"],
+      ["*/*"],
+      ["image/p*"],
+      ["Image/PNG"],
+      ["image/"],
+    ])
+      expect(parse({ type: "media", name: "scan", mimeTypes }).success, String(mimeTypes)).toBe(
+        false,
+      );
   });
 });

@@ -111,8 +111,8 @@ export const generateCommand = async (
     await opts.onResult?.(t, result);
     if (opts.write) {
       await io.materialize(result, t.out);
-      if (cfg.value.protected !== undefined) {
-        const protectedDir = cfg.value.protected;
+      const protectedDir = t.protected ?? cfg.value.protected;
+      if (protectedDir !== undefined) {
         const mirrored = await io.mirror(protectedDir, t.out, result.manifest.files);
         io.out(
           `✓ ${t.target}: mirrored ${protectedDir} → ${t.out} (${mirrored.copied.length} files)`,

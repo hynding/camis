@@ -61,8 +61,16 @@ describe("an admin role limited to the entries its accounts created", () => {
       projectName: "oyl",
       apiStyle: "strapi",
     });
-    expect(strapi.files.some((f) => f.content.includes("scopeForAdmin"))).toBe(false);
-    expect(strapi.files.some((f) => f.content.includes("forAdmin("))).toBe(false);
+    // The MCP handler, the media picker and a duplicate's links, static, ask a model for the scope
+    // only where it has one.
+    const asking = new Set([
+      "app/Support/StrapiMcpContentManager.php",
+      "app/Filament/Support/MediaPicker.php",
+      "app/Support/StrapiDocuments.php",
+    ]);
+    const own = strapi.files.filter((f) => !asking.has(f.path));
+    expect(own.some((f) => f.content.includes("scopeForAdmin"))).toBe(false);
+    expect(own.some((f) => f.content.includes("forAdmin("))).toBe(false);
   });
 
   // Only the Strapi API style records who created an entry.

@@ -434,7 +434,7 @@ describe("private fields", () => {
 });
 
 describe("a field the server owns", () => {
-  it("is reported, since the Express target takes a client's value for it", () => {
+  it("is not reported, since the Express target refuses a client's value for it", () => {
     const result = expressAdapter.generate(
       {
         document: {
@@ -452,7 +452,8 @@ describe("a field the server owns", () => {
       },
       { projectName: "blog" },
     );
-    expect(result.gaps.gaps.filter((g) => g.feature === "serverOwnedField")).toHaveLength(1);
+    // Refused in a body since #100 (writable.test.ts), so no longer reported.
+    expect(result.gaps.gaps.filter((g) => g.feature === "serverOwnedField")).toEqual([]);
   });
 });
 

@@ -112,8 +112,8 @@ export const emitApiConfig = (
     // Strapi's api.rest config, as a new Strapi project ships it: the page size when a request
     // names none, the largest one allowed (0 = no cap), and whether lists count their total.
     'rest' => [
-        'default_limit' => (int) env('CAMIS_REST_DEFAULT_LIMIT', 25),
-        'max_limit' => (int) env('CAMIS_REST_MAX_LIMIT', 100),
+        'default_limit' => env('CAMIS_REST_DEFAULT_LIMIT', 25),
+        'max_limit' => env('CAMIS_REST_MAX_LIMIT', 100),
         'with_count' => (bool) env('CAMIS_REST_WITH_COUNT', true),
         // Strapi 5 sends components only when populate names them; true keeps sending them
         // always, as camis did before, for clients written against that.

@@ -106,7 +106,7 @@ export const linkTable = (
   return {
     block: `export const ${link.table} = ${tableFn}("${link.table}", {
   ${idColumnExpr},
-  ${link.ownerColumn}: ${owner.expr}.notNull().references(() => ${ownerTable}.id),
+  ${link.ownerColumn}: ${owner.expr}.notNull().references(() => ${ownerTable}.id, { onDelete: "cascade" }),
   target_id: ${target.expr}.notNull(),
   target_type: ${type.expr}.notNull(),
   position: ${position.expr}.notNull(),
@@ -123,7 +123,11 @@ const table = (ct: ContentType): string => expressNames(ct).table;
  * or a record condition hides it) is refused on write and left out on read, as is one whose entry
  * is gone.
  */
-export const emitMorphsFile = (doc: IrDocument, links: MorphLinks): string => {
+/**
+ * `related`: whether a condition reads a relation path (src/permissions/related.ts), so a linked
+ * entry is checked with the paths it reads loaded, as every route checks one.
+ */
+export const emitMorphsFile = (doc: IrDocument, links: MorphLinks, related = false): string => {
   const types = [...doc.contentTypes].sort((a, b) => a.name.localeCompare(b.name));
   const linkTables = [...links.own.values()].flat().filter((l) => l.many);
   const imports = [...new Set([...types.map(table), ...linkTables.map((l) => l.table)])].sort();
@@ -196,7 +200,7 @@ export const emitMorphsFile = (doc: IrDocument, links: MorphLinks): string => {
   return withMarker(`import { and, asc, eq } from "drizzle-orm";
 import type { Executor } from "./db/atomic";
 import { ${imports.join(", ")} } from "./db/schema";
-import { isId } from "./ids";
+import { isId } from "./ids";${related ? `\nimport { withRelated, withRelatedAll } from "./permissions/related";` : ""}
 
 /** An entry a polymorphic link names: its content type and its id. */
 export interface Link {
@@ -246,7 +250,7 @@ const isLink = (value: unknown): value is Link =>
 const reachable = async (executor: Executor, link: Link, allowed: Allowed): Promise<boolean> => {
   if (!isId(link.id)) return false;
   const row = await FIND[link.type]?.(executor, link.id);
-  return row !== undefined && allowed(link.type, row);
+  return row !== undefined && allowed(link.type, ${related ? "await withRelated(executor, link.type, row)" : "row"});
 };
 
 /** The links, in order, that name an entry that is there and that the caller may read. */
@@ -327,7 +331,7 @@ export const readLinks = async (
     out[key] = isLink(link) && (await reachable(executor, link, allowed)) ? link : null;
   }
   for (const inverse of INVERSES[type] ?? []) {
-    const ids = (await inverse.read(executor, id)).filter((r) => allowed(inverse.owner, r)).map((r) => r.id);
+    const ids = (${related ? "await withRelatedAll(executor, inverse.owner, await inverse.read(executor, id))" : "await inverse.read(executor, id)"}).filter((r) => allowed(inverse.owner, r)).map((r) => r.id);
     out[inverse.key] = inverse.many ? ids : (ids[0] ?? null);
   }
   return out;

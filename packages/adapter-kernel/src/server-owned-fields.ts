@@ -18,3 +18,21 @@ export const serverOwnedFieldGaps = (doc: IrDocument, consequence: string): Capa
         }),
       ),
   );
+
+/**
+ * One gap per field a client gives only when its entry is created (`writable: "create"`), for a
+ * target where something can still change it; `consequence` says what.
+ */
+export const createOnlyFieldGaps = (doc: IrDocument, consequence: string): CapabilityGap[] =>
+  doc.contentTypes.flatMap((ct) =>
+    ct.fields
+      .filter((f) => f.writable === "create")
+      .map(
+        (f): CapabilityGap => ({
+          feature: "createOnlyField",
+          location: { contentType: ct.name, field: f.name },
+          severity: "downgrade",
+          message: `"${f.name}" is given only when its entry is created (writable: "create"); ${consequence}`,
+        }),
+      ),
+  );

@@ -90,7 +90,8 @@ final class StrapiMcpServer
             throw new StrapiMcpError(-32602, "Tool {$name} disabled");
         }
         $tool = $this->served($tool);
-        [$arguments, $issues] = StrapiMcpSchema::validate($tool['inputSchema'], $params['arguments'] ?? [], $tool['messages'] ?? []);
+        // A tool states a stricter schema than it lists where Strapi lists less (a dynamic zone's items).
+        [$arguments, $issues] = StrapiMcpSchema::validate($tool['argumentsSchema'] ?? $tool['inputSchema'], $params['arguments'] ?? [], $tool['messages'] ?? []);
         if ($issues !== []) {
             return self::failed("Input validation error: Invalid arguments for tool {$name}: ".implode(', ', $issues));
         }
@@ -164,8 +165,10 @@ final class StrapiMcpServer
     /** A localized type's locale is one of the installed locales, the default one when left out. */
     private function served(array $tool): array
     {
-        if (($tool['localized'] ?? false) === true && isset($tool['inputSchema']['properties']['locale'])) {
-            $tool['inputSchema']['properties']['locale'] = self::localeSchema();
+        foreach (['inputSchema', 'argumentsSchema'] as $schema) {
+            if (($tool['localized'] ?? false) === true && isset($tool[$schema]['properties']['locale'])) {
+                $tool[$schema]['properties']['locale'] = self::localeSchema();
+            }
         }
 
         return $tool;

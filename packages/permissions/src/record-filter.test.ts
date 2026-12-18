@@ -157,4 +157,37 @@ describe("toRecordFilter", () => {
     };
     expect(toRecordFilter(e, typeOf, everyUser)).toBeNull();
   });
+  // A relation path is unbound where the relation holds no entry, and Ring 1 answers an `or` whose
+  // part errors before a true one with the error, which denies; SQL reads that part as false and
+  // goes on. Only the last part of an `or` may read one, where both deny alike.
+  describe("a relation path", () => {
+    const pathTypeOf = (name: string): FieldType | undefined =>
+      name === "record.profile.ownerId" ? "integer" : typeOf(name);
+    const path = eq(v("record.profile.ownerId"), v("user.id"));
+    const pinned = eq(v("record.pinned"), lit(true));
+    it("compiles as an equality like any record variable", () => {
+      expect(toRecordFilter(path, pathTypeOf, everyUser)).toEqual({
+        kind: "eq",
+        variable: "record.profile.ownerId",
+        value: { kind: "user", variable: "user.id" },
+      });
+      expect(
+        toRecordFilter({ kind: "and", args: [path, pinned] }, pathTypeOf, everyUser),
+      ).not.toBeNull();
+    });
+    it("compiles as the last part of an or, where SQL and Ring 1 deny alike", () => {
+      expect(
+        toRecordFilter({ kind: "or", args: [pinned, path] }, pathTypeOf, everyUser),
+      ).not.toBeNull();
+    });
+    it("is null before another part of an or, where Ring 1 denies what SQL would let through", () => {
+      expect(
+        toRecordFilter({ kind: "or", args: [path, pinned] }, pathTypeOf, everyUser),
+      ).toBeNull();
+      const nested: Expression = { kind: "and", args: [pinned, path] };
+      expect(
+        toRecordFilter({ kind: "or", args: [nested, pinned] }, pathTypeOf, everyUser),
+      ).toBeNull();
+    });
+  });
 });

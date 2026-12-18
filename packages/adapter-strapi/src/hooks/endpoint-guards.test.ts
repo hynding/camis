@@ -154,6 +154,12 @@ describe("strapi endpoint guards: the generated project", () => {
     ).toEqual([]);
   });
 
+  it("wraps DEPLOY.md's prose at 100 characters, as every other generated Markdown file is (#128)", () => {
+    const deploy = file(guarded, "DEPLOY.md")!.content;
+    const long = deploy.split("\n").filter((line) => !line.startsWith("|") && line.length > 100);
+    expect(long).toEqual([]);
+  });
+
   it("says in a public endpoint's seeded controller that its handler is the only authorization", () => {
     const controller = file(guarded, "src/api/article/controllers/article-ingest.ts")!.content;
     expect(controller).toContain(

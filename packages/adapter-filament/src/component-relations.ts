@@ -2,7 +2,13 @@ import type { ExpandedRelation } from "@camis/adapter-kernel";
 import type { Component, ContentType, IrDocument } from "@camis/ir-schema";
 import { constrainedTo, uniqueOn } from "./identifiers";
 import { filamentNames, snake, snakeColumn } from "./names";
-import type { ForeignKeyColumn, RelationMethod } from "./relations";
+import type { RelationPickers } from "./components";
+import {
+  adminPickable,
+  adminPickableLabel,
+  type ForeignKeyColumn,
+  type RelationMethod,
+} from "./relations";
 
 const studlySegment = (segment: string): string =>
   segment.charAt(0).toUpperCase() + segment.slice(1);
@@ -153,12 +159,12 @@ return new class extends Migration
  */
 export const componentRelationPicker = (
   r: ComponentRelation,
-  versioned: ReadonlySet<string>,
-  localized: ReadonlySet<string>,
+  { versioned, localized, adminScoped }: Omit<RelationPickers, "locale">,
   locale: string | null,
 ): string => {
   const main = r.target.fields.find((f) => f.type === "string");
   const label = main === undefined ? "id" : snakeColumn(main.name);
+  const scoped = adminScoped.has(r.target.name);
   const narrow = [
     ...(versioned.has(r.target.name) ? ["->whereNull('published_at')"] : []),
     ...(localized.has(r.target.name)
@@ -169,26 +175,38 @@ export const componentRelationPicker = (
         ]
       : []),
   ];
-  const args = localized.has(r.target.name) && locale !== null ? "$query, $get" : "$query";
+  const args = [
+    "$query",
+    ...(localized.has(r.target.name) && locale !== null ? ["$get"] : []),
+    ...(scoped ? ["$search", "$record"] : []),
+  ];
+  const query = scoped ? adminPickable(r.method) : "$query";
   const modify =
-    narrow.length === 0 ? "" : `, modifyQueryUsing: fn (${args}) => $query${narrow.join("")}`;
+    narrow.length === 0 && !scoped
+      ? ""
+      : `, modifyQueryUsing: fn (${args.join(", ")}) => ${query}${narrow.join("")}`;
+  const labelled = adminPickableLabel(scoped, label);
   return r.pivot === null
-    ? `Select::make('${r.foreignKey!.column}')->relationship(name: '${r.method}', titleAttribute: '${label}'${modify})`
-    : `Select::make('${r.method}')->multiple()->relationship(name: '${r.method}', titleAttribute: '${label}'${modify})`;
+    ? `Select::make('${r.foreignKey!.column}')->relationship(name: '${r.method}', titleAttribute: '${label}'${modify})${labelled}`
+    : `Select::make('${r.method}')->multiple()->relationship(name: '${r.method}', titleAttribute: '${label}'${modify})${labelled}`;
 };
 
 /**
  * The same pick inside a dynamic zone's block, which keeps no relationship of its own: the
  * targets are listed as options and `StrapiZones` writes the pick with the item. A target that
- * keeps locales is listed in the record's locale.
+ * keeps locales is listed in the record's locale. Of a type an admin role reads under a condition
+ * the options are those the account reads and those the zone's `block` items already link
+ * (`zone`, the zone's members as `StrapiZones` reads them and the zone's form field).
  */
 export const componentRelationOptions = (
   r: ComponentRelation,
-  versioned: ReadonlySet<string>,
-  localized: ReadonlySet<string>,
+  { versioned, localized, adminScoped }: Omit<RelationPickers, "locale">,
+  zone: { members: string; field: string; block: string },
 ): string => {
   const main = r.target.fields.find((f) => f.type === "string");
   const label = main === undefined ? "id" : snakeColumn(main.name);
+  const scoped = adminScoped.has(r.target.name);
+  const field = r.pivot === null ? r.foreignKey!.column : r.method;
   const narrow = [
     ...(versioned.has(r.target.name) ? ["->whereNull('published_at')"] : []),
     ...(localized.has(r.target.name)
@@ -197,11 +215,18 @@ export const componentRelationOptions = (
         ]
       : []),
   ];
-  const args = localized.has(r.target.name)
-    ? "?\\Illuminate\\Database\\Eloquent\\Model $record"
-    : "";
-  const options = `->options(fn (${args}) => \\App\\Models\\${filamentNames(r.target).model}::query()${narrow.join("")}->pluck('${label}', 'id')->all())->searchable()`;
+  const args = [
+    ...(localized.has(r.target.name) || scoped
+      ? ["?\\Illuminate\\Database\\Eloquent\\Model $record"]
+      : []),
+    ...(scoped ? ["Select $component"] : []),
+  ].join(", ");
+  const query = `\\App\\Models\\${filamentNames(r.target).model}::query()${narrow.join("")}`;
+  const listed = scoped
+    ? `\\App\\Support\\AdminPickable::options(${query}, \\App\\Support\\AdminPickable::zoneHeld($record, ${zone.members}, '${zone.field}', '${zone.block}', $component->getStatePath()), '${label}')`
+    : `${query}->pluck('${label}', 'id')->all()`;
+  const options = `->options(fn (${args}) => ${listed})->searchable()`;
   return r.pivot === null
-    ? `Select::make('${r.foreignKey!.column}')${options}`
-    : `Select::make('${r.method}')->multiple()${options}`;
+    ? `Select::make('${field}')${options}`
+    : `Select::make('${field}')->multiple()${options}`;
 };

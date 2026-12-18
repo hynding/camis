@@ -3,6 +3,7 @@ import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { RepeaterEmit } from "./components";
 import { emitField, type FieldEmit } from "./fields";
 import { filamentNames } from "./names";
+import { mediaPickerArguments } from "./strapi-api/upload/media";
 import {
   CREATE_ACTION_IMPORT,
   createNewEntryActions,
@@ -51,7 +52,8 @@ export const emitResourceFiles = (
     media?: {
       field: string;
       multiple: boolean;
-      allowedTypes?: readonly string[];
+      allowedTypes?: string[];
+      mimeTypes?: string[];
       /** The attribute it belongs to: the field, or the embedded component holding it. */
       path?: readonly string[];
     }[];
@@ -59,6 +61,10 @@ export const emitResourceFiles = (
     navigation?: Navigation;
     /** A Content Manager type's attributes, laid out as Strapi's "Configure the view" says. */
     contentManager?: ContentManagerInput;
+    /** The writes whose conditions are checked again on the entry as written (writtenChecks). */
+    writtenChecks?: readonly ("store" | "update")[];
+    /** Its create and edit pages write in a transaction (a save that moves other rows, checked one by one). */
+    transactional?: boolean;
   } = {},
 ): GeneratedFile[] => {
   const versioned = options.versioned === true;
@@ -96,7 +102,7 @@ export const emitResourceFiles = (
       ? e.formComponent.replace(e.uniqueRule, "")
       : e.formComponent;
   const mediaComponent = (m: NonNullable<typeof options.media>[number]): string =>
-    `MediaPicker::make('${m.field}', multiple: ${m.multiple}${m.allowedTypes === undefined ? "" : `, allowedTypes: [${m.allowedTypes.map((t) => `'${t}'`).join(", ")}]`})`;
+    `MediaPicker::make('${m.field}', ${mediaPickerArguments(m)})`;
   const cmForm =
     cm === undefined
       ? undefined
@@ -403,6 +409,12 @@ class ${cls} extends ${base}
       ? duplicateCreateBody(n)
       : "";
 
+  const checks = options.writtenChecks ?? [];
+  const createChecked = checks.includes("store");
+  const editChecked = checks.includes("update");
+  const transactional = options.transactional === true;
+  const transaction = (checked: boolean): string => (transactional && !checked ? TRANSACTION : "");
+
   return [
     { path: `${dir}/${n.resourceClass}.php`, content: resource },
     { path: `${dir}/Schemas/${n.formClass}.php`, content: form },
@@ -423,8 +435,11 @@ class ${cls} extends ${base}
         createPage,
         "CreateRecord",
         "Filament\\Resources\\Pages\\CreateRecord",
-        createBody,
-        cmCollection ? DUPLICATE_CREATE_IMPORTS : [],
+        `${transaction(createChecked)}${createChecked ? writtenCheck("afterCreate", "store") : ""}${createBody}`,
+        [
+          ...(cmCollection ? DUPLICATE_CREATE_IMPORTS : []),
+          ...(createChecked ? WRITTEN_CHECK_IMPORTS : []),
+        ],
       ),
     },
     ...(configure === undefined
@@ -439,16 +454,51 @@ class ${cls} extends ${base}
               versioned,
               localized,
               deletable: navigation !== undefined,
+              checked: editChecked,
+              transactional,
               ...(cm === undefined
                 ? {}
                 : { contentManager: { names: n, single, prohibited: cm.prohibited } }),
             })
-          : page(editPage, "EditRecord", "Filament\\Resources\\Pages\\EditRecord"),
+          : page(
+              editPage,
+              "EditRecord",
+              "Filament\\Resources\\Pages\\EditRecord",
+              `${transaction(editChecked)}${editChecked ? writtenCheck("afterSave", "update") : ""}`,
+              editChecked ? WRITTEN_CHECK_IMPORTS : [],
+            ),
     },
   ];
 };
 
 type Names = ReturnType<typeof filamentNames>;
+
+const WRITTEN_CHECK_IMPORTS = [
+  "Filament\\Facades\\Filament",
+  "Filament\\Notifications\\Notification",
+  "Illuminate\\Support\\Facades\\Gate",
+];
+
+/**
+ * A page's check of the entry as written, which a condition reads (a field it sets, a relation it
+ * moves): a refused write is rolled back, as the content API refuses one, so nothing of it is kept.
+ */
+const TRANSACTION = `
+
+    protected ?bool $hasDatabaseTransactions = true;`;
+
+const writtenCheck = (
+  hook: "afterCreate" | "afterSave",
+  ability: "store" | "update",
+): string => `${TRANSACTION}
+
+    protected function ${hook}(): void
+    {
+        if (Gate::forUser(Filament::auth()->user())->denies('${ability}', $this->getRecord())) {
+            Notification::make()->danger()->title('This action is unauthorized.')->send();
+            $this->halt(true);
+        }
+    }`;
 
 /** How a document is deleted: with every version of it where it has several, else its own row. */
 const deleteUsing = (n: Names, versioned: boolean): string =>
@@ -553,11 +603,16 @@ const editPageWithActions = (
     versioned: boolean;
     localized: boolean;
     deletable: boolean;
+    /** A save's condition is checked again on the entry as written. */
+    checked?: boolean;
+    /** A save writes in a transaction without such a check (it moves other rows, checked one by one). */
+    transactional?: boolean;
     /** A Content Manager type duplicates (a collection type) or configures its view (a single one). */
     contentManager?: { names: Names; single: boolean; prohibited: readonly string[] };
   },
 ): string => {
-  const { secured, versioned, localized, deletable, contentManager } = options;
+  const { secured, versioned, localized, deletable, contentManager, checked, transactional } =
+    options;
   const allowed = (ability: string, subject = "$this->record"): string =>
     secured ? `Gate::allows('${ability}', ${subject})` : "true";
   const published = "$this->record->publishedVersion()->exists()";
@@ -577,6 +632,7 @@ const editPageWithActions = (
         ? ["Filament\\Actions\\Action"]
         : [...DUPLICATE_IMPORTS, `App\\Models\\${model}`]),
     ...(secured && (versioned || localized) ? ["Illuminate\\Support\\Facades\\Gate"] : []),
+    ...(checked === true ? WRITTEN_CHECK_IMPORTS : []),
   ]);
   const publishing = versioned
     ? `
@@ -643,7 +699,7 @@ ${imports}
 
 class ${cls} extends EditRecord
 {
-    protected static string $resource = ${resourceClass}::class;
+    protected static string $resource = ${resourceClass}::class;${checked === true ? writtenCheck("afterSave", "update") : transactional === true ? TRANSACTION : ""}
 
     protected function getHeaderActions(): array
     {

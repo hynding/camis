@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { skeletonFiles } from "./skeleton";
 
@@ -12,6 +15,7 @@ describe("skeletonFiles", () => {
       "config/api.ts",
       "config/database.ts",
       "config/middlewares.ts",
+      "config/plugins.ts",
       "config/server.ts",
       "package.json",
       "public/uploads/.gitkeep",
@@ -63,5 +67,84 @@ describe("skeletonFiles", () => {
       "path.resolve(__dirname, '..', '..', env('DATABASE_FILENAME', '.tmp/data.db'))",
     );
     expect(db.content).not.toContain("path.join(");
+  });
+
+  // #100: the Strapi target set no upload security, so Strapi let any MIME type through while the
+  // Filament target refused what CAMIS_UPLOAD_ALLOWED_TYPES and CAMIS_UPLOAD_DENIED_TYPES did not
+  // allow. Strapi reads them from plugin::upload's security (mime-validation, @strapi/upload 5.48).
+  it("sets the upload plugin's security from the CAMIS_UPLOAD_* variables the Filament target reads", async () => {
+    const plugins = skeletonFiles("blog").find((f) => f.path === "config/plugins.ts")!;
+    const dir = await mkdtemp(join(tmpdir(), "camis-plugins-"));
+    try {
+      await writeFile(join(dir, "plugins.mjs"), plugins.content);
+      const config = (
+        (await import(join(dir, "plugins.mjs"))) as {
+          default: (helpers: { env: (name: string) => string | undefined }) => unknown;
+        }
+      ).default;
+      const withEnv = (vars: Record<string, string>) => config({ env: (name) => vars[name] });
+      expect(withEnv({})).toEqual({ upload: { config: { security: {} } } });
+      expect(
+        withEnv({
+          CAMIS_UPLOAD_ALLOWED_TYPES: "image/*, application/pdf,,",
+          CAMIS_UPLOAD_DENIED_TYPES: "image/svg+xml",
+        }),
+      ).toEqual({
+        upload: {
+          config: {
+            security: {
+              allowedTypes: ["image/*", "application/pdf"],
+              deniedTypes: ["image/svg+xml"],
+            },
+          },
+        },
+      });
+      // Set but empty allows no type at all, as Strapi's empty allowedTypes and the Filament target do.
+      expect(withEnv({ CAMIS_UPLOAD_ALLOWED_TYPES: "" })).toEqual({
+        upload: { config: { security: { allowedTypes: [] } } },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The Strapi API style reads its REST limits from CAMIS_REST_DEFAULT_LIMIT and
+  // CAMIS_REST_MAX_LIMIT (25 and 100 unset); the Strapi target fixed them, so a project capping its
+  // page size had to replace config/api.ts from protected/.
+  it("reads the REST limits from the CAMIS_REST_* variables the Strapi API style reads", async () => {
+    const api = skeletonFiles("blog").find((f) => f.path === "config/api.ts")!;
+    const dir = await mkdtemp(join(tmpdir(), "camis-api-"));
+    try {
+      await writeFile(join(dir, "api.mjs"), api.content);
+      type Env = ((name: string) => string | undefined) & {
+        int: (name: string, fallback: number) => number;
+      };
+      const config = (
+        (await import(join(dir, "api.mjs"))) as { default: (helpers: { env: Env }) => unknown }
+      ).default;
+      const withEnv = (vars: Record<string, string>) => {
+        const env = ((name: string) => vars[name]) as Env;
+        env.int = (name, fallback) =>
+          vars[name] === undefined ? fallback : parseInt(vars[name], 10);
+        return config({ env });
+      };
+      expect(withEnv({})).toEqual({ rest: { defaultLimit: 25, maxLimit: 100, withCount: true } });
+      expect(withEnv({ CAMIS_REST_DEFAULT_LIMIT: "10", CAMIS_REST_MAX_LIMIT: "50" })).toEqual({
+        rest: { defaultLimit: 10, maxLimit: 50, withCount: true },
+      });
+      // A default no page could use is Strapi's own; a largest of 0 or below caps nothing, as
+      // earlier versions read it: Strapi 5's withMaxLimit caps nothing only at -1 (any other value
+      // at or below 0 would be every page's limit), so it is written as -1. A default above the
+      // largest is held to it.
+      for (const set of ["0", "-1", "-5", "none"])
+        expect(withEnv({ CAMIS_REST_DEFAULT_LIMIT: set, CAMIS_REST_MAX_LIMIT: set })).toEqual({
+          rest: { defaultLimit: 25, maxLimit: set === "none" ? 100 : -1, withCount: true },
+        });
+      expect(withEnv({ CAMIS_REST_DEFAULT_LIMIT: "50", CAMIS_REST_MAX_LIMIT: "10" })).toEqual({
+        rest: { defaultLimit: 10, maxLimit: 10, withCount: true },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

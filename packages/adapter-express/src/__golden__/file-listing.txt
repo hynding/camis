@@ -9,5 +9,6 @@ overwrite src/ids.ts
 overwrite src/index.ts
 overwrite src/routes/articles.ts
 overwrite src/server.ts
+overwrite src/values.ts
 overwrite tsconfig.json
 seed .env

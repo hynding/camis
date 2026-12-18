@@ -1,5 +1,10 @@
+import { emitDeploy } from "./deploy";
+import { ADMIN_ROLES_DEPLOY } from "./permissions/admin-roles-deploy";
 import {
   buildManifest,
+  createOnlyFieldGaps,
+  jsonMaxBytesGaps,
+  mediaMimeTypesGaps,
   serverOwnedFieldGaps,
   stableJson,
   type GenerateAdapter,
@@ -16,6 +21,7 @@ import { emitRouteHookFiles, routerConfig } from "./hooks/route-hooks";
 import { emitEndpointFiles } from "./hooks/endpoints";
 import {
   emitEndpointGuardFiles,
+  endpointGuardsDeploy,
   endpointGuardGaps,
   endpointGuardMiddlewares,
 } from "./hooks/endpoint-guards";
@@ -26,6 +32,7 @@ import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
+import { strapiOnDeleteGaps } from "./on-delete";
 import {
   componentCategory,
   componentSchema,
@@ -177,6 +184,10 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitRouteHookFiles(doc),
       ...emitEndpointFiles(doc),
       ...emitEndpointGuardFiles(doc),
+      ...emitDeploy([
+        endpointGuardsDeploy(doc),
+        ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
+      ]),
       ...emitScheduleFiles(doc),
       ...aiGenFiles,
     ];
@@ -193,6 +204,16 @@ export const strapiAdapter: GenerateAdapter = {
           ...softDeleteGaps(doc),
           ...endpointGuardGaps(doc),
           ...uniqueIndexGaps(doc),
+          ...strapiOnDeleteGaps(doc),
+          ...jsonMaxBytesGaps(doc, "Strapi's API and Content Manager take a longer value"),
+          ...mediaMimeTypesGaps(
+            doc,
+            "Strapi narrows a media field by kind alone, so its API and Content Manager link a file of any type of its kinds",
+          ),
+          ...createOnlyFieldGaps(
+            doc,
+            "Strapi's content API and Content Manager take a new value for it on an update",
+          ),
           ...serverOwnedFieldGaps(
             doc,
             "Strapi's content API refuses a client's value for it, but its admin panel (the Content Manager) still lets an editor change it",

@@ -57,6 +57,8 @@ export const strapiControllerParts = (spec: ControllerSpec): ControllerParts => 
     lines.push(`${inner}StrapiRows::create($m);`);
     for (const l of assignLinks) lines.push(linkLine(inner, l));
     lines.push(`${inner}StrapiComponents::apply($m, ${MAP}, $wire);`);
+    if (spec.secured && spec.writtenChecks?.includes("store") === true)
+      lines.push(`${inner}$this->authorize('store', $m);`);
     const captured = [
       "$m",
       "$wire",
@@ -124,7 +126,7 @@ ${reload(STMT)}
 ${auth(`$this->authorize('update', $m);`, NESTED_STMT)}${validate(spec, "false", NESTED_STMT, "", "$key")}${NESTED_STMT}DB::transaction(function () use ($m, $wire): void {
 ${NESTED_STMT}    $m->fill(StrapiComponents::columnsOf($wire, ${MAP}))->save();
 ${NESTED_STMT}    StrapiComponents::apply($m, ${MAP}, $wire);
-${NESTED_STMT}});
+${secured && spec.writtenChecks?.includes("update") === true ? `${NESTED_STMT}    $this->authorize('update', $m);\n` : ""}${NESTED_STMT}});
 
 ${reload(NESTED_STMT)}
 

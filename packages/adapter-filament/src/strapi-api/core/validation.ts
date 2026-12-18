@@ -2,6 +2,7 @@ import {
   STRING_LENGTH,
   enforcedLength,
   isStringLike,
+  uniqueTextColumn,
   type StorageLayout,
   type StringBound,
 } from "@camis/adapter-kernel";
@@ -128,6 +129,8 @@ export const checkedLength = (
   field: { type: string } & StringBound,
   layout: StorageLayout,
 ): number | undefined => {
+  const indexed = layout === "laravel" ? uniqueTextColumn(field as Field) : undefined;
+  if (indexed !== undefined) return Math.min(field.maxLength ?? indexed.length, indexed.length);
   if (!isStringLike(field) || field.maxLength === undefined) return undefined;
   return layout === "laravel" ? enforcedLength(field) : Math.min(field.maxLength, STRING_LENGTH);
 };
@@ -137,12 +140,23 @@ const constraints = (field: Field, locate: Locate, ctx: RuleContext, path: strin
   const rule: Rule = { type: STRAPI_TYPE[field.type] ?? field.type };
   // Strapi refuses it in a body, whatever it holds, and requires nothing of it: the server writes it.
   if (field.writable === false) return { ...rule, writable: false };
-  for (const key of ["required", "minLength", "maxLength", "min", "max", "default"] as const)
+
+  for (const key of [
+    "required",
+    "minLength",
+    "maxLength",
+    "min",
+    "max",
+    "default",
+    "maxBytes",
+  ] as const)
     if (f[key] !== undefined) rule[key] = f[key];
   const checked = checkedLength(field, ctx.layout);
   if (checked !== undefined) rule.maxLength = checked;
   if (f.pattern !== undefined) rule.regex = f.pattern;
   if (field.type === "enumeration") rule.enum = field.values;
+  // A client gives it on a creation only; an update's body may not hold it (StrapiValidator).
+  if (field.writable === "create") rule.writable = "create";
   if (isUnique(field)) {
     const target = locate(fieldApiName(field));
     if (target === undefined) ctx.gaps.push(uncheckedUnique(ctx, [...path, fieldApiName(field)]));

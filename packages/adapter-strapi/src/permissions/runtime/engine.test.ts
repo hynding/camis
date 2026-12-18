@@ -3,7 +3,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database, type Model } from "@strapi/database";
-import { relationChange, relationRefs, scopeQuery, writePlan, writeShape } from "./api-conditions";
+import {
+  callerOf,
+  listFilter,
+  relationChange,
+  relationRefs,
+  scopeQuery,
+  writePlan,
+  writeShape,
+  type Condition,
+  type TypeRules,
+} from "./api-conditions";
 import { CATEGORY, NOTE, REF, TAG, tables } from "./__fixtures__/reach-tables";
 
 // The scoped queries run on Strapi's own query engine over a throwaway sqlite database (Strapi
@@ -477,5 +487,44 @@ describe("relationChange against Strapi's own entity manager", () => {
         predicted(value, [ids.mine!], true),
       );
     }
+  });
+});
+
+// Issue #99: a path back to the type itself joins the type's table twice, which Strapi aliases.
+describe("a relation path back to the type itself on Strapi's query engine", () => {
+  /** Tags readable where their parent tag holds the note `noteId`. */
+  const underNote = (noteId: number): TypeRules => {
+    const condition: Condition = {
+      test: () => false,
+      filter: {
+        kind: "eq",
+        variable: "record.parent.noteId",
+        value: { kind: "literal", value: noteId },
+      },
+    };
+    return {
+      own: true,
+      defaults: {},
+      relations: {},
+      variables: {
+        "record.parent.noteId": {
+          field: "parent",
+          relation: true,
+          through: { field: "note", relation: true },
+        },
+      },
+      open: [],
+      assign: [],
+      admins: [],
+      roles: { member: { read: [condition], assign: [] } },
+    };
+  };
+  it("lists only the tags whose parent holds the note, none whose parent holds none", async () => {
+    const rules = underNote(ids.mine!);
+    const where = listFilter(rules, callerOf(rules, member, "find"))!;
+    const rows = (await db
+      .query(TAG)
+      .findMany({ select: ["label"], where, orderBy: { id: "asc" } })) as { label: string }[];
+    expect(rows.map((r) => r.label)).toEqual(["t-child-of-mine"]);
   });
 });

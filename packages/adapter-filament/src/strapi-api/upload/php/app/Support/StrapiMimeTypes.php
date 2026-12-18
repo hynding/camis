@@ -281,6 +281,17 @@ final class StrapiMimeTypes
         return self::matches($type, $allowed) ? null : self::notAllowed($type);
     }
 
+    /**
+     * Whether a media field listing $types (each exact, or a whole kind as type/*) takes a file of
+     * $type; any file when it lists none.
+     *
+     * @param  list<string>|null  $types
+     */
+    public static function listedIn(?array $types, string $type): bool
+    {
+        return $types === null || self::matches($type, $types);
+    }
+
     /** @param  list<string>  $patterns  types, or patterns in which * stands for anything */
     private static function matches(string $type, array $patterns): bool
     {

@@ -6,6 +6,7 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Models\Concerns\HasLocale;
+use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -151,16 +152,22 @@ final class StrapiDocuments
     /**
      * A new document with the entry's content, as Strapi's Content Manager duplicates one: a draft
      * in the entry's locale, its components, files and links copied, made and last changed by
-     * whoever duplicates it.
+     * whoever duplicates it; $dropped says whether a link to an entry the admin account cannot read
+     * was left out.
      */
-    public static function duplicate(Model $from, string $serializer): Model
+    public static function duplicate(Model $from, string $serializer, bool &$dropped = false): Model
     {
-        $copy = StrapiWebhooks::quietly(fn () => DB::transaction(function () use ($from, $serializer): Model {
-            $to = $from->newInstance();
-            $to->setAttribute('document_id', $from::newDocumentId());
+        // A closure, not an arrow function, which would take $dropped by value.
+        $copy = StrapiWebhooks::quietly(function () use ($from, $serializer, &$dropped): Model {
+            return DB::transaction(function () use ($from, $serializer, &$dropped): Model {
+                $to = $from->newInstance();
+                $to->setAttribute('document_id', $from::newDocumentId());
+                $to = self::copy($from, $to, $serializer, false, ['document_id', 'created_at', 'updated_at', 'created_by_id', 'updated_by_id']);
+                $dropped = self::dropUnreadable($to, $serializer);
 
-            return self::copy($from, $to, $serializer, false, ['document_id', 'created_at', 'updated_at', 'created_by_id', 'updated_by_id']);
-        }));
+                return $to;
+            });
+        });
         StrapiWebhooks::entry('entry.create', $copy);
 
         return $copy;
@@ -194,6 +201,75 @@ final class StrapiDocuments
         }
 
         return ($published ? $query->whereNotNull('published_at') : $query->whereNull('published_at'))->first();
+    }
+
+    /**
+     * Drops each link a duplicate holds to an entry the signed-in admin account cannot read (a
+     * type an admin role reads under a condition, whose model has the forAdmin scope), at any
+     * depth: the copy is a new entry, which takes no link its pickers would not offer. Whether any
+     * was dropped.
+     */
+    private static function dropUnreadable(Model $copy, string $serializer): bool
+    {
+        $dropped = self::dropFrom($copy, $serializer::FIELDS);
+        foreach ($serializer::ZONES as $members) {
+            foreach ($members as $member) {
+                $fields = [...$member['fields'] ?? [], ...$member['links'] ?? [], ...$member['children'] ?? []];
+                foreach ($copy->{$member['relation']}()->get() as $item) {
+                    $dropped = self::dropFrom($item, $fields) || $dropped;
+                }
+            }
+        }
+
+        return $dropped;
+    }
+
+    /** @param array<string, array<string, mixed>> $fields */
+    private static function dropFrom(Model $row, array $fields): bool
+    {
+        $dropped = false;
+        foreach ($fields as $field) {
+            if (isset($field['component'])) {
+                foreach ($row->{$field['component']}()->get() as $item) {
+                    $dropped = self::dropFrom($item, $field['fields']) || $dropped;
+                }
+
+                continue;
+            }
+            $model = $field['model'] ?? null;
+            if (($field['holder'] ?? null) !== 'self' || ! is_string($model) || ! method_exists($model, 'scopeForAdmin')) {
+                continue;
+            }
+            if ($field['kind'] === 'belongsTo') {
+                $key = $row->getAttribute($field['foreignKey']);
+                if ($key !== null && self::unreadable($model, [$key]) !== []) {
+                    $row->setAttribute($field['foreignKey'], null)->save();
+                    $dropped = true;
+                }
+            } elseif ($field['kind'] === 'belongsToMany') {
+                $relation = $row->{$field['relation']}();
+                $hidden = self::unreadable($model, $relation->pluck($relation->getRelated()->getQualifiedKeyName())->all());
+                if ($hidden !== []) {
+                    $relation->detach($hidden);
+                    $dropped = true;
+                }
+            }
+        }
+
+        return $dropped;
+    }
+
+    /**
+     * @param  class-string<Model>  $model
+     * @param  list<mixed>  $keys
+     * @return list<mixed> those of $keys the signed-in admin account cannot read
+     */
+    private static function unreadable(string $model, array $keys): array
+    {
+        $query = $model::query();
+        $readable = $query->whereKey($keys)->scopes(['forAdmin' => [Filament::auth()->user()]])->pluck($query->getModel()->getKeyName())->all();
+
+        return array_values(array_diff($keys, $readable));
     }
 
     /** One version over another (created when $to is null), with its children and held links. */

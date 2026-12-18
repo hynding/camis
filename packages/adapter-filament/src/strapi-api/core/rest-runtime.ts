@@ -644,9 +644,12 @@ ${scopeBody(secured)}
      */
     private static function paginationInfo(array $pagination): array
     {
-        $defaultLimit = (int) config('camis.rest.default_limit', 25);
-        $maxLimit = (int) config('camis.rest.max_limit', 100);
+        $maxLimit = self::configuredLimit('camis.rest.max_limit', 100, PHP_INT_MIN);
+        $defaultLimit = self::configuredLimit('camis.rest.default_limit', 25, 1);
         $maxLimit = $maxLimit > 0 ? $maxLimit : -1;
+        if ($maxLimit !== -1) {
+            $defaultLimit = min($defaultLimit, $maxLimit);
+        }
         $page = $pagination['page'] ?? null;
         $pageSize = $pagination['pageSize'] ?? null;
         $start = $pagination['start'] ?? null;
@@ -665,13 +668,39 @@ ${scopeBody(secured)}
         } else {
             $size = $pageSize !== null ? max(1, (int) $pageSize) : $defaultLimit;
             $pageLimit = self::validPagination(0, $size, $maxLimit)['limit'];
-            $info = ['start' => ((int) ($page ?? 1) - 1) * $pageLimit, 'limit' => $pageLimit];
+            $info = ['start' => self::pageStart((int) ($page ?? 1), $pageLimit), 'limit' => $pageLimit];
         }
         if ($info['limit'] === -1) {
             $info['limit'] = $maxLimit;
         }
 
         return self::validPagination($info['start'], $info['limit'], $maxLimit);
+    }
+
+    /**
+     * A limit the configuration sets: a whole number from $least, or Strapi's own default for one
+     * that is not (no number at all, or a default no page could use). A largest of 0 or below caps
+     * nothing, as Strapi and earlier versions read it.
+     */
+    private static function configuredLimit(string $key, int $fallback, int $least): int
+    {
+        $value = filter_var(config($key, $fallback), FILTER_VALIDATE_INT);
+
+        return is_int($value) && $value >= $least ? $value : $fallback;
+    }
+
+    /**
+     * The offset a page starts at: a page below the first is the first, and one whose offset no
+     * integer holds is past every row, saturated at the largest integer as a start past it is (its
+     * product would be a float).
+     */
+    private static function pageStart(int $page, int $pageLimit): int
+    {
+        if ($page <= 1) {
+            return 0;
+        }
+
+        return $page - 1 > intdiv(PHP_INT_MAX, $pageLimit) ? PHP_INT_MAX : ($page - 1) * $pageLimit;
     }
 
     /** @return array{start: int, limit: int} */

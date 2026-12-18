@@ -12,13 +12,21 @@ export const targetConfig = z.object({
   alwaysPopulateComponents: z.boolean().optional(),
   graphql: z.boolean().optional(),
   documentation: z.boolean().optional(),
+  /**
+   * This target's own protected folder, mirrored into its `out` in place of the project's: seams in
+   * its language only, which another target's project never receives.
+   */
+  protected: z.string().min(1).optional(),
 });
 export type TargetConfig = z.infer<typeof targetConfig>;
 
 export const projectConfig = z.object({
   ir: z.string().min(1),
   roles: z.string().min(1).optional(),
-  /** Directory mirrored into every target's `out` after generation (hand-written seams). */
+  /**
+   * Directory mirrored into each target's `out` after generation (hand-written seams), unless the
+   * target names its own `protected`.
+   */
   protected: z.string().min(1).optional(),
   targets: z.array(targetConfig).min(1),
 });
@@ -57,7 +65,11 @@ export const loadConfig = async (io: Io, configPath: string): Promise<LoadResult
     ...(parsed.data.protected !== undefined
       ? { protected: resolve(base, parsed.data.protected) }
       : {}),
-    targets: parsed.data.targets.map((t) => ({ ...t, out: resolve(base, t.out) })),
+    targets: parsed.data.targets.map((t) => ({
+      ...t,
+      out: resolve(base, t.out),
+      ...(t.protected !== undefined ? { protected: resolve(base, t.protected) } : {}),
+    })),
   };
   return { ok: true, value };
 };

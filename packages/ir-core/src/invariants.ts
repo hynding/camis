@@ -71,6 +71,23 @@ export const validateInvariants = (doc: IrDocument): IrError[] => {
     upsertBy?: string,
   ) => {
     for (const f of fields) {
+      if (f.type === "relation" && f.onDelete !== undefined) {
+        const refusal =
+          location.component !== undefined
+            ? `relation "${f.name}" is in a component: only a content type's own relation states onDelete`
+            : f.relationKind !== "manyToOne" && f.relationKind !== "oneToOne"
+              ? `relation "${f.name}" is ${f.relationKind}: only a manyToOne or oneToOne relation, whose entry holds the link, states onDelete`
+              : f.onDelete === "setNull" && f.required === true
+                ? `relation "${f.name}" is required, so deleting its entry cannot leave it empty (onDelete: setNull)`
+                : undefined;
+        if (refusal !== undefined)
+          errors.push({
+            code: "invalid_on_delete",
+            message: refusal,
+            location: { ...location, field: f.name },
+            path: [],
+          });
+      }
       if (f.type === "relation") {
         if (typeByName.get(f.target)?.builtin === "file") {
           errors.push({
@@ -140,19 +157,28 @@ export const validateInvariants = (doc: IrDocument): IrError[] => {
           }
         }
       }
-      const unwritable = (f as { writable?: boolean }).writable === false;
-      if (unwritable && (location.component !== undefined || !SERVER_OWNABLE.has(f.type))) {
+      const writable = (f as { writable?: boolean | "create" }).writable;
+      const unwritable = writable === false;
+      const createOnly = writable === "create";
+      if (
+        (unwritable || createOnly) &&
+        (location.component !== undefined || !SERVER_OWNABLE.has(f.type))
+      ) {
         errors.push({
           code: "unwritable_field",
-          message: `field "${f.name}" cannot be writable: false: only a content type's own scalar field is written by the server alone`,
+          message: unwritable
+            ? `field "${f.name}" cannot be writable: false: only a content type's own scalar field is written by the server alone`
+            : `field "${f.name}" cannot be writable: "create": only a content type's own scalar field is fixed once its entry is created`,
           location: { ...location, field: f.name },
           path: [],
         });
       }
-      if (unwritable && upsertBy === f.name) {
+      if ((unwritable || createOnly) && upsertBy === f.name) {
         errors.push({
           code: "unwritable_field",
-          message: `field "${f.name}" keys the upsert, which the client sends, so it cannot be writable: false`,
+          message: unwritable
+            ? `field "${f.name}" keys the upsert, which the client sends, so it cannot be writable: false`
+            : `field "${f.name}" keys the upsert, which sends it on every update, so it cannot be writable: "create"`,
           location: { ...location, field: f.name },
           path: [],
         });

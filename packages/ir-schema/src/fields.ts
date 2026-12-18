@@ -34,6 +34,9 @@ export type FieldType = (typeof FIELD_TYPES)[number];
 export const RELATION_KINDS = ["oneToOne", "oneToMany", "manyToOne", "manyToMany"] as const;
 export type RelationKind = (typeof RELATION_KINDS)[number];
 
+export const ON_DELETE = ["restrict", "cascade", "setNull"] as const;
+export type OnDelete = (typeof ON_DELETE)[number];
+
 const common = {
   name: fieldName,
   /** The key the field goes by on the API when it is not its name: an imported project's own. */
@@ -49,9 +52,11 @@ const common = {
   /**
    * `false`: the server alone writes the field (an API key it issues, say), through a hook or a
    * default. No API takes a client's value for it and no admin form lets an editor change it. Only a
-   * content type's own scalar field may be one (ir-core's invariants).
+   * content type's own scalar field may be one (ir-core's invariants). `"create"`: a client gives
+   * the value when it creates the entry, and no API or admin form changes it after (a serial
+   * number, a reference issued elsewhere); held to the same fields as `false`.
    */
-  writable: z.boolean().optional(),
+  writable: z.union([z.boolean(), z.literal("create")]).optional(),
   /**
    * The editor the source project chose for the field (a plugin's input over this type), kept so
    * the field exports back as it came; a target that has no such editor shows its own.
@@ -60,6 +65,9 @@ const common = {
     .object({ name: z.string().min(1), options: z.record(z.string(), z.unknown()).optional() })
     .optional(),
 };
+/** A field type's keys: any other is a mistake (a misspelt bound, say), refused rather than dropped. */
+const fieldVariant = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
+
 /** A regular expression's source (no delimiters or flags) the whole value must match. */
 const pattern = z
   .string()
@@ -85,7 +93,7 @@ const len = {
 const bound = { min: z.number().optional(), max: z.number().optional() };
 
 const textLike = (type: "string" | "text" | "richText" | "email") =>
-  z.object({
+  fieldVariant({
     type: z.literal(type),
     ...common,
     unique: z.boolean().optional(),
@@ -103,7 +111,7 @@ const textLike = (type: "string" | "text" | "richText" | "email") =>
 const decimalDigits = { precision: z.number().optional(), scale: z.number().optional() };
 
 const numeric = <T extends "integer" | "bigInteger" | "float" | "decimal">(type: T) =>
-  z.object({
+  fieldVariant({
     type: z.literal(type),
     ...common,
     unique: z.boolean().optional(),
@@ -113,9 +121,9 @@ const numeric = <T extends "integer" | "bigInteger" | "float" | "decimal">(type:
 const decimalField = numeric("decimal").extend(decimalDigits);
 
 const temporal = (type: "date" | "time" | "dateTime" | "timestamp") =>
-  z.object({ type: z.literal(type), ...common, default: z.string().optional() });
+  fieldVariant({ type: z.literal(type), ...common, default: z.string().optional() });
 
-const uidField = z.object({
+const uidField = fieldVariant({
   type: z.literal("uid"),
   ...common,
   unique: z.boolean().optional(),
@@ -124,36 +132,48 @@ const uidField = z.object({
   targetField: fieldName.optional(),
   default: z.string().optional(),
 });
-const booleanField = z.object({
+const booleanField = fieldVariant({
   type: z.literal("boolean"),
   ...common,
   default: z.boolean().optional(),
 });
-const enumerationField = z.object({
+const enumerationField = fieldVariant({
   type: z.literal("enumeration"),
   ...common,
   values: z.array(z.string()).min(1),
   default: z.string().optional(),
 });
-const jsonField = z.object({ type: z.literal("json"), ...common });
+/** `maxBytes`: the most bytes the value's JSON encoding (UTF-8) may take. */
+const jsonField = fieldVariant({
+  type: z.literal("json"),
+  ...common,
+  maxBytes: z.number().int().positive().optional(),
+});
 /**
  * Rich text kept as a document tree rather than markup: a list of blocks (paragraph, heading,
  * quote, code, list, image), each holding inline text and link nodes, in the node shape Strapi's
  * blocks editor stores.
  */
-const blocksField = z.object({ type: z.literal("blocks"), ...common });
+const blocksField = fieldVariant({ type: z.literal("blocks"), ...common });
 /** A color as text (`#rrggbb`), edited with a color picker. */
-const colorField = z.object({
+const colorField = fieldVariant({
   type: z.literal("color"),
   ...common,
   pattern,
   default: z.string().optional(),
 });
-const mediaField = z.object({
+/** A lower-case MIME type (RFC 6838's restricted names), or type/* for every subtype. */
+const MIME_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/([a-z0-9][a-z0-9!#$&^_.+-]*|\*)$/;
+const mediaField = fieldVariant({
   type: z.literal("media"),
   ...common,
   multiple: z.boolean().optional(),
   allowedTypes: z.array(z.enum(["image", "video", "audio", "file"])).optional(),
+  // Narrower than the kinds: the types a file it links may be, each exact or a whole kind (image/*).
+  mimeTypes: z
+    .array(z.string().regex(MIME_TYPE, "a MIME type, or type/* for a whole kind"))
+    .min(1)
+    .optional(),
 });
 
 export const SCALAR_VARIANTS = [
@@ -278,7 +298,7 @@ export const perFieldRefine = (f: unknown, ctx: z.RefinementCtx) => {
   }
 };
 
-const relationField = z.object({
+const relationField = fieldVariant({
   type: z.literal("relation"),
   ...common,
   relationKind: z.enum(RELATION_KINDS),
@@ -286,15 +306,22 @@ const relationField = z.object({
   inverse: fieldName.optional(),
   /** The key the inverse goes by on the API when it is not its name: an imported project's own. */
   inverseNames: z.object({ api: apiName }).optional(),
+  /**
+   * What deleting the linked entry does to this entry (a content type's own manyToOne or oneToOne):
+   * `restrict` refuses the delete while any entry links to it, `cascade` deletes those entries too
+   * (whatever the caller's grants on them: the option makes them part of the linked entry), and
+   * `setNull` empties the relation (an optional one). Unset, each target keeps its own default.
+   */
+  onDelete: z.enum(ON_DELETE).optional(),
 });
 /** Links to entries of any content type, each link naming its entry's type. */
-const polymorphicRelationField = z.object({
+const polymorphicRelationField = fieldVariant({
   type: z.literal("polymorphicRelation"),
   ...common,
   many: z.boolean(),
 });
 /** The entries of `target` whose polymorphic relation `via` links here: read, never written. */
-const polymorphicInverseField = z.object({
+const polymorphicInverseField = fieldVariant({
   type: z.literal("polymorphicInverse"),
   ...common,
   target: typeName,
@@ -303,13 +330,13 @@ const polymorphicInverseField = z.object({
   viaNames: z.object({ api: apiName }).optional(),
   many: z.boolean(),
 });
-const componentRefField = z.object({
+const componentRefField = fieldVariant({
   type: z.literal("component"),
   ...common,
   component: typeName,
   repeatable: z.boolean(),
 });
-const dynamicZoneField = z.object({
+const dynamicZoneField = fieldVariant({
   type: z.literal("dynamicZone"),
   ...common,
   components: z.array(typeName).min(1),

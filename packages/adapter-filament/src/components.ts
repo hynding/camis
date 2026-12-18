@@ -13,7 +13,7 @@ import { constrainedTo } from "./identifiers";
 import { withMilliseconds } from "./migration";
 import { filamentNames, snake, snakeColumn } from "./names";
 import type { RelationMethod } from "./relations";
-import { mediaAllowedTypes } from "./strapi-api/upload/media";
+import { mediaFileTypes, mediaPickerArguments } from "./strapi-api/upload/media";
 import { mediaRelationMethod } from "./strapi-api/upload/media-runtime";
 
 const studlySegment = (segment: string): string =>
@@ -93,6 +93,8 @@ export interface ChildMedia {
   multiple: boolean;
   /** The kinds of file it takes, when not every kind. */
   allowedTypes?: string[];
+  /** The MIME types it takes, when it states them. */
+  mimeTypes?: string[];
 }
 
 /**
@@ -128,7 +130,7 @@ export const childTableEmit = (
       apiPath: s.apiPath,
       method: camelPath(s.path),
       multiple: s.field.type === "media" && s.field.multiple === true,
-      ...mediaAllowedTypes(s.field),
+      ...mediaFileTypes(s.field),
     })),
   };
   const holderKey = `${snake(model)}_id`;
@@ -331,10 +333,8 @@ export const repeaterComponent = (
   const nested = child.children.map((c) => repeaterComponent(c, pickers, depth + 1, components));
   const pad = "    ".repeat(depth - 1);
   const fields = childFields(child, {
-    media: (m) =>
-      `MediaPicker::make('${m.method}', multiple: ${m.multiple}${m.allowedTypes === undefined ? "" : `, allowedTypes: [${m.allowedTypes.map((t) => `'${t}'`).join(", ")}]`})`,
-    relation: (r) =>
-      componentRelationPicker(r, pickers.versioned, pickers.localized, pickers.locale(depth)),
+    media: (m) => `MediaPicker::make('${m.method}', ${mediaPickerArguments(m)})`,
+    relation: (r) => componentRelationPicker(r, pickers, pickers.locale(depth)),
     child: (_, i) => nested[i]!.component,
   });
   // On the Strapi-style admin the item's own view lays its fields out.
@@ -378,6 +378,8 @@ export const childFields = (
 export interface RelationPickers {
   versioned: ReadonlySet<string>;
   localized: ReadonlySet<string>;
+  /** The types an admin role reads under a condition, offered through their forAdmin scope. */
+  adminScoped: ReadonlySet<string>;
   /** The record's locale field seen from `depth` repeaters down, or null when it keeps none. */
   locale: (depth: number) => string | null;
 }
@@ -385,6 +387,7 @@ export interface RelationPickers {
 export const NO_PICKERS: RelationPickers = {
   versioned: new Set(),
   localized: new Set(),
+  adminScoped: new Set(),
   locale: () => null,
 };
 
@@ -393,8 +396,10 @@ export const relationPickers = (
   ct: ContentType,
   versioned: ReadonlySet<string>,
   localized: ReadonlySet<string>,
+  adminScoped: ReadonlySet<string> = new Set(),
 ): RelationPickers => ({
   versioned,
   localized,
+  adminScoped,
   locale: (depth) => (localized.has(ct.name) ? `${"../".repeat(2 * depth)}locale` : null),
 });

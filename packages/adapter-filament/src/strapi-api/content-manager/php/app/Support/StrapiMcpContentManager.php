@@ -8,13 +8,17 @@ use App\Models\AdminUser;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * The content-manager's MCP tools: Strapi's Content Manager reached through a tool call, acting as
  * the admin token's owner. A document comes back as the Content Manager answers one: its fields,
  * then its timestamps and locale, then its links reduced to the documents they name, its authors,
  * its localizations and its status, with the versions it has in its other statuses and locales.
- * A write answers before reading its links back, as Strapi's does, so they show as none.
+ * A write answers before reading its links back, as Strapi's does, so they show as none. The
+ * owner's roles hold it to their conditions as the admin's own pages do: it reaches only the rows
+ * the admin lists for it, and a create or an update is checked on the entry as written, inside its
+ * transaction, so nothing of a refused one is kept.
  *
  * $type is the content type's entry of resources/strapi/mcp.json: its model, serializer, kind,
  * draft & publish and locales, its fields in Strapi's order and the populate that reads them.
@@ -104,8 +108,9 @@ final class StrapiMcpContentManager
         $row = DB::transaction(function () use ($row, $wire, $links, $serializer): Model {
             StrapiRelations::associate($row, $links);
             $row->save();
-            $serializer::syncChildren($row, $wire['children']);
-            StrapiRelations::link($row, $links);
+            $serializer::syncChildren($row, $wire['children'], $this->owner);
+            StrapiRelations::link($row, $links, $this->owner);
+            $this->allow('store', $row);
 
             return $row;
         });
@@ -150,6 +155,7 @@ final class StrapiMcpContentManager
         if ($rows->isEmpty()) {
             throw StrapiMcpError::notFound();
         }
+        $rows->each(fn (Model $row) => $this->allow('delete', $row));
         DB::transaction(fn () => $rows->each->delete());
 
         return ['data' => new \stdClass()];
@@ -159,6 +165,7 @@ final class StrapiMcpContentManager
     private function publish(array $args): array
     {
         $draft = $this->draftOf($args);
+        $this->allowPublish($draft);
         $published = StrapiDocuments::publish($draft, $this->serializer());
 
         return $this->answer($published->fresh(), links: false);
@@ -174,6 +181,7 @@ final class StrapiMcpContentManager
         if ($published === null || $draft === null) {
             throw StrapiMcpError::notFound();
         }
+        $this->allowPublish($draft);
         $answer = $this->answer($published, links: false);
         StrapiDocuments::unpublish($draft);
         if (($args['discardDraft'] ?? false) === true) {
@@ -197,6 +205,7 @@ final class StrapiMcpContentManager
         if ($this->version((string) $draft->getAttribute('document_id'), $this->locale($args), true) === null) {
             throw StrapiMcpError::notFound();
         }
+        $this->allow('update', $draft);
 
         return $this->answer(StrapiDocuments::discard($draft, $this->serializer())->fresh(), links: false);
     }
@@ -437,13 +446,15 @@ final class StrapiMcpContentManager
         $serializer = $this->serializer();
         $wire = $serializer::fromWire($data);
         $links = StrapiRelations::read($data, $serializer::FIELDS, null, $this->type['localized'] ? $row->getAttribute('locale') : null);
+        $this->allow('update', $row);
         $row->fill($wire['columns']);
         $this->authored($row, false);
         DB::transaction(function () use ($row, $wire, $links, $serializer): void {
             StrapiRelations::associate($row, $links);
             $row->save();
-            $serializer::syncChildren($row, $wire['children']);
-            StrapiRelations::link($row, $links);
+            $serializer::syncChildren($row, $wire['children'], $this->owner);
+            StrapiRelations::link($row, $links, $this->owner);
+            $this->allow('update', $row);
         });
 
         return $this->answer($row->fresh(), links: false);
@@ -493,9 +504,43 @@ final class StrapiMcpContentManager
         return $this->query()->where('document_id', $documentId)->exists();
     }
 
+    /** The rows the owner may list in the admin: its roles' read conditions narrow them. */
     private function query(): Builder
     {
-        return $this->type['model']::query();
+        $model = $this->type['model'];
+        $query = $model::query();
+
+        return StrapiAdminTokens::heldToRoles($this->owner) && method_exists($model, 'scopeForAdmin') ? $query->forAdmin($this->owner) : $query;
+    }
+
+    /**
+     * Refuses unless the owner may act as $ability on the row, as the admin's own pages check it. A
+     * type with no policy (a project without roles), or with no such method (a create no condition
+     * holds, which the token's grant decides), has nothing to decide on the row, nor has Strapi's
+     * super admin, which its token's grant decides.
+     */
+    private function allow(string $ability, Model $row): void
+    {
+        if (! StrapiAdminTokens::heldToRoles($this->owner)) {
+            return;
+        }
+        $policy = Gate::getPolicyFor($row);
+        if ($policy === null || ! method_exists($policy, $ability)) {
+            return;
+        }
+        if (Gate::forUser($this->owner)->denies($ability, $row)) {
+            throw new StrapiMcpError(0, 'Forbidden.');
+        }
+    }
+
+    /**
+     * Publishing or unpublishing a document changes it: as the REST API's publish, the draft must
+     * be one the owner may update, and publish.
+     */
+    private function allowPublish(Model $draft): void
+    {
+        $this->allow('update', $draft);
+        $this->allow('publish', $draft);
     }
 
     /** @return class-string */

@@ -133,7 +133,16 @@ class DatabaseFailureTest extends TestCase
             ['23000', 1062, 'Duplicate entry'],
             ['22007', 1292, 'Incorrect datetime value'],
             ['HY000', 1, 'near "x": syntax error'],
+            // A table's name is only a schema left unmigrated at the start of SQLite's message.
+            ['HY000', 1, 'near "no such table:": syntax error'],
+            ['HY000', 19, 'CHECK constraint failed: no such column: title'],
             ['23000', 19, 'UNIQUE constraint failed'],
+            // Two requests a client sends at once can deadlock or wait out a lock, so a deadlock
+            // or a lock wait is the client's to send again, never a 503 (see CHANGELOG).
+            ['40P01', 7, 'deadlock detected'],
+            ['40001', 7, 'could not serialize access due to concurrent update'],
+            ['40001', 1213, 'Deadlock found when trying to get lock; try restarting transaction'],
+            ['HY000', 1205, 'Lock wait timeout exceeded; try restarting transaction'],
         ];
         $statuses = $this->statuses('refused', $refused);
 

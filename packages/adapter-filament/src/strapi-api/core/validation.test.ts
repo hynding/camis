@@ -3,8 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { JSON_BYTES_VECTORS } from "@camis/adapter-kernel";
 import { filamentAdapter } from "../../generate";
 import { authorRoleBundle } from "../__fixtures__/author-role";
+import { jsonObjectsBundle } from "../__fixtures__/json-objects";
 import { nullClearsBundle } from "../__fixtures__/null-clears";
 import { strapiApiBundle } from "../__fixtures__/strapi-api";
 
@@ -136,6 +138,17 @@ describe("entity validation", () => {
     expect(ticket).toContain("'body' => ['type' => 'blocks'],");
   });
 
+  it("bounds a json field stating maxBytes, a component's too", () => {
+    const layout = filamentAdapter
+      .generate(jsonObjectsBundle, { projectName: "boards", apiStyle: "strapi" })
+      .files.find(
+        (f) => f.path === "app/Http/Controllers/Api/Generated/LayoutApiController.php",
+      )?.content;
+    expect(layout).toContain("'limits' => ['type' => 'json', 'maxBytes' => 32],");
+    expect(layout).toContain("'caps' => ['type' => 'json', 'maxBytes' => 32],");
+    expect(layout).toContain("'value' => ['type' => 'json'],");
+  });
+
   // yup's oneOf([...enum, null]) prints null as an empty string (strapi-php fixed its copy in #17).
   it("ends an enumeration's allowed values with an empty string, as Strapi does", () => {
     expect(content("app/Support/StrapiValidator.php")).toContain(
@@ -159,6 +172,85 @@ const hasPhp = (): boolean => {
     return false;
   }
 };
+
+// A json field's maxBytes counts its value's JSON as the Express target does: UTF-8, no escaped
+// slash, non-ASCII character or line terminator, which JavaScript's JSON.stringify writes as is.
+describe.runIf(hasPhp())("a json field's maxBytes under PHP, as JavaScript counts it", () => {
+  it("refuses a value whose JSON takes more bytes than its bound, and only that", () => {
+    const dir = mkdtempSync(join(tmpdir(), "camis-json-bytes-"));
+    try {
+      writeFileSync(join(dir, "StrapiValidator.php"), content("app/Support/StrapiValidator.php"));
+      writeFileSync(
+        join(dir, "run.php"),
+        `<?php
+require __DIR__.'/StrapiValidator.php';
+$json = new ReflectionMethod(App\\Support\\StrapiValidator::class, 'json');
+$out = [];
+foreach (json_decode($argv[1], true) as [$value, $max]) {
+    $out[] = $json->invoke(null, $value, ['type' => 'json', 'maxBytes' => $max], ['limits']);
+}
+echo json_encode($out);
+`,
+      );
+      const cases: [unknown, number][] = [
+        [{ a: "éééé" }, 16],
+        [{ a: "ééééé" }, 16],
+        [{ u: "a/b" }, 11],
+        [{ u: "a/b" }, 10],
+        [{ l: "\u2028" }, 10],
+        [{ l: "\u2028" }, 9],
+        [["😀"], 8],
+        [["😀"], 7],
+        ["text", 6],
+        [42, 1],
+      ];
+      const seen = JSON.parse(
+        execFileSync("php", [join(dir, "run.php"), JSON.stringify(cases)], { encoding: "utf8" }),
+      ) as unknown[][];
+      expect(seen.map((errors) => errors.length > 0)).toEqual(
+        cases.map(([value, max]) => Buffer.byteLength(JSON.stringify(value), "utf8") > max),
+      );
+      expect(seen[1]).toEqual([
+        {
+          path: ["limits"],
+          message: "limits must be at most 16 bytes as JSON",
+          name: "ValidationError",
+          value: { a: "ééééé" },
+        },
+      ]);
+      // The shared vectors, each decoded by PHP from its own JSON text with its objects kept, as the
+      // validator reads a json field from the body sent (so 10.0 is a float, and {"0":..} an
+      // object), counted as the Express target counts them: within its bytes, not one fewer.
+      writeFileSync(
+        join(dir, "vectors.php"),
+        `<?php
+require __DIR__.'/StrapiValidator.php';
+$json = new ReflectionMethod(App\\Support\\StrapiValidator::class, 'json');
+$out = [];
+foreach (json_decode($argv[1], true) as ['json' => $text, 'bytes' => $bytes]) {
+    $value = json_decode($text, false, 512, JSON_THROW_ON_ERROR);
+    $rule = fn (int $max): array => ['type' => 'json', 'maxBytes' => $max];
+    $out[] = [$text, count($json->invoke(null, $value, $rule($bytes), ['v'])), count($json->invoke(null, $value, $rule($bytes - 1), ['v']))];
+}
+echo json_encode($out);
+`,
+      );
+      // php.ini's serialize_precision, which json_encode writes a float by, has no say.
+      for (const ini of [[], ["-d", "serialize_precision=17"]]) {
+        const counted = JSON.parse(
+          execFileSync(
+            "php",
+            [...ini, join(dir, "vectors.php"), JSON.stringify(JSON_BYTES_VECTORS)],
+            { encoding: "utf8" },
+          ),
+        ) as [string, number, number][];
+        expect(counted).toEqual(JSON_BYTES_VECTORS.map(({ json }) => [json, 0, 1]));
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 // PCRE's `$` matches before a final newline unless the pattern is anchored with D; JavaScript's
 // does not, so without it a value the Strapi target refuses passes on strapi-php (#131).

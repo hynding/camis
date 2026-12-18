@@ -2330,6 +2330,30 @@ whose keys sit on the other type's rows.
   timestamps and events are left alone. A required key is never emptied: taking a row off is
   refused, naming the field.
 
+- **Deviation kept on purpose: a link written from the side that holds no key is an update of
+  each row it moves.** Strapi lets the inverse side link (a property's `events`, an event's
+  `agendas`, a property's `plaque`) without checking the rows that hold the key. camis treats such
+  a write as an update of each row it links or unlinks: rows a `connect` adds, a `disconnect` takes
+  off, a `set` or plain list leaves out, and the row a one-to-one link displaces from its last
+  holder. Each must pass the writer's `update`, before the write and again as written, inside the
+  write's transaction; a refusal is 403 (Strapi's error envelope on the API, an error on the
+  field in the admin) and writes nothing. A role with no update of the type holding the key may
+  not write the inverse at all. Which row counts as updated: on the side that holds the key (an
+  event's `property`, an agenda's `events`, a declared pivot, a morph link) the written entry
+  alone; on the inverse (holder `target`: a one-to-many's many, a one-to-one's inverse, a
+  many-to-many's inverse), each row at the other end. A polymorphic inverse is read-only. On the
+  Filament target this holds on the admin (`InverseLinks::sync`), and on the Strapi API style's
+  REST, GraphQL (its resolvers run the same controllers) and MCP tools (`StrapiRelations::link`).
+  The Strapi target checks only before the write: its content API refuses an inverse to a role
+  whose update of the other type reads that relation (its id or a path through it), or that does
+  not update it (`apiInverseRelationWrite`, a downgrade; an error for a single type, whose
+  controller is Strapi's), and it also checks the other end of a link written from the owning
+  side where that type has rules. Strapi's content manager links from the inverse unchecked:
+  `adminInverseRelationWrite` is an error where the admin-panel copy of a role writes the inverse
+  (an admin role's write, or a non-admin role's write no condition narrows) and does not update
+  the other type outright. Express writes only the row's own columns and its own morph links, so it
+  has no inverse write.
+
 Exit: `relations.test.ts`'s side-holding-many cases; LinkOrderAdminTest's author's-books cases in
 the `strapi-api` boot job.
 
@@ -4198,8 +4222,10 @@ with the app's settings, which do not allow a custom header.
   ASCII digits overrides the IR's rate, floored at 1; anything else (unset, empty, `1e3`, a sign,
   words) keeps the IR's rate. Past any real rate the two part: Strapi keeps the IR's rate for a
   number beyond 9007199254740991, while PHP's `(int)` saturates at `PHP_INT_MAX` (no limit in
-  practice, which is what such a number asks for) up to 308 digits and reads 309 or more as 0,
-  floored to 1 (stricter, never open). Only Strapi has a tracked-caller cap; Laravel's cache holds
+  practice, which is what such a number asks for) up to the largest double (about
+  1.7976931348623157e308; a number past it reads as INF) and reads a larger one as 0, floored to 1
+  (stricter, never open): the boundary is that value, not a count of digits (309 digits from
+  `17976931348623157` followed by zeros still saturate). Only Strapi has a tracked-caller cap; Laravel's cache holds
   Filament's counts. `isGuardedEndpoint` and
   `endpointGuardNames` tell the adapters which guards an endpoint has.
 - **Filament (Strapi API style, laravel storage).** A guarded endpoint's route names the runtime
@@ -4958,6 +4984,76 @@ failing test exercising the refused path.
 Exit: unit tests and goldens in each package; `BootstrapSafetyTest`, `UploadSafetyTest`,
 `ImportSafetyTest`, `DatabaseFailureTest` and the extended `AuthSecurityTest`,
 `ProductionSettingsTest`, `EndpointsTest` and `EndpointGuardsTest` in the boot workflow.
+
+## Phase 114 — relation conditions and modelling leftovers (#99, #100, #128) (`ir-schema`, `expr`, `permissions`, `adapter-kernel`, `adapter-filament`, `adapter-express`, `adapter-strapi`, `cli`)
+
+Gaps found while building a real project on camis (Identgineer). Each fix started from a failing
+test; what is not fixed is reported as a gap or left to its own issue.
+
+- **Relation conditions (#99).** A condition reads `record.<relation>.<field>`: one hop, through an
+  owning manyToOne or oneToOne, to a depth-0 field of the target (`MAX_RELATION_HOPS`,
+  `relationPathVariables` in `@camis/permissions`). Ring 1 is unchanged: the path is one variable
+  name, bound from the linked entry, left unbound when nothing is linked, so every operator denies
+  (conformance vectors in `expr`). Validation refuses deeper paths (`relation_path_too_deep`) and
+  unknown ones (`unknown_relation_path`). SQL scopes only take a path in the last operand of an
+  `or`: Ring 1's `or` keeps an unbound left operand's error, SQL's `OR` would not. Filament (Strapi
+  API style) scopes with `whereHas` and checks a policy on data read fresh from the relation; a
+  create is checked by the new `store` ability on the written entry and an update re-checked after
+  its write, in the write's transaction (`RelationConditionsTest` on SQLite, MySQL and
+  PostgreSQL). Express reads linked entries per relation (`src/permissions/related.ts`,
+  `smoke:relations`), also for an entry a polymorphic relation links. Strapi filters through the relation and populates it for reads; a create
+  condition reading a path is an error gap, an update that may move it the `apiRelationPathMove`
+  downgrade. The Laravel API style reports `laravelApiCondition`.
+- **Unknown field keys and `json` bounds (100.1).** Field variants are strict: an unknown key is
+  `unknown_field_key`. `maxBytes` bounds a json value's UTF-8 JSON (JSON.stringify's form: no
+  slash, non-ASCII character or line terminator escaped, a number as JavaScript writes it, so 1e21
+  is `1e+21`, -0.0 is `0` and 10.0 is `10`; PHP writes it so itself rather than with json_encode).
+  Express (`src/values.ts`) and `StrapiValidator::json` refuse it, both tested against
+  adapter-kernel's shared `JSON_BYTES_VECTORS` (PHP decoding each vector's own JSON text); Strapi,
+  the Laravel API style and the Filament admin form report `jsonMaxBytes`.
+- **Upload types (100.2).** On Strapi `config/plugins.ts` sets `plugin::upload`'s `security` from
+  `CAMIS_UPLOAD_ALLOWED_TYPES`/`CAMIS_UPLOAD_DENIED_TYPES`, the project's outer bound. A media
+  field's `mimeTypes` (exact, or `type/*`; extensions follow from the stored type, so the IR names
+  none) narrow it per field: the Strapi API style checks each link where `StrapiRelations` reads it
+  (API, GraphQL, MCP, component items) and an upload linking itself, and its picker lists and takes
+  only those; the Laravel API style's admin upload takes only those. Where a field holds a path or
+  text (Laravel API style API, Express) or narrows by kind alone (Strapi), `mediaMimeTypes` is
+  reported. The files table's JSON columns are `jsonb`, so the picker works on PostgreSQL
+  (`MediaTypesTest` on all three databases).
+- **Relation `onDelete` (100.3).** `restrict | cascade | setNull` on an owning manyToOne or oneToOne
+  (`setNull` only when optional; `invalid_on_delete` otherwise). A cascade deletes dependents
+  whatever the caller's grants on them, as documented. Filament states it on the foreign key, and
+  `GuardsDependents` on the linked model refuses (409) or cascades through each dependent's model in
+  the delete's transaction (`OnDeleteTest` on all three databases); it is an error on Strapi's
+  storage layout and where the linked type keeps drafts or locales. Express states it on the
+  foreign key (`smoke:values`; SQLite's restrict refusal mapped to 409). Strapi's link tables
+  already unlink (`setNull`); `restrict` and `cascade` are an error gap there: a document service
+  middleware cannot tell an entry's delete from a version's, and could not be verified here.
+- **Create-only fields (100.4).** `writable: "create"`: the Strapi API style and Express refuse it
+  in an update (`Invalid key`), the Laravel API style takes it on create alone, the admin form
+  disables it on edit; Strapi and the Filament MCP update tool report `createOnlyField`. Field
+  rules on Filament stay the `fieldRule` gap: a create-only field does not cover role-dependent
+  access. Express now refuses a server-owned key as well.
+- **Per-target protected folders (100.5).** `targets[].protected` replaces the project's folder for
+  that target (one mirror record per output, so the two are not merged).
+- **Strapi bootstrap (100.6)** seeds an admin permission only where its role lacks it.
+  **Unreadable relation writes (100.7)**: `unreadableRelationWrite` for any target type, as Strapi's
+  `removeRestrictedRelations` drops them.
+- **Strapi API style leftovers.** `pagination[page]` saturates instead of overflowing PHP's int;
+  deadlocks and serialization failures stay 400.
+- **Express and Filament values (#128).** Express checks each value against its column's kind
+  (`readValues`, `smoke:values` on all three databases) and maps foreign key failures to 400/409;
+  unique texts are indexable string columns; the Laravel style's bound check requires a string;
+  MCP `argumentsSchema` covers typed zones; generated Express projects typecheck.
+- **Strapi REST limits.** The Strapi target's `config/api.ts` reads `CAMIS_REST_DEFAULT_LIMIT` and
+  `CAMIS_REST_MAX_LIMIT` (25, 100), as the Strapi API style does.
+
+Not done here, for its own issue: admin roles named after the API's `public`/`authenticated`
+(100.6, by design every role has its admin copy).
+
+Exit: unit tests and goldens in each package; `RelationConditionsTest`, `PaginationBoundsTest`,
+`JsonObjectsTest`, `OnDeleteTest` and `MediaTypesTest` on all three databases; `smoke:relations`
+and `smoke:values` in the Express boot workflow.
 
 ---
 

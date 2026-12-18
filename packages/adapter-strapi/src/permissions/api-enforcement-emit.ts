@@ -9,6 +9,7 @@ import type {
   ApiHolderLink,
   ApiHolding,
   ApiTypeRules,
+  RecordVariable,
 } from "./api-enforcement";
 import type { ApiMediaHolder, ApiUploads } from "./api-upload-enforcement";
 import type { ApiAttributeShape } from "./api-shapes";
@@ -36,11 +37,16 @@ const holding = (uid: string, h: ApiHolding): string =>
 
 const list = (items: readonly string[]): string => `[${items.map(key).join(", ")}]`;
 
+const through = (v: RecordVariable): string =>
+  v.through === undefined
+    ? ""
+    : `, through: { field: ${key(v.through.field)}, relation: ${String(v.through.relation)} }`;
+
 const typeRules = (t: ApiTypeRules): string => {
   const variables = Object.entries(t.variables)
     .map(
       ([name, v]) =>
-        `      ${key(name)}: { field: ${key(v.field)}, relation: ${String(v.relation)} },`,
+        `      ${key(name)}: { field: ${key(v.field)}, relation: ${String(v.relation)}${through(v)} },`,
     )
     .join("\n");
   const roles = Object.keys(t.roles)
@@ -50,7 +56,11 @@ const typeRules = (t: ApiTypeRules): string => {
       const actions = (["read", "create", "update", "delete"] as const)
         .filter((a) => rules[a] !== undefined)
         .map((a) => `${a}: ${holding(t.uid, rules[a]!)}`);
-      const lines = [...actions, `assign: ${list(rules.assign)}`].map((l) => `        ${l},`);
+      const paths =
+        rules.pathRelations === undefined ? [] : [`pathRelations: ${list(rules.pathRelations)}`];
+      const lines = [...actions, `assign: ${list(rules.assign)}`, ...paths].map(
+        (l) => `        ${l},`,
+      );
       return `      ${key(role)}: {\n${lines.join("\n")}\n      },`;
     })
     .join("\n");
@@ -60,7 +70,7 @@ const typeRules = (t: ApiTypeRules): string => {
   const relations = Object.entries(t.relations)
     .map(
       ([attribute, r]) =>
-        `      ${key(attribute)}: { target: ${key(r.target)}, mirrored: ${String(r.mirrored)}, toOne: ${String(r.toOne)}, exclusive: ${String(r.exclusive)} },`,
+        `      ${key(attribute)}: { target: ${key(r.target)}, mirrored: ${String(r.mirrored)}, toOne: ${String(r.toOne)}, exclusive: ${String(r.exclusive)}${r.refusedTo === undefined ? "" : `, refusedTo: ${list(r.refusedTo)}`} },`,
     )
     .join("\n");
   return `  ${key(t.uid)}: {

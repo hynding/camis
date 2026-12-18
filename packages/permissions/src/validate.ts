@@ -1,5 +1,47 @@
 import { fail, ok, type IrDocument, type IrError, type Result } from "@camis/ir-schema";
+import { freeVars, type Expression } from "@camis/expr";
+import type { ContentType } from "@camis/ir-schema";
 import { PUBLIC_ROLE, type Role } from "./model";
+import { relationHops } from "./record-filter";
+import { MAX_RELATION_HOPS, relationPathVariables } from "./relation-paths";
+
+/**
+ * The located errors of a condition's relation paths: one crossing more relations than
+ * MAX_RELATION_HOPS, or one whose first step is no owning relation of `ct` or whose last names no
+ * record variable of its target.
+ */
+const relationPathErrors = (
+  condition: Expression,
+  ct: ContentType,
+  types: readonly ContentType[],
+  rule: string,
+  path: (string | number)[],
+): IrError[] => {
+  const paths = relationPathVariables(ct, types);
+  return freeVars(condition).flatMap((name): IrError[] => {
+    const hops = relationHops(name);
+    if (hops === 0) return [];
+    const location = { contentType: ct.name, rule };
+    if (hops > MAX_RELATION_HOPS)
+      return [
+        {
+          code: "relation_path_too_deep",
+          message: `condition on "${ct.name}" reads ${name}, ${hops} relations deep; a condition may follow one owning relation (record.<relation>.<field>)`,
+          location,
+          path,
+        },
+      ];
+    if (paths.has(name)) return [];
+    return [
+      {
+        code: "unknown_relation_path",
+        message: `condition on "${ct.name}" reads ${name}, which names no record variable of an entry a manyToOne/oneToOne relation of "${ct.name}" holds`,
+        location,
+        path,
+      },
+    ];
+  });
+};
 
 export interface IrBundle {
   document: IrDocument;
@@ -33,6 +75,31 @@ export const validateBundle = (bundle: IrBundle): Result<IrBundle> => {
         return;
       }
       const fields = new Set(ct.fields.map((f) => f.name));
+      const types = bundle.document.contentTypes;
+      if (grant.condition !== undefined)
+        errors.push(
+          ...relationPathErrors(grant.condition, ct, types, role.name, [
+            "roles",
+            ri,
+            "grants",
+            gi,
+            "condition",
+          ]),
+        );
+      grant.fieldRules?.forEach((fr, fi) => {
+        if (fr.when !== undefined)
+          errors.push(
+            ...relationPathErrors(fr.when, ct, types, role.name, [
+              "roles",
+              ri,
+              "grants",
+              gi,
+              "fieldRules",
+              fi,
+              "when",
+            ]),
+          );
+      });
       grant.fieldRules?.forEach((fr, fi) => {
         if (!fields.has(fr.field)) {
           errors.push({

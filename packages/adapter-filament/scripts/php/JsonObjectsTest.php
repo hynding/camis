@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\Layouts\Pages\CreateLayout;
+use App\Models\AdminUser;
+use App\Models\Layout;
 use App\Models\User;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 /**
@@ -202,5 +207,117 @@ class JsonObjectsTest extends TestCase
         $this->assertJsonAt($json, $this->send('GET', "boards/{$id}")->assertOk(), ['data', 'value'], 'still published');
         $this->assertJsonAt('{}', $this->send('PUT', "boards/{$id}", '{"value":{}}')->assertOk(), ['data', 'value'], 'updated and published');
         $this->assertJsonAt('{}', $this->send('GET', "boards/{$id}")->assertOk(), ['data', 'value'], 'published again');
+    }
+
+    /** A json field stating maxBytes (32) refuses a value whose UTF-8 JSON is longer, and keeps the value it had. */
+    public function test_a_json_value_over_its_max_bytes_is_refused_and_nothing_is_written(): void
+    {
+        $fits = '{"a":"éééééééééééé"}';
+        $made = $this->send('POST', 'layouts', '{"title":"T","limits":'.$fits.'}')->assertCreated();
+        $id = self::at($made, ['data', 'documentId']);
+        $over = '{"a":"ééééééééééééé"}';
+
+        $this->send('POST', 'layouts', '{"title":"U","limits":'.$over.'}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.name', 'ValidationError')
+            ->assertJsonPath('error.message', 'limits must be at most 32 bytes as JSON');
+        $this->send('PUT', "layouts/{$id}", '{"limits":'.$over.'}')->assertStatus(400);
+        $this->send('PUT', "layouts/{$id}", '{"frame":{"caps":'.$over.'}}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'frame.caps must be at most 32 bytes as JSON');
+
+        $this->assertSame(1, DB::table('layouts')->count());
+        $this->assertJsonAt($fits, $this->send('GET', "layouts/{$id}")->assertOk(), ['data', 'limits'], 'kept');
+    }
+
+    /** maxBytes counts an object as the object sent, even where its keys run 0, 1, ...; the value stays an object. */
+    public function test_an_object_keyed_0_1_is_counted_and_kept_as_the_object_sent(): void
+    {
+        // 38 bytes as an object, 30 as the list PHP would decode it to.
+        $over = '{"0":"aaaaaaaaaaaa","1":"bbbbbbbbbbb"}';
+        $this->send('POST', 'layouts', '{"title":"U","limits":'.$over.'}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'limits must be at most 32 bytes as JSON');
+        $this->send('POST', 'layouts', '{"title":"U","panels":[{"caps":'.$over.'}]}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'panels[0].caps must be at most 32 bytes as JSON');
+        $this->assertSame(0, DB::table('layouts')->count());
+
+        $fits = '{"0":"aaaaaaaaaaaa","1":"bbbb"}';
+        $made = $this->send('POST', 'layouts', '{"title":"T","limits":'.$fits.'}')->assertCreated();
+        $this->assertJsonAt($fits, $made, ['data', 'limits'], 'created');
+        $id = self::at($made, ['data', 'documentId']);
+        $this->assertJsonAt($fits, $this->send('GET', "layouts/{$id}")->assertOk(), ['data', 'limits'], 'read');
+    }
+
+    /**
+     * A number past a double (1e400) is stored as Strapi stores it: JavaScript reads it as Infinity,
+     * which its JSON writes as null, so the entry is made (never a 500) holding null there, and
+     * maxBytes counts it as null.
+     */
+    public function test_a_json_value_holding_a_number_past_a_double_is_stored_as_null_as_strapi_stores_it(): void
+    {
+        foreach (['limits' => ['[1e400]', '[null]'], 'value' => ['{"a":-1e400}', '{"a":null}']] as $field => [$json, $stored]) {
+            $made = $this->send('POST', 'layouts', '{"title":"U","'.$field.'":'.$json.'}')->assertCreated();
+            $this->assertJsonAt($stored, $made, ['data', $field], "{$field}, created");
+            $id = self::at($made, ['data', 'documentId']);
+            $this->assertJsonAt($stored, $this->send('GET', "layouts/{$id}")->assertOk(), ['data', $field], "{$field}, read");
+        }
+        $made = $this->send('POST', 'layouts', '{"title":"U","value":1e400,"frame":{"settings":[1,1e400]}}')->assertCreated();
+        $id = self::at($made, ['data', 'documentId']);
+        $read = $this->send('GET', "layouts/{$id}?".self::DEEP)->assertOk();
+        $this->assertNull(self::at($read, ['data', 'value']));
+        $this->assertJsonAt('[1,null]', $read, ['data', 'frame', 'settings'], 'frame.settings, read');
+
+        // Six nulls are 31 bytes, within limits' 32; seven are 36.
+        $this->send('POST', 'layouts', '{"title":"U","limits":['.implode(',', array_fill(0, 6, '1e400')).']}')->assertCreated();
+        $this->send('POST', 'layouts', '{"title":"U","limits":['.implode(',', array_fill(0, 7, '1e400')).']}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'limits must be at most 32 bytes as JSON');
+    }
+
+    /**
+     * The admin's json editor stores a number past a double as the API does: null there, the entry
+     * saved (its encoding of PHP's INF threw, a 500).
+     */
+    public function test_the_admin_json_editor_stores_a_number_past_a_double_as_null(): void
+    {
+        $admin = AdminUser::query()->forceCreate(['firstname' => 'A', 'email' => 'a@example.test', 'is_active' => true]);
+        $admin->givePermissionTo(['layout.create', 'layout.read', 'layout.update']);
+        $this->actingAs($admin, 'admin');
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        foreach (['value' => ['[1e400]', '[null]'], 'limits' => ['{"a":{"b":-1e400}}', '{"a":{"b":null}}']] as $field => [$text, $stored]) {
+            Livewire::test(CreateLayout::class)
+                ->fillForm(['title' => "admin {$field}", $field => $text])
+                ->call('create')
+                ->assertHasNoFormErrors();
+            $raw = DB::table((new Layout())->getTable())->where('title', "admin {$field}")->value($field);
+            $this->assertIsString($raw, $field);
+            $this->assertEquals(json_decode($stored), json_decode($raw), $field);
+        }
+    }
+
+    /**
+     * Strapi 5 takes a create's data only as the object of a JSON body: a multipart body's `data`
+     * (JSON text, or bracketed fields) is no object, refused with 400 before anything is counted.
+     */
+    public function test_a_multipart_body_is_refused_as_strapi_refuses_it(): void
+    {
+        $object = '{"0":"aaaaaaaaaaaa","1":"bbbb"}';
+        foreach ([['data' => '{"title":"M","limits":'.$object.'}'], ['data[title]' => 'M', 'data[limits]' => $object]] as $fields) {
+            $body = '';
+            foreach ($fields as $name => $value) {
+                $body .= "--XB\r\nContent-Disposition: form-data; name=\"{$name}\"\r\n\r\n{$value}\r\n";
+            }
+            $this->app['auth']->forgetGuards();
+            $this->call('POST', '/api/layouts', [], [], [], [
+                'HTTP_AUTHORIZATION' => 'Bearer '.$this->jwt,
+                'HTTP_ACCEPT' => 'application/json',
+                'CONTENT_TYPE' => 'multipart/form-data; boundary=XB',
+            ], $body.'--XB--'."\r\n")
+                ->assertStatus(400)
+                ->assertJsonPath('error.message', 'Missing "data" payload in the request body');
+        }
+        $this->assertSame(0, DB::table('layouts')->count());
     }
 }

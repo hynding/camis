@@ -1,7 +1,7 @@
 import type { Expression } from "@camis/expr";
 import { freeVars } from "@camis/expr";
 import type { CapabilityGap, ContentType, IrDocument } from "@camis/ir-schema";
-import type { Action, Role } from "@camis/permissions";
+import { relationPathVariables, type Action, type Role } from "@camis/permissions";
 import { snakeColumn } from "../names";
 
 export interface ExpressFieldRule {
@@ -19,6 +19,8 @@ export interface ExpressPermissions {
   fieldRules: Record<string, Record<string, ExpressFieldRule[]>>;
   /** role → type → the owning FK columns a create fills from the signed-in user (`assign`). */
   assigns: Record<string, Record<string, string[]>>;
+  /** type → the relation paths (`record.<relation>.<field>`) its conditions read, sorted. */
+  paths?: Record<string, string[]>;
   gaps: CapabilityGap[];
 }
 
@@ -44,16 +46,21 @@ export const projectExpressPermissions = (doc: IrDocument, roles: Role[]): Expre
   const fieldRules: Record<string, Record<string, ExpressFieldRule[]>> = {};
   const gaps: CapabilityGap[] = [];
 
+  const paths: Record<string, Set<string>> = {};
   const flagEscaping = (
     expr: Expression,
     ctName: string,
     role: string,
     fieldOk: Set<string>,
   ): void => {
+    const ct = byName.get(ctName)!;
+    const relationPaths = relationPathVariables(ct, doc.contentTypes);
+    for (const v of freeVars(expr)) if (relationPaths.has(v)) (paths[ctName] ??= new Set()).add(v);
     const escaping = freeVars(expr).filter(
       (v) =>
         !(
           v.startsWith("user.") ||
+          relationPaths.has(v) ||
           (v.startsWith("record.") && fieldOk.has(v.slice("record.".length)))
         ),
     );
@@ -143,6 +150,11 @@ export const projectExpressPermissions = (doc: IrDocument, roles: Role[]): Expre
     conditions,
     fieldRules,
     assigns,
+    paths: Object.fromEntries(
+      Object.entries(paths)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([ct, names]) => [ct, [...names].sort()]),
+    ),
     gaps,
   };
 };

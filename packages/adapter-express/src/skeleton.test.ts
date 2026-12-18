@@ -19,6 +19,18 @@ describe("skeletonFiles", () => {
     expect(pkg.dependencies["drizzle-orm"]).toBeDefined();
     expect(pkg.scripts["db:push"]).toBe("drizzle-kit push");
   });
+  // tsx runs the project, which resolves an import without its extension as a bundler does: its
+  // own tsconfig resolves them the same way, so `npm run typecheck` checks what runs (#128).
+  it("typechecks the project as tsx runs it", () => {
+    const tsconfig = JSON.parse(c("tsconfig.json"));
+    expect(tsconfig.compilerOptions).toMatchObject({
+      module: "ESNext",
+      moduleResolution: "Bundler",
+      noEmit: true,
+      strict: true,
+    });
+    expect(JSON.parse(c("package.json")).scripts.typecheck).toBe("tsc --noEmit");
+  });
   it("emits drizzle.config, client, server (mounting the router), index, .env (seed)", () => {
     expect(c("drizzle.config.ts")).toContain('dialect: "sqlite"');
     expect(c("src/db/client.ts")).toContain("drizzle(new Database(");

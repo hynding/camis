@@ -319,19 +319,26 @@ const scenario = async (dir: string): Promise<void> => {
   check("a note's attachment still populates", attachment.ok, attachment.response);
 
   // A tag is pinned on one note at most: pinning bob's tag on alice's note would unpin it from his.
-  const pin = await call("PUT", `/api/notes/${bobNoteId}`, bob.jwt, {
+  // A note's pins are the inverse of each tag's pinnedOn, so pinning from the note updates the
+  // tag, which a member does not update: bob pins from the tag, and no member pins from a note.
+  const fromNote = await call("PUT", `/api/notes/${bobNoteId}`, bob.jwt, {
     data: { pinned: { connect: [tagId] } },
   });
-  check("bob pins his tag on his note", pin.status === 200, pin);
+  check("bob cannot pin his tag from his note", fromNote.status === 403, fromNote);
+  const pin = await call("POST", "/api/tags", bob.jwt, {
+    data: { label: "b-pin", pinnedOn: bobNoteId },
+  });
+  check("bob pins a tag on his note from the tag", pin.status === 201, pin);
+  const pinId = (pin.body?.data as { documentId?: string } | undefined)?.documentId;
   const steal = await call("PUT", `/api/notes/${aliceNote}`, alice.jwt, {
-    data: { pinned: { connect: [tagId] } },
+    data: { pinned: { connect: [pinId] } },
   });
   check("alice cannot take bob's pinned tag", steal.status === 403, steal);
   const pinned = await call("GET", `/api/notes/${bobNoteId}?populate=pinned`, bob.jwt);
   const pins = (pinned.body?.data as { pinned?: { documentId: string }[] } | undefined)?.pinned;
   check(
     "bob's note still pins his tag",
-    pinned.status === 200 && (pins ?? []).some((t) => t.documentId === tagId),
+    pinned.status === 200 && (pins ?? []).some((t) => t.documentId === pinId),
     pinned,
   );
   const pinOn = await call("POST", "/api/tags", alice.jwt, {
@@ -748,6 +755,21 @@ const uploads = async (dir: string, alice: Account, bob: Account): Promise<void>
     JSON.stringify(held()) === JSON.stringify([mine.id]),
     held(),
   );
+  // The reviewer updates only a category no one has locked.
+  const locked = `locked-${Date.now()}`;
+  run(
+    dir,
+    "INSERT INTO categories (document_id, label, created_at, updated_at, published_at) VALUES (?, ?, ?, ?, ?)",
+    locked,
+    "locked",
+    Date.now(),
+    Date.now(),
+    Date.now(),
+  );
+  const unlock = await call("PUT", `/api/categories/${locked}`, rita.jwt, {
+    data: { label: "open" },
+  });
+  check("rita cannot update a locked category", unlock.status === 403, unlock);
 
   // Strapi's single type controller writes through the same database layer: a restricted
   // caller's __pivot there would name the join row's front_id or category_id.

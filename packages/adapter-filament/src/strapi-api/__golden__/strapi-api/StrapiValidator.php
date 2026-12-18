@@ -7,6 +7,8 @@ namespace App\Support;
 
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
+use stdClass;
 
 final class StrapiValidator
 {
@@ -37,9 +39,9 @@ final class StrapiValidator
             throw StrapiError::validation('Missing "data" payload in the request body');
         }
         // Strapi's validateInput, before any check: a field the server alone writes is no key a
-        // client may send.
+        // client may send, nor one a client gives only on a creation ('create') in an update.
         foreach ($rules as $key => $rule) {
-            if (($rule['writable'] ?? true) === false && array_key_exists($key, $data)) {
+            if (! self::writable($rule, $creating) && array_key_exists($key, $data)) {
                 throw StrapiError::validation("Invalid key {$key}", ['key' => (string) $key, 'path' => (string) $key, 'source' => 'body']);
             }
         }
@@ -49,6 +51,7 @@ final class StrapiValidator
             'draft' => $draft,
             'unique' => $unique,
             'strict' => (bool) config('camis.documents.strict_relations', true),
+            'sent' => self::sentData(),
         ];
         $errors = [];
         self::object($data, $rules, [], $context, null, $errors);
@@ -56,6 +59,14 @@ final class StrapiValidator
             $message = count($errors) > 1 ? count($errors) . ' errors occurred' : $errors[0]['message'];
             throw StrapiError::validation($message, ['errors' => $errors]);
         }
+    }
+
+    /** Whether a client may send the field in this write: never when the server owns it, only on a creation when it is fixed after. */
+    private static function writable(array $rule, bool $creating): bool
+    {
+        $writable = $rule['writable'] ?? true;
+
+        return $writable === true || ($writable === 'create' && $creating);
     }
 
     /**
@@ -67,8 +78,8 @@ final class StrapiValidator
     private static function object(array $data, array $rules, array $path, array $context, ?array $siblings, array &$errors): void
     {
         foreach ($rules as $key => $rule) {
-            // Refused above when sent; the server writes it, so nothing is asked of the client.
-            if (($rule['writable'] ?? true) === false) {
+            // Refused above when sent; nothing is asked of the client.
+            if (! self::writable($rule, $context['creating'])) {
                 continue;
             }
             $at = [...$path, (string) $key];
@@ -304,6 +315,7 @@ final class StrapiValidator
             $type === 'biginteger' => self::bigInteger($value, $path, $unique),
             $type === 'boolean' => self::boolean($value, $path),
             $type === 'blocks' => self::blocks($value, $path),
+            $type === 'json' => self::json(self::sentAt($context['sent'], $path) ?? $value, $rule, $path),
             in_array($type, ['date', 'time', 'datetime', 'timestamp'], true) => $unique($value),
             default => [],
         });
@@ -425,6 +437,129 @@ final class StrapiValidator
         $cast = is_bool($value) || (is_scalar($value) && preg_match('/^(true|1|false|0)$/i', (string) $value) === 1);
 
         return $cast ? [] : [self::notType($path, 'boolean', $value)];
+    }
+
+    /**
+     * The data of the request being validated, decoded with its objects kept (stdClass), which a
+     * json field is counted from: decoded to arrays, an object keyed 0, 1, ... reads as a list.
+     * Null outside a JSON request (the data then counts as given).
+     */
+    private static function sentData(): mixed
+    {
+        $request = function_exists('app') && app()->bound('request') ? app('request') : null;
+        if (! $request instanceof Request || ! $request->isJson()) {
+            return null;
+        }
+        $body = json_decode($request->getContent());
+
+        return $body instanceof stdClass && property_exists($body, 'data') ? $body->data : null;
+    }
+
+    /**
+     * The value at $path in the data sent (an object's member, or a list's item), or null where
+     * the data sent holds none there.
+     *
+     * @param  list<string>  $path
+     */
+    private static function sentAt(mixed $sent, array $path): mixed
+    {
+        foreach ($path as $segment) {
+            $sent = match (true) {
+                $sent instanceof stdClass && property_exists($sent, $segment) => $sent->{$segment},
+                is_array($sent) && ctype_digit($segment) && array_key_exists((int) $segment, $sent) => $sent[(int) $segment],
+                default => null,
+            };
+        }
+
+        return $sent;
+    }
+
+    /**
+     * A json field's maxBytes (camis's, which Strapi has no counterpart of): the bytes of the value's
+     * JSON in UTF-8, written as JavaScript's JSON.stringify writes it, so the Express target counts
+     * the same (the shared vectors of adapter-kernel's JSON_BYTES_VECTORS): no slash, non-ASCII
+     * character or line terminator escaped, a number as JavaScript writes it (null for one past a
+     * double), and an object (stdClass, as the body sent it) as an object even where its keys run
+     * 0, 1, .... The error holds the value as that JSON reads back, which an answer can encode.
+     */
+    private static function json(mixed $value, array $rule, array $path): array
+    {
+        if (! isset($rule['maxBytes'])) {
+            return [];
+        }
+        $written = self::javascriptJson($value);
+
+        return strlen($written) > $rule['maxBytes']
+            ? [self::error($path, "{path} must be at most {$rule['maxBytes']} bytes as JSON", json_decode($written))]
+            : [];
+    }
+
+    /** A value decoded from JSON, written as JavaScript's JSON.stringify writes it. */
+    private static function javascriptJson(mixed $value): string
+    {
+        if (is_float($value)) {
+            return self::javascriptNumber($value);
+        }
+        if ($value instanceof stdClass) {
+            return self::javascriptObject(get_object_vars($value));
+        }
+        if (! is_array($value)) {
+            return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR);
+        }
+        if (array_is_list($value)) {
+            return '['.implode(',', array_map(self::javascriptJson(...), $value)).']';
+        }
+
+        return self::javascriptObject($value);
+    }
+
+    /** @param  array<array-key, mixed>  $members */
+    private static function javascriptObject(array $members): string
+    {
+        $written = [];
+        foreach ($members as $key => $inner) {
+            $written[] = self::javascriptJson((string) $key).':'.self::javascriptJson($inner);
+        }
+
+        return '{'.implode(',', $written).'}';
+    }
+
+    /**
+     * A float as JavaScript's Number toString writes it: the fewest digits that read back as it,
+     * placed as ECMAScript places them, in full from 1e-6 up to 1e21 and in exponent form beyond,
+     * a whole number with no fraction, -0 as 0, and one past a double as JSON.stringify writes it
+     * (null). Found by sprintf, so php.ini's
+     * serialize_precision has no say.
+     */
+    private static function javascriptNumber(float $number): string
+    {
+        if (! is_finite($number)) {
+            return 'null';
+        }
+        if ($number == 0.0) {
+            return '0';
+        }
+        for ($precision = 0; $precision < 17; $precision++) {
+            $shortest = sprintf("%.{$precision}e", $number);
+            if ((float) $shortest === $number) {
+                break;
+            }
+        }
+        // d.ddde±x: the digits, and the exponent of the first.
+        preg_match('/^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/', $shortest, $parts);
+        [, $sign, $first] = $parts;
+        $digits = rtrim($first.($parts[3] ?? ''), '0');
+        $k = strlen($digits);
+        // The number is 0.<digits> times ten to the $n.
+        $n = (int) $parts[4] + 1;
+        $written = match (true) {
+            $k <= $n && $n <= 21 => $digits.str_repeat('0', $n - $k),
+            0 < $n && $n <= 21 => substr($digits, 0, $n).'.'.substr($digits, $n),
+            -6 < $n && $n <= 0 => '0.'.str_repeat('0', -$n).$digits,
+            default => $digits[0].($k > 1 ? '.'.substr($digits, 1) : '').'e'.($n - 1 < 0 ? '-' : '+').abs($n - 1),
+        };
+
+        return $sign.$written;
     }
 
     /**

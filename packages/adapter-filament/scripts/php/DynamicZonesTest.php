@@ -10,6 +10,8 @@ use App\Http\Serializers\LandingSerializer;
 use App\Models\AdminUser;
 use App\Models\Landing;
 use App\Models\User;
+use App\Support\StrapiAdminTokens;
+use App\Support\StrapiMcpServer;
 use App\Support\StrapiUpload;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -140,5 +142,44 @@ class DynamicZonesTest extends TestCase
         $this->postJson('/api/landings', ['data' => ['title' => 'Home', 'blocks' => [['__component' => 'shared.hero', 'heading' => 'Hi']]]])
             ->assertForbidden();
         $this->assertSame(0, Landing::count());
+    }
+
+    /**
+     * Strapi lists a zone's items as any; the MCP server checks a call against each component's
+     * fields (#128), so an item that names no component of the zone, or holds a field its
+     * component lacks or a value of another type, is refused before anything is written.
+     */
+    public function test_an_mcp_call_is_refused_an_item_its_component_does_not_take(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $owner = AdminUser::forceCreate(['firstname' => 'Admin', 'email' => 'admin@example.test', 'is_active' => true]);
+        $grants = ['landing.create', 'landing.read'];
+        $owner->givePermissionTo($grants);
+        $call = function (array $blocks) use ($owner, $grants): array {
+            ['token' => $token] = StrapiAdminTokens::create($owner, ['name' => uniqid('mcp '), 'admin_permissions' => $grants]);
+
+            return (new StrapiMcpServer($token, $owner))->handle([
+                'jsonrpc' => '2.0',
+                'id' => 1,
+                'method' => 'tools/call',
+                'params' => ['name' => 'create_landing', 'arguments' => ['data' => ['title' => 'Home', 'blocks' => $blocks]]],
+            ])['result'];
+        };
+
+        foreach ([
+            [['__component' => 'shared.link', 'label' => 'Not in this zone']],
+            [['__component' => 'shared.hero', 'heading' => 'Hi', 'unknown' => 'x']],
+            [['__component' => 'shared.hero', 'heading' => ['not', 'a', 'string']]],
+            [['heading' => 'No component named']],
+        ] as $blocks) {
+            $refused = $call($blocks);
+            $this->assertTrue($refused['isError'] ?? false, json_encode($blocks));
+            $this->assertStringStartsWith('Input validation error: Invalid arguments for tool create_landing:', $refused['content'][0]['text']);
+        }
+        $this->assertSame(0, Landing::count());
+
+        $made = $call([['__component' => 'shared.hero', 'heading' => 'Hi'], ['__component' => 'shared.quantity', 'amount' => 2, 'unit' => 'kg']]);
+        $this->assertArrayNotHasKey('isError', $made);
+        $this->assertSame(['shared.hero', 'shared.quantity'], $this->components(Landing::query()->sole()));
     }
 }

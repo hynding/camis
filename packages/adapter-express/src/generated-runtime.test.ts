@@ -306,6 +306,73 @@ describe("the generated error handler", () => {
     expect(res.body).toEqual({ error: "Unexpected token } in JSON at position 9" });
   });
 
+  // A foreign key the database refuses (#128): a write naming an entry that is not there is the
+  // client's error, 400, and a delete of an entry others link to is a conflict, 409, alike on every
+  // database; nothing of the statement is answered.
+  for (const [driver, missing, linked] of [
+    [
+      "better-sqlite3",
+      { code: "SQLITE_CONSTRAINT_FOREIGNKEY" },
+      { code: "SQLITE_CONSTRAINT_FOREIGNKEY" },
+    ],
+    [
+      "mysql2",
+      { code: "ER_NO_REFERENCED_ROW_2", errno: 1452 },
+      { code: "ER_ROW_IS_REFERENCED_2", errno: 1451 },
+    ],
+    ["postgres-js", { code: "23503" }, { code: "23503" }],
+  ] as const) {
+    it(`answers a foreign key the database refuses 400 on a write and 409 on a delete (${driver})`, () => {
+      for (const method of ["POST", "PATCH"]) {
+        const res = response();
+        errorHandler(
+          Object.assign(new Error("FOREIGN KEY constraint failed"), missing),
+          { method },
+          res,
+          vi.fn(),
+        );
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toEqual({ error: "a linked entry does not exist" });
+      }
+      const res = response();
+      errorHandler(
+        Object.assign(new Error("FOREIGN KEY constraint failed"), linked),
+        { method: "DELETE" },
+        res,
+        vi.fn(),
+      );
+      expect(res.statusCode).toBe(409);
+      expect(res.body).toEqual({ error: "other entries link to this entry" });
+    });
+  }
+
+  // SQLite enforces a foreign key's ON DELETE RESTRICT as it deletes, not at the statement's end,
+  // and better-sqlite3 names that refusal SQLITE_CONSTRAINT_TRIGGER (#100): a conflict too, while
+  // a trigger of the schema's own that refuses stays the server's error.
+  it("answers SQLite's refusal of a restricted delete 409 and any other trigger's 500 (better-sqlite3)", () => {
+    const restricted = response();
+    errorHandler(
+      Object.assign(new Error("FOREIGN KEY constraint failed"), {
+        code: "SQLITE_CONSTRAINT_TRIGGER",
+      }),
+      { method: "DELETE" },
+      restricted,
+      vi.fn(),
+    );
+    expect(restricted.statusCode).toBe(409);
+    expect(restricted.body).toEqual({ error: "other entries link to this entry" });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const other = response();
+    errorHandler(
+      Object.assign(new Error("no shelf may be emptied"), { code: "SQLITE_CONSTRAINT_TRIGGER" }),
+      { method: "DELETE" },
+      other,
+      vi.fn(),
+    );
+    logged.mockRestore();
+    expect(other.statusCode).toBe(500);
+  });
+
   it("leaves an error after the answer began to Express", () => {
     const res = response();
     res.headersSent = true;

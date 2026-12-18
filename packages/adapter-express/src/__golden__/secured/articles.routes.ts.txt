@@ -16,6 +16,7 @@ import {
   sortColumn,
   stripWrites,
 } from "../permissions/enforce";
+import { readValues, type ValueKind } from "../values";
 
 function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -26,9 +27,14 @@ function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unkn
 const find = async (id: number) =>
   (await db.select().from(articles).where(eq(articles.id, id)).limit(1))[0];
 
+const above = (x: unknown, y: unknown): boolean => (x as number | string) > (y as number | string);
+
 /** The row, read inside a transaction, so that the checks on it and the write see the same row. */
 const lockRow = async (tx: Executor, id: number) =>
   (await tx.select().from(articles).where(eq(articles.id, id)).limit(1))[0];
+
+/** Each writable column's kind, which every write checks its value against (`src/values.ts`). */
+const VALUES: Record<string, ValueKind> = { title: "string", status: "string", secret_notes: "string", author_id: "id" };
 
 type Refusal = { status: number; error: string };
 type Row = Record<string, unknown>;
@@ -45,7 +51,9 @@ const permittedUpdate = async (
 ): Promise<Refusal | { data: Row; permitted: Row }> => {
   if (!recordAllowed(req, "Article", "update", existing)) return { status: 404, error: "not found" };
   const permitted = stripWrites(req, "Article", { ...existing, ...incoming }, incoming);
-  const data = permitted;
+  const read = readValues(permitted, VALUES);
+  if ("error" in read) return { status: 400, error: read.error };
+  const data = read.values;
   if (!recordAllowed(req, "Article", "update", { ...existing, ...data })) return { status: 403, error: "forbidden" };
   return { data, permitted };
 };
@@ -62,7 +70,7 @@ articlesRouter.get("/", asyncRoute(async (req, res) => {
   const all = rows.filter((row) => recordAllowed(req, "Article", "read", row));
   const sort = sortColumn(req, "Article", req.query._sort);
   const order = String(req.query._order ?? "ASC").toUpperCase() === "DESC" ? -1 : 1;
-  all.sort((a, b) => (a[sort as keyof typeof a] > b[sort as keyof typeof b] ? order : -order));
+  all.sort((a, b) => (above(a[sort as keyof typeof a], b[sort as keyof typeof b]) ? order : -order));
   const start = Number(req.query._start ?? 0);
   const end = Number(req.query._end ?? all.length);
   const page = all.slice(start, end).map((row) => filterRead(req, "Article", row));
@@ -89,12 +97,17 @@ articlesRouter.post("/", asyncRoute(async (req, res) => {
     return;
   }
   const proposed = pick(req.body, ["title", "status", "secret_notes", "author_id"]);
-  const data = assignOwners(req, "Article", stripWrites(req, "Article", proposed, proposed));
+  const read = readValues(assignOwners(req, "Article", stripWrites(req, "Article", proposed, proposed)), VALUES);
+  if ("error" in read) {
+    res.status(400).json({ error: read.error });
+    return;
+  }
+  const data = read.values;
   if (!recordAllowed(req, "Article", "create", data)) {
     res.status(403).json({ error: "forbidden" });
     return;
   }
-  const [{ id }] = await db.insert(articles).values(data).returning({ id: articles.id });
+  const [{ id }] = await db.insert(articles).values(data as typeof articles.$inferInsert).returning({ id: articles.id });
   const row = await find(id);
   if (!row) throw new Error(`articles ${id} was written but could not be read back`);
   res.status(201).json(filterRead(req, "Article", row));

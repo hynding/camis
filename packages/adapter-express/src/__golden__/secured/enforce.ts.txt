@@ -76,6 +76,7 @@ const COLUMN_TO_FIELD = {
     "name": "name"
   }
 } as Record<string, Record<string, string>>;
+const DATE_VARIABLES = {} as Record<string, string[]>;
 const REGISTRY: Record<string, (data: Record<string, Value>) => EvalResult> = {
   c__Viewer__Article__read: C.c__Viewer__Article__read,
   c__public__Article__read: C.c__public__Article__read,
@@ -94,12 +95,21 @@ const flattenUser = (req: Request): Record<string, Value> => {
   return out;
 };
 
+// A value as Ring 1 reads it: a Date (a date or a date and time as Drizzle reads or a write takes
+// it) as the API serves it, a date as YYYY-MM-DD; every other value as it is.
+const ringValue = (ct: string, name: string, value: unknown): Value =>
+  value instanceof Date
+    ? (DATE_VARIABLES[ct] ?? []).includes(name)
+      ? value.toISOString().slice(0, 10)
+      : value.toISOString()
+    : (value as Value);
+
 const flattenRecord = (ct: string, row: Record<string, unknown>): Record<string, Value> => {
   const map = COLUMN_TO_FIELD[ct] ?? {};
   const out: Record<string, Value> = {};
   for (const [col, val] of Object.entries(row)) {
     const field = map[col];
-    if (field) out[`record.${field}`] = val as Value;
+    if (field) out[`record.${field}`] = ringValue(ct, `record.${field}`, val);
   }
   return out;
 };

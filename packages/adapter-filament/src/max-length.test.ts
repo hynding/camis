@@ -41,6 +41,21 @@ describe("maxLength enforced on every Filament write path (issue #126)", () => {
     );
   });
 
+  // Laravel's max takes an array's count as its size, so an array passed it and failed in Eloquent
+  // (#128): a bounded field's value must be a string, or null, as its column takes.
+  it("refuses a value that is not a string before measuring it, in the Laravel API style", () => {
+    const note = {
+      name: "Note",
+      kind: "collection",
+      fields: [{ type: "string", name: "title", maxLength: 20 }],
+    } as ContentType;
+    const php = emitApiController(note, ["title"], {
+      secured: false,
+      lengths: [{ column: "title", maxLength: 20 }],
+    });
+    expect(php).toContain("private const RULES = ['title' => ['nullable', 'string', 'max:20']];");
+  });
+
   it("checks a bound after authorizing, on a secured API", () => {
     const note = {
       name: "Note",

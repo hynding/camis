@@ -11,7 +11,9 @@
     "test": "vitest run --passWithNoTests",
     "lint": "eslint .",
     "smoke": "tsx scripts/boot-smoke.ts",
-    "smoke:lengths": "tsx scripts/length-smoke.ts"
+    "smoke:lengths": "tsx scripts/length-smoke.ts",
+    "smoke:values": "tsx scripts/value-smoke.ts",
+    "smoke:relations": "tsx scripts/relation-smoke.ts"
   },
   "dependencies": {
     "@camis/adapter-kernel": "workspace:*",

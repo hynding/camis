@@ -45,6 +45,7 @@ class UploadController extends Controller
         }
         [$uploads, $infos] = $this->permitted($uploads, $this->infos($request));
         $entry = $this->entry($request);
+        $this->refuseTypes($uploads, $entry, (string) $request->input('field'));
         $stored = DB::transaction(function () use ($uploads, $infos, $entry): array {
             // As Strapi's Content API: every upload goes to the API Uploads folder.
             $folder = ['folder' => StrapiFolders::apiUploads()->getKey()];
@@ -245,5 +246,25 @@ class UploadController extends Controller
         $this->authorize('update', $row);
 
         return ['row' => $row, 'relation' => $relation];
+    }
+
+    /**
+     * An upload linking itself to a media field that lists MIME types is one of them, checked
+     * before anything is stored, as a link written through the entry is (StrapiRelations).
+     *
+     * @param list<UploadedFile> $uploads
+     */
+    private function refuseTypes(array $uploads, ?array $entry, string $field): void
+    {
+        $types = $entry['relation']['mimeTypes'] ?? null;
+        if ($types === null) {
+            return;
+        }
+        foreach ($uploads as $upload) {
+            $mime = StrapiUpload::mime($upload);
+            if (! StrapiMimeTypes::listedIn($types, $mime)) {
+                throw StrapiError::validation("File type '{$mime}' is not allowed in {$field}", ['key' => $field, 'path' => $field, 'source' => 'body']);
+            }
+        }
     }
 }

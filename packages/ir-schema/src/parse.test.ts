@@ -38,6 +38,30 @@ describe("parseDocument", () => {
     ]);
   });
 
+  it("rejects a key a field type does not take, at its content type and field, rather than dropping it", () => {
+    const r = parseDocument(
+      doc({
+        contentTypes: [
+          {
+            name: "Article",
+            kind: "collection",
+            fields: [{ type: "json", name: "settings", maxLenght: 10 }],
+          },
+        ],
+      }),
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors).toEqual([
+      {
+        code: "unknown_field_key",
+        message: 'a json field takes no key "maxLenght"',
+        location: { contentType: "Article", field: "settings" },
+        path: ["contentTypes", 0, "fields", 0, "maxLenght"],
+      },
+    ]);
+  });
+
   it("returns ok for a valid document", () => {
     const r = parseDocument(doc({}));
     expect(r.ok).toBe(true);

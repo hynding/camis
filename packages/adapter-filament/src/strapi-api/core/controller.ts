@@ -51,7 +51,19 @@ export interface ControllerSpec {
    * as it is. Otherwise a list filters its rows through the policy before it pages them.
    */
   exactScope?: boolean;
+  /**
+   * The actions a role holds under a condition, checked again on the entry as written inside the
+   * write's transaction, so a write that leaves the entry outside its condition (moved to another
+   * owner's parent, or made there) rolls back with 403: `store` for a create, `update`.
+   */
+  writtenChecks?: readonly ("store" | "update")[];
 }
+
+/** The written entry's check of `ability`, inside the write's transaction, when the spec asks it. */
+const writtenCheck = (spec: ControllerSpec, ability: "store" | "update", indent: string): string =>
+  spec.secured && spec.writtenChecks?.includes(ability) === true
+    ? `${indent}    $this->authorize('${ability}', $m);\n`
+    : "";
 
 /** The per-layout halves of the controller; everything else is the shared class scaffold. */
 export interface ControllerParts {
@@ -186,16 +198,22 @@ const laravelParts = (spec: ControllerSpec): ControllerParts => {
   const S = `${M}Serializer`;
   // The caller whose grants reach a relation's target; none in a project without roles.
   const viewer = secured ? "$request->user()" : "null";
+  // The caller each row a link moves on the other type's side is checked as.
+  const writer = secured ? ", $request->user()" : "";
   // syncChildren deletes the existing child rows before re-inserting them, so a failing insert
   // outside a transaction would leave the parent persisted with its children gone. The row, its
   // children and its relation links must commit or roll back together.
-  const persist = (fill: string, indent: string = STMT): string =>
-    `${indent}DB::transaction(function () use ($m, $wire, $links): void {
+  const persist = (
+    fill: string,
+    indent: string = STMT,
+    ability: "store" | "update" = "store",
+  ): string =>
+    `${indent}DB::transaction(function () use ($m, $wire, $links${secured ? ", $request" : ""}): void {
 ${indent}    ${fill}StrapiRelations::associate($m, $links);
 ${indent}    $m->save();
-${indent}    ${S}::syncChildren($m, $wire['children']);
-${indent}    StrapiRelations::link($m, $links);
-${indent}});`;
+${indent}    ${S}::syncChildren($m, $wire['children']${writer});
+${indent}    StrapiRelations::link($m, $links${writer});
+${writtenCheck(spec, ability, indent)}${indent}});`;
   const readLinks = `${STMT}$links = StrapiRelations::read(${LINK_DATA}, ${S}::FIELDS, ${viewer}${assignedArg(spec.assigns)});${itemLinks(shape, viewer)}`;
   const auth = authLine(secured);
   const assign = spec.assigns
@@ -245,7 +263,7 @@ ${madeCheck(spec)}${assignBlock}${persist("")}
 ${readLinks}
         $m = $this->scoped($request)->where(self::KEY, $key)->first();
         if ($m !== null${secured ? ` && Gate::allows('view', $m)` : ""}) {
-${auth(`$this->authorize('update', $m);`, NESTED_STMT)}${validate(spec, "false", NESTED_STMT, "", "$key")}${persist("$m->fill($wire['columns']);\n" + NESTED_STMT + "    ", NESTED_STMT)}
+${auth(`$this->authorize('update', $m);`, NESTED_STMT)}${validate(spec, "false", NESTED_STMT, "", "$key")}${persist("$m->fill($wire['columns']);\n" + NESTED_STMT + "    ", NESTED_STMT, "update")}
 
             return response()->json(['data' => $this->wire($request, $m->fresh()), 'meta' => new \\stdClass()]);
         }
@@ -289,6 +307,7 @@ const documentParts = (
   const versioned = shape.draftPublish;
   const localized = shape.localized;
   const viewer = secured ? "$request->user()" : "null";
+  const writer = secured ? ", $request->user()" : "";
   const auth = authLine(secured);
   const assign = spec.assigns
     .map((name) => `${STMT}$m->${snakeColumn(name)}_id = $request->user()?->id;`)
@@ -307,12 +326,13 @@ ${STMT}    }
     : "";
   const persist = (
     fill: string,
-  ): string => `${STMT}$m = DB::transaction(function () use (${versioned ? "$request, " : ""}$m, $wire, $links): ${M} {
+    ability: "store" | "update" = "store",
+  ): string => `${STMT}$m = DB::transaction(function () use (${versioned || secured ? "$request, " : ""}$m, $wire, $links): ${M} {
 ${fill}${STMT}    StrapiRelations::associate($m, $links);
 ${STMT}    $m->save();
-${STMT}    ${S}::syncChildren($m, $wire['children']);
-${STMT}    StrapiRelations::link($m, $links);
-${publish}${STMT}    return $m;
+${STMT}    ${S}::syncChildren($m, $wire['children']${writer});
+${STMT}    StrapiRelations::link($m, $links${writer});
+${writtenCheck(spec, ability, STMT)}${publish}${STMT}    return $m;
 ${STMT}});`;
   const lookup = versioned
     ? "StrapiDocuments::draft($this->documents($request), $key)"
@@ -360,7 +380,7 @@ ${localized ? `${STMT}$m->locale = ${forWrite};\n` : ""}${madeCheck(spec)}${assi
     updateBody: `        $wire = ${S}::fromWire(${wireData(shape)});
 ${readLinks}
         $m = ${lookup}${missingLocale};
-${notFound}${auth(`$this->authorize('update', $m);`)}${validate(spec, localized ? "! $m->exists" : "false", STMT, "", "$key")}${persist(`${STMT}    $m->fill($wire['columns']);\n`)}
+${notFound}${auth(`$this->authorize('update', $m);`)}${validate(spec, localized ? "! $m->exists" : "false", STMT, "", "$key")}${persist(`${STMT}    $m->fill($wire['columns']);\n`, "update")}
 
         return response()->json(['data' => $this->wire($request, $m->fresh()), 'meta' => new \\stdClass()]);`,
     destroyBody,

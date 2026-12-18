@@ -464,7 +464,7 @@ const zoneSyncBody = (zones: WireZone[], indent: string): string =>
   zones
     .map(
       (z) => `${indent}if (array_key_exists('${z.key}', $children)) {
-${indent}${UNIT}StrapiZones::sync($m, '${z.key}', self::ZONES['${z.key}'], $children['${z.key}']);
+${indent}${UNIT}StrapiZones::sync($m, '${z.key}', self::ZONES['${z.key}'], $children['${z.key}'], $writer);
 ${indent}}`,
     )
     .join("\n");
@@ -507,7 +507,7 @@ const syncBody = (children: WireChild[], indent: string): string =>
     .map((c) =>
       c.sequenced === true
         ? `${indent}if (array_key_exists('${c.relation}', $children)) {
-${indent}${UNIT}StrapiItems::sync($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)}, '${c.key[c.key.length - 1]}');
+${indent}${UNIT}StrapiItems::sync($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)}, '${c.key[c.key.length - 1]}', $writer);
 ${indent}}`
         : !itemsLinkAnything(c)
           ? `${indent}if (array_key_exists('${c.relation}', $children)) {
@@ -515,7 +515,7 @@ ${indent}${UNIT}$m->${c.relation}()->delete();
 ${indent}${UNIT}$m->${c.relation}()->createMany($children['${c.relation}']);
 ${indent}}`
           : `${indent}if (array_key_exists('${c.relation}', $children)) {
-${indent}${UNIT}StrapiItems::replace($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)});
+${indent}${UNIT}StrapiItems::replace($m->${c.relation}(), $children['${c.relation}'], ${linksFiles(c)}, $writer);
 ${indent}}`,
     )
     .join("\n");
@@ -674,6 +674,12 @@ export const statesDecimalDigits = (shape: WireShape): boolean =>
 const privateEntry = (entry: { private?: true }): string =>
   entry.private === true ? ", 'private' => true" : "";
 
+// StrapiRelations refuses a link to a file of a type a media field does not list.
+const mimeTypesEntry = (r: WireRelation): string =>
+  r.mimeTypes === undefined
+    ? ""
+    : `, 'mimeTypes' => [${r.mimeTypes.map((t) => `'${t}'`).join(", ")}]`;
+
 // A decimal stating its digits carries them, by which StrapiQuery compares a filter's value.
 const scaleEntry = (s: WireScalar): string =>
   s.digits === undefined
@@ -686,7 +692,7 @@ const fieldEntry = (s: WireScalar, indent: string): string =>
 const column = (c: string | null | undefined): string => (c == null ? "null" : `'${c}'`);
 
 const relationEntry = (r: WireRelation, indent: string): string =>
-  `${indent}'${r.key}' => ['relation' => '${r.relation}', 'kind' => '${r.kind}', 'model' => \\App\\Models\\${r.model}::class, 'serializer' => ${r.model}Serializer::class, 'foreignKey' => ${column(r.foreignKey)}, 'uid' => '${r.uid}', 'holder' => '${r.holder}', 'draftPublish' => ${r.draftPublish}, 'localized' => ${r.localized}, 'order' => ${column(r.order?.column)}, 'inverseOrder' => ${column(r.inverseOrder?.column)}${r.readOnly === true ? ", 'readOnly' => true" : ""}${privateEntry(r)}],`;
+  `${indent}'${r.key}' => ['relation' => '${r.relation}', 'kind' => '${r.kind}', 'model' => \\App\\Models\\${r.model}::class, 'serializer' => ${r.model}Serializer::class, 'foreignKey' => ${column(r.foreignKey)}, 'uid' => '${r.uid}', 'holder' => '${r.holder}', 'draftPublish' => ${r.draftPublish}, 'localized' => ${r.localized}, 'order' => ${column(r.order?.column)}, 'inverseOrder' => ${column(r.inverseOrder?.column)}${r.readOnly === true ? ", 'readOnly' => true" : ""}${privateEntry(r)}${mimeTypesEntry(r)}],`;
 
 /**
  * A repeatable's entry: its child relation and its items' own map, keyed relative to the item: the
@@ -785,6 +791,7 @@ declare(strict_types=1);
 namespace App\\Http\\Serializers;
 
 use App\\Models\\${shape.model};${zoneImport}
+use Illuminate\\Contracts\\Auth\\Authenticatable;
 
 final class ${shape.model}Serializer
 {${layout === "laravel" ? fieldsConstant(shape) : ""}${json ? jsonConstant(shape) : ""}
@@ -806,7 +813,7 @@ ${fromWireChildStatements(shape.children, l2)}${zones.length === 0 ? "" : `\n${f
         return ['columns' => $columns, 'children' => $children];
     }
 
-    public static function syncChildren(${shape.model} $m, array $children): void
+    public static function syncChildren(${shape.model} $m, array $children, ?Authenticatable $writer = null): void
     {${syncChildrenBody}
     }
 

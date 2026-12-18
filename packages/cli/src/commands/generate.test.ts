@@ -234,6 +234,38 @@ describe("generateCommand strapi style", () => {
       mirror.mock.invocationCallOrder[0]!,
     );
   });
+  // #100: a target's own protected folder replaces the project's for that target alone, so a seam
+  // in one target's language never lands in another's project.
+  it("mirrors a target's own protected folder in place of the project's", async () => {
+    const own = JSON.stringify({
+      ir: "./camis.json",
+      roles: "./roles.json",
+      protected: "./overlay",
+      targets: [
+        { target: "filament", out: "./laravel", apiStyle: "strapi", protected: "./php-seams" },
+        { target: "express", out: "./express" },
+      ],
+    });
+    files["/p/own.config.json"] = own;
+    const lines: string[] = [];
+    const mirror = vi.fn<Io["mirror"]>(() => Promise.resolve(NOTHING_MIRRORED));
+    await generateCommand(
+      "own.config.json",
+      mk(
+        lines,
+        vi.fn(() => Promise.resolve()),
+        mirror,
+      ),
+      {
+        write: true,
+      },
+    );
+    expect(mirror.mock.calls.map(([from, to]) => [from, to])).toEqual([
+      ["/p/php-seams", "/p/laravel"],
+      ["/p/overlay", "/p/express"],
+    ]);
+    expect(lines).toContain("✓ filament: mirrored /p/php-seams → /p/laravel (0 files)");
+  });
   // #147: a file removed from the protected folder stayed; #131: a protected file replacing a
   // generated one won silently.
   it("says which files the mirror removed or kept, and warns of each protected file replacing a generated one", async () => {

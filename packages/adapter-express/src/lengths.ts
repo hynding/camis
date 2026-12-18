@@ -1,6 +1,7 @@
 import {
   enforcedLength,
   isStringLike,
+  uniqueTextColumn,
   withMarker,
   type GeneratedFile,
 } from "@camis/adapter-kernel";
@@ -23,9 +24,14 @@ export const maxLengths = (
 ): [string, number][] =>
   ct.fields.flatMap((field: Field): [string, number][] => {
     const bounded = field as Field & { maxLength?: number; unique?: boolean };
-    // Only a string, an email or a uid is kept in a string column, which an index caps.
+    // A string, an email, a uid or a unique text is kept in a string column, which an index caps.
+    const indexed = dialect === "sqlite" ? undefined : uniqueTextColumn(field);
     const maxLength =
-      dialect !== "sqlite" && isStringLike(bounded) ? enforcedLength(bounded) : bounded.maxLength;
+      indexed !== undefined
+        ? Math.min(bounded.maxLength ?? indexed.length, indexed.length)
+        : dialect !== "sqlite" && isStringLike(bounded)
+          ? enforcedLength(bounded)
+          : bounded.maxLength;
     const column = snakeColumn(field.name);
     return TEXT_LIKE.has(field.type) &&
       isSupportedField(field.type) &&

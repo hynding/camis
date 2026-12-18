@@ -65,6 +65,9 @@
         "api::note.note.find",
         "api::note.note.findOne",
         "api::note.note.update",
+        "api::tag.tag.find",
+        "api::tag.tag.findOne",
+        "api::tag.tag.update",
         "plugin::users-permissions.user.find"
       ]
     }

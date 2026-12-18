@@ -19,7 +19,10 @@ describe("polymorphic relations on the Express target", () => {
       "  pinned_to_id: integer('pinned_to_id'),\n  pinned_to_type: text('pinned_to_type'),",
     );
     expect(schema).toContain('export const notes_subjects = sqliteTable("notes_subjects", {');
-    expect(schema).toContain("  note_id: integer('note_id').notNull().references(() => notes.id),");
+    // The links go with their row, also when the database deletes it for a cascade (#100).
+    expect(schema).toContain(
+      "  note_id: integer('note_id').notNull().references(() => notes.id, { onDelete: \"cascade\" }),",
+    );
     await expect(schema).toMatchFileSnapshot("./__golden__/morphs/schema.ts.txt");
   });
 
@@ -38,11 +41,48 @@ describe("polymorphic relations on the Express target", () => {
     );
   });
 
+  // The unsecured router of a type owning to-many links, pinned whole (#128): its order (the links
+  // checked before the row is written, the row and its links in one transaction, the links read
+  // back) was held only by string tests and the HTTP smoke.
+  it("states the unsecured router of a type owning to-many links in a golden file", async () => {
+    const unsecured = expressAdapter.generate({ ...morphs, roles: [] }, { projectName: "links" });
+    const notes = unsecured.files.find((f) => f.path === "src/routes/notes.ts")!.content;
+    expect(notes).not.toContain("../permissions/enforce");
+    await expect(notes).toMatchFileSnapshot("./__golden__/morphs/notes.routes.unsecured.ts.txt");
+  });
+
   it("lays the columns out for every dialect", () => {
     expect(
       expressAdapterFor("pgsql")
         .generate(morphs, { projectName: "notes" })
         .files.find((f) => f.path === "src/db/schema.ts")!.content,
     ).toContain("  pinned_to_type: varchar('pinned_to_type', { length: 255 }),");
+  });
+
+  // A type holding only polymorphic links picked `[, "subject"]`: a hole the project's typecheck
+  // refuses (found with #99's link reads).
+  it("picks a body's links alone for a type that holds nothing else", () => {
+    const notes = expressAdapter
+      .generate(
+        {
+          document: {
+            version: 1,
+            contentTypes: [
+              { name: "Book", kind: "collection", fields: [{ type: "string", name: "title" }] },
+              {
+                name: "Note",
+                kind: "collection",
+                fields: [{ type: "polymorphicRelation", name: "subject", many: false }],
+              },
+            ],
+            components: [],
+          },
+          roles: [],
+        },
+        { projectName: "notes" },
+      )
+      .files.find((f) => f.path === "src/routes/notes.ts")?.content;
+    expect(notes).toContain('pick(req.body, ["subject"])');
+    expect(notes).not.toContain("[,");
   });
 });

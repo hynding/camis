@@ -15,13 +15,15 @@ import { componentDisplayName } from "@camis/strapi-schema";
 import { filamentNames } from "../../names";
 import { phpSingleQuoted } from "../../php-literal";
 import { componentUid } from "../core/names";
+import { mediaPickerArguments } from "../upload/media";
 
 /**
  * A dynamic zone in the admin: a Builder with one block per member component, read from and
  * written to the zone's rows through `StrapiZones`, as the REST API reads and writes them. With
  * a media library an item's media fields pick files by id, which `StrapiZones` links; an
  * item's relations pick targets by id, and the repeatables inside it are plain repeaters, all
- * written with the item. Each item is titled as Strapi titles it: its component's display name
+ * written with the item; a pick of a type an admin role reads under a condition offers the entries
+ * the account reads and those the zone already links. Each item is titled as Strapi titles it: its component's display name
  * and its main field's value, unnumbered.
  */
 export const zoneBuilder = (
@@ -40,8 +42,14 @@ export const zoneBuilder = (
   const components = context?.doc.components ?? [];
   const blocks = children
     .map(({ member, child }) => {
-      const schema = blockFields(child, pickers, components, "                    ");
       const uid = componentUid(member.component);
+      const schema = blockFields(
+        child,
+        pickers,
+        { members, field: zone.name, block: uid },
+        components,
+        "                    ",
+      );
       const label = `StrapiContentManager::blockLabel('${uid}', ${phpSingleQuoted(componentDisplayName(member.component))}, $state)`;
       return `                    Block::make('${uid}')->label(fn (?array $state): string => ${label})->schema(${schema}),`;
     })
@@ -54,11 +62,12 @@ ${blocks}
                 ->blockNumbers(false)
                 ->afterStateHydrated(fn (Builder $component, ?Model $record) => $component->state(StrapiZones::builder($record, ${members})))
                 ->dehydrated(false)
-                ->saveRelationshipsUsing(fn (Model $record, ?array $state) => StrapiZones::sync($record, '${key}', ${members}, StrapiZones::fromBuilder($state, ${members})))`,
+                ->saveRelationshipsUsing(fn (Model $record, ?array $state) => StrapiZones::sync($record, '${key}', ${members}, StrapiZones::fromBuilder($state, ${members}), Filament::auth()->user()))`,
     imports: [
       `App\\Http\\Serializers\\${filamentNames(ct).model}Serializer`,
       "App\\Support\\StrapiContentManager",
       "App\\Support\\StrapiZones",
+      "Filament\\Facades\\Filament",
       "Filament\\Forms\\Components\\Builder",
       "Filament\\Forms\\Components\\Builder\\Block",
       "Illuminate\\Database\\Eloquent\\Model",
@@ -71,6 +80,7 @@ ${blocks}
 const blockFields = (
   child: ChildTableEmit,
   pickers: RelationPickers,
+  zone: { members: string; field: string; block: string },
   components: readonly Component[],
   pad: string,
 ): string =>
@@ -78,9 +88,9 @@ const blockFields = (
     child.component,
     childFields(child, {
       media: mediaIds,
-      relation: (r) => componentRelationOptions(r, pickers.versioned, pickers.localized),
+      relation: (r) => componentRelationOptions(r, pickers, zone),
       child: (n) =>
-        `Repeater::make('${n.relationName}')->schema(${blockFields(n, pickers, components, `${pad}    `)})`,
+        `Repeater::make('${n.relationName}')->schema(${blockFields(n, pickers, zone, components, `${pad}    `)})`,
     }),
     components,
     pad,
@@ -95,4 +105,4 @@ const blockImports = (child: ChildTableEmit): string[] => [
 ];
 
 const mediaIds = (m: ChildTableEmit["media"][number]): string =>
-  `MediaPicker::ids('${m.method}', multiple: ${m.multiple}${m.allowedTypes === undefined ? "" : `, allowedTypes: [${m.allowedTypes.map((t) => `'${t}'`).join(", ")}]`})`;
+  `MediaPicker::ids('${m.method}', ${mediaPickerArguments(m)})`;
