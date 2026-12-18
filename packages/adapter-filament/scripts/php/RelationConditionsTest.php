@@ -336,6 +336,55 @@ class RelationConditionsTest extends TestCase
         $this->assertNull($task->fresh());
     }
 
+    private const OUTSIDE_GRANTS = ['event.read', 'event.update', 'event.delete', 'property.read', 'property.update', 'viewing.read', 'viewing.update', 'viewing.delete', 'viewing.publish'];
+
+    /** An admin account made outside the IR: by a role the IR does not name, or by permissions given directly. */
+    private function outsider(string $name, bool $direct): AdminUser
+    {
+        foreach (self::OUTSIDE_GRANTS as $permission) {
+            Permission::findOrCreate($permission);
+        }
+        $account = AdminUser::query()->forceCreate(['id' => 9000 + strlen($name), 'firstname' => $name, 'email' => "{$name}@example.test", 'is_active' => true]);
+        if ($direct) {
+            $account->givePermissionTo(self::OUTSIDE_GRANTS);
+        } else {
+            $account->assignRole(Role::findOrCreate('editor')->givePermissionTo(self::OUTSIDE_GRANTS));
+        }
+
+        return $account;
+    }
+
+    /**
+     * Only Strapi's super admin is decided by its token alone: an admin account holding a role the
+     * IR does not name, or permissions given directly, is held to the IR's roles as the panel holds
+     * it, so it lists none of the events and changes, deletes, publishes and links none of them.
+     */
+    public function test_an_mcp_owner_made_outside_the_irs_roles_other_than_the_super_admin_is_refused(): void
+    {
+        foreach (['editor' => false, 'granted' => true] as $name => $direct) {
+            $owner = $this->outsider($name, $direct);
+            $call = fn (string $tool, array $arguments): array => $this->mcp($owner, $tool, $arguments, self::OUTSIDE_GRANTS);
+            $bobs = $this->events['bob'];
+
+            $this->assertSame([], $call('list_event', [])['structuredContent']['results'] ?? null, "{$name} lists no event");
+            $this->assertTrue($call('update_event', ['documentId' => $bobs->document_id, 'data' => ['title' => 'taken']])['isError'] ?? false, "{$name} updates no event");
+            $this->assertTrue($call('delete_event', ['documentId' => $bobs->document_id])['isError'] ?? false, "{$name} deletes no event");
+            $this->assertSame('bob open day', $this->title('bob'));
+            $viewing = $this->viewing('bob');
+            $before = self::versions($viewing);
+            $this->assertTrue($call('publish_viewing', ['documentId' => $viewing->document_id])['isError'] ?? false, "{$name} publishes no viewing");
+            $this->assertSame($before, self::versions($viewing));
+            $this->assertTrue($call('update_property', ['documentId' => $this->properties['alice']->document_id, 'data' => ['name' => 'Alice House', 'events' => ['connect' => [$bobs->document_id]]]])['isError'] ?? false, "{$name} moves no event from the property's side");
+            $this->assertSame($this->properties['bob']->id, $bobs->fresh()->property_id);
+        }
+
+        // A steward holding that role too is held as a steward.
+        $steward = $this->steward();
+        $steward->assignRole('editor');
+        $this->assertTrue($this->mcp($steward, 'update_event', ['documentId' => $this->events['bob']->document_id, 'data' => ['title' => 'taken']])['isError'] ?? false);
+        $this->assertSame('bob open day', $this->title('bob'));
+    }
+
     /** A viewing at $who's property with a published version and a draft changed since. */
     private function viewing(string $who): Viewing
     {
