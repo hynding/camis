@@ -290,6 +290,9 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
     const seeded: Record<string, string[]> = storedSeeds !== null && typeof storedSeeds === "object" ? storedSeeds : {};
     const seededBy = (name: string): Set<string> =>
       new Set(Object.prototype.hasOwnProperty.call(seeded, name) && Array.isArray(seeded[name]) ? seeded[name] : []);
+    // Read once, at boot: a project upgraded from a camis that recorded nothing claims, for one
+    // boot, every row of the roles camis made, so those the IR no longer grants are revoked.
+    const adopt = process.env.CAMIS_ADOPT_ADMIN_PERMISSIONS === "true";
     const revoke = async (roleId: unknown, keys: Set<string>, keep: Set<string>) => {
       const rows = await strapi.query("admin::permission").findMany({ where: { role: roleId } });
       for (const row of rows) {
@@ -304,7 +307,9 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       // properties and conditions) is not seeded again.
       const rows = await strapi.query("admin::permission").findMany({ where: { role: record.id } });
       const held = new Set<string>(rows.map(permissionKey));
-      const earlier = seededBy(role.name);
+      // camis makes its roles without the code Strapi gives its own and an administrator's.
+      const camisMade = existing === null || !existing.code;
+      const earlier = adopt && camisMade ? new Set([...seededBy(role.name), ...held]) : seededBy(role.name);
       const mine = new Set<string>();
       for (const p of role.permissions) {
         // Explicit even when empty: Strapi 5's query engine binds the json default unserialised,
@@ -323,6 +328,14 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       // its condition or fields changed) would otherwise keep granting what the IR took away.
       await revoke(record.id, earlier, mine);
       seeded[role.name] = [...mine].sort();
+      // A row neither wanted nor recorded may be an earlier camis's seed (one that recorded
+      // nothing) still granting what the IR took away, or an administrator's own: it is kept, and
+      // named for the operator to review.
+      const unclaimed = [...held].filter((key) => !earlier.has(key) && !mine.has(key)).sort();
+      if (unclaimed.length > 0)
+        strapi.log.warn(
+          \`camis: admin role "\${role.name}" holds permissions the IR does not grant and camis did not record seeding: \${unclaimed.join(" ")}. Review them; if camis seeded them (a project built before camis recorded its seeds), boot once with CAMIS_ADOPT_ADMIN_PERMISSIONS=true to revoke them.\`,
+        );
     }
     // A role taken out of the IR: revoke what an earlier boot seeded it, then forget it.
     for (const name of Object.keys(seeded)) {
