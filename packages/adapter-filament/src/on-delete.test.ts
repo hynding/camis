@@ -91,6 +91,16 @@ describe("onDelete on the Filament target", () => {
       );
   });
 
+  // A migration that already ran is not run again: a database an earlier build made keeps the
+  // constraint its foreign key had, so the build says how to change it.
+  it("tells a project how to change the foreign key a database already has", () => {
+    const notices = generate(onDeleteBundle).notices ?? [];
+    expect(notices).toContain(
+      "\"Event.property\" states onDelete: cascade, which a new database's foreign key states; a database an earlier build migrated keeps the constraint events.property_id had: add a migration of your own under protected/database/migrations that drops it and adds it again, $table->dropForeign(['property_id']); $table->foreign('property_id')->references('id')->on('properties')->cascadeOnDelete();",
+    );
+    expect(notices.filter((n) => n.includes("states onDelete"))).toHaveLength(6);
+  });
+
   it("leaves a project that states none as it was", () => {
     const plain = generate({
       ...onDeleteBundle,
