@@ -132,11 +132,11 @@ describe("skeletonFiles", () => {
       expect(withEnv({ CAMIS_REST_DEFAULT_LIMIT: "10", CAMIS_REST_MAX_LIMIT: "50" })).toEqual({
         rest: { defaultLimit: 10, maxLimit: 50, withCount: true },
       });
-      // A limit no page could use is Strapi's own default; 0 caps nothing; a default above the
-      // largest is held to it.
+      // A default no page could use is Strapi's own; a largest of 0 or below caps nothing, as
+      // earlier versions read it; a default above the largest is held to it.
       for (const set of ["0", "-1", "none"])
         expect(withEnv({ CAMIS_REST_DEFAULT_LIMIT: set, CAMIS_REST_MAX_LIMIT: set })).toEqual({
-          rest: { defaultLimit: 25, maxLimit: set === "0" ? 0 : 100, withCount: true },
+          rest: { defaultLimit: 25, maxLimit: set === "none" ? 100 : Number(set), withCount: true },
         });
       expect(withEnv({ CAMIS_REST_DEFAULT_LIMIT: "50", CAMIS_REST_MAX_LIMIT: "10" })).toEqual({
         rest: { defaultLimit: 10, maxLimit: 10, withCount: true },

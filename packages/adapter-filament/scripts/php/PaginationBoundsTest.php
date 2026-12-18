@@ -70,13 +70,15 @@ class PaginationBoundsTest extends TestCase
             $this->assertSame(25, $this->page('pagination[page]=2')['meta']['pagination']['pageSize'], var_export($set, true));
             $this->assertSame([], $this->page('pagination[page]=2')['data'], var_export($set, true));
         }
-        foreach ([-3, 'none', '2.5', ''] as $set) {
+        foreach (['none', '2.5', ''] as $set) {
             config(['camis.rest.default_limit' => 25, 'camis.rest.max_limit' => $set]);
             $this->assertSame(100, $this->page('pagination[pageSize]=1000')['meta']['pagination']['pageSize'], var_export($set, true));
         }
-        // 0 is no cap, as Strapi reads it.
-        config(['camis.rest.default_limit' => 25, 'camis.rest.max_limit' => 0]);
-        $this->assertSame(1000, $this->page('pagination[pageSize]=1000')['meta']['pagination']['pageSize']);
+        // 0 or a negative number is no cap, as Strapi reads it and as earlier versions did.
+        foreach ([0, -1, '-3'] as $set) {
+            config(['camis.rest.default_limit' => 25, 'camis.rest.max_limit' => $set]);
+            $this->assertSame(1000, $this->page('pagination[pageSize]=1000')['meta']['pagination']['pageSize'], var_export($set, true));
+        }
         // A default above the largest is held to it.
         config(['camis.rest.default_limit' => 50, 'camis.rest.max_limit' => 10]);
         $this->assertSame(10, $this->page('')['meta']['pagination']['pageSize']);
