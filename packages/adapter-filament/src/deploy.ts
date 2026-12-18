@@ -858,6 +858,11 @@ DB_USERNAME=app
 DB_PASSWORD=secret
 \`\`\`
 
+A relation's \`onDelete\` is stated on the foreign key its table's create migration makes. A
+database an earlier build migrated keeps the constraint it had when \`onDelete\` is set or
+changed later: \`camis build\` prints, for each such relation, the migration of your own (under
+\`protected/database/migrations\`) that drops the foreign key and adds it again.
+
 ## First deploy
 
 ${firstDeploy(layout)}

@@ -99,6 +99,29 @@ export const guardsDependentsFiles = (doc: IrDocument): GeneratedFile[] =>
         },
       ];
 
+/**
+ * What a project whose database an earlier build migrated does for each relation stating onDelete:
+ * the create-table migration that states it has run already, so its foreign key keeps the
+ * constraint it had until a migration of the project's own changes it (Laravel's storage layout,
+ * where camis writes the migrations).
+ */
+export const onDeleteNotices = (doc: IrDocument, storage: StorageLayout): string[] =>
+  storage !== "laravel"
+    ? []
+    : doc.contentTypes.flatMap((ct) =>
+        ct.fields.flatMap((f) => {
+          const clause = f.type === "relation" ? foreignKeyOnDelete(f.onDelete) : undefined;
+          if (f.type !== "relation" || clause === undefined) return [];
+          const target = doc.contentTypes.find((t) => t.name === f.target);
+          if (target === undefined) return [];
+          const column = `${snakeColumn(f.name)}_id`;
+          const table = filamentNames(ct).table;
+          return [
+            `"${ct.name}.${f.name}" states onDelete: ${f.onDelete}, which a new database's foreign key states; a database an earlier build migrated keeps the constraint ${table}.${column} had: add a migration of your own under protected/database/migrations that drops it and adds it again, $table->dropForeign(['${column}']); $table->foreign('${column}')->references('id')->on('${filamentNames(target).table}')${clause};`,
+          ];
+        }),
+      );
+
 /** The foreign key's own clause for a relation's onDelete, if it states one. */
 export const foreignKeyOnDelete = (onDelete: string | undefined): string | undefined =>
   onDelete === "restrict"

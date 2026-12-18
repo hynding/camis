@@ -30,7 +30,13 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   error where a row's delete is not its entry's (the linked type keeps drafts or locales) or on
   Strapi's storage layout. Express: the foreign key states it; SQLite's refusal answers 409 as the
   other databases' do, and a polymorphic link table's rows now go with the row holding them.
-  Strapi: `setNull` is what its link tables do; `restrict` and `cascade` are an error gap.
+  Strapi: `setNull` is what its link tables do; `restrict` and `cascade` are an error gap. A
+  database an earlier build made keeps the foreign key it had: on Filament `camis build` prints,
+  for each relation stating onDelete, the migration to add under `protected/database/migrations`
+  (drop the foreign key, add it again with the new rule); on Express apply the schema as usual
+  (`npm run db:push`). A cycle of cascades (a task's parent task, two types cascading from each
+  other) ends: one delete reaches each entry once. On Filament a relation to the built-in user
+  that restricts or cascades is an error, the app's own user model applying neither.
 - IR `mimeTypes` on a media field: the types of file it links, each exact or a whole kind as
   `type/*`, within `CAMIS_UPLOAD_ALLOWED_TYPES` (#100). The Strapi API style refuses a link to a
   file of another type with 400 `File type '<type>' is not allowed in <field>`, however it is

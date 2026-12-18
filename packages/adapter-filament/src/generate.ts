@@ -56,7 +56,7 @@ import { emitScheduleFiles } from "./hooks/schedules";
 import { emitPermissions } from "./permissions/emit";
 import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
 import { laravelApiConditionGaps } from "./laravel-api-conditions";
-import { guardedModel, guardsDependentsFiles, onDeleteGaps } from "./on-delete";
+import { guardedModel, guardsDependentsFiles, onDeleteGaps, onDeleteNotices } from "./on-delete";
 import {
   emitForeignKeysMigration,
   emitMigration,
@@ -662,10 +662,12 @@ export const filamentAdapter: GenerateAdapter = {
         apiTokens: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
       }),
     ];
+    const notices = onDeleteNotices(doc, storage);
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),
       gaps: { target: "filament", gaps: [...gaps, ...perm.gaps, ...aiGaps] },
+      ...(notices.length > 0 ? { notices } : {}),
     };
   },
 };
