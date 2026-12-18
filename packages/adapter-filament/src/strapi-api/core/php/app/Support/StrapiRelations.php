@@ -236,7 +236,7 @@ final class StrapiRelations
             }
             $current = array_map('intval', $eloquent->pluck($eloquent->getRelated()->getQualifiedKeyName())->all());
             $wanted = in_array($relation['kind'], ['hasOne', 'mediaOne'], true)
-                ? array_values(array_filter([self::single($current[0] ?? null, $link)]))
+                ? array_filter([self::single($current[0] ?? null, $link)])
                 : self::many($current, $link);
             $moved = self::heldByTarget($relation) ? self::moved($current, $wanted) : [];
             self::mayUpdate($relation, $moved, $writer);
@@ -314,7 +314,7 @@ final class StrapiRelations
     public static function ordered(array $ids): array
     {
         $ordered = [];
-        foreach (array_values($ids) as $i => $id) {
+        foreach ($ids as $i => $id) {
             $ordered[$id] = ['order' => $i + 1];
         }
 
