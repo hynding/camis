@@ -220,19 +220,8 @@ describe("projectApiEnforcement", () => {
   it("assigns, for callers with no role, every field some grant assigns", () => {
     expect(note.assign).toEqual(["owner"]);
   });
-  // The reviewer files any note under a category it writes outright, and the manager pins any tag
-  // on a note: Strapi's content manager makes both links unchecked, which the content API refuses.
-  it("reports as errors only the inverses the admin panel writes unchecked", () => {
-    expect(
-      out.gaps
-        .filter((g) => g.severity === "error")
-        .map(
-          (g) => `${g.feature} ${g.location.contentType}.${g.location.field}.${g.location.rule}`,
-        ),
-    ).toEqual([
-      "adminInverseRelationWrite Category.notes.reviewer",
-      "adminInverseRelationWrite Note.pinned.manager",
-    ]);
+  it("reports no error for an enforceable model", () => {
+    expect(out.gaps.filter((g) => g.severity === "error")).toEqual([]);
   });
   it("reports no populate gap: the reach is enforced", () => {
     expect(out.gaps.map((g) => g.feature)).not.toContain("apiPopulateScope");
@@ -253,6 +242,43 @@ describe("projectApiEnforcement", () => {
         severity: "downgrade",
         message:
           '"editor" is an admin role, which the content API does not restrict: its condition on "Note" applies to the admin panel only',
+      },
+    ]);
+  });
+});
+
+// The ownership roles as a reviewer that files any note under a category it updates outright, and
+// a manager that writes notes but updates no tag: Strapi's content manager makes both links from
+// the inverse unchecked, which the content API refuses.
+describe("an inverse the admin panel writes unchecked fails the build", () => {
+  const variant = roles.map((r): Role => {
+    if (r.name === "reviewer")
+      return {
+        ...r,
+        grants: [
+          ...r.grants.filter((g) => g.contentType !== "Category"),
+          { contentType: "Category", actions: ["read", "update"] },
+        ],
+      };
+    if (r.name === "manager")
+      return { ...r, grants: r.grants.filter((g) => g.contentType !== "Tag") };
+    return r;
+  });
+  it("names the reviewer's category notes and the manager's note pins", () => {
+    expect(errors(doc, variant)).toEqual([
+      {
+        feature: "adminInverseRelationWrite",
+        location: { contentType: "Category", field: "notes", rule: "reviewer" },
+        severity: "error",
+        message:
+          'the admin-panel copy of role "reviewer" writes "Category", whose inverse "notes" moves entries of "Note", which it does not update outright; Strapi\'s content manager links from the inverse without checking the moved entries, and camis cannot change it',
+      },
+      {
+        feature: "adminInverseRelationWrite",
+        location: { contentType: "Note", field: "pinned", rule: "manager" },
+        severity: "error",
+        message:
+          'the admin-panel copy of role "manager" writes "Note", whose inverse "pinned" moves entries of "Tag", which it does not update outright; Strapi\'s content manager links from the inverse without checking the moved entries, and camis cannot change it',
       },
     ]);
   });

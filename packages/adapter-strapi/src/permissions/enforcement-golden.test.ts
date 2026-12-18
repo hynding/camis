@@ -76,6 +76,11 @@ describe("content API enforcement golden", () => {
       expect(file(result, path)?.startsWith("// @camis:generated")).toBe(true);
     }
   });
+  // `camis generate` writes nothing for a target with an error gap: the reference project is one
+  // it writes.
+  it("generates with no error gap, as camis generate would write it", () => {
+    expect(result.gaps.gaps.filter((g) => g.severity === "error")).toEqual([]);
+  });
   it("api-roles.json matches the golden", async () => {
     await expect(file(result, "src/permissions/api-roles.json")).toMatchFileSnapshot(
       "../__golden__/ownership/api-roles.json",
