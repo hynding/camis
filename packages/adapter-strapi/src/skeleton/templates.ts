@@ -288,6 +288,9 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       JSON.stringify([p.action, p.subject ?? null, p.properties ?? {}, p.conditions ?? []], sortedKeys);
     // The admin permissions an earlier boot seeded, per role, kept in Strapi's core store: only
     // those are camis's to revoke; an administrator's own rows are left as they are.
+    // The unclaimed rows last named of each role carrying a code, named again only once they change.
+    const storedNamed = await store.get({ key: "named-admin-permissions" });
+    const named: Record<string, string[]> = storedNamed !== null && typeof storedNamed === "object" ? storedNamed : {};
     const storedSeeds = await store.get({ key: "seeded-admin-permissions" });
     const seeded: Record<string, string[]> = storedSeeds !== null && typeof storedSeeds === "object" ? storedSeeds : {};
     const seededBy = (name: string): Set<string> =>
@@ -332,13 +335,23 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       seeded[role.name] = [...mine].sort();
       // A row neither wanted nor recorded may be an earlier camis's seed (one that recorded
       // nothing) still granting what the IR took away, or an administrator's own: it is kept, and
-      // named for the operator to review.
+      // named for the operator to review. A role carrying a code (Strapi's own, whose default rows
+      // no boot recorded, or an administrator's) is never adopted: its rows are named once, and
+      // again only when they change.
       const unclaimed = [...held].filter((key) => !earlier.has(key) && !mine.has(key)).sort();
-      if (unclaimed.length > 0)
+      if (unclaimed.length > 0 && camisMade)
         strapi.log.warn(
           \`camis: admin role "\${role.name}" holds permissions the IR does not grant and camis did not record seeding: \${unclaimed.join(" ")}. Review them; if camis seeded them (a project built before camis recorded its seeds), boot once with CAMIS_ADOPT_ADMIN_PERMISSIONS=true to revoke them.\`,
         );
+      const unchanged = JSON.stringify(named[role.name] ?? []) === JSON.stringify(unclaimed);
+      if (unclaimed.length > 0 && !camisMade && !unchanged)
+        strapi.log.warn(
+          \`camis: admin role "\${role.name}", which Strapi or an administrator made (it carries a code), holds permissions the IR does not grant: \${unclaimed.join(" ")}. camis never revokes them; delete in the admin's Roles settings those the role should not hold. They are named again only when they change.\`,
+        );
+      if (camisMade || unclaimed.length === 0) delete named[role.name];
+      else named[role.name] = unclaimed;
     }
+    await store.set({ key: "named-admin-permissions", value: named });
     // A role taken out of the IR: revoke what an earlier boot seeded it, then forget it.
     for (const name of Object.keys(seeded)) {
       if (roles.some((r) => r.name === name)) continue;
