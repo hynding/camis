@@ -644,9 +644,12 @@ ${scopeBody(secured)}
      */
     private static function paginationInfo(array $pagination): array
     {
-        $defaultLimit = (int) config('camis.rest.default_limit', 25);
-        $maxLimit = (int) config('camis.rest.max_limit', 100);
+        $maxLimit = self::configuredLimit('camis.rest.max_limit', 100, 0);
+        $defaultLimit = self::configuredLimit('camis.rest.default_limit', 25, 1);
         $maxLimit = $maxLimit > 0 ? $maxLimit : -1;
+        if ($maxLimit !== -1) {
+            $defaultLimit = min($defaultLimit, $maxLimit);
+        }
         $page = $pagination['page'] ?? null;
         $pageSize = $pagination['pageSize'] ?? null;
         $start = $pagination['start'] ?? null;
@@ -672,6 +675,17 @@ ${scopeBody(secured)}
         }
 
         return self::validPagination($info['start'], $info['limit'], $maxLimit);
+    }
+
+    /**
+     * A limit the configuration sets: a whole number from $least, or Strapi's own default for one
+     * no page could use (zero or negative, or no number at all).
+     */
+    private static function configuredLimit(string $key, int $fallback, int $least): int
+    {
+        $value = filter_var(config($key, $fallback), FILTER_VALIDATE_INT);
+
+        return is_int($value) && $value >= $least ? $value : $fallback;
     }
 
     /**
