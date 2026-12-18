@@ -21,6 +21,7 @@ const FRONT = "api::front.front";
 const PROPERTY = "api::property.property";
 const EVENT = "api::event.event";
 const TASK = "api::task.task";
+const ROOM = "api::room.room";
 
 type Row = Record<string, unknown> & { id: number; documentId: string };
 type Filter = Record<string, unknown>;
@@ -43,7 +44,11 @@ const SCHEMA: Record<string, Record<string, { relation: string } | { component: 
   "shared.reference": { note: { relation: NOTE } },
   [BOOKMARK]: { parent: { relation: BOOKMARK } },
   [FRONT]: { featured: { relation: CATEGORY } },
-  [PROPERTY]: { owner: { relation: "user" } },
+  [PROPERTY]: {
+    owner: { relation: "user" },
+    events: { relation: EVENT },
+    rooms: { relation: ROOM },
+  },
   [EVENT]: { property: { relation: PROPERTY } },
   [TASK]: { owner: { relation: "user" }, parent: { relation: TASK } },
 };
@@ -176,6 +181,10 @@ const seed = (): void => {
   const k2: Row = { id: 2, documentId: "k2", title: "under mine", owner: owner(11), parent: k1 };
   const k3: Row = { id: 3, documentId: "k3", title: "under theirs", owner: owner(10), parent: k2 };
   tables[TASK] = [k1, k2, k3];
+  tables[EVENT].push({ id: 3, documentId: "e3", title: "nowhere", property: null });
+  tables[ROOM] = [{ id: 1, documentId: "r1", label: "hall", property: p2 }];
+  p1.events = [tables[EVENT][0]!];
+  p2.events = [tables[EVENT][1]!];
 };
 const rowsOf = (uid: string): Row[] => tables[uid]!;
 const byDocument = (uid: string, documentId: unknown) =>
@@ -395,6 +404,72 @@ const estatesBundle: IrBundle = {
   ],
 };
 
+const ownsHere = {
+  kind: "eq",
+  left: { kind: "var", name: "record.ownerId" },
+  right: { kind: "var", name: "user.id" },
+} as const;
+const ownsEventProperty = {
+  kind: "eq",
+  left: { kind: "var", name: "record.property.ownerId" },
+  right: { kind: "var", name: "user.id" },
+} as const;
+
+/**
+ * The estates with each event's and room's property linked from the property too (an inverse):
+ * members manage the properties they own, read every event and room, and update an event only at
+ * a property they own (a read broader than the update) and no room at all.
+ */
+const inverseEstatesBundle: IrBundle = {
+  document: {
+    version: 1,
+    contentTypes: [
+      estatesBundle.document.contentTypes[0]!,
+      estatesBundle.document.contentTypes[1]!,
+      {
+        name: "Event",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          {
+            type: "relation",
+            name: "property",
+            relationKind: "manyToOne",
+            target: "Property",
+            inverse: "events",
+          },
+        ],
+      },
+      {
+        name: "Room",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "label" },
+          {
+            type: "relation",
+            name: "property",
+            relationKind: "manyToOne",
+            target: "Property",
+            inverse: "rooms",
+          },
+        ],
+      },
+    ],
+    components: [],
+  },
+  roles: [
+    {
+      name: "member",
+      grants: [
+        { contentType: "Property", actions: ["read", "create", "update"], condition: ownsHere },
+        { contentType: "Event", actions: ["read"] },
+        { contentType: "Event", actions: ["update"], condition: ownsEventProperty },
+        { contentType: "Room", actions: ["read"] },
+      ],
+    },
+  ],
+};
+
 let dir: string;
 const controllers: Record<string, Controller> = {};
 
@@ -505,6 +580,26 @@ beforeAll(async () => {
   );
   controllers[TASK] = createCoreController(TASK, ({ strapi: s }) =>
     estateController(s, TASK, estateTables),
+  );
+  const inverse = strapiAdapter.generate(inverseEstatesBundle, { projectName: "estates" });
+  await mkdir(join(dir, "inverse"));
+  for (const name of [
+    "api-conditions.ts",
+    "api-controller.ts",
+    "api-uploads.ts",
+    "api-upload-controller.ts",
+  ]) {
+    const content = inverse.files.find((f) => f.path === `src/permissions/${name}`)!.content;
+    await writeFile(join(dir, "inverse", name), content);
+  }
+  const inverseTables = (
+    await import(pathToFileURL(join(dir, "inverse", "api-conditions.ts")).href)
+  ).TABLES;
+  const inverseController = (
+    await import(pathToFileURL(join(dir, "inverse", "api-controller.ts")).href)
+  ).enforcedController;
+  controllers[PROPERTY] = createCoreController(PROPERTY, ({ strapi: s }) =>
+    inverseController(s, PROPERTY, inverseTables),
   );
 });
 afterAll(async () => {
@@ -1078,5 +1173,59 @@ describe("a relation path back to the type itself: tasks under a parent the memb
     const under = context(member(), { params: { id: "k2" } });
     await tasks().findOne(under);
     expect(under.status).toBeUndefined();
+  });
+});
+
+describe("a link written through the inverse: the events and rooms of a property the member owns", () => {
+  const properties = () => controllers[PROPERTY]!;
+  const linked = () => ({
+    events: tables[EVENT]!.map((e) => [e.documentId, (e.property as Row | null)?.documentId]),
+    rooms: tables[ROOM]!.map((r) => [r.documentId, (r.property as Row | null)?.documentId]),
+  });
+  it("updates the property's own fields", async () => {
+    const renamed = context(member(), {
+      params: { id: "p1" },
+      request: { body: { data: { name: "renamed" } } },
+    });
+    await properties().update(renamed);
+    expect(renamed.status).toBeUndefined();
+    expect(byDocument(PROPERTY, "p1")!.name).toBe("renamed");
+  });
+  it("refuses every write of an inverse that moves an event or a room, on an update and a create", async () => {
+    const before = linked();
+    for (const events of [
+      { connect: ["e2"] },
+      { connect: ["e3"] },
+      { disconnect: ["e1"] },
+      { set: [{ documentId: "e1" }, { documentId: "e2" }] },
+      { set: [] },
+      ["e1"],
+      [],
+    ]) {
+      const moved = context(member(), {
+        params: { id: "p1" },
+        request: { body: { data: { name: "renamed", events } } },
+      });
+      await properties().update(moved);
+      expect(moved.status, JSON.stringify(events)).toBe(403);
+    }
+    const rooms = context(member(), {
+      params: { id: "p1" },
+      request: { body: { data: { rooms: { connect: ["r1"] } } } },
+    });
+    await properties().update(rooms);
+    expect(rooms.status).toBe(403);
+    for (const data of [
+      { name: "annex", owner: 10, events: { connect: ["e1"] } },
+      { name: "annex", owner: 10, rooms: { connect: ["r1"] } },
+    ]) {
+      const created = context(member(), { request: { body: { data } } });
+      await properties().create(created);
+      expect(created.status).toBe(403);
+    }
+    expect(calls).toEqual([]);
+    expect(linked()).toEqual(before);
+    expect(byDocument(PROPERTY, "p1")!.name).toBe("home");
+    expect(rowsOf(PROPERTY)).toHaveLength(2);
   });
 });
