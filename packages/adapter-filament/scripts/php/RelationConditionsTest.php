@@ -20,6 +20,7 @@ use App\Models\Property;
 use App\Models\Task;
 use App\Models\User;
 use App\Models\Viewing;
+use App\Support\StrapiAdminPermissions;
 use App\Support\StrapiAdminTokens;
 use App\Support\StrapiDocuments;
 use App\Support\StrapiMcpServer;
@@ -27,6 +28,8 @@ use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
@@ -223,9 +226,9 @@ class RelationConditionsTest extends TestCase
      * @param  array<string, mixed>  $arguments
      * @return array<string, mixed>
      */
-    private function mcp(AdminUser $owner, string $tool, array $arguments): array
+    private function mcp(AdminUser $owner, string $tool, array $arguments, array $permissions = ['event.create', 'event.read', 'event.update', 'event.delete', 'viewing.read', 'viewing.update', 'viewing.delete', 'viewing.publish']): array
     {
-        ['token' => $token] = StrapiAdminTokens::create($owner, ['name' => uniqid('mcp '), 'admin_permissions' => ['event.create', 'event.read', 'event.update', 'event.delete', 'viewing.read', 'viewing.update', 'viewing.delete', 'viewing.publish']]);
+        ['token' => $token] = StrapiAdminTokens::create($owner, ['name' => uniqid('mcp '), 'admin_permissions' => $permissions]);
 
         return (new StrapiMcpServer($token, $owner))->handle([
             'jsonrpc' => '2.0',
@@ -297,6 +300,40 @@ class RelationConditionsTest extends TestCase
         $this->assertTrue($this->mcp($steward, 'get_event', ['documentId' => $bobs->document_id])['isError'] ?? false);
         $listed = $this->mcp($steward, 'list_event', []);
         $this->assertNotContains('bob open day', array_column($listed['structuredContent']['results'] ?? [], 'title'));
+    }
+
+    /**
+     * Strapi's super admin is no role of the IR's: an account holding only a role the IR does not
+     * name (as the first admin of a project with no admin role gets one holding every grant) is
+     * decided by its token's permissions, as Strapi decides its super admin, not by the conditions
+     * of the IR's roles (an event at another's property, updated or linked from the property), nor
+     * refused what no IR role is granted (a task's update and delete).
+     */
+    public function test_an_mcp_owner_holding_no_role_of_the_irs_is_decided_by_its_tokens_permissions(): void
+    {
+        $role = Role::findOrCreate('super-admin');
+        foreach (array_keys(StrapiAdminPermissions::PERMISSIONS) as $permission) {
+            Permission::findOrCreate($permission);
+        }
+        $role->syncPermissions(Permission::all());
+        $owner = AdminUser::query()->forceCreate(['firstname' => 'Super', 'email' => 'super@example.test', 'is_active' => true]);
+        $owner->assignRole($role);
+        $every = ['event.read', 'event.update', 'property.read', 'property.update', 'task.read', 'task.update', 'task.delete'];
+        $task = Task::forceCreate(['title' => 'chores']);
+
+        $updated = $this->mcp($owner, 'update_task', ['documentId' => $task->document_id, 'data' => ['title' => 'done']], $every);
+        $this->assertArrayNotHasKey('isError', $updated, json_encode($updated));
+        $this->assertSame('done', $task->fresh()->title);
+        $bobs = $this->events['bob'];
+        $moved = $this->mcp($owner, 'update_event', ['documentId' => $bobs->document_id, 'data' => ['title' => 'bob closed day']], $every);
+        $this->assertArrayNotHasKey('isError', $moved, json_encode($moved));
+        $this->assertSame('bob closed day', $bobs->fresh()->title);
+        $linked = $this->mcp($owner, 'update_property', ['documentId' => $this->properties['alice']->document_id, 'data' => ['events' => ['connect' => [$bobs->document_id]]]], $every);
+        $this->assertArrayNotHasKey('isError', $linked, json_encode($linked));
+        $this->assertSame($this->properties['alice']->id, $bobs->fresh()->property_id, 'a link from the inverse side moves the event');
+        $deleted = $this->mcp($owner, 'delete_task', ['documentId' => $task->document_id], $every);
+        $this->assertArrayNotHasKey('isError', $deleted, json_encode($deleted));
+        $this->assertNull($task->fresh());
     }
 
     /** A viewing at $who's property with a published version and a draft changed since. */
