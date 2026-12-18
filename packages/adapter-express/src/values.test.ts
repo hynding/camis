@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { JSON_BYTES_VECTORS } from "@camis/adapter-kernel";
 import type { ContentType } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
 import { blog } from "./__fixtures__/blog";
@@ -141,6 +142,25 @@ describe("readValues, the generated check of a body's values", () => {
         error: "settings must be at most 16 bytes as JSON",
       });
     }
+  });
+
+  // The Strapi API style's validator counts the same vectors under PHP.
+  it("counts a bounded json value as the shared vectors do", () => {
+    for (const dialect of ["sqlite", "pgsql", "mysql"] as const)
+      for (const { json, bytes } of JSON_BYTES_VECTORS) {
+        const settings: unknown = JSON.parse(json);
+        expect(readValues[dialect]!({ settings }, { settings: { maxBytes: bytes } }), json).toEqual(
+          {
+            values: { settings },
+          },
+        );
+        expect(
+          readValues[dialect]!({ settings }, { settings: { maxBytes: bytes - 1 } }),
+          json,
+        ).toEqual({
+          error: `settings must be at most ${bytes - 1} bytes as JSON`,
+        });
+      }
   });
 
   it("leaves a key it has no kind for as it is", () => {

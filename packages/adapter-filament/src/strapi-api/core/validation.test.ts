@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { JSON_BYTES_VECTORS } from "@camis/adapter-kernel";
 import { filamentAdapter } from "../../generate";
 import { authorRoleBundle } from "../__fixtures__/author-role";
 import { jsonObjectsBundle } from "../__fixtures__/json-objects";
@@ -217,6 +218,29 @@ echo json_encode($out);
           value: { a: "ééééé" },
         },
       ]);
+      // The shared vectors, each decoded by PHP from its own JSON text (so 10.0 is a float, as a
+      // request's would be), counted as the Express target counts them: within its bytes, not one
+      // fewer.
+      writeFileSync(
+        join(dir, "vectors.php"),
+        `<?php
+require __DIR__.'/StrapiValidator.php';
+$json = new ReflectionMethod(App\\Support\\StrapiValidator::class, 'json');
+$out = [];
+foreach (json_decode($argv[1], true) as ['json' => $text, 'bytes' => $bytes]) {
+    $value = json_decode($text, true, 512, JSON_THROW_ON_ERROR);
+    $rule = fn (int $max): array => ['type' => 'json', 'maxBytes' => $max];
+    $out[] = [$text, count($json->invoke(null, $value, $rule($bytes), ['v'])), count($json->invoke(null, $value, $rule($bytes - 1), ['v']))];
+}
+echo json_encode($out);
+`,
+      );
+      const counted = JSON.parse(
+        execFileSync("php", [join(dir, "vectors.php"), JSON.stringify(JSON_BYTES_VECTORS)], {
+          encoding: "utf8",
+        }),
+      ) as [string, number, number][];
+      expect(counted).toEqual(JSON_BYTES_VECTORS.map(({ json }) => [json, 0, 1]));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
