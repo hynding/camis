@@ -176,7 +176,7 @@ describe("emitSerializer", () => {
     const php = emitSerializer(shape("Transaction"));
     expect(php).toContain("$children = [];\n");
     expect(php).toContain(
-      "public static function syncChildren(Transaction $m, array $children): void\n    {\n    }\n",
+      "public static function syncChildren(Transaction $m, array $children, ?Authenticatable $writer = null): void\n    {\n    }\n",
     );
   });
   it("nests a nested repeatable under its parent on the wire and reads it back by path", () => {
