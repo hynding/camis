@@ -248,7 +248,7 @@ describe("the Strapi-like admin", () => {
       "duplicate",
     );
     expect(content("app/Support/StrapiDocuments.php")).toContain(
-      "public static function duplicate(Model $from, string $serializer): Model",
+      "public static function duplicate(Model $from, string $serializer, bool &$dropped = false): Model",
     );
   });
 
