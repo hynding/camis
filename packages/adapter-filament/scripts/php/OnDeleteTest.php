@@ -101,6 +101,38 @@ class OnDeleteTest extends TestCase
         }
     }
 
+    public function test_a_delete_that_failed_and_was_rolled_back_leaves_the_next_delete_of_the_same_entry_whole(): void
+    {
+        $parent = Task::forceCreate(['title' => 'parent']);
+        $child = Task::forceCreate(['title' => 'child', 'parent_id' => $parent->id]);
+        Milestone::forceCreate(['name' => 'v1', 'task_id' => $parent->id]);
+        $failing = true;
+        $deletedTasks = [];
+        // The child's delete is reached first; the milestone's, after it, fails the first time.
+        Milestone::deleting(function () use (&$failing): void {
+            if ($failing) {
+                throw new \RuntimeException('the database went away');
+            }
+        });
+        Task::deleting(function (Task $task) use (&$deletedTasks): void {
+            $deletedTasks[] = $task->title;
+        });
+
+        try {
+            $parent->delete();
+            $this->fail('the milestone fails the delete');
+        } catch (\RuntimeException) {
+        }
+        $this->assertSame(3, Task::query()->count() + Milestone::query()->count(), 'the failed delete is rolled back');
+
+        $failing = false;
+        $deletedTasks = [];
+        $parent->delete();
+
+        $this->assertSame(['parent', 'child'], $deletedTasks, 'the child is deleted through its model again');
+        $this->assertSame(0, Task::query()->count() + Milestone::query()->count());
+    }
+
     public function test_once_no_contract_links_to_it_the_property_is_deleted(): void
     {
         $contract = Contract::forceCreate(['reference' => 'C-1', 'property_id' => $this->property->id]);
