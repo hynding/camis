@@ -203,6 +203,20 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   API style) unlinked and linked rows of the other type without checking that the account may update
   them: it now checks each row it moves before the write and as written, and the holder's create and
   edit pages write in a transaction, so a refused move keeps nothing of the save.
+- A link written from the side that holds no key (a property's `events` or `plaque`, an event's
+  `agendas`) is now an update of each row it links or unlinks, including the rows a `set` or plain
+  list leaves out and the one a one-to-one link displaces: on the Strapi API style's REST, GraphQL
+  and MCP tools each must pass the writer's `update` before the write and as written, inside the
+  write's transaction (403 in Strapi's error envelope, nothing written), as the Filament admin's
+  picker already did. On the Strapi target the content API refuses such a link (403) to a role
+  that does not update the other type, or updates it under a condition reading that relation
+  (`apiInverseRelationWrite`), and an inverse the admin-panel copy of a role writes where it does
+  not update the other type outright is an error (`adminInverseRelationWrite`): Strapi's content
+  manager links it unchecked. This deviates from Strapi on purpose, which lets the inverse side
+  link without that check. **Upgrading:** a role that linked from the inverse side without an
+  update grant on the type holding the key now gets 403 there: grant it that update, or link
+  from the owning side (an event's `property`); on the Strapi target, regenerate and resolve each
+  `adminInverseRelationWrite` error.
 - A json field's `maxBytes` on the Strapi API style counted an object keyed 0, 1, ... as a list,
   shorter than JavaScript writes it, so a value over the bound was stored.
 - Uploads are stored under an extension their content can be: the client's only when short and

@@ -2330,6 +2330,30 @@ whose keys sit on the other type's rows.
   timestamps and events are left alone. A required key is never emptied: taking a row off is
   refused, naming the field.
 
+- **Deviation kept on purpose: a link written from the side that holds no key is an update of
+  each row it moves.** Strapi lets the inverse side link (a property's `events`, an event's
+  `agendas`, a property's `plaque`) without checking the rows that hold the key. camis treats such
+  a write as an update of each row it links or unlinks: rows a `connect` adds, a `disconnect` takes
+  off, a `set` or plain list leaves out, and the row a one-to-one link displaces from its last
+  holder. Each must pass the writer's `update`, before the write and again as written, inside the
+  write's transaction; a refusal is 403 (Strapi's error envelope on the API, an error on the
+  field in the admin) and writes nothing. A role with no update of the type holding the key may
+  not write the inverse at all. Which row counts as updated: on the side that holds the key (an
+  event's `property`, an agenda's `events`, a declared pivot, a morph link) the written entry
+  alone; on the inverse (holder `target`: a one-to-many's many, a one-to-one's inverse, a
+  many-to-many's inverse), each row at the other end. A polymorphic inverse is read-only. On the
+  Filament target this holds on the admin (`InverseLinks::sync`), and on the Strapi API style's
+  REST, GraphQL (its resolvers run the same controllers) and MCP tools (`StrapiRelations::link`).
+  The Strapi target checks only before the write: its content API refuses an inverse to a role
+  whose update of the other type reads that relation (its id or a path through it), or that does
+  not update it (`apiInverseRelationWrite`, a downgrade; an error for a single type, whose
+  controller is Strapi's), and it also checks the other end of a link written from the owning
+  side where that type has rules. Strapi's content manager links from the inverse unchecked:
+  `adminInverseRelationWrite` is an error where the admin-panel copy of a role writes the inverse
+  (an admin role's write, or a non-admin role's write no condition narrows) and does not update
+  the other type outright. Express writes only the row's own columns and its own morph links, so it
+  has no inverse write.
+
 Exit: `relations.test.ts`'s side-holding-many cases; LinkOrderAdminTest's author's-books cases in
 the `strapi-api` boot job.
 
