@@ -68,32 +68,47 @@ final class AdminPickable
 
     /**
      * The keys the zone item (or the repeatable's item inside it) whose picker is at `$statePath`
-     * holds there, as stored: an item of `$uid` read back by `StrapiZones::builder`, keyed by its
-     * stored row, so another item of the zone is never offered the links this one holds. A new
-     * item holds none.
+     * holds there, as stored: the item the zone's form field `$zone` names in that path (the
+     * segment after it, never a key deeper down), an item of `$uid` read back by
+     * `StrapiZones::builder` and keyed by its stored row, so another item of the zone is never
+     * offered the links this one holds. A new item holds none.
      *
      * @param  array<string, array<string, mixed>>  $members
      * @return list<int|string>
      */
-    public static function zoneHeld(?Model $record, array $members, string $uid, string $statePath): array
+    public static function zoneHeld(?Model $record, array $members, string $zone, string $uid, string $statePath): array
     {
-        $state = StrapiZones::builder($record, $members);
         $path = explode('.', $statePath);
         $field = array_pop($path);
-        foreach ($path as $at => $segment) {
-            $item = $state[$segment] ?? null;
-            if (is_array($item) && ($item['type'] ?? null) === $uid) {
-                $node = $item['data'] ?? [];
-                // The item's data, then the path through the repeatables inside it.
-                foreach (array_slice($path, $at + 2) as $step) {
-                    $node = is_array($node) ? ($node[$step] ?? null) : null;
-                }
+        $at = self::zoneItemAt($path, $zone);
+        $item = $at === null ? null : (StrapiZones::builder($record, $members)[$path[$at]] ?? null);
+        if (! is_array($item) || ($item['type'] ?? null) !== $uid) {
+            return [];
+        }
+        $node = $item['data'] ?? [];
+        // The item's data, then the path through the repeatables inside it.
+        foreach (array_slice($path, $at + 2) as $step) {
+            $node = is_array($node) ? ($node[$step] ?? null) : null;
+        }
 
-                return is_array($node) ? self::keys($node[$field] ?? null) : [];
+        return is_array($node) ? self::keys($node[$field] ?? null) : [];
+    }
+
+    /**
+     * Where in a picker's state path its zone item's key sits: the first segment after the zone's
+     * field that is followed by the item's 'data'.
+     *
+     * @param  list<string>  $path
+     */
+    private static function zoneItemAt(array $path, string $zone): ?int
+    {
+        foreach ($path as $at => $segment) {
+            if ($segment === $zone && isset($path[$at + 1]) && ($path[$at + 2] ?? null) === 'data') {
+                return $at + 1;
             }
         }
 
-        return [];
+        return null;
     }
 
     /**

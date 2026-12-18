@@ -46,7 +46,7 @@ export const zoneBuilder = (
       const schema = blockFields(
         child,
         pickers,
-        { members, block: uid },
+        { members, field: zone.name, block: uid },
         components,
         "                    ",
       );
@@ -80,7 +80,7 @@ ${blocks}
 const blockFields = (
   child: ChildTableEmit,
   pickers: RelationPickers,
-  zone: { members: string; block: string },
+  zone: { members: string; field: string; block: string },
   components: readonly Component[],
   pad: string,
 ): string =>

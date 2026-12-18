@@ -196,12 +196,12 @@ export const componentRelationPicker = (
  * targets are listed as options and `StrapiZones` writes the pick with the item. A target that
  * keeps locales is listed in the record's locale. Of a type an admin role reads under a condition
  * the options are those the account reads and those the zone's `block` items already link
- * (`zone`, the zone's members as `StrapiZones` reads them).
+ * (`zone`, the zone's members as `StrapiZones` reads them and the zone's form field).
  */
 export const componentRelationOptions = (
   r: ComponentRelation,
   { versioned, localized, adminScoped }: Omit<RelationPickers, "locale">,
-  zone: { members: string; block: string },
+  zone: { members: string; field: string; block: string },
 ): string => {
   const main = r.target.fields.find((f) => f.type === "string");
   const label = main === undefined ? "id" : snakeColumn(main.name);
@@ -223,7 +223,7 @@ export const componentRelationOptions = (
   ].join(", ");
   const query = `\\App\\Models\\${filamentNames(r.target).model}::query()${narrow.join("")}`;
   const listed = scoped
-    ? `\\App\\Support\\AdminPickable::options(${query}, \\App\\Support\\AdminPickable::zoneHeld($record, ${zone.members}, '${zone.block}', $component->getStatePath()), '${label}')`
+    ? `\\App\\Support\\AdminPickable::options(${query}, \\App\\Support\\AdminPickable::zoneHeld($record, ${zone.members}, '${zone.field}', '${zone.block}', $component->getStatePath()), '${label}')`
     : `${query}->pluck('${label}', 'id')->all()`;
   const options = `->options(fn (${args}) => ${listed})->searchable()`;
   return r.pivot === null
