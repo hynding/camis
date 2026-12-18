@@ -69,17 +69,6 @@ class AdminUser extends Authenticatable implements FilamentUser, HasName
         return self::EVERY_USER;
     }
 
-    /**
-     * Whether the IR's admin roles decide what the account may do, as they decide what it signs in
-     * to: it holds one of them. An account holding none (Strapi's super admin, whose role the
-     * project makes outside the IR) reaches content through its admin token's permissions alone,
-     * as Strapi decides its super admin, held to no role's condition.
-     */
-    public function heldToRoles(): bool
-    {
-        return $this->hasAnyRole(self::adminRoles());
-    }
-
     /** A new account gets a documentId, as every Strapi 5 row has one. */
     protected static function booted(): void
     {

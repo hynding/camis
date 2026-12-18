@@ -94,9 +94,11 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   written, the save rolled back otherwise (the REST API's writes of that side check only that the
   rows are readable, as Strapi's do); the MCP tools reach only the rows the admin lists, check a
   create and an update on the entry as written, a delete on each row, publish and unpublish as
-  update and publish (as the REST publish does), and discard as update. A token's owner holding
-  none of the IR's admin roles (Strapi's super admin, whose role the project makes) is held to no
-  role's condition: its token's permissions decide, as Strapi decides its super admin.
+  update and publish (as the REST publish does), and discard as update. Strapi's super admin (the
+  `super-admin` role the project makes, holding none of the IR's admin roles) is held to no role's
+  condition: its token's permissions decide, as Strapi decides its super admin. Any other admin
+  account (a role the IR does not name, permissions given directly) is held to the IR's roles, as
+  the panel holds it.
 - IR `maxBytes` on a json field: the most bytes its value's JSON takes in UTF-8. Express and the
   Strapi API style refuse a longer value with 400 (`<field> must be at most <n> bytes as JSON`), a
   component's too, counting the value as JavaScript's `JSON.stringify` writes it: an object as the

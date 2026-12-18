@@ -134,6 +134,18 @@ final class StrapiAdminTokens
         return $admin->roles->contains('name', self::SUPER_ADMIN);
     }
 
+    /**
+     * Whether the IR's admin roles decide what $admin may do over its tokens, as they decide what it
+     * may do in the panel. Only Strapi's super admin, a role the project makes outside the IR, is
+     * decided by its token's permissions alone; an IR role named super-admin is held to its grants,
+     * and any other account (a role the IR does not name, permissions given directly) is held to
+     * the IR's roles, so holding none of them it reaches nothing a condition guards.
+     */
+    public static function heldToRoles(AdminUser $admin): bool
+    {
+        return $admin->hasAnyRole(AdminUser::adminRoles()) || ! self::isSuperAdmin($admin);
+    }
+
     /** Strapi's owner-or-super-admin rule for reading, changing and revoking a token. */
     public static function manages(AdminUser $admin, StrapiAdminToken $token): bool
     {

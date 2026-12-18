@@ -287,19 +287,17 @@ final class StrapiRelations
 
     /**
      * Refuses (403) unless $writer may update each row, as it is now. A type with no policy (a
-     * project without roles), or none deciding updates, has nothing to decide on a row, nor has an
-     * admin account holding none of the IR's admin roles, which its token's permissions decide.
+     * project without roles), or none deciding updates, has nothing to decide on a row, nor has
+     * Strapi's super admin, which its token's permissions decide.
      *
      * @param list<int> $keys
      */
     private static function mayUpdate(array $relation, array $keys, ?Authenticatable $writer): void
     {
         $model = $relation['model'];
-        if ($writer instanceof AdminUser && ! $writer->heldToRoles()) {
-            return;
-        }
         $policy = $keys === [] ? null : Gate::getPolicyFor($model);
-        if ($policy === null || ! method_exists($policy, 'update')) {
+        // A project with policies has roles, and so admin tokens and their super admin.
+        if ($policy === null || ! method_exists($policy, 'update') || ($writer instanceof AdminUser && ! StrapiAdminTokens::heldToRoles($writer))) {
             return;
         }
         $gate = Gate::forUser($writer);
