@@ -431,6 +431,30 @@ class RelationConditionsTest extends TestCase
         $this->assertSame(['Bob Home', $this->properties['bob']->id], [$this->properties['bob']->fresh()->name, $bobs->fresh()->property_id], 'the inverse link is kept');
     }
 
+    /**
+     * A zone item keeps the link it holds to an entry the account cannot read, but another item of
+     * the same zone and component is offered only what the account reads: the held key is matched
+     * per item, by the item's stored row, not shared across the zone.
+     */
+    public function test_a_zone_item_is_offered_only_the_hidden_link_it_holds_itself(): void
+    {
+        $this->inPanel();
+        $bobs = $this->events['bob']->id;
+        $agenda = $this->agenda('theirs', $this->events['bob']);
+        $before = self::agendaLinks($agenda);
+        $page = Livewire::test(EditAgenda::class, ['record' => $agenda->getRouteKey()]);
+        $page->set('data.blocks.second', ['type' => 'shared.slot', 'data' => ['label' => 'second', 'event_id' => $bobs]])
+            ->call('save')
+            ->assertHasErrors();
+        $this->assertSame($before, self::agendaLinks($agenda), 'a second item takes no hidden link');
+
+        Livewire::test(EditAgenda::class, ['record' => $agenda->getRouteKey()])
+            ->set('data.blocks.second', ['type' => 'shared.slot', 'data' => ['label' => 'second', 'event_id' => $this->events['alice']->id]])
+            ->call('save')
+            ->assertHasNoErrors();
+        $this->assertSame([$bobs, $this->events['alice']->id], array_map('intval', $agenda->fresh()->blocksSlot()->orderBy('position')->pluck('event_id')->all()), 'the held item keeps its link beside a readable one');
+    }
+
     public function test_a_picker_takes_no_new_link_to_an_entry_the_admin_role_cannot_read(): void
     {
         $this->inPanel();
