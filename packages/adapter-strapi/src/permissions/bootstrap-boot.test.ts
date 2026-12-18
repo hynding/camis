@@ -89,7 +89,11 @@ const runBootstrap = async (
       }
       if (uid !== "admin::permission") return { id: 0 };
       await sqliteAdminPermissionCreate({ data });
-      const row = { ...data, id: stored.permissions.length + 1000 };
+      // A fresh id however many rows were deleted, as a database's sequence gives.
+      const row = {
+        ...data,
+        id: Math.max(999, ...stored.permissions.map((p) => p.id as number)) + 1,
+      };
       created.push(data);
       stored.permissions.push(row);
       return row;
