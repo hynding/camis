@@ -291,7 +291,7 @@ class JsonObjectsTest extends TestCase
                 ->fillForm(['title' => "admin {$field}", $field => $text])
                 ->call('create')
                 ->assertHasNoFormErrors();
-            $raw = Layout::query()->where('title', "admin {$field}")->value($field);
+            $raw = DB::table((new Layout())->getTable())->where('title', "admin {$field}")->value($field);
             $this->assertIsString($raw, $field);
             $this->assertEquals(json_decode($stored), json_decode($raw), $field);
         }
