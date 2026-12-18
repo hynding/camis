@@ -224,4 +224,39 @@ class JsonObjectsTest extends TestCase
         $this->assertSame(1, DB::table('layouts')->count());
         $this->assertJsonAt($fits, $this->send('GET', "layouts/{$id}")->assertOk(), ['data', 'limits'], 'kept');
     }
+
+    /** maxBytes counts an object as the object sent, even where its keys run 0, 1, ...; the value stays an object. */
+    public function test_an_object_keyed_0_1_is_counted_and_kept_as_the_object_sent(): void
+    {
+        // 38 bytes as an object, 30 as the list PHP would decode it to.
+        $over = '{"0":"aaaaaaaaaaaa","1":"bbbbbbbbbbb"}';
+        $this->send('POST', 'layouts', '{"title":"U","limits":'.$over.'}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'limits must be at most 32 bytes as JSON');
+        $this->send('POST', 'layouts', '{"title":"U","panels":[{"caps":'.$over.'}]}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'panels[0].caps must be at most 32 bytes as JSON');
+        $this->assertSame(0, DB::table('layouts')->count());
+
+        $fits = '{"0":"aaaaaaaaaaaa","1":"bbbb"}';
+        $made = $this->send('POST', 'layouts', '{"title":"T","limits":'.$fits.'}')->assertCreated();
+        $this->assertJsonAt($fits, $made, ['data', 'limits'], 'created');
+        $id = self::at($made, ['data', 'documentId']);
+        $this->assertJsonAt($fits, $this->send('GET', "layouts/{$id}")->assertOk(), ['data', 'limits'], 'read');
+    }
+
+    /** A number past a double (1e400) is no value a json field can store: refused with 400, bounded or not. */
+    public function test_a_json_value_holding_a_number_past_a_double_is_refused(): void
+    {
+        foreach (['limits' => '[1e400]', 'value' => '{"a":-1e400}'] as $field => $json) {
+            $this->send('POST', 'layouts', '{"title":"U","'.$field.'":'.$json.'}')
+                ->assertStatus(400)
+                ->assertJsonPath('error.name', 'ValidationError')
+                ->assertJsonPath('error.message', "{$field} must hold finite numbers only");
+        }
+        $this->send('POST', 'layouts', '{"title":"U","frame":{"settings":[1,1e400]}}')
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'frame.settings must hold finite numbers only');
+        $this->assertSame(0, DB::table('layouts')->count());
+    }
 }

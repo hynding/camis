@@ -3,7 +3,8 @@
  * JavaScript's JSON.stringify writes the value the request's JSON decodes to. Each target that
  * checks maxBytes (the Express target, the Strapi API style's validator under PHP) is tested
  * against every vector, so they count alike: a number as JavaScript writes it (1e+21, 0 for -0.0,
- * 10 for 10.0), and no slash, non-ASCII character or line terminator escaped.
+ * 10 for 10.0, null for one past a double such as 1e400), an object as an object even where its
+ * keys run 0, 1, ..., and no slash, non-ASCII character or line terminator escaped.
  */
 export const JSON_BYTES_VECTORS: readonly { json: string; bytes: number }[] = [
   { json: '{"a":"éééé"}', bytes: 16 },
@@ -32,4 +33,9 @@ export const JSON_BYTES_VECTORS: readonly { json: string; bytes: number }[] = [
   { json: '{"x":1E2,"y":[true,false,null]}', bytes: 31 },
   { json: "[]", bytes: 2 },
   { json: "{}", bytes: 2 },
+  { json: '{"0":"aaaaaaaaaaaa","1":"bbbbbbbbbbb"}', bytes: 38 },
+  { json: '{"1":"a","0":"b"}', bytes: 17 },
+  { json: '{"0":[1.0,{"0":2.5}]}', bytes: 19 },
+  { json: "[1e400]", bytes: 6 },
+  { json: '{"a":-1e400}', bytes: 10 },
 ];
