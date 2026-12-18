@@ -1572,6 +1572,50 @@ describe("projectApiEnforcement: a relation path", () => {
           .map((g) => g.location.field),
       ).toEqual(["events", "rooms"]);
     });
+    // Strapi's own single-type controller serves a single type's write, which camis only checks
+    // for its shape: an inverse there that the role may not write fails the build instead.
+    it("fails the build for an inverse of a single type, whose controller is Strapi's", () => {
+      const fronted: IrDocument = {
+        ...withInverse,
+        contentTypes: [
+          ...withInverse.contentTypes,
+          { name: "Front", kind: "single", fields: [{ type: "string", name: "headline" }] },
+          {
+            name: "Banner",
+            kind: "collection",
+            fields: [
+              {
+                type: "relation",
+                name: "front",
+                relationKind: "manyToOne",
+                target: "Front",
+                inverse: "banners",
+              },
+            ],
+          },
+        ],
+      } as IrDocument;
+      const editor = [
+        {
+          name: "editor",
+          grants: [
+            { contentType: "Front", actions: ["read", "update"] },
+            { contentType: "Banner", actions: ["read"] },
+          ],
+        },
+      ] as Role[];
+      expect(
+        errors(fronted, editor).filter((g) => g.feature === "apiInverseRelationWrite"),
+      ).toEqual([
+        {
+          feature: "apiInverseRelationWrite",
+          location: { contentType: "Front", field: "banners", rule: "editor" },
+          severity: "error",
+          message:
+            'role "editor" writes "Front", whose inverse "banners" moves entries of "Banner", which it does not update; Strapi\'s own single-type controller serves that write unchecked',
+        },
+      ]);
+    });
     it("leaves the inverse to a role that updates the other type outright, and checks a condition that does not read the relation before the write", () => {
       const outright = projectApiEnforcement(
         withInverse,
