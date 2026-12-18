@@ -235,12 +235,17 @@ foreach (json_decode($argv[1], true) as ['json' => $text, 'bytes' => $bytes]) {
 echo json_encode($out);
 `,
       );
-      const counted = JSON.parse(
-        execFileSync("php", [join(dir, "vectors.php"), JSON.stringify(JSON_BYTES_VECTORS)], {
-          encoding: "utf8",
-        }),
-      ) as [string, number, number][];
-      expect(counted).toEqual(JSON_BYTES_VECTORS.map(({ json }) => [json, 0, 1]));
+      // php.ini's serialize_precision, which json_encode writes a float by, has no say.
+      for (const ini of [[], ["-d", "serialize_precision=17"]]) {
+        const counted = JSON.parse(
+          execFileSync(
+            "php",
+            [...ini, join(dir, "vectors.php"), JSON.stringify(JSON_BYTES_VECTORS)],
+            { encoding: "utf8" },
+          ),
+        ) as [string, number, number][];
+        expect(counted).toEqual(JSON_BYTES_VECTORS.map(({ json }) => [json, 0, 1]));
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
