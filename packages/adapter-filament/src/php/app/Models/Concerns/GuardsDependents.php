@@ -77,6 +77,11 @@ trait GuardsDependents
 
     public function delete(): ?bool
     {
-        return DB::transaction(fn (): ?bool => parent::delete());
+        try {
+            return DB::transaction(fn (): ?bool => parent::delete());
+        } finally {
+            // A delete that failed was rolled back: the next one reaches everything again.
+            $this->reachedByDelete = null;
+        }
     }
 }
