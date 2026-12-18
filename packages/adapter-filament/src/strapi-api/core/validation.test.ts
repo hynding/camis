@@ -218,9 +218,9 @@ echo json_encode($out);
           value: { a: "ééééé" },
         },
       ]);
-      // The shared vectors, each decoded by PHP from its own JSON text (so 10.0 is a float, as a
-      // request's would be), counted as the Express target counts them: within its bytes, not one
-      // fewer.
+      // The shared vectors, each decoded by PHP from its own JSON text with its objects kept, as the
+      // validator reads a json field from the body sent (so 10.0 is a float, and {"0":..} an
+      // object), counted as the Express target counts them: within its bytes, not one fewer.
       writeFileSync(
         join(dir, "vectors.php"),
         `<?php
@@ -228,7 +228,7 @@ require __DIR__.'/StrapiValidator.php';
 $json = new ReflectionMethod(App\\Support\\StrapiValidator::class, 'json');
 $out = [];
 foreach (json_decode($argv[1], true) as ['json' => $text, 'bytes' => $bytes]) {
-    $value = json_decode($text, true, 512, JSON_THROW_ON_ERROR);
+    $value = json_decode($text, false, 512, JSON_THROW_ON_ERROR);
     $rule = fn (int $max): array => ['type' => 'json', 'maxBytes' => $max];
     $out[] = [$text, count($json->invoke(null, $value, $rule($bytes), ['v'])), count($json->invoke(null, $value, $rule($bytes - 1), ['v']))];
 }
