@@ -61,8 +61,12 @@ describe("an admin role limited to the entries its accounts created", () => {
       projectName: "oyl",
       apiStyle: "strapi",
     });
-    // The MCP handler, static, asks a model for the scope only where it has one.
-    const own = strapi.files.filter((f) => f.path !== "app/Support/StrapiMcpContentManager.php");
+    // The MCP handler and the media picker, static, ask a model for the scope only where it has one.
+    const asking = new Set([
+      "app/Support/StrapiMcpContentManager.php",
+      "app/Filament/Support/MediaPicker.php",
+    ]);
+    const own = strapi.files.filter((f) => !asking.has(f.path));
     expect(own.some((f) => f.content.includes("scopeForAdmin"))).toBe(false);
     expect(own.some((f) => f.content.includes("forAdmin("))).toBe(false);
   });
