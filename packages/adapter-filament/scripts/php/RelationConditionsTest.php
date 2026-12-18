@@ -316,7 +316,7 @@ class RelationConditionsTest extends TestCase
         $before = self::versions($bobs);
         $this->assertSame(['bob tour, changed', 'bob tour'], $before);
 
-        foreach (['publish_viewing' => [], 'unpublish_viewing' => [], 'discard_draft_viewing' => []] as $tool => $more) {
+        foreach (['publish_viewing' => [], 'unpublish_viewing' => [], 'discard_viewing_draft' => []] as $tool => $more) {
             $this->assertSame('bob tour, changed', $this->mcp($steward, 'get_viewing', ['documentId' => $bobs->document_id])['structuredContent']['data']['title'] ?? null, 'the steward reads it');
             $this->assertTrue($this->mcp($steward, $tool, ['documentId' => $bobs->document_id, ...$more])['isError'] ?? false, $tool);
             $this->assertSame($before, self::versions($bobs), "{$tool} leaves it as it was");
