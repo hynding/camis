@@ -13,6 +13,7 @@ use App\Filament\Resources\Events\Pages\CreateEvent;
 use App\Filament\Resources\Events\Pages\EditEvent;
 use App\Models\AdminUser;
 use App\Models\Agenda;
+use App\Models\AgendaBlocksLegStops;
 use App\Models\Booking;
 use App\Models\Event;
 use App\Models\Property;
@@ -453,6 +454,28 @@ class RelationConditionsTest extends TestCase
             ->call('save')
             ->assertHasNoErrors();
         $this->assertSame([$bobs, $this->events['alice']->id], array_map('intval', $agenda->fresh()->blocksSlot()->orderBy('position')->pluck('event_id')->all()), 'the held item keeps its link beside a readable one');
+    }
+
+    /**
+     * A picker inside a zone item is matched to that item, the one the zone names: a new leg whose
+     * stop is keyed as another leg is offered nothing that leg holds hidden, so it cannot take that
+     * leg's link to an entry the account cannot read.
+     */
+    public function test_a_zone_items_nested_picker_is_not_offered_anothers_hidden_link_by_its_key(): void
+    {
+        $this->inPanel();
+        $bobs = $this->events['bob']->id;
+        $agenda = $this->agenda('theirs', $this->events['bob']);
+        $agenda->blocksLeg()->create(['position' => 1, 'label' => 'leg', 'event_id' => $bobs]);
+        $page = Livewire::test(EditAgenda::class, ['record' => $agenda->getRouteKey()]);
+        $held = collect($page->get('data.blocks'))->filter(fn (array $item): bool => $item['type'] === 'shared.leg')->keys()->first();
+        $this->assertIsString($held, 'the stored leg is in the form');
+        $page->set('data.blocks.fresh', ['type' => 'shared.leg', 'data' => ['label' => 'fresh', 'event_id' => null, 'stops' => [
+            $held => ['label' => 'stop', 'event_id' => $bobs],
+        ]]])
+            ->call('save')
+            ->assertHasErrors();
+        $this->assertSame(0, AgendaBlocksLegStops::query()->where('event_id', $bobs)->count(), 'no stop takes the hidden link');
     }
 
     /**

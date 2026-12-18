@@ -50,7 +50,8 @@ export const ownsParentTask: Expression = {
  * publishes or unpublishes only those of them not titled "embargoed". Every admin picker of events
  * (a booking's, an agenda's to-many, a slot's in a repeatable, a single component and a dynamic
  * zone, a property's inverse) offers only the events it reads, while an entry already linked to one
- * it cannot read saves unchanged. Moving an event through a property's inverse picker is an update
+ * it cannot read saves unchanged. A zone's leg holds an event and stops (slots) of its own, so a
+ * picker inside a zone item is matched to that item alone, whatever its stops' keys name. Moving an event through a property's inverse picker is an update
  * of the event, checked as one.
  */
 export const relationConditionsBundle: IrBundle = {
@@ -118,7 +119,7 @@ export const relationConditionsBundle: IrBundle = {
           { type: "relation", name: "events", relationKind: "manyToMany", target: "Event" },
           { type: "component", name: "slots", component: "Slot", repeatable: true },
           { type: "component", name: "lead", component: "Slot", repeatable: false },
-          { type: "dynamicZone", name: "blocks", components: ["Slot"] },
+          { type: "dynamicZone", name: "blocks", components: ["Slot", "Leg"] },
         ],
       },
       {
@@ -138,6 +139,14 @@ export const relationConditionsBundle: IrBundle = {
         fields: [
           { type: "string", name: "label" },
           { type: "relation", name: "event", relationKind: "manyToOne", target: "Event" },
+        ],
+      },
+      {
+        name: "Leg",
+        fields: [
+          { type: "string", name: "label" },
+          { type: "relation", name: "event", relationKind: "manyToOne", target: "Event" },
+          { type: "component", name: "stops", component: "Slot", repeatable: true },
         ],
       },
     ],
