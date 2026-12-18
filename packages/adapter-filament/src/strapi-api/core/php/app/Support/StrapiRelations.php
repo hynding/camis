@@ -6,6 +6,7 @@ namespace App\Support;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Gate;
 
@@ -254,13 +255,15 @@ final class StrapiRelations
      */
     private static function sync(Model $row, array $relation, Relation $eloquent, array $current, array $wanted, bool $media): void
     {
-        if ($media) {
-            $eloquent->sync(self::ordered($wanted));
-        } elseif ($relation['kind'] === 'belongsToMany') {
-            $eloquent->sync($wanted);
-        } else {
+        if (! $media && $relation['kind'] !== 'belongsToMany') {
             self::moveForeignKeys($row, $relation, $current, $wanted);
+
+            return;
         }
+        if (! $eloquent instanceof BelongsToMany) {
+            throw new \LogicException("{$relation['relation']} keeps its links in no pivot");
+        }
+        $eloquent->sync($media ? self::ordered($wanted) : $wanted);
     }
 
     /** Whether the other type holds the link: its rows' keys, or a pivot it declares. */
