@@ -247,7 +247,9 @@ describe("a relation's onDelete, on Strapi", () => {
       ],
     });
     const extension = file("src/extensions/users-permissions/strapi-server.ts", files);
-    expect(extension).toContain('import { guardedUserService } from "../../on-delete/guard";');
+    expect(extension).toContain(
+      'import { guardDeletes, guardedUserService } from "../../on-delete/guard";',
+    );
     expect(extension).toContain(
       "plugin.services.user = (deps) => guardedUserService(deps.strapi, user(deps), onDeleteRules);",
     );
