@@ -993,12 +993,15 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     // each localized type through the query engine, then the locale.
     const LOCALES: Record<number, string> = { 1: "en", 2: "fr" };
     const removed: string[] = [];
+    // Where a test holds i18n's delete after the rules were applied and before it deletes.
+    let beforeDeleting: () => Promise<void> = async () => undefined;
     const service = {
       findById: async (id: number) =>
         LOCALES[id] === undefined ? null : { id, code: LOCALES[id] },
       async delete({ id }: { id: number }) {
         const code = LOCALES[id];
         if (code === undefined) return null;
+        await beforeDeleting();
         removed.push(code);
         for (const uid of LOCALIZED) await db.query(uid).deleteMany({ where: { locale: code } });
         return { id, code };
@@ -1015,7 +1018,49 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
 
     beforeEach(() => {
       removed.length = 0;
+      beforeDeleting = async () => undefined;
     });
+
+    it.runIf(server.client !== "sqlite")(
+      "refuses (409) rather than delete an entry another request adds to the locale meanwhile",
+      async () => {
+        await shelfIn("fr");
+        let reached!: () => void;
+        let release!: () => void;
+        const atDelete = new Promise<void>((done) => (reached = done));
+        const released = new Promise<void>((done) => (release = done));
+        beforeDeleting = async () => {
+          reached();
+          await released;
+        };
+        const deleting = guarded().delete({ id: 2 });
+        const outcome = settle(deleting);
+        await atDelete;
+
+        // Another request's French shelf, and a crate on it, which restricts its delete.
+        const adding = (async () => {
+          const added = (await db
+            .query(SHELF)
+            .create({ data: { documentId: `shelf-${++seq}`, locale: "fr" } })) as { id: number };
+          await create(CRATE, { shelf: added.id });
+          return added.id;
+        })();
+        const added = await after(adding);
+        release();
+
+        if (added === "waiting") {
+          // MySQL's gap locks keep the entry out until the delete is over: it is added after.
+          expect(await outcome).toBe("done");
+          await adding;
+          expect(await count(SHELF)).toBe(1);
+        } else {
+          expect(await refused(deleting)).toMatchObject({ status: 409, message: CHANGED_MESSAGE });
+          expect(await count(SHELF)).toBe(2);
+        }
+        expect(await count(CRATE, { shelf: { locale: "fr" } })).toBe(1);
+      },
+      20_000,
+    );
 
     it("is refused (409) while a crate links to an entry in the locale, deleting nothing", async () => {
       const both = await shelfIn("en", "fr");
