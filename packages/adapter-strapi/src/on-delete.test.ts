@@ -124,6 +124,16 @@ describe("a relation's onDelete, on Strapi", () => {
     await expect(bare).toMatchFileSnapshot("./__golden__/on-delete/no-roles.index.ts.txt");
   });
 
+  it("tells the operator in DEPLOY.md which deletes it covers and which it cannot", async () => {
+    const deploy = file("DEPLOY.md");
+    expect(deploy).toContain("## A relation's onDelete");
+    expect(deploy).toContain("strapi.db.query(uid).delete()");
+    await expect(deploy).toMatchFileSnapshot("./__golden__/on-delete/DEPLOY.md");
+    expect(
+      generated(ownershipBundle, "notes").files.find((f) => f.path === "DEPLOY.md")?.content,
+    ).not.toContain("onDelete");
+  });
+
   it("depends on @strapi/utils, whose HttpError the refusal is", () => {
     const pkg = JSON.parse(file("package.json")) as { dependencies: Record<string, string> };
     expect(pkg.dependencies["@strapi/utils"]).toBe("5.48.0");
