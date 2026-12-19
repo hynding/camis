@@ -35,8 +35,12 @@ registers `src/on-delete/guard.ts` as a document service middleware, which every
 Strapi's document service passes: the content API, the Content Manager's single and bulk deletes,
 account deletion and any code of the project's that calls `strapi.documents(uid).delete()`. It
 also applies the rules into the user when its user service removes an account
-(`DELETE /api/users/me`, `DELETE /api/users/:id`). A protected copy of that extension must keep
-both; one of `src/index.ts` need not do anything.
+(`DELETE /api/users/me`, `DELETE /api/users/:id`). Where a type the rules name keeps locales, the
+i18n extension (`src/extensions/i18n/strapi-server.ts`) applies them to an administrator's delete
+of a locale (Settings > Internationalization), which deletes every entry in it past the document
+service: refused with 409 while a `restrict` links to an entry in it, and cascading where it is a
+document's last locale, all in one transaction. A protected copy of either extension must keep
+what it does; one of `src/index.ts` need not do anything.
 
 Each relation applies in the order the IR declares it, as on the Filament target:
 
@@ -51,13 +55,18 @@ Each relation applies in the order the IR declares it, as on the Filament target
   naming no `documentId`.
 - On PostgreSQL and MySQL the delete locks the entries it removes first (`SELECT ... FOR UPDATE`):
   another request linking an entry to them waits, then fails its foreign key check; one that
-  linked before is waited for and counted. An entry another request adds to the document meanwhile
-  (another locale) is left. Two deletes cascading into each other can deadlock: the one the
+  linked before is waited for and counted. On PostgreSQL the delete's own transaction runs at read
+  committed, whatever the server's default, so what it reads after a lock it waited for is what
+  was committed meanwhile. An entry the document gains while the delete waits (a publish's new
+  version, another locale) starts the delete again; one it gains after is refused with 409 rather
+  than left behind. Two deletes cascading into each other can deadlock: the one the
   database gives up starts again, or answers 409 ("This entry changed while it was being deleted:
   send the delete again.") once Strapi has begun removing its entries or inside a transaction the
   caller opened; send it again. On MySQL a link waiting longer than `innodb_lock_wait_timeout`
   fails with a lock wait timeout instead.
 
-A delete that bypasses both, a query engine call such as `strapi.db.query(uid).delete()`, a
+A delete that bypasses them, a query engine call such as `strapi.db.query(uid).delete()`, a
 plugin doing so, a data transfer import (`strapi import`, `strapi transfer`) or SQL, only unlinks
-the entries that link to the deleted one: delete or relink them first.
+the entries that link to the deleted one: delete or relink them first. So does Strapi itself on
+the first boot after a type stops keeping locales, when it deletes the type's entries in every
+locale but the default: delete those entries through the document service first.

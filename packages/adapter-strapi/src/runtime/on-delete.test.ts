@@ -977,8 +977,12 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
                 rows: { transaction_isolation: string }[];
               }
             ).rows[0]!.transaction_isolation
-          : ((await trx.raw("SELECT @@tx_isolation AS level")) as [{ level: string }[]])[0][0]!
-              .level,
+          : // MySQL 8 names it transaction_isolation, MariaDB before 11.1 tx_isolation.
+            (
+              (await trx.raw(
+                "SHOW SESSION VARIABLES WHERE Variable_name IN ('transaction_isolation', 'tx_isolation')",
+              )) as [{ Value: string }[]]
+            )[0][0]!.Value,
       );
       expect(level.toUpperCase().replace(/[-_]/g, " ")).toBe(server.isolation);
     },

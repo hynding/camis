@@ -81,7 +81,8 @@ jobs:
   on-delete-databases:
     # A relation's restrict and cascade on the Strapi target (#155): the runtime's tests on each
     # server, where its row locks keep another request's link from slipping past a delete and two
-    # deletes cascading into each other end (src/runtime/on-delete.test.ts).
+    # deletes cascading into each other end (src/runtime/on-delete.test.ts), each server at read
+    # committed and at repeatable read.
     name: Strapi onDelete runtime on MySQL and PostgreSQL
     runs-on: ubuntu-latest
     services:
