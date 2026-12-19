@@ -1,9 +1,9 @@
 // A relation's onDelete on Strapi (issue #155), copied into each generated project whose IR states
 // restrict or cascade as src/on-delete/guard.ts. Strapi keeps relations in link tables whose rows go
-// with either entry, so on its own a delete only unlinks what links to the entry. src/index.ts
-// registers guardDeletes as a document service middleware, which every delete through Strapi
-// passes (the content API's core service, the Content Manager's single and bulk deletes, account
-// deletion's documents and code calling strapi.documents()); the users-permissions extension wraps
+// with either entry, so on its own a delete only unlinks what links to the entry. The
+// users-permissions extension registers guardDeletes as a document service middleware, which
+// every delete through Strapi passes (the content API's core service, the Content Manager's single
+// and bulk deletes, account deletion's documents and code calling strapi.documents()), and wraps
 // the user service's remove, which deletes an account through the query engine.
 //
 // What a delete applies, as the Filament target's GuardsDependents does: `restrict` refuses it
@@ -213,7 +213,7 @@ export const onDeleteMiddleware =
     return applyRules(strapi, dependents, ctx.uid, documentId, ctx.params.locale, next);
   };
 
-/** Registers the middleware; src/index.ts calls it in register(), before any delete can run. */
+/** Registers the middleware; users-permissions' register calls it, before any delete can run. */
 export const guardDeletes = (strapi: OnDeleteStrapi, rules: OnDeleteRules): void => {
   strapi.documents.use(onDeleteMiddleware(strapi, rules));
 };

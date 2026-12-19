@@ -38,7 +38,6 @@ import {
   onDeleteDeploy,
   onDeleteFiles,
   strapiOnDeleteGaps,
-  withOnDeleteRegistration,
 } from "./on-delete";
 import {
   componentCategory,
@@ -126,7 +125,6 @@ export const strapiAdapter: GenerateAdapter = {
     );
     const accountDeletion = accountDeletionPlan(doc, ir.roles);
     const onDelete = hasOnDeleteRules(doc);
-    const guardUser = guardsUserRemoval(doc);
     const files: GeneratedFile[] = [
       ...skeletonFiles(options.projectName, {
         cron: (doc.schedules ?? []).length > 0,
@@ -146,8 +144,14 @@ export const strapiAdapter: GenerateAdapter = {
           ),
         ),
       ...doc.components.map((c) => componentFile(c, builtinUsers, uids)),
-      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined || guardUser
-        ? [usersPermissionsExtensionFile(userInverses, accountDeletion.owned, guardUser)]
+      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined || onDelete
+        ? [
+            usersPermissionsExtensionFile(
+              userInverses,
+              accountDeletion.owned,
+              onDelete ? { guardsUser: guardsUserRemoval(doc) } : undefined,
+            ),
+          ]
         : []),
       ...accountDeletion.files,
       ...onDeleteFiles(doc),
@@ -167,7 +171,7 @@ export const strapiAdapter: GenerateAdapter = {
     const withPerm = files.map((f) => {
       if (f.path === "src/index.ts") {
         const index = perm.indexContent ?? f.content;
-        return { ...f, content: onDelete ? withOnDeleteRegistration(index) : index };
+        return { ...f, content: index };
       }
       const controller = controllerPaths.get(f.path);
       return controller === undefined ? f : { ...f, content: controller };

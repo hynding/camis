@@ -256,8 +256,10 @@ describe("a relation's onDelete, on Strapi", () => {
     await expect(extension).toMatchFileSnapshot(
       "./__golden__/on-delete/users-permissions.strapi-server.ts.txt",
     );
-    // With no relation into the user, the extension is as it was.
-    expect(file("src/extensions/users-permissions/strapi-server.ts")).not.toContain("on-delete");
+    // With no relation into the user, the extension registers the middleware alone.
+    expect(file("src/extensions/users-permissions/strapi-server.ts")).not.toContain(
+      "guardedUserService",
+    );
   });
 
   it("reports a locale's delete, which cascades nothing, where the deleted type keeps locales", () => {

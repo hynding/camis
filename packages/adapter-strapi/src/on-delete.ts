@@ -78,28 +78,6 @@ export const onDeleteFiles = (doc: IrDocument): GeneratedFile[] =>
       ]
     : [];
 
-const IMPORTS = `import { guardDeletes } from "./on-delete/guard";
-import onDeleteRules from "./on-delete/rules.json";
-`;
-
-const REGISTER = /^ {2}(?:async )?register\(\) \{\},$/m;
-
-const REGISTERED = `  register({ strapi }: { strapi: any }) {
-    // A relation's restrict and cascade, applied to every delete through the document service.
-    guardDeletes(strapi, onDeleteRules);
-  },`;
-
-/** src/index.ts registering the on-delete middleware; its register() must be the template's. */
-export const withOnDeleteRegistration = (index: string): string => {
-  const found = index.match(new RegExp(REGISTER.source, "gm")) ?? [];
-  if (found.length !== 1)
-    throw new Error(
-      `src/index.ts: expected one empty register() to register the on-delete middleware in, found ${found.length}`,
-    );
-  // Apart from the template's own imports, if any, by a blank line otherwise.
-  return `${IMPORTS}${index.startsWith("import ") ? "" : "\n"}${index.replace(REGISTER, REGISTERED)}`;
-};
-
 const gap = (feature: string, r: RestrictingRelation, message: string): CapabilityGap => ({
   feature,
   location: { contentType: r.holder.name, field: r.field },
@@ -146,11 +124,13 @@ export const onDeleteDeploy = (doc: IrDocument): string | undefined =>
 const ON_DELETE_DEPLOY = `## A relation's onDelete
 
 \`src/on-delete/rules.json\` lists, by the type deleted, each relation that restricts or cascades
-its delete. \`src/index.ts\` registers \`src/on-delete/guard.ts\` as a document service middleware,
-which every delete through Strapi's document service passes: the content API, the Content
-Manager's single and bulk deletes, account deletion and any code of the project's that calls
-\`strapi.documents(uid).delete()\`. The users-permissions extension applies the rules into the user
-when its user service removes an account (\`DELETE /api/users/me\`, \`DELETE /api/users/:id\`).
+its delete. The users-permissions extension (\`src/extensions/users-permissions/strapi-server.ts\`)
+registers \`src/on-delete/guard.ts\` as a document service middleware, which every delete through
+Strapi's document service passes: the content API, the Content Manager's single and bulk deletes,
+account deletion and any code of the project's that calls \`strapi.documents(uid).delete()\`. It
+also applies the rules into the user when its user service removes an account
+(\`DELETE /api/users/me\`, \`DELETE /api/users/:id\`). A protected copy of that extension must keep
+both; one of \`src/index.ts\` need not do anything.
 
 - \`restrict\` refuses the delete with 409 (\`HttpError\`, "This entry cannot be deleted while other
   entries link to it.") while any entry links to what it removes, and deletes nothing.
