@@ -105,6 +105,38 @@ describe("a relation's onDelete, on Strapi", () => {
     );
   });
 
+  it("names each relation by the attribute Strapi keeps it in, and each type by its uid", async () => {
+    // A relation's API name is its attribute's; a type's plural and table name are not its uid.
+    const renamed = shelves();
+    const [shelf, box] = renamed.document.contentTypes;
+    const bundle: IrBundle = {
+      ...renamed,
+      document: {
+        ...renamed.document,
+        contentTypes: [
+          { ...shelf!, names: { plural: "Shelves", collection: "storage_shelves" } },
+          {
+            ...box!,
+            names: { plural: "Boxes", collection: "storage_boxes" },
+            fields: box!.fields.map((f) =>
+              f.name === "shelf" ? { ...f, names: { api: "shelf_ref" } } : f,
+            ),
+          },
+        ],
+      },
+    };
+    const files = generated(bundle, "shelves").files;
+    const schema = JSON.parse(file("src/api/box/content-types/box/schema.json", files)) as {
+      attributes: Record<string, unknown>;
+    };
+    expect(Object.keys(schema.attributes)).toContain("shelf_ref");
+    const rules = file(ON_DELETE_RULES_PATH, files);
+    expect(JSON.parse(rules)).toEqual({
+      "api::shelf.shelf": [{ uid: "api::box.box", field: "shelf_ref", onDelete: "cascade" }],
+    });
+    await expect(rules).toMatchFileSnapshot("./__golden__/on-delete/renamed.rules.json");
+  });
+
   it("copies the runtime that applies them, marked", () => {
     const runtime = file(ON_DELETE_GUARD_PATH);
     expect(runtime.startsWith(TS_MARKER)).toBe(true);
