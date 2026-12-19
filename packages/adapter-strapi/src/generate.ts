@@ -15,7 +15,7 @@ import { normalize } from "@camis/ir-core";
 import type { CapabilityGap, Component, ContentType, IrDocument } from "@camis/ir-schema";
 import { aiFieldContentTypes, aiLifecycleFile, aiProviderFile, hasAiField } from "./ai";
 import { apiFactoryFiles } from "./api-files";
-import { usersPermissionsExtensionFile } from "./extensions";
+import { i18nExtensionFile, usersPermissionsExtensionFile } from "./extensions";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles, routerConfig } from "./hooks/route-hooks";
 import { emitEndpointFiles } from "./hooks/endpoints";
@@ -33,6 +33,7 @@ import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
 import {
+  guardsLocaleDeletion,
   guardsUserRemoval,
   hasOnDeleteRules,
   onDeleteDeploy,
@@ -155,6 +156,7 @@ export const strapiAdapter: GenerateAdapter = {
         : []),
       ...accountDeletion.files,
       ...onDeleteFiles(doc),
+      ...(guardsLocaleDeletion(doc) ? [i18nExtensionFile()] : []),
     ];
     const perm = emitPermissions(doc, ir.roles);
     const controllerPaths = new Map<string, string>(

@@ -90,6 +90,11 @@ interface LinkTable {
   inverseJoinColumn: { name: string };
 }
 
+/** A knex transaction, for the one statement of PostgreSQL's the query builder has no call for. */
+interface Transaction {
+  raw(sql: string): PromiseLike<unknown>;
+}
+
 interface DocumentContext {
   uid: string;
   action: string;
@@ -106,7 +111,7 @@ export interface OnDeleteStrapi {
   db: {
     query(uid: string): Query;
     queryBuilder(uid: string): RowQuery;
-    transaction<T>(work: () => Promise<T>): Promise<T>;
+    transaction<T>(work: (scope: { trx: Transaction }) => Promise<T>): Promise<T>;
     inTransaction(): boolean;
     metadata: { get(uid: string): { attributes: Record<string, unknown> } };
     dialect: { client: string };
@@ -187,7 +192,7 @@ const lockEntries = async (
   uid: string,
   documentId: string,
   locale: unknown,
-): Promise<{ ids: unknown[]; whole: boolean }> => {
+): Promise<{ ids: unknown[]; whole: boolean; locales: string[] | undefined }> => {
   const locales = await deletedLocales(strapi, uid, locale);
   const entries = await locked(
     strapi,
@@ -198,7 +203,7 @@ const lockEntries = async (
   );
   const removed =
     locales === undefined ? entries : entries.filter((e) => locales.includes(String(e.locale)));
-  return { ids: removed.map((e) => e.id), whole: removed.length === entries.length };
+  return { ids: removed.map((e) => e.id), whole: removed.length === entries.length, locales };
 };
 
 /** Refuses the delete while an entry of a restricting relation links to an entry it removes. */
@@ -258,17 +263,65 @@ const cascade = async (
   }
 };
 
-/** Whether the database gave the transaction up over a lock: a deadlock or a lock it waited too long for. */
-const lockConflict = (error: unknown): boolean => {
-  for (let e = error; e instanceof Error; e = (e as { cause?: unknown }).cause) {
-    const { code } = e as { code?: unknown };
-    // PostgreSQL: deadlock, serialization failure, lock not available; MySQL: deadlock, lock wait timeout.
-    if (
-      ["40P01", "40001", "55P03", "ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"].includes(String(code))
-    )
-      return true;
-  }
+/** The code of a delete that found entries of the document it had not locked. */
+const CHANGED_CODE = "CAMIS_ENTRY_CHANGED";
+
+/**
+ * Whether the delete met another transaction: the database gave it up over a lock (PostgreSQL:
+ * deadlock, serialization failure, lock not available; MySQL: deadlock, lock wait timeout), or
+ * the document gained an entry after the delete locked its own.
+ */
+const metAnother = (error: unknown): boolean => {
+  const codes = [
+    "40P01",
+    "40001",
+    "55P03",
+    "ER_LOCK_DEADLOCK",
+    "ER_LOCK_WAIT_TIMEOUT",
+    CHANGED_CODE,
+  ];
+  for (let e = error; e instanceof Error; e = (e as { cause?: unknown }).cause)
+    if (codes.includes(String((e as { code?: unknown }).code))) return true;
   return false;
+};
+
+/**
+ * Entries of the document in the locales a delete names that it did not lock: one another
+ * transaction added (a publish's new version, a new locale) while the delete waited or ran.
+ */
+const unlocked = async (
+  strapi: OnDeleteStrapi,
+  uid: string,
+  documentId: string,
+  locales: string[] | undefined,
+  ids: unknown[],
+): Promise<number> =>
+  (
+    await locked(
+      strapi,
+      strapi.db
+        .queryBuilder(uid)
+        .select(["id"])
+        .where({
+          documentId,
+          id: { $notIn: ids },
+          ...(locales === undefined ? {} : { locale: { $in: locales } }),
+        }),
+    )
+  ).length;
+
+/**
+ * Runs work in a transaction: its own one, on PostgreSQL at read committed whatever the server's
+ * default, so that each read after a lock it waited for sees what was committed meanwhile (at
+ * repeatable read the transaction's snapshot predates the wait); else the one under way.
+ */
+const inTransaction = <T>(strapi: OnDeleteStrapi, work: () => Promise<T>): Promise<T> => {
+  const own = !strapi.db.inTransaction();
+  return strapi.db.transaction(async ({ trx }) => {
+    if (own && strapi.db.dialect.client === "postgres")
+      await trx.raw("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    return work();
+  });
 };
 
 /**
@@ -286,7 +339,7 @@ const applyRules = async <T>(
   removes = true,
 ): Promise<T> => {
   const run = async (reached: Set<string>, removing: { begun: boolean }): Promise<T> => {
-    const { ids, whole } = await lockEntries(strapi, uid, documentId, locale);
+    const { ids, whole, locales } = await lockEntries(strapi, uid, documentId, locale);
     if (whole) reached.add(reachedKey(uid, documentId));
     let cascaded = false;
     for (const d of dependents)
@@ -295,8 +348,14 @@ const applyRules = async <T>(
         await cascade(strapi, d, ids, reached);
         cascaded = true;
       }
+    // An entry the document gained while the delete waited for its locks: start again.
+    if ((await unlocked(strapi, uid, documentId, locales, ids)) > 0)
+      throw Object.assign(new Error(CHANGED_MESSAGE), { code: CHANGED_CODE });
     removing.begun = true;
     const removed = await remove(ids);
+    // One it gained since, past the locks: refuse rather than leave part of it.
+    if (removes && (await unlocked(strapi, uid, documentId, locales, ids)) > 0)
+      throw httpConflict(CHANGED_MESSAGE);
     // A delete's filters narrow which entries Strapi deletes; one that left part of the entry
     // after its dependents went is refused, and the transaction takes the cascade back.
     if (
@@ -309,7 +368,7 @@ const applyRules = async <T>(
   };
   const reached = reachedByDelete.getStore();
   // A delete a cascade reached: a lock conflict goes up to the delete that began it.
-  if (reached !== undefined) return strapi.db.transaction(() => run(reached, { begun: false }));
+  if (reached !== undefined) return inTransaction(strapi, () => run(reached, { begun: false }));
   // Only a delete whose transaction is its own can start it again.
   const own = !strapi.db.inTransaction();
   for (let attempt = 1; ; attempt += 1) {
@@ -317,10 +376,10 @@ const applyRules = async <T>(
     try {
       const fresh = new Set<string>();
       return await reachedByDelete.run(fresh, () =>
-        strapi.db.transaction(() => run(fresh, removing)),
+        inTransaction(strapi, () => run(fresh, removing)),
       );
     } catch (error) {
-      if (!lockConflict(error)) throw error;
+      if (!metAnother(error)) throw error;
       // Strapi's middlewares run once a delete: one under way cannot go through them again.
       if (own && !removing.begun && attempt < ATTEMPTS) {
         await backOff(attempt);
@@ -379,7 +438,7 @@ export const guardedUserService = <S extends { remove(params: Row): Promise<unkn
   return {
     ...service,
     remove: (params: Row) =>
-      strapi.db.transaction(async () => {
+      inTransaction(strapi, async () => {
         const accounts = await locked(
           strapi,
           strapi.db.queryBuilder(USER_UID).select(["documentId"]).where(params),
@@ -398,3 +457,48 @@ export const guardedUserService = <S extends { remove(params: Row): Promise<unkn
       }),
   };
 };
+
+/**
+ * i18n's locales service with its delete guarded: an administrator's delete of a locale
+ * (Settings > Internationalization) deletes every entry in it, of each type with locales, through
+ * the query engine, past the document service. The rules apply first to each document with an
+ * entry in the locale, as to a delete of that locale: restrict refuses (409) while an entry links
+ * to one, and cascade applies where it is the document's last locale; all in one transaction, so
+ * a refusal deletes nothing.
+ */
+export const guardedLocaleService = <
+  S extends {
+    findById(id: number): Promise<{ code?: unknown } | null>;
+    delete(params: { id: number }): Promise<unknown>;
+  },
+>(
+  strapi: OnDeleteStrapi,
+  service: S,
+  rules: OnDeleteRules,
+): S => ({
+  ...service,
+  delete: (params: { id: number }) =>
+    inTransaction(strapi, async () => {
+      const deleted = await service.findById(params.id);
+      if (deleted !== null && deleted !== undefined)
+        for (const [uid, dependents] of Object.entries(rules)) {
+          if (!localized(strapi, uid)) continue;
+          const code = String(deleted.code);
+          const entries = await locked(
+            strapi,
+            strapi.db.queryBuilder(uid).select(["documentId"]).where({ locale: code }),
+          );
+          for (const documentId of new Set(entries.map((e) => String(e.documentId))))
+            await applyRules(
+              strapi,
+              dependents,
+              uid,
+              documentId,
+              code,
+              async () => undefined,
+              false,
+            );
+        }
+      return service.delete(params);
+    }),
+});

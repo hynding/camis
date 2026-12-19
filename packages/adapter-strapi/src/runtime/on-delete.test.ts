@@ -179,7 +179,9 @@ const strapi = {
   db: {
     query: (uid: string) => db.query(uid),
     // Strapi's own query engine calls it with no callback too, through the global strapi.
-    transaction: <T>(work: (scope: { trx: unknown }) => Promise<T>): Promise<T> =>
+    transaction: <T>(
+      work: (scope: { trx: { raw(sql: string): PromiseLike<unknown> } }) => Promise<T>,
+    ): Promise<T> =>
       db.transaction(work as unknown as Parameters<Database["transaction"]>[0]) as Promise<T>,
     inTransaction: () => db.inTransaction(),
     queryBuilder: (uid: string) => db.queryBuilder(uid),

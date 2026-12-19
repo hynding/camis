@@ -61,6 +61,10 @@ export const onDeleteRules = (doc: IrDocument): Record<string, Dependent[]> => {
 /** Whether the project applies any restrict or cascade, and so carries the runtime. */
 export const hasOnDeleteRules = (doc: IrDocument): boolean => restrictingRelations(doc).length > 0;
 
+/** Whether a type the rules name keeps locales, so i18n's extension guards a locale's delete. */
+export const guardsLocaleDeletion = (doc: IrDocument): boolean =>
+  restrictingRelations(doc).some((r) => r.target.options?.localized === true);
+
 /** The users-permissions user's rules, which its extension applies around the user service. */
 export const guardsUserRemoval = (doc: IrDocument): boolean =>
   restrictingRelations(doc).some((r) => r.target.builtin === "user");
