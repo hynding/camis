@@ -470,14 +470,18 @@ export const guardedLocaleService = <
   S extends {
     findById(id: number): Promise<{ code?: unknown } | null>;
     delete(params: { id: number }): Promise<unknown>;
+    count?(params?: Row): Promise<number>;
   },
 >(
   strapi: OnDeleteStrapi,
   service: S,
   rules: OnDeleteRules,
-): S => ({
-  ...service,
-  delete: (params: { id: number }) =>
+): S => {
+  // The delete's transaction, which i18n's own delete sends a metrics event inside of without
+  // waiting for it: the event's count of the locales waits for the transaction to end (and then
+  // runs apart from it), rather than run on it once it has.
+  let deleting: Promise<unknown> = Promise.resolve();
+  const remove = (params: { id: number }) =>
     inTransaction(strapi, async () => {
       const deleted = await service.findById(params.id);
       if (deleted !== null && deleted !== undefined)
@@ -500,5 +504,22 @@ export const guardedLocaleService = <
             );
         }
       return service.delete(params);
-    }),
-});
+    });
+  const { count } = service;
+  return {
+    ...service,
+    delete: (params: { id: number }) => {
+      const removed = remove(params);
+      deleting = removed.catch(() => undefined);
+      return removed;
+    },
+    ...(count === undefined
+      ? {}
+      : {
+          count: async (params?: Row) => {
+            if (strapi.db.inTransaction()) await deleting;
+            return count.call(service, params);
+          },
+        }),
+  };
+};

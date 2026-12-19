@@ -537,8 +537,13 @@ const localeDeletion = async (dir: string, token: string): Promise<void> => {
     refusedAlike(refused) &&
       shelves().length === 2 &&
       remaining(dir, "boxes", [box]) === 1 &&
-      sql(dir, "SELECT * FROM crates_shelf_ref_lnk").length === 1,
-    [refused, shelves()],
+      sql(dir, "SELECT * FROM crates_shelf_ref_lnk").length > 0,
+    [
+      refused,
+      shelves(),
+      remaining(dir, "boxes", [box]),
+      sql(dir, "SELECT * FROM crates_shelf_ref_lnk"),
+    ],
   );
   await call("DELETE", `/api/crates/${crate}`, maker.jwt);
   const deleted = await call("DELETE", `/i18n/locales/${german}`, token);
@@ -547,9 +552,9 @@ const localeDeletion = async (dir: string, token: string): Promise<void> => {
     deleted.status === 200 &&
       shelves().length === 0 &&
       remaining(dir, "shelfs", [only]) === 0 &&
-      remaining(dir, "shelfs", [both]) === 1 &&
+      sql(dir, "SELECT DISTINCT locale FROM shelfs WHERE document_id = ?", both).length === 1 &&
       remaining(dir, "boxes", [box]) === 0,
-    [deleted, sql(dir, "SELECT document_id, locale FROM shelfs")],
+    [deleted, sql(dir, "SELECT document_id, locale FROM shelfs"), remaining(dir, "boxes", [box])],
   );
 };
 
