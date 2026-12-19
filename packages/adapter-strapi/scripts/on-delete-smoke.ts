@@ -36,7 +36,9 @@ const REFUSED = {
 };
 
 // The fixture, with an account's own restrict and cascade (a loan keeps its borrower's account,
-// a badge goes with its holder's), which the Filament target reports as gaps on Laravel's users.
+// a badge goes with its holder's), which the Filament target reports as gaps on Laravel's users,
+// and a shelf with drafts and locales that a box cascades from and a crate restricts, which the
+// Filament target reports as gaps too.
 const bundle: IrBundle = {
   document: {
     ...onDeleteBundle.document,
@@ -52,6 +54,43 @@ const bundle: IrBundle = {
             name: "borrower",
             relationKind: "manyToOne",
             target: "User",
+            onDelete: "restrict",
+          },
+        ],
+      },
+      {
+        name: "Shelf",
+        kind: "collection",
+        names: { plural: "Shelves" },
+        options: { draftPublish: true, localized: true },
+        fields: [{ type: "string", name: "name" }],
+      },
+      {
+        name: "Box",
+        kind: "collection",
+        names: { plural: "Boxes" },
+        fields: [
+          { type: "string", name: "label" },
+          {
+            type: "relation",
+            name: "shelf",
+            relationKind: "manyToOne",
+            target: "Shelf",
+            onDelete: "cascade",
+          },
+        ],
+      },
+      {
+        name: "Crate",
+        kind: "collection",
+        names: { plural: "Crates" },
+        fields: [
+          { type: "string", name: "label" },
+          {
+            type: "relation",
+            name: "shelf",
+            relationKind: "manyToOne",
+            target: "Shelf",
             onDelete: "restrict",
           },
         ],
@@ -80,6 +119,9 @@ const bundle: IrBundle = {
             ...role.grants,
             { contentType: "Loan", actions: ["create", "read", "update", "delete"] },
             { contentType: "Badge", actions: ["create", "read", "update", "delete"] },
+            { contentType: "Shelf", actions: ["create", "read", "update", "delete", "publish"] },
+            { contentType: "Box", actions: ["create", "read", "update", "delete"] },
+            { contentType: "Crate", actions: ["create", "read", "update", "delete"] },
           ],
         }
       : role,
@@ -254,6 +296,7 @@ const contentManager = async (dir: string): Promise<void> => {
   const token = (admin.body as { data?: { token?: string } } | null)?.data?.token;
   check("the first administrator registers", admin.status === 200 && token !== undefined, admin);
   if (token === undefined) return;
+  await versionsAndLocales(dir, token);
   const maker = await account(dir, "editor", "authenticated");
   const cm = (model: string, rest = "") => `/content-manager/collection-types/${model}${rest}`;
 
@@ -372,6 +415,89 @@ const usersDestroy = async (dir: string): Promise<void> => {
   );
 };
 
+/**
+ * A type with drafts and locales: unpublishing removes a version, not the entry, and is not
+ * refused; a locale's delete while another remains refuses as restrict says but cascades nothing
+ * (Strapi unlinks what linked to it); the last locale's delete applies both.
+ */
+const versionsAndLocales = async (dir: string, token: string): Promise<void> => {
+  const maker = await account(dir, "shelver", "authenticated");
+  const french = await call("POST", "/i18n/locales", token, {
+    name: "French (fr)",
+    code: "fr",
+    isDefault: false,
+  });
+  check("the administrator adds French", french.status === 200, french);
+  const shelf = await created("shelves", maker.jwt, { name: "Oak" });
+  const translated = await call("PUT", `/api/shelves/${shelf}?locale=fr`, maker.jwt, {
+    data: { name: "Chêne" },
+  });
+  check("the shelf has a French entry", translated.status === 200, translated);
+  const crate = await created("crates", maker.jwt, { label: "apples", shelf });
+  const box = await created("boxes", maker.jwt, {
+    label: "pears",
+    shelf: { documentId: shelf, locale: "fr" },
+  });
+  const crateLinks = () => sql(dir, "SELECT * FROM crates_shelf_lnk").length;
+  const unpublished = await call(
+    "POST",
+    `/content-manager/collection-types/api::shelf.shelf/${shelf}/actions/unpublish?locale=en`,
+    token,
+    {},
+  );
+  check(
+    "unpublishing the shelf a crate links to is not refused, and the crate keeps its draft's link",
+    unpublished.status === 200 && remaining(dir, "crates", [crate]) === 1 && crateLinks() === 1,
+    [unpublished.status, sql(dir, "SELECT * FROM crates_shelf_lnk")],
+  );
+  const french2 = await call("DELETE", `/api/shelves/${shelf}?locale=fr`, maker.jwt);
+  check(
+    "deleting the French entry while the English one remains deletes no box, which Strapi unlinks",
+    french2.status === 204 &&
+      remaining(dir, "boxes", [box]) === 1 &&
+      sql(dir, "SELECT * FROM boxes_shelf_lnk").length === 0 &&
+      remaining(dir, "shelfs", [shelf]) === 1,
+    [french2, sql(dir, "SELECT id, locale FROM shelfs")],
+  );
+  const refused = await call("DELETE", `/api/shelves/${shelf}`, maker.jwt);
+  check(
+    "deleting the English entry, the last, is refused alike while the crate links to it",
+    refusedAlike(refused) && remaining(dir, "shelfs", [shelf]) === 1,
+    refused,
+  );
+  await call("DELETE", `/api/crates/${crate}`, maker.jwt);
+  const box2 = await created("boxes", maker.jwt, { label: "plums", shelf });
+  const last = await call("DELETE", `/api/shelves/${shelf}`, maker.jwt);
+  check(
+    "the last locale's delete takes the box linked to it",
+    last.status === 204 &&
+      remaining(dir, "shelfs", [shelf]) === 0 &&
+      remaining(dir, "boxes", [box2]) === 0 &&
+      remaining(dir, "boxes", [box]) === 1,
+    [last, sql(dir, "SELECT document_id, label FROM boxes")],
+  );
+};
+
+/** A delete whose filters narrow Strapi's lookup to part of the entry cascades nothing. */
+const narrowedDelete = async (dir: string): Promise<void> => {
+  const maker = await account(dir, "narrower", "authenticated");
+  const property = await created("properties", maker.jwt, { name: "Mill" });
+  const event = await created("events", maker.jwt, { title: "Harvest", property });
+  const narrowed = await call(
+    "DELETE",
+    `/api/properties/${property}?filters[name][$eq]=Barn`,
+    maker.jwt,
+  );
+  check(
+    "a delete whose filters leave the property is refused (400 ValidationError), its event kept",
+    narrowed.status === 400 &&
+      (narrowed.body as { error?: { name?: string } } | null)?.error?.name === "ValidationError" &&
+      remaining(dir, "properties", [property]) === 1 &&
+      remaining(dir, "events", [event]) === 1,
+    narrowed,
+  );
+};
+
 const pollUntilUp = async (timeoutMs: number): Promise<boolean> => {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -421,6 +547,7 @@ try {
     if (!(await pollUntilUp(180_000))) failures.push("Strapi did not answer GET /api/properties");
     else {
       await contentApi(dir);
+      await narrowedDelete(dir);
       await contentManager(dir);
       await accountDeletion(dir);
       await usersDestroy(dir);
