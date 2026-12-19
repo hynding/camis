@@ -1,77 +1,272 @@
+import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { TS_MARKER } from "@camis/adapter-kernel";
+import type { IrBundle } from "@camis/permissions";
 import { strapiAdapter } from "./generate";
+import { onDeleteBundle } from "./__fixtures__/on-delete";
+import { ownershipBundle } from "./__fixtures__/ownership";
+import { ON_DELETE_GUARD_PATH, ON_DELETE_RULES_PATH } from "./on-delete";
 
-// A relation's onDelete (#100). Strapi keeps every relation in a link table whose rows go with
-// either entry, so deleting the linked entry leaves its dependents unlinked: setNull is what Strapi
-// does already. It has no attribute to refuse that delete or to delete the dependents with it, and
-// a document service middleware doing so was judged unsound to generate unverified (a version's
-// row is deleted on publishing and discarding drafts too), so restrict and cascade are errors.
-describe("a relation's onDelete, on Strapi", () => {
-  const result = strapiAdapter.generate(
-    {
-      document: {
-        version: 1,
-        contentTypes: [
-          { name: "Shelf", kind: "collection", fields: [{ type: "string", name: "name" }] },
+// A relation's onDelete (#100, #155). Strapi keeps every relation in a link table whose rows go
+// with either entry, so deleting the linked entry leaves its dependents unlinked: setNull is what
+// Strapi does already. restrict and cascade are applied by the project itself, in a document
+// service middleware every delete through Strapi passes, and in users-permissions' user service,
+// which deletes an account without the document service.
+
+const generated = (bundle: IrBundle, projectName = "properties") =>
+  strapiAdapter.generate(bundle, { projectName });
+const result = generated(onDeleteBundle);
+const file = (path: string, files = result.files): string => {
+  const f = files.find((x) => x.path === path);
+  if (f === undefined) throw new Error(`not generated: ${path}`);
+  return f.content;
+};
+
+const shelves = (
+  options: { localized?: boolean; draftPublish?: boolean } = {},
+  onDelete: "restrict" | "cascade" = "cascade",
+): IrBundle => ({
+  document: {
+    version: 1,
+    contentTypes: [
+      {
+        name: "Shelf",
+        kind: "collection",
+        ...(Object.keys(options).length === 0 ? {} : { options }),
+        fields: [{ type: "string", name: "name" }],
+      },
+      {
+        name: "Box",
+        kind: "collection",
+        fields: [
+          { type: "relation", name: "shelf", relationKind: "manyToOne", target: "Shelf", onDelete },
           {
-            name: "Box",
-            kind: "collection",
-            fields: [
-              {
-                type: "relation",
-                name: "shelf",
-                relationKind: "manyToOne",
-                target: "Shelf",
-                onDelete: "cascade",
-              },
-              {
-                type: "relation",
-                name: "lock",
-                relationKind: "manyToOne",
-                target: "Shelf",
-                onDelete: "restrict",
-              },
-              {
-                type: "relation",
-                name: "label",
-                relationKind: "manyToOne",
-                target: "Shelf",
-                onDelete: "setNull",
-              },
-            ],
+            type: "relation",
+            name: "label",
+            relationKind: "manyToOne",
+            target: "Shelf",
+            onDelete: "setNull",
           },
         ],
-        components: [],
       },
-      roles: [],
-    },
-    { projectName: "shelves" },
-  );
+    ],
+    components: [],
+  },
+  roles: [],
+});
 
+describe("a relation's onDelete, on Strapi", () => {
   it("keeps the relation a plain attribute in its schema", () => {
-    const schema = JSON.parse(
-      result.files.find((f) => f.path === "src/api/box/content-types/box/schema.json")!.content,
-    ) as { attributes: Record<string, unknown> };
-    expect(schema.attributes.label).toEqual({
+    const schema = JSON.parse(file("src/api/event/content-types/event/schema.json")) as {
+      attributes: Record<string, unknown>;
+    };
+    expect(schema.attributes.property).toEqual({
       type: "relation",
       relation: "manyToOne",
-      target: "api::shelf.shelf",
+      target: "api::property.property",
     });
   });
 
-  it("reports restrict and cascade as errors and setNull not at all", () => {
+  it("generates the on-delete fixture with no error gap", () => {
+    expect(result.gaps.gaps.filter((g) => g.severity === "error")).toEqual([]);
+  });
+
+  it("reports for restrict and cascade only the deletes that bypass the document service", () => {
     const gaps = result.gaps.gaps.filter((g) => g.feature === "onDelete");
+    expect(gaps.map((g) => [g.severity, g.location])).toEqual([
+      ["downgrade", { contentType: "Event", field: "property" }],
+      ["downgrade", { contentType: "Contract", field: "property" }],
+      ["downgrade", { contentType: "Task", field: "parent" }],
+      ["downgrade", { contentType: "Task", field: "milestone" }],
+      ["downgrade", { contentType: "Milestone", field: "task" }],
+    ]);
+    expect(gaps[0]!.message).toBe(
+      "\"property\" states onDelete: cascade, which the project applies to every delete through Strapi's document service (its content API, Content Manager and account deletion) and users-permissions' user service; a delete that bypasses both, a query engine call such as strapi.db.query(uid).delete() or a data transfer import, only unlinks the entries that link to it",
+    );
+  });
+
+  it("lists, by the type deleted, the relations that restrict or cascade its delete", async () => {
+    expect(JSON.parse(file(ON_DELETE_RULES_PATH))).toEqual({
+      "api::milestone.milestone": [
+        { uid: "api::task.task", field: "milestone", onDelete: "cascade" },
+      ],
+      "api::property.property": [
+        { uid: "api::event.event", field: "property", onDelete: "cascade" },
+        { uid: "api::contract.contract", field: "property", onDelete: "restrict" },
+      ],
+      "api::task.task": [
+        { uid: "api::task.task", field: "parent", onDelete: "cascade" },
+        { uid: "api::milestone.milestone", field: "task", onDelete: "cascade" },
+      ],
+    });
+    await expect(file(ON_DELETE_RULES_PATH)).toMatchFileSnapshot(
+      "./__golden__/on-delete/rules.json",
+    );
+  });
+
+  it("copies the runtime that applies them, marked", () => {
+    const runtime = file(ON_DELETE_GUARD_PATH);
+    expect(runtime.startsWith(TS_MARKER)).toBe(true);
+    expect(runtime).toContain(
+      readFileSync(new URL("./runtime/on-delete.ts", import.meta.url), "utf8"),
+    );
+  });
+
+  it("registers the document service middleware when Strapi registers the project", async () => {
+    const index = file("src/index.ts");
+    expect(index).toContain('import { guardDeletes } from "./on-delete/guard";');
+    expect(index).toContain('import onDeleteRules from "./on-delete/rules.json";');
+    expect(index).toContain("guardDeletes(strapi, onDeleteRules);");
+    await expect(index).toMatchFileSnapshot("./__golden__/on-delete/index.ts.txt");
+    const bare = file("src/index.ts", generated(shelves()).files);
+    expect(bare).toContain("guardDeletes(strapi, onDeleteRules);");
+    await expect(bare).toMatchFileSnapshot("./__golden__/on-delete/no-roles.index.ts.txt");
+  });
+
+  it("depends on @strapi/utils, whose HttpError the refusal is", () => {
+    const pkg = JSON.parse(file("package.json")) as { dependencies: Record<string, string> };
+    expect(pkg.dependencies["@strapi/utils"]).toBe("5.48.0");
+  });
+
+  it("emits none of it for a project stating no restrict or cascade", () => {
+    const plain = generated(ownershipBundle, "notes");
+    const paths = plain.files.map((f) => f.path);
+    expect(paths).not.toContain(ON_DELETE_RULES_PATH);
+    expect(paths).not.toContain(ON_DELETE_GUARD_PATH);
+    expect(file("src/index.ts", plain.files)).not.toContain("on-delete");
+    expect(
+      (JSON.parse(file("package.json", plain.files)) as { dependencies: Record<string, string> })
+        .dependencies["@strapi/utils"],
+    ).toBeUndefined();
+    const setNull = generated(shelves(), "shelves");
+    expect(setNull.gaps.gaps.filter((g) => g.location.field === "label")).toEqual([]);
+  });
+
+  it("guards users-permissions' removal of an account the IR's relations restrict or cascade from", async () => {
+    const signed: IrBundle = {
+      ...onDeleteBundle,
+      document: {
+        ...onDeleteBundle.document,
+        contentTypes: onDeleteBundle.document.contentTypes.map((ct) =>
+          ct.name === "Contract"
+            ? {
+                ...ct,
+                fields: [
+                  ...ct.fields,
+                  {
+                    type: "relation" as const,
+                    name: "signer",
+                    relationKind: "manyToOne" as const,
+                    target: "User",
+                    onDelete: "restrict" as const,
+                  },
+                ],
+              }
+            : ct,
+        ),
+      },
+    };
+    const files = generated(signed).files;
+    expect(JSON.parse(file(ON_DELETE_RULES_PATH, files))).toMatchObject({
+      "plugin::users-permissions.user": [
+        { uid: "api::contract.contract", field: "signer", onDelete: "restrict" },
+      ],
+    });
+    const extension = file("src/extensions/users-permissions/strapi-server.ts", files);
+    expect(extension).toContain('import { guardedUserService } from "../../on-delete/guard";');
+    expect(extension).toContain(
+      "plugin.services.user = (deps) => guardedUserService(deps.strapi, user(deps), onDeleteRules);",
+    );
+    await expect(extension).toMatchFileSnapshot(
+      "./__golden__/on-delete/users-permissions.strapi-server.ts.txt",
+    );
+    // With no relation into the user, the extension is as it was.
+    expect(file("src/extensions/users-permissions/strapi-server.ts")).not.toContain("on-delete");
+  });
+
+  it("reports a locale's delete, which cascades nothing, where the deleted type keeps locales", () => {
+    const gaps = generated(shelves({ localized: true })).gaps.gaps.filter(
+      (g) => g.feature === "onDeleteLocale",
+    );
     expect(gaps.map((g) => [g.severity, g.location, g.message])).toEqual([
       [
-        "error",
+        "downgrade",
         { contentType: "Box", field: "shelf" },
-        '"shelf" states onDelete: cascade, which Strapi cannot apply: it keeps relations in link tables, so deleting the linked entry only unlinks it',
-      ],
-      [
-        "error",
-        { contentType: "Box", field: "lock" },
-        '"lock" states onDelete: restrict, which Strapi cannot apply: it keeps relations in link tables, so deleting the linked entry only unlinks it',
+        '"shelf" cascades from "Shelf", which keeps an entry per locale: deleting one of its locales while another remains deletes no entry that links to it, and Strapi unlinks those linked to that locale\'s entry',
       ],
     ]);
+    // A restrict refuses a locale's delete as it does the entry's, so it loses nothing.
+    expect(
+      generated(shelves({ localized: true }, "restrict")).gaps.gaps.filter(
+        (g) => g.feature === "onDeleteLocale",
+      ),
+    ).toEqual([]);
+  });
+
+  it("reports unpublishing and discarding a draft, which delete a version and not the entry", () => {
+    const gaps = generated(shelves({ draftPublish: true }, "restrict")).gaps.gaps.filter(
+      (g) => g.feature === "onDeleteVersion",
+    );
+    expect(gaps.map((g) => [g.severity, g.location, g.message])).toEqual([
+      [
+        "downgrade",
+        { contentType: "Box", field: "shelf" },
+        '"Shelf" keeps a draft and a published version: unpublishing it or discarding its draft removes one version, not the entry, so "shelf" (onDelete: restrict) neither refuses it nor deletes an entry, and Strapi unlinks those linked to that version',
+      ],
+    ]);
+  });
+
+  it("regenerates identically", () => {
+    expect(generated(onDeleteBundle)).toEqual(result);
+  });
+
+  it("emits files that compile under the generated project's tsconfig", () => {
+    const sources = new Map<string, string>([
+      [
+        "/project/stubs.d.ts",
+        `declare module "@strapi/utils" { export const errors: { HttpError: { prototype: Error } }; }
+declare module "node:async_hooks" {
+  export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, callback: () => R): R; }
+}
+`,
+      ],
+    ]);
+    // What src/index.ts imports: the roles' files and the on-delete ones.
+    for (const f of result.files)
+      if (f.path === "src/index.ts" || /^src\/(permissions|on-delete)\//.test(f.path))
+        sources.set(`/project/${f.path}`, f.content);
+    const roots = [
+      "/project/stubs.d.ts",
+      "/project/src/index.ts",
+      `/project/${ON_DELETE_GUARD_PATH}`,
+    ];
+    const options: ts.CompilerOptions = {
+      module: ts.ModuleKind.CommonJS,
+      moduleResolution: ts.ModuleResolutionKind.Node10,
+      target: ts.ScriptTarget.ES2019,
+      lib: ["lib.es2020.d.ts"],
+      strict: false,
+      noImplicitThis: true,
+      esModuleInterop: true,
+      resolveJsonModule: true,
+      skipLibCheck: true,
+      noEmit: true,
+      types: [],
+    };
+    const host = ts.createCompilerHost(options);
+    const read = host.readFile.bind(host);
+    host.readFile = (name) => sources.get(name) ?? read(name);
+    host.fileExists = (name) => sources.has(name) || ts.sys.fileExists(name);
+    host.directoryExists = (name) =>
+      [...sources.keys()].some((path) => path.startsWith(`${name}/`)) ||
+      ts.sys.directoryExists(name);
+    const program = ts.createProgram(roots, options, host);
+    const messages = ts
+      .getPreEmitDiagnostics(program)
+      .map(
+        (d) => `${d.file?.fileName ?? ""}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`,
+      );
+    expect(messages).toEqual([]);
   });
 });
