@@ -131,7 +131,11 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   guards an administrator's delete of a locale, which deletes every entry in it through the query
   engine (409 while a `restrict` links to one; `cascade` where it is a document's last locale; one
   transaction; an entry another request adds to the locale meanwhile refuses it with 409, rolled
-  back, the extension counting what i18n's delete removes through Strapi's database lifecycles). Each relation applies in the order it is declared, as on Filament (a
+  back, the extension counting what i18n's delete removes through Strapi's database lifecycles,
+  which Strapi's data transfer disables for the whole process while a remote transfer, a push or a
+  pull, holds its websocket open: a transfer token's holder can make a locale's delete skip the
+  check meanwhile, which the content API and Content Manager cannot; do not delete a locale during
+  a transfer, and issue no transfer token not needed). Each relation applies in the order it is declared, as on Filament (a
   cascade first may take an entry a later restrict would have counted). `restrict` refuses with 409
   and the Filament target's body (`HttpError`, "This entry cannot be deleted while other entries
   link to it.", nothing deleted) while any version or locale of an entry links to what the delete

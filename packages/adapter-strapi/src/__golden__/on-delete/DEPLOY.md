@@ -43,8 +43,13 @@ document's last locale, all in one transaction. An entry another request adds to
 the rules are applied refuses the delete with 409 ("This entry changed while it was being deleted:
 send the delete again."), nothing deleted, as i18n would delete it without them: the extension
 counts what i18n's delete of each such type removes against the entries the rules were applied to,
-through Strapi's database lifecycles, so a project or plugin that disables them for the delete
-turns the check off. A protected copy of either extension must keep
+through Strapi's database lifecycles, so code that disables them turns the check off. Strapi's own
+data transfer does, for the whole process, while a remote transfer's websocket is open
+(`/admin/transfer/runner/push` or `/admin/transfer/runner/pull`: a pull from this server as well as
+a push to it). The project enables transfer tokens (`TRANSFER_TOKEN_SALT`), so whoever holds one
+can make a locale's delete run without the check during a transfer; the content API and the
+Content Manager cannot. Do not delete a locale while a transfer runs, and issue no transfer token
+that is not needed. A protected copy of either extension must keep
 what it does; one of `src/index.ts` need not do anything.
 
 Each relation applies in the order the IR declares it, as on the Filament target:

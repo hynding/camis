@@ -5092,7 +5092,14 @@ Strapi unlinks and leaves orphans.
   i18n's deleteMany of a type the rules name removes any other number of rows than that last pass
   locked. Locking the locale's row in `i18n_locale` would not do: Strapi creates an entry without
   reading that row, let alone with a lock. The check rests on lifecycles running, which Strapi
-  lets code disable (`strapi.db.lifecycles.disable()`, as data transfer does while it restores).
+  lets code disable (`strapi.db.lifecycles.disable()`, a flag for the whole process). Strapi
+  5.48's data transfer does: its local providers in the CLI's own process while `strapi import`/`export` runs, and
+  `handleWSUpgrade` (`@strapi/data-transfer`) once a remote transfer's websocket opens, for push
+  and pull alike, until it closes. The routes need a transfer token of that scope, which generated
+  projects enable (`TRANSFER_TOKEN_SALT`), so a token's holder can make a locale's delete run
+  unchecked during a transfer; the content API and Content Manager cannot turn lifecycles off.
+  DEPLOY.md advises against deleting a locale during a transfer and against unneeded transfer
+  tokens.
   i18n sends a metrics event inside its delete
   without waiting for it; the wrapped service's `count` waits for the delete's transaction, which
   it would otherwise run on once committed (an unhandled rejection that stops the server).
