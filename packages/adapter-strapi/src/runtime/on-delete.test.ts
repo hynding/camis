@@ -832,6 +832,31 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await count(EVENT, { documentId: event })).toBe(0);
     }, 20_000);
 
+    it("leaves an entry of the document another request adds meanwhile, as if added after", async () => {
+      const shelf = `shelf-${++seq}`;
+      await db.query(SHELF).create({ data: { documentId: shelf, locale: "en" } });
+      await create(BOX, { shelf: await entry(SHELF, shelf, "en") });
+      const hold = holdDelete(SHELF);
+      const deleting = settle(strapi.documents(SHELF).delete({ documentId: shelf, locale: "*" }));
+      await hold.reached;
+
+      // Its German entry, and a crate on it, which restricts its delete.
+      const adding = (async () => {
+        const german = (await db
+          .query(SHELF)
+          .create({ data: { documentId: shelf, locale: "de" } })) as { id: number };
+        await create(CRATE, { shelf: german.id });
+      })();
+      await after(adding);
+      hold.release();
+
+      expect(await deleting).toBe("done");
+      await adding;
+      expect((await db.query(SHELF).findMany({})).map((e) => e.locale)).toEqual(["de"]);
+      expect(await count(CRATE, { shelf: { locale: "de" } })).toBe(1);
+      expect(await count(BOX)).toBe(0);
+    }, 20_000);
+
     it("finishes two deletes that cascade into each other, neither hanging nor failing", async () => {
       const first = await create(TASK);
       const second = await create(TASK, { parent: await entry(TASK, first) });
