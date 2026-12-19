@@ -170,7 +170,9 @@ const strapi = {
         },
       };
     },
-    transaction: <T>(work: () => Promise<T>): Promise<T> => db.transaction(work),
+    // Strapi's own query engine calls it with no callback too, through the global strapi.
+    transaction: <T>(work: () => Promise<T>): Promise<T> =>
+      db.transaction(work as unknown as Parameters<Database["transaction"]>[0]) as Promise<T>,
   },
   documents,
   getModel,

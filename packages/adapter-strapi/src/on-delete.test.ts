@@ -226,6 +226,7 @@ describe("a relation's onDelete, on Strapi", () => {
       [
         "/project/stubs.d.ts",
         `declare module "@strapi/utils" { export const errors: { HttpError: { prototype: Error } }; }
+declare const process: { env: Record<string, string | undefined> };
 declare module "node:async_hooks" {
   export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, callback: () => R): R; }
 }
