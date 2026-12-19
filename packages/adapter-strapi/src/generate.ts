@@ -32,7 +32,13 @@ import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
-import { strapiOnDeleteGaps } from "./on-delete";
+import {
+  guardsUserRemoval,
+  hasOnDeleteRules,
+  onDeleteFiles,
+  strapiOnDeleteGaps,
+  withOnDeleteRegistration,
+} from "./on-delete";
 import {
   componentCategory,
   componentSchema,
@@ -118,11 +124,14 @@ export const strapiAdapter: GenerateAdapter = {
       {},
     );
     const accountDeletion = accountDeletionPlan(doc, ir.roles);
+    const onDelete = hasOnDeleteRules(doc);
+    const guardUser = guardsUserRemoval(doc);
     const files: GeneratedFile[] = [
       ...skeletonFiles(options.projectName, {
         cron: (doc.schedules ?? []).length > 0,
         plugins: fieldPlugins(doc),
         endpointGuards: endpointGuardMiddlewares(doc),
+        utils: onDelete,
       }),
       ...doc.contentTypes
         .filter((ct) => ct.builtin === undefined)
@@ -136,10 +145,11 @@ export const strapiAdapter: GenerateAdapter = {
           ),
         ),
       ...doc.components.map((c) => componentFile(c, builtinUsers, uids)),
-      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined
-        ? [usersPermissionsExtensionFile(userInverses, accountDeletion.owned)]
+      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined || guardUser
+        ? [usersPermissionsExtensionFile(userInverses, accountDeletion.owned, guardUser)]
         : []),
       ...accountDeletion.files,
+      ...onDeleteFiles(doc),
     ];
     const perm = emitPermissions(doc, ir.roles);
     const controllerPaths = new Map<string, string>(
@@ -154,8 +164,10 @@ export const strapiAdapter: GenerateAdapter = {
         }),
     );
     const withPerm = files.map((f) => {
-      if (f.path === "src/index.ts" && perm.indexContent !== undefined)
-        return { ...f, content: perm.indexContent };
+      if (f.path === "src/index.ts") {
+        const index = perm.indexContent ?? f.content;
+        return { ...f, content: onDelete ? withOnDeleteRegistration(index) : index };
+      }
       const controller = controllerPaths.get(f.path);
       return controller === undefined ? f : { ...f, content: controller };
     });

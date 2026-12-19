@@ -1,0 +1,10 @@
+import { guardDeletes } from "./on-delete/guard";
+import onDeleteRules from "./on-delete/rules.json";
+
+export default {
+  register({ strapi }: { strapi: any }) {
+    // A relation's restrict and cascade, applied to every delete through the document service.
+    guardDeletes(strapi, onDeleteRules);
+  },
+  bootstrap() {},
+};

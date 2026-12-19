@@ -23,7 +23,8 @@ export interface Dependent {
   uid: string;
   /** The relation's attribute. */
   field: string;
-  onDelete: "restrict" | "cascade";
+  /** "restrict" or "cascade"; a string, as src/on-delete/rules.json is read. */
+  onDelete: string;
 }
 
 /** The type deleted's uid → the relations into it that restrict or cascade its delete. */

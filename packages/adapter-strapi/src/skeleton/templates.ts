@@ -4,8 +4,15 @@
 
 const STRAPI_VERSION = "5.48.0";
 
-/** `plugins` names the Strapi plugins the project's fields need beyond users-permissions. */
-export const packageJson = (projectName: string, plugins: readonly string[] = []): string =>
+/**
+ * `plugins` names the Strapi plugins the project's fields need beyond users-permissions; `utils`,
+ * whether its own code imports @strapi/utils (the on-delete runtime's HttpError).
+ */
+export const packageJson = (
+  projectName: string,
+  plugins: readonly string[] = [],
+  utils = false,
+): string =>
   JSON.stringify(
     {
       name: projectName,
@@ -22,6 +29,7 @@ export const packageJson = (projectName: string, plugins: readonly string[] = []
         ...Object.fromEntries(plugins.map((p) => [`@strapi/plugin-${p}`, STRAPI_VERSION])),
         "@strapi/plugin-users-permissions": STRAPI_VERSION,
         "@strapi/strapi": STRAPI_VERSION,
+        ...(utils ? { "@strapi/utils": STRAPI_VERSION } : {}),
         "better-sqlite3": "^12.10.0",
         react: "^18.0.0",
         "react-dom": "^18.0.0",
