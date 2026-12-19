@@ -302,6 +302,21 @@ describe("restrict", () => {
     expect(await count(EVENT)).toBe(2);
   });
 
+  it("rolls back the dependents a cascade deleted before a later one was refused", async () => {
+    const property = await create(PROPERTY);
+    const target = await entry(PROPERTY, property);
+    // The first event is deleted first (read by id); the second's ticket refuses it.
+    await create(EVENT, { property: target });
+    const refusing = await create(EVENT, { property: target });
+    await create(TICKET, { event: await entry(EVENT, refusing) });
+
+    expect(
+      await refused(strapi.documents(PROPERTY).delete({ documentId: property })),
+    ).toMatchObject({ status: 409 });
+    expect(await count(EVENT)).toBe(4);
+    expect(await count(PROPERTY)).toBe(2);
+  });
+
   it("lets the entry go once nothing links to it", async () => {
     const property = await create(PROPERTY);
     const contract = await create(CONTRACT, { property: await entry(PROPERTY, property) });
