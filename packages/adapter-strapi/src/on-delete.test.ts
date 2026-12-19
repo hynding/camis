@@ -76,7 +76,7 @@ describe("a relation's onDelete, on Strapi", () => {
     expect(result.gaps.gaps.filter((g) => g.severity === "error")).toEqual([]);
   });
 
-  it("reports for restrict and cascade only the deletes that bypass the document service", () => {
+  it("reports for restrict and cascade only the deletes that bypass the document service and the services it guards", () => {
     const gaps = result.gaps.gaps.filter((g) => g.feature === "onDelete");
     expect(gaps.map((g) => [g.severity, g.location])).toEqual([
       ["downgrade", { contentType: "Event", field: "property" }],
@@ -87,7 +87,7 @@ describe("a relation's onDelete, on Strapi", () => {
       ["downgrade", { contentType: "Milestone", field: "task" }],
     ]);
     expect(gaps[0]!.message).toBe(
-      "\"property\" states onDelete: cascade, which the project applies to every delete through Strapi's document service (its content API, Content Manager and account deletion) and users-permissions' user service; a delete that bypasses both, a query engine call such as strapi.db.query(uid).delete() or a data transfer import, only unlinks the entries that link to it",
+      "\"property\" states onDelete: cascade, which the project applies to every delete through Strapi's document service (its content API, Content Manager and account deletion), users-permissions' user service and i18n's delete of a locale; a delete that bypasses them only unlinks the entries that link to it: a query engine call such as strapi.db.query(uid).delete(), a data transfer import (strapi import, strapi transfer), SQL, and Strapi's own removal, on the boot after a type stops keeping locales, of its entries in locales other than the default",
     );
   });
 
