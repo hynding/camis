@@ -11,6 +11,7 @@ import {
   NO_DOCUMENT_MESSAGE,
   PARTIAL_DELETE_MESSAGE,
   guardDeletes,
+  guardedLocaleService,
   guardedUserService,
   type OnDeleteRules,
 } from "./on-delete";
@@ -304,13 +305,49 @@ const refused = async (work: Promise<unknown>): Promise<unknown> => {
   throw new Error("the delete was not refused");
 };
 
-type Server = { name: string; client: "sqlite" | "postgres" | "mysql"; url: string | undefined };
+type Server = {
+  name: string;
+  client: "sqlite" | "postgres" | "mysql";
+  url: string | undefined;
+  /** The isolation level every transaction runs at, where not the server's default. */
+  isolation?: "READ COMMITTED" | "REPEATABLE READ";
+};
 
+// PostgreSQL defaults to read committed, MySQL to repeatable read: each runs at both.
 const SERVERS: Server[] = [
   { name: "SQLite", client: "sqlite", url: "" },
   { name: "PostgreSQL", client: "postgres", url: process.env.CAMIS_TEST_POSTGRES_URL },
+  {
+    name: "PostgreSQL, repeatable read",
+    client: "postgres",
+    url: process.env.CAMIS_TEST_POSTGRES_URL,
+    isolation: "REPEATABLE READ",
+  },
   { name: "MySQL", client: "mysql", url: process.env.CAMIS_TEST_MYSQL_URL },
+  {
+    name: "MySQL, read committed",
+    client: "mysql",
+    url: process.env.CAMIS_TEST_MYSQL_URL,
+    isolation: "READ COMMITTED",
+  },
 ];
+
+/** Each new connection set to the server's isolation level, as a deployment may configure it. */
+const isolated = ({ client, isolation }: Server) =>
+  isolation === undefined
+    ? {}
+    : {
+        afterCreate: (
+          connection: { query(sql: string, done: (error: Error | null) => void): void },
+          done: (error: Error | null, connection: unknown) => void,
+        ) =>
+          connection.query(
+            client === "postgres"
+              ? `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${isolation}`
+              : `SET SESSION TRANSACTION ISOLATION LEVEL ${isolation}`,
+            (error) => done(error, connection),
+          ),
+      };
 
 const quiet = () => undefined;
 
@@ -327,7 +364,8 @@ const serverConnection = (url: string) => {
 };
 
 /** A database over the server, its tables made (or brought up to date) from the models. */
-const open = async ({ client, url }: Server, directory: string): Promise<Database> => {
+const open = async (server: Server, directory: string): Promise<Database> => {
+  const { client, url } = server;
   const database = new Database({
     connection:
       client === "sqlite"
@@ -336,7 +374,11 @@ const open = async ({ client, url }: Server, directory: string): Promise<Databas
             connection: { filename: join(directory, "on-delete.db") },
             useNullAsDefault: true,
           }
-        : { client, connection: serverConnection(url!), pool: { min: 0, max: 10 } },
+        : {
+            client,
+            connection: serverConnection(url!),
+            pool: { min: 0, max: 10, ...isolated(server) },
+          },
     settings: { runMigrations: false, migrations: { dir: directory } },
     logger: { info: quiet, warn: quiet, debug: quiet, error: quiet },
   } as ConstructorParameters<typeof Database>[0]);
@@ -832,12 +874,13 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await count(EVENT, { documentId: event })).toBe(0);
     }, 20_000);
 
-    it("leaves an entry of the document another request adds meanwhile, as if added after", async () => {
+    it("refuses rather than leave part of the document another request adds meanwhile", async () => {
       const shelf = `shelf-${++seq}`;
       await db.query(SHELF).create({ data: { documentId: shelf, locale: "en" } });
       await create(BOX, { shelf: await entry(SHELF, shelf, "en") });
       const hold = holdDelete(SHELF);
-      const deleting = settle(strapi.documents(SHELF).delete({ documentId: shelf, locale: "*" }));
+      const deleting = strapi.documents(SHELF).delete({ documentId: shelf, locale: "*" });
+      const outcome = settle(deleting);
       await hold.reached;
 
       // Its German entry, and a crate on it, which restricts its delete.
@@ -847,15 +890,60 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
           .create({ data: { documentId: shelf, locale: "de" } })) as { id: number };
         await create(CRATE, { shelf: german.id });
       })();
-      await after(adding);
+      const added = await after(adding);
       hold.release();
 
-      expect(await deleting).toBe("done");
-      await adding;
-      expect((await db.query(SHELF).findMany({})).map((e) => e.locale)).toEqual(["de"]);
+      if (added === "waiting") {
+        // MySQL's locks keep the entry out until the delete is over: it is added after.
+        expect(await outcome).toBe("done");
+        await adding;
+        expect((await db.query(SHELF).findMany({})).map((e) => e.locale)).toEqual(["de"]);
+        expect(await count(BOX)).toBe(0);
+      } else {
+        expect(await refused(deleting)).toMatchObject({ status: 409, message: CHANGED_MESSAGE });
+        const locales = (await db.query(SHELF).findMany({})).map((e) => e.locale);
+        expect(locales.sort()).toEqual(["de", "en"]);
+        expect(await count(BOX, { shelf: { locale: "en" } })).toBe(1);
+      }
       expect(await count(CRATE, { shelf: { locale: "de" } })).toBe(1);
-      expect(await count(BOX)).toBe(0);
     }, 20_000);
+
+    it.each([
+      ["refuses it", true],
+      ["deletes it whole", false],
+    ])(
+      "%s when a publish commits while the delete waits, a contract linking its new version or not",
+      async (_, linked) => {
+        // The publish replaces the published entry with a new one, in a transaction of its own.
+        const property = await create(PROPERTY);
+        const published = (await db.query(PROPERTY).findOne({
+          where: { documentId: property, publishedAt: { $notNull: true } },
+        })) as { id: number };
+        const contract = await entry(CONTRACT, await create(CONTRACT));
+        const publish = await db.connection.transaction();
+        await publish("properties").where({ id: published.id }).del();
+        await publish("properties").insert({ document_id: property, published_at: new Date() });
+        const [fresh] = (await publish("properties")
+          .where({ document_id: property })
+          .whereNotNull("published_at")
+          .select("id")) as { id: number }[];
+        if (linked) await link(CONTRACT, "property", contract, fresh!.id, publish);
+
+        const deleting = strapi.documents(PROPERTY).delete({ documentId: property });
+        const outcome = settle(deleting);
+        expect(await after(outcome)).toBe("waiting");
+        await publish.commit();
+
+        if (linked) {
+          expect(await refused(deleting)).toMatchObject({ status: 409, message: CONFLICT_MESSAGE });
+          expect(await count(PROPERTY, { documentId: property })).toBe(2);
+        } else {
+          expect(await outcome).toBe("done");
+          expect(await count(PROPERTY, { documentId: property })).toBe(0);
+        }
+      },
+      20_000,
+    );
 
     it("finishes two deletes that cascade into each other, neither hanging nor failing", async () => {
       const first = await create(TASK);
@@ -875,6 +963,102 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       }
       expect(await count(TASK)).toBe(0);
     }, 20_000);
+  });
+
+  it.runIf(server.isolation !== undefined)(
+    "runs every transaction at the isolation level asked",
+    async () => {
+      const level = await db.transaction(async ({ trx }) =>
+        server.client === "postgres"
+          ? (
+              (await trx.raw("SHOW transaction_isolation")) as {
+                rows: { transaction_isolation: string }[];
+              }
+            ).rows[0]!.transaction_isolation
+          : ((await trx.raw("SELECT @@tx_isolation AS level")) as [{ level: string }[]])[0][0]!
+              .level,
+      );
+      expect(level.toUpperCase().replace(/[-_]/g, " ")).toBe(server.isolation);
+    },
+  );
+
+  describe("i18n's delete of a locale", () => {
+    // i18n's locales service, as Strapi 5.48's: its delete removes every entry of the locale of
+    // each localized type through the query engine, then the locale.
+    const LOCALES: Record<number, string> = { 1: "en", 2: "fr" };
+    const removed: string[] = [];
+    const service = {
+      findById: async (id: number) =>
+        LOCALES[id] === undefined ? null : { id, code: LOCALES[id] },
+      async delete({ id }: { id: number }) {
+        const code = LOCALES[id];
+        if (code === undefined) return null;
+        removed.push(code);
+        for (const uid of LOCALIZED) await db.query(uid).deleteMany({ where: { locale: code } });
+        return { id, code };
+      },
+      getDefaultLocale: async () => "en",
+    };
+    const guarded = () => guardedLocaleService(strapi, service, RULES);
+    const shelfIn = async (...locales: string[]): Promise<string> => {
+      const shelf = `shelf-${++seq}`;
+      for (const locale of locales)
+        await db.query(SHELF).create({ data: { documentId: shelf, locale } });
+      return shelf;
+    };
+
+    beforeEach(() => {
+      removed.length = 0;
+    });
+
+    it("is refused (409) while a crate links to an entry in the locale, deleting nothing", async () => {
+      const both = await shelfIn("en", "fr");
+      const french = await shelfIn("fr");
+      await create(CRATE, { shelf: await entry(SHELF, both, "fr") });
+      await create(BOX, { shelf: await entry(SHELF, french, "fr") });
+
+      expect(await refused(guarded().delete({ id: 2 }))).toMatchObject({
+        status: 409,
+        message: CONFLICT_MESSAGE,
+      });
+      expect(removed).toEqual([]);
+      expect(await count(SHELF)).toBe(3);
+      expect(await count(BOX)).toBe(1);
+    });
+
+    it("deletes what cascades from an entry whose last locale it is, and no more", async () => {
+      const both = await shelfIn("en", "fr");
+      const french = await shelfIn("fr");
+      const kept = await create(BOX, { shelf: await entry(SHELF, both, "fr") });
+      await create(BOX, { shelf: await entry(SHELF, french, "fr") });
+      await create(CRATE, { shelf: await entry(SHELF, both, "en") });
+
+      await guarded().delete({ id: 2 });
+
+      expect(removed).toEqual(["fr"]);
+      expect((await db.query(SHELF).findMany({})).map((e) => [e.documentId, e.locale])).toEqual([
+        [both, "en"],
+      ]);
+      // The box on the French entry of a shelf still in English is Strapi's to unlink.
+      expect((await db.query(BOX).findMany({})).map((b) => b.documentId)).toEqual([kept]);
+    });
+
+    it("rolls back what it cascaded when a later entry of the locale refuses", async () => {
+      const french = await shelfIn("fr");
+      await create(BOX, { shelf: await entry(SHELF, french, "fr") });
+      const both = await shelfIn("en", "fr");
+      await create(CRATE, { shelf: await entry(SHELF, both, "fr") });
+
+      expect(await refused(guarded().delete({ id: 2 }))).toMatchObject({ status: 409 });
+      expect(await count(SHELF)).toBe(3);
+      expect(await count(BOX)).toBe(1);
+    });
+
+    it("keeps the service's other methods, and a locale it does not know to the service", async () => {
+      expect(await guarded().getDefaultLocale()).toBe("en");
+      expect(await guarded().delete({ id: 9 })).toBeNull();
+      expect(removed).toEqual([]);
+    });
   });
 
   describe("users-permissions' removal of an account", () => {

@@ -319,6 +319,7 @@ const contentManager = async (dir: string): Promise<void> => {
   check("the first administrator registers", admin.status === 200 && token !== undefined, admin);
   if (token === undefined) return;
   await versionsAndLocales(dir, token);
+  await localeDeletion(dir, token);
   const maker = await account(dir, "editor", "authenticated");
   const cm = (model: string, rest = "") => `/content-manager/collection-types/${model}${rest}`;
 
@@ -497,6 +498,56 @@ const versionsAndLocales = async (dir: string, token: string): Promise<void> => 
       remaining(dir, "boxes", [box2]) === 0 &&
       remaining(dir, "boxes", [box]) === 1,
     [last, sql(dir, "SELECT document_id, label FROM boxes")],
+  );
+};
+
+/**
+ * An administrator's delete of a locale (Settings > Internationalization) deletes every entry in
+ * it through the query engine: i18n's extension applies the rules first, in one transaction.
+ */
+const localeDeletion = async (dir: string, token: string): Promise<void> => {
+  const maker = await account(dir, "translator", "authenticated");
+  const added = await call("POST", "/i18n/locales", token, {
+    name: "German (de)",
+    code: "de",
+    isDefault: false,
+  });
+  const german = (added.body as { id?: number } | null)?.id;
+  check("the administrator adds German", added.status === 200 && german !== undefined, added);
+  // A shelf in English and German whose German entry a crate restricts, and one only in German
+  // that a box cascades from.
+  const both = await created("shelves", maker.jwt, { name: "Birch" });
+  await call("PUT", `/api/shelves/${both}?locale=de`, maker.jwt, { data: { name: "Birke" } });
+  const only = await created("shelves?locale=de", maker.jwt, { name: "Ulme" });
+  const crate = await created("crates", maker.jwt, {
+    label: "figs",
+    shelf_ref: { documentId: both, locale: "de" },
+  });
+  const box = await created("boxes", maker.jwt, {
+    label: "dates",
+    shelf_box: { documentId: only, locale: "de" },
+  });
+  const shelves = () => sql(dir, "SELECT document_id, locale FROM shelfs WHERE locale = 'de'");
+
+  const refused = await call("DELETE", `/i18n/locales/${german}`, token);
+  check(
+    "deleting the German locale is refused alike while a crate links to an entry in it",
+    refusedAlike(refused) &&
+      shelves().length === 2 &&
+      remaining(dir, "boxes", [box]) === 1 &&
+      sql(dir, "SELECT * FROM crates_shelf_ref_lnk").length === 1,
+    [refused, shelves()],
+  );
+  await call("DELETE", `/api/crates/${crate}`, maker.jwt);
+  const deleted = await call("DELETE", `/i18n/locales/${german}`, token);
+  check(
+    "then it goes, with the shelf it was the last locale of and the box that cascades from it",
+    deleted.status === 200 &&
+      shelves().length === 0 &&
+      remaining(dir, "shelfs", [only]) === 0 &&
+      remaining(dir, "shelfs", [both]) === 1 &&
+      remaining(dir, "boxes", [box]) === 0,
+    [deleted, sql(dir, "SELECT document_id, locale FROM shelfs")],
   );
 };
 

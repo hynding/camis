@@ -9,7 +9,7 @@ import { strapiAdapter } from "./generate";
 import { onDeleteBundle } from "./__fixtures__/on-delete";
 import { ownershipBundle } from "./__fixtures__/ownership";
 import { ON_DELETE_GUARD_PATH, ON_DELETE_RULES_PATH } from "./on-delete";
-import { USERS_PERMISSIONS_EXTENSION_PATH } from "./extensions";
+import { I18N_EXTENSION_PATH, USERS_PERMISSIONS_EXTENSION_PATH } from "./extensions";
 import { SRC_INDEX_TS } from "./skeleton/templates";
 
 // A relation's onDelete (#100, #155). Strapi keeps every relation in a link table whose rows go
@@ -300,11 +300,25 @@ describe("a relation's onDelete, on Strapi", () => {
     expect(generated(onDeleteBundle)).toEqual(result);
   });
 
+  it("guards i18n's delete of a locale where a type the rules name keeps locales", async () => {
+    const files = generated(shelves({ localized: true })).files;
+    const extension = file(I18N_EXTENSION_PATH, files);
+    expect(extension).toContain('import { guardedLocaleService } from "../../on-delete/guard";');
+    expect(extension).toContain(
+      "plugin.services.locales = (deps) => guardedLocaleService(deps.strapi, locales(deps), onDeleteRules);",
+    );
+    await expect(extension).toMatchFileSnapshot("./__golden__/on-delete/i18n.strapi-server.ts.txt");
+    // No type the rules name keeps locales: i18n is left as it is.
+    expect(result.files.map((f) => f.path)).not.toContain(I18N_EXTENSION_PATH);
+  });
+
   it("emits files that compile under the generated project's tsconfig", () => {
-    const sources = new Map<string, string>([
-      [
-        "/project/stubs.d.ts",
-        `declare module "@strapi/utils" {
+    expect(compileErrors(result.files)).toEqual([]);
+    expect(compileErrors(generated(shelves({ localized: true })).files)).toEqual([]);
+  });
+});
+
+const STUBS = `declare module "@strapi/utils" {
   export const errors: { HttpError: { prototype: Error }; ValidationError: new (message: string) => Error };
 }
 declare const process: { env: Record<string, string | undefined> };
@@ -313,50 +327,48 @@ declare class Buffer { static concat(chunks: Buffer[]): Buffer; readonly length:
 declare module "node:async_hooks" {
   export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, callback: () => R): R; }
 }
-`,
-      ],
-    ]);
-    // What src/index.ts and the users-permissions extension import: the roles' files and the
-    // on-delete ones.
-    for (const f of result.files)
-      if (
-        f.path === "src/index.ts" ||
-        f.path === USERS_PERMISSIONS_EXTENSION_PATH ||
-        /^src\/(permissions|on-delete)\//.test(f.path)
-      )
-        sources.set(`/project/${f.path}`, f.content);
-    const roots = [
-      "/project/stubs.d.ts",
-      "/project/src/index.ts",
-      `/project/${USERS_PERMISSIONS_EXTENSION_PATH}`,
-      `/project/${ON_DELETE_GUARD_PATH}`,
-    ];
-    const options: ts.CompilerOptions = {
-      module: ts.ModuleKind.CommonJS,
-      moduleResolution: ts.ModuleResolutionKind.Node10,
-      target: ts.ScriptTarget.ES2019,
-      lib: ["lib.es2020.d.ts"],
-      strict: false,
-      noImplicitThis: true,
-      esModuleInterop: true,
-      resolveJsonModule: true,
-      skipLibCheck: true,
-      noEmit: true,
-      types: [],
-    };
-    const host = ts.createCompilerHost(options);
-    const read = host.readFile.bind(host);
-    host.readFile = (name) => sources.get(name) ?? read(name);
-    host.fileExists = (name) => sources.has(name) || ts.sys.fileExists(name);
-    host.directoryExists = (name) =>
-      [...sources.keys()].some((path) => path.startsWith(`${name}/`)) ||
-      ts.sys.directoryExists(name);
-    const program = ts.createProgram(roots, options, host);
-    const messages = ts
-      .getPreEmitDiagnostics(program)
-      .map(
-        (d) => `${d.file?.fileName ?? ""}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`,
-      );
-    expect(messages).toEqual([]);
-  });
-});
+`;
+
+/** What tsc says of src/index.ts, the plugins' extensions and what they import, as the project's tsconfig compiles them. */
+const compileErrors = (files: readonly { path: string; content: string }[]): string[] => {
+  const sources = new Map<string, string>([["/project/stubs.d.ts", STUBS]]);
+  const extension = /^src\/extensions\/[^/]+\/strapi-server\.ts$/;
+  for (const f of files)
+    if (
+      f.path === "src/index.ts" ||
+      extension.test(f.path) ||
+      /^src\/(permissions|on-delete)\//.test(f.path)
+    )
+      sources.set(`/project/${f.path}`, f.content);
+  const roots = [
+    "/project/stubs.d.ts",
+    "/project/src/index.ts",
+    `/project/${ON_DELETE_GUARD_PATH}`,
+    ...files.filter((f) => extension.test(f.path)).map((f) => `/project/${f.path}`),
+  ];
+  const options: ts.CompilerOptions = {
+    module: ts.ModuleKind.CommonJS,
+    moduleResolution: ts.ModuleResolutionKind.Node10,
+    target: ts.ScriptTarget.ES2019,
+    lib: ["lib.es2020.d.ts"],
+    strict: false,
+    noImplicitThis: true,
+    esModuleInterop: true,
+    resolveJsonModule: true,
+    skipLibCheck: true,
+    noEmit: true,
+    types: [],
+  };
+  const host = ts.createCompilerHost(options);
+  const read = host.readFile.bind(host);
+  host.readFile = (name) => sources.get(name) ?? read(name);
+  host.fileExists = (name) => sources.has(name) || ts.sys.fileExists(name);
+  host.directoryExists = (name) =>
+    [...sources.keys()].some((path) => path.startsWith(`${name}/`)) || ts.sys.directoryExists(name);
+  const program = ts.createProgram(roots, options, host);
+  return ts
+    .getPreEmitDiagnostics(program)
+    .map(
+      (d) => `${d.file?.fileName ?? ""}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`,
+    );
+};
