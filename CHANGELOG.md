@@ -130,7 +130,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   `DELETE /api/users/:id`), and, where a type the rules name keeps locales, an i18n extension
   guards an administrator's delete of a locale, which deletes every entry in it through the query
   engine (409 while a `restrict` links to one; `cascade` where it is a document's last locale; one
-  transaction). Each relation applies in the order it is declared, as on Filament (a
+  transaction; an entry another request adds to the locale meanwhile refuses it with 409, rolled
+  back, the extension counting what i18n's delete removes through Strapi's database lifecycles). Each relation applies in the order it is declared, as on Filament (a
   cascade first may take an entry a later restrict would have counted). `restrict` refuses with 409
   and the Filament target's body (`HttpError`, "This entry cannot be deleted while other entries
   link to it.", nothing deleted) while any version or locale of an entry links to what the delete
@@ -153,7 +154,7 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   caller opened, answers 409 ("This entry changed while it was being deleted: send the delete
   again."). A delete past them, a query engine call, a plugin doing so, a data transfer import,
   SQL, or Strapi's own removal of a type's entries in its other locales on the boot after it stops
-  keeping locales, only unlinks (`onDelete`, a downgrade, and DEPLOY.md).
+  keeping locales, or of its drafts on the boot after it stops keeping drafts, only unlinks (`onDelete`, a downgrade, and DEPLOY.md).
   On Filament a relation into a type with drafts or locales, or into the built-in user, stays an
   error there. **Upgrading:** a project that states no `restrict` or `cascade` generates as before.
   One that does can now name a Strapi target: `camis build` writes `src/on-delete/`, registers it in

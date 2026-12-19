@@ -5083,13 +5083,25 @@ Strapi unlinks and leaves orphans.
   (`deleteAllLocalizedEntriesFor`); where a type the rules name keeps locales, an i18n extension
   wraps that service: each document with an entry in the locale has the rules applied as to a
   delete of that locale (restrict refuses with 409, cascade where it is the document's last
-  locale), in one transaction with i18n's own delete. i18n sends a metrics event inside its delete
+  locale), in one transaction with i18n's own delete. i18n's delete is one unbounded
+  `deleteMany({ where: { locale } })` for each type with locales, so an entry another request adds
+  to the locale after the rules were applied would go without them: the wrapper reads the locale's
+  entries with locking reads until a pass finds none it has not applied the rules to (a cascade
+  may delete entries of a type already read), and a lifecycle subscriber (`afterDeleteMany`,
+  registered once per database) refuses with 409 ("changed"), rolling the whole delete back, when
+  i18n's deleteMany of a type the rules name removes any other number of rows than that last pass
+  locked. Locking the locale's row in `i18n_locale` would not do: Strapi creates an entry without
+  reading that row, let alone with a lock. The check rests on lifecycles running, which Strapi
+  lets code disable (`strapi.db.lifecycles.disable()`, as data transfer does while it restores).
+  i18n sends a metrics event inside its delete
   without waiting for it; the wrapped service's `count` waits for the delete's transaction, which
   it would otherwise run on once committed (an unhandled rejection that stops the server).
   The other deletes of content entries past the document service in Strapi 5.48's packages:
   data transfer's restore (`strapi import`, `strapi transfer`) and core's i18n migration, which
-  on the boot after a type stops keeping locales deletes its entries in the other locales; both
-  stay in the `onDelete` gap. The rest delete no content entry (admin users, roles, tokens and
+  on the boot after a type stops keeping locales deletes its entries in the other locales, and
+  core's draft and publish migration (`disableDraftAndPublish`), which on the boot after a type
+  stops keeping drafts deletes its draft rows through `queryBuilder(uid).delete()` (an entry never
+  published goes whole); all three stay in the `onDelete` gap. The rest delete no content entry (admin users, roles, tokens and
   audit logs; content releases and their actions; review workflow stages; upload files and
   folders; history versions; sessions; users-permissions roles and permissions; a deleted entry's
   components), or go through the document service (the Content Manager's bulk delete; the draft
