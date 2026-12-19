@@ -38,7 +38,8 @@ const REFUSED = {
 // The fixture, with an account's own restrict and cascade (a loan keeps its borrower's account,
 // a badge goes with its holder's), which the Filament target reports as gaps on Laravel's users,
 // and a shelf with drafts and locales that a box cascades from and a crate restricts, which the
-// Filament target reports as gaps too.
+// Filament target reports as gaps too. The box's and the crate's relations have API names of their
+// own, the attributes Strapi keeps them in.
 const bundle: IrBundle = {
   document: {
     ...onDeleteBundle.document,
@@ -74,6 +75,7 @@ const bundle: IrBundle = {
           {
             type: "relation",
             name: "shelf",
+            names: { api: "shelf_box" },
             relationKind: "manyToOne",
             target: "Shelf",
             onDelete: "cascade",
@@ -89,6 +91,7 @@ const bundle: IrBundle = {
           {
             type: "relation",
             name: "shelf",
+            names: { api: "shelf_ref" },
             relationKind: "manyToOne",
             target: "Shelf",
             onDelete: "restrict",
@@ -284,6 +287,25 @@ const contentApi = async (dir: string): Promise<void> => {
       remaining(dir, "tasks", [apart]) === 1,
     [cycle, sql(dir, "SELECT document_id, title FROM tasks")],
   );
+
+  // The relations into a property apply in the order they are declared, as on the Filament
+  // target: a contract naming one of its events goes with the event, before its restrict is read.
+  const estate = await created("properties", maker.jwt, { name: "Estate" });
+  const fair = await created("events", maker.jwt, { title: "Fair", property: estate });
+  const deal = await created("contracts", maker.jwt, {
+    reference: "C-3",
+    property: estate,
+    event: fair,
+  });
+  const together = await call("DELETE", `/api/properties/${estate}`, keeper.jwt);
+  check(
+    "a property whose event a contract names goes, the event and the contract with it",
+    together.status === 204 &&
+      remaining(dir, "properties", [estate]) === 0 &&
+      remaining(dir, "events", [fair]) === 0 &&
+      remaining(dir, "contracts", [deal]) === 0,
+    [together, sql(dir, "SELECT document_id FROM contracts")],
+  );
 };
 
 const contentManager = async (dir: string): Promise<void> => {
@@ -433,12 +455,12 @@ const versionsAndLocales = async (dir: string, token: string): Promise<void> => 
     data: { name: "Chêne" },
   });
   check("the shelf has a French entry", translated.status === 200, translated);
-  const crate = await created("crates", maker.jwt, { label: "apples", shelf });
+  const crate = await created("crates", maker.jwt, { label: "apples", shelf_ref: shelf });
   const box = await created("boxes", maker.jwt, {
     label: "pears",
-    shelf: { documentId: shelf, locale: "fr" },
+    shelf_box: { documentId: shelf, locale: "fr" },
   });
-  const crateLinks = () => sql(dir, "SELECT * FROM crates_shelf_lnk").length;
+  const crateLinks = () => sql(dir, "SELECT * FROM crates_shelf_ref_lnk").length;
   const unpublished = await call(
     "POST",
     `/content-manager/collection-types/api::shelf.shelf/${shelf}/actions/unpublish?locale=en`,
@@ -448,14 +470,14 @@ const versionsAndLocales = async (dir: string, token: string): Promise<void> => 
   check(
     "unpublishing the shelf a crate links to is not refused, and the crate keeps its draft's link",
     unpublished.status === 200 && remaining(dir, "crates", [crate]) === 1 && crateLinks() === 1,
-    [unpublished.status, sql(dir, "SELECT * FROM crates_shelf_lnk")],
+    [unpublished.status, sql(dir, "SELECT * FROM crates_shelf_ref_lnk")],
   );
   const french2 = await call("DELETE", `/api/shelves/${shelf}?locale=fr`, maker.jwt);
   check(
     "deleting the French entry while the English one remains deletes no box, which Strapi unlinks",
     french2.status === 204 &&
       remaining(dir, "boxes", [box]) === 1 &&
-      sql(dir, "SELECT * FROM boxes_shelf_lnk").length === 0 &&
+      sql(dir, "SELECT * FROM boxes_shelf_box_lnk").length === 0 &&
       remaining(dir, "shelfs", [shelf]) === 1,
     [french2, sql(dir, "SELECT id, locale FROM shelfs")],
   );
@@ -466,7 +488,7 @@ const versionsAndLocales = async (dir: string, token: string): Promise<void> => 
     refused,
   );
   await call("DELETE", `/api/crates/${crate}`, maker.jwt);
-  const box2 = await created("boxes", maker.jwt, { label: "plums", shelf });
+  const box2 = await created("boxes", maker.jwt, { label: "plums", shelf_box: shelf });
   const last = await call("DELETE", `/api/shelves/${shelf}`, maker.jwt);
   check(
     "the last locale's delete takes the box linked to it",
