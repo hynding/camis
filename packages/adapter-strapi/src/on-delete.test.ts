@@ -81,6 +81,7 @@ describe("a relation's onDelete, on Strapi", () => {
     expect(gaps.map((g) => [g.severity, g.location])).toEqual([
       ["downgrade", { contentType: "Event", field: "property" }],
       ["downgrade", { contentType: "Contract", field: "property" }],
+      ["downgrade", { contentType: "Contract", field: "event" }],
       ["downgrade", { contentType: "Task", field: "parent" }],
       ["downgrade", { contentType: "Task", field: "milestone" }],
       ["downgrade", { contentType: "Milestone", field: "task" }],
@@ -95,6 +96,7 @@ describe("a relation's onDelete, on Strapi", () => {
       "api::milestone.milestone": [
         { uid: "api::task.task", field: "milestone", onDelete: "cascade" },
       ],
+      "api::event.event": [{ uid: "api::contract.contract", field: "event", onDelete: "cascade" }],
       "api::property.property": [
         { uid: "api::event.event", field: "property", onDelete: "cascade" },
         { uid: "api::contract.contract", field: "property", onDelete: "restrict" },

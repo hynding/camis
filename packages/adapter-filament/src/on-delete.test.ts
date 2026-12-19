@@ -37,7 +37,11 @@ describe("onDelete on the Filament target", () => {
       expect(content(files, "app/Models/Concerns/GuardsDependents.php")).toContain(
         "trait GuardsDependents",
       );
-      expect(content(files, "app/Models/Event.php")).not.toContain("GuardsDependents");
+      // A contract goes with the event it names.
+      expect(content(files, "app/Models/Event.php")).toContain(
+        "            [\\App\\Models\\Contract::class, 'event_id', 'cascade'],",
+      );
+      expect(content(files, "app/Models/Visit.php")).not.toContain("GuardsDependents");
       expect(gaps.gaps.filter((g) => g.feature === "onDelete")).toEqual([]);
     });
 
@@ -98,7 +102,7 @@ describe("onDelete on the Filament target", () => {
     expect(notices).toContain(
       "\"Event.property\" states onDelete: cascade, which a new database's foreign key states; a database an earlier build migrated keeps the constraint events.property_id had: add a migration of your own under protected/database/migrations that drops it and adds it again, $table->dropForeign(['property_id']); $table->foreign('property_id')->references('id')->on('properties')->cascadeOnDelete();",
     );
-    expect(notices.filter((n) => n.includes("states onDelete"))).toHaveLength(6);
+    expect(notices.filter((n) => n.includes("states onDelete"))).toHaveLength(7);
   });
 
   it("leaves a project that states none as it was", () => {
@@ -138,6 +142,7 @@ describe("onDelete on the Filament target", () => {
     expect(storage.map((g) => [g.severity, g.location.contentType, g.location.field])).toEqual([
       ["error", "Event", "property"],
       ["error", "Contract", "property"],
+      ["error", "Contract", "event"],
       ["error", "Task", "parent"],
       ["error", "Milestone", "task"],
       ["error", "Task", "milestone"],

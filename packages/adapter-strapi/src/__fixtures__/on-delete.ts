@@ -3,12 +3,14 @@ import type { IrBundle } from "@camis/permissions";
 /**
  * What deleting a property does to what links to it (issues #100 and #155, onDelete): its events go
  * with it (cascade), a contract keeps it from being deleted (restrict), and a visit is left without
- * it (setNull). The `owner` role may delete properties and nothing else: a cascade deletes the
- * property's events whatever the caller's grants on events, as the option states. Cascades may form
- * a cycle: a task goes with its parent task, and a task and its milestone each go with the other,
- * so a delete must reach each entry once. The same IR as the Filament target's on-delete fixture
- * (adapters share no files), so both targets answer the same requests alike; CI's
- * strapi-enforcement-boot job boots it (scripts/on-delete-smoke.ts).
+ * it (setNull). A contract also goes with the event it names (cascade): the relations apply in the
+ * order they are declared, so a property whose event a contract names loses the contract with the
+ * event before the contract's restrict is read. The `owner` role may delete properties and nothing
+ * else: a cascade deletes the property's events whatever the caller's grants on events, as the
+ * option states. Cascades may form a cycle: a task goes with its parent task, and a task and its
+ * milestone each go with the other, so a delete must reach each entry once. The same IR as the
+ * Filament target's on-delete fixture (adapters share no files), so both targets answer the same
+ * requests alike; CI's strapi-enforcement-boot job boots it (scripts/on-delete-smoke.ts).
  */
 export const onDeleteBundle: IrBundle = {
   document: {
@@ -57,6 +59,13 @@ export const onDeleteBundle: IrBundle = {
             relationKind: "manyToOne",
             target: "Property",
             onDelete: "restrict",
+          },
+          {
+            type: "relation",
+            name: "event",
+            relationKind: "manyToOne",
+            target: "Event",
+            onDelete: "cascade",
           },
         ],
       },

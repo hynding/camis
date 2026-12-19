@@ -11,6 +11,13 @@
       "onDelete": "restrict"
     }
   ],
+  "api::event.event": [
+    {
+      "uid": "api::contract.contract",
+      "field": "event",
+      "onDelete": "cascade"
+    }
+  ],
   "api::task.task": [
     {
       "uid": "api::task.task",
