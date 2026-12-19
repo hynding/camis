@@ -1,7 +1,7 @@
 // Generates the on-delete fixture's Strapi project, boots it on sqlite and checks over HTTP that
 // a relation's restrict and cascade hold on every path that deletes through Strapi: the content
-// API, the Content Manager's single and bulk deletes, account deletion (DELETE /api/users/me) and
-// the Content Manager's delete of an account. The refusal is the Filament target's answer, 409
+// API, the Content Manager's single and bulk deletes, account deletion (DELETE /api/users/me),
+// users-permissions' DELETE /api/users/:id and the Content Manager's delete of an account. The refusal is the Filament target's answer, 409
 // with Strapi's error body. The unit tests run the runtime on Strapi's query engine with a stand-in
 // document service; this runs it in Strapi.
 //
@@ -338,6 +338,40 @@ const accountDeletion = async (dir: string): Promise<void> => {
   );
 };
 
+/**
+ * users-permissions' own DELETE /api/users/:id, which removes an account through its user service
+ * as account deletion does. No IR role is granted it, so the test grants it in the database (the
+ * plugin reads a role's permissions on each request).
+ */
+const usersDestroy = async (dir: string): Promise<void> => {
+  const steward = await account(dir, "steward", "authenticated");
+  const lender = await account(dir, "lender", "authenticated");
+  const loan = await created("loans", lender.jwt, { item: "saw", borrower: lender.id });
+  sql(
+    dir,
+    "INSERT INTO up_permissions (document_id, action, created_at, updated_at, published_at) VALUES ('camis-destroy', 'plugin::users-permissions.user.destroy', 0, 0, 0)",
+  );
+  sql(
+    dir,
+    "INSERT INTO up_permissions_role_lnk (permission_id, role_id) SELECT p.id, r.id FROM up_permissions p, up_roles r WHERE p.document_id = 'camis-destroy' AND r.type = 'authenticated'",
+  );
+  const refused = await call("DELETE", `/api/users/${lender.id}`, steward.jwt);
+  check(
+    "users-permissions' DELETE /api/users/:id of an account a loan names is refused alike",
+    refusedAlike(refused) &&
+      sql(dir, "SELECT id FROM up_users WHERE id = ?", lender.id).length === 1,
+    refused,
+  );
+  await call("DELETE", `/api/loans/${loan}`, lender.jwt);
+  const deleted = await call("DELETE", `/api/users/${lender.id}`, steward.jwt);
+  check(
+    "once returned, users-permissions deletes the account",
+    deleted.status === 200 &&
+      sql(dir, "SELECT id FROM up_users WHERE id = ?", lender.id).length === 0,
+    deleted,
+  );
+};
+
 const pollUntilUp = async (timeoutMs: number): Promise<boolean> => {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -389,6 +423,7 @@ try {
       await contentApi(dir);
       await contentManager(dir);
       await accountDeletion(dir);
+      await usersDestroy(dir);
     }
   } catch (error) {
     failures.push(String(error));
