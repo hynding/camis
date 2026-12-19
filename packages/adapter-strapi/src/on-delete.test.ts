@@ -306,6 +306,7 @@ describe("a relation's onDelete, on Strapi", () => {
   export const errors: { HttpError: { prototype: Error }; ValidationError: new (message: string) => Error };
 }
 declare const process: { env: Record<string, string | undefined> };
+declare function setTimeout(callback: () => void, ms: number): unknown;
 declare class Buffer { static concat(chunks: Buffer[]): Buffer; readonly length: number; toString(encoding: string): string; }
 declare module "node:async_hooks" {
   export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, callback: () => R): R; }
