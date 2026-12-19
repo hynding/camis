@@ -6,7 +6,9 @@ import { Database, type Model } from "@strapi/database";
 import { errors } from "@strapi/utils";
 import {
   BATCH_SIZE,
+  CHANGED_MESSAGE,
   CONFLICT_MESSAGE,
+  NO_DOCUMENT_MESSAGE,
   PARTIAL_DELETE_MESSAGE,
   guardDeletes,
   guardedUserService,
@@ -40,12 +42,16 @@ const RULES: OnDeleteRules = {
     { uid: EVENT, field: "property", onDelete: "cascade" },
     { uid: CONTRACT, field: "property", onDelete: "restrict" },
   ],
-  [EVENT]: [{ uid: TICKET, field: "event", onDelete: "restrict" }],
+  [EVENT]: [
+    { uid: TICKET, field: "event", onDelete: "restrict" },
+    { uid: CONTRACT, field: "event", onDelete: "cascade" },
+  ],
   [TASK]: [
     { uid: TASK, field: "parent", onDelete: "cascade" },
     { uid: MILESTONE, field: "task", onDelete: "cascade" },
   ],
   [MILESTONE]: [{ uid: TASK, field: "milestone", onDelete: "cascade" }],
+  [TICKET]: [{ uid: NOTE, field: "ticket", onDelete: "restrict" }],
   [USER]: [
     { uid: NOTE, field: "owner", onDelete: "cascade" },
     { uid: CONTRACT, field: "signer", onDelete: "restrict" },
@@ -58,7 +64,7 @@ const RULES: OnDeleteRules = {
 
 const relation = (target: string) => ({ type: "relation", relation: "manyToOne", target });
 const LOCALIZED = new Set([SHELF]);
-const VERSIONED = new Set([PROPERTY, EVENT]);
+const VERSIONED = new Set([PROPERTY, EVENT, TICKET]);
 const model = (uid: string, table: string, attributes: Record<string, unknown>) => ({
   uid,
   singularName: table,
@@ -77,11 +83,15 @@ const models = [
   model(PROPERTY, "properties", {}),
   model(EVENT, "events", { property: relation(PROPERTY) }),
   model(TICKET, "tickets", { event: relation(EVENT) }),
-  model(CONTRACT, "contracts", { property: relation(PROPERTY), signer: relation(USER) }),
+  model(CONTRACT, "contracts", {
+    property: relation(PROPERTY),
+    event: relation(EVENT),
+    signer: relation(USER),
+  }),
   model(VISIT, "visits", { property: relation(PROPERTY) }),
   model(TASK, "tasks", { parent: relation(TASK), milestone: relation(MILESTONE) }),
   model(MILESTONE, "milestones", { task: relation(TASK) }),
-  model(NOTE, "notes", { owner: relation(USER) }),
+  model(NOTE, "notes", { owner: relation(USER), ticket: relation(TICKET) }),
   model(SHELF, "shelves", {}),
   model(BOX, "boxes", { shelf: relation(SHELF) }),
   model(CRATE, "crates", { shelf: relation(SHELF) }),
@@ -164,21 +174,9 @@ const documents = Object.assign(
   },
 );
 
-/** The runtime's reads of each type, as its query engine was asked them. */
-const reads: { uid: string; params: Record<string, unknown> }[] = [];
-
 const strapi = {
   db: {
-    query(uid: string) {
-      const query = db.query(uid);
-      return {
-        ...query,
-        findMany(params: Record<string, unknown>) {
-          reads.push({ uid, params });
-          return query.findMany(params);
-        },
-      };
-    },
+    query: (uid: string) => db.query(uid),
     // Strapi's own query engine calls it with no callback too, through the global strapi.
     transaction: <T>(work: (scope: { trx: unknown }) => Promise<T>): Promise<T> =>
       db.transaction(work as unknown as Parameters<Database["transaction"]>[0]) as Promise<T>,
@@ -225,14 +223,74 @@ const entry = async (uid: string, documentId: string, locale?: string): Promise<
  * Links an entry to another through the relation's link table: the query engine's update of a
  * relation reads a booted Strapi's models, which a cycle needs after both entries exist.
  */
-const link = async (uid: string, field: string, from: number, to: number): Promise<void> => {
-  const { joinTable } = db.metadata.get(uid).attributes[field] as unknown as {
-    joinTable: { name: string; joinColumn: { name: string }; inverseJoinColumn: { name: string } };
-  };
-  await db
-    .connection(joinTable.name)
-    .insert({ [joinTable.joinColumn.name]: from, [joinTable.inverseJoinColumn.name]: to });
+const link = async (
+  uid: string,
+  field: string,
+  from: number,
+  to: number,
+  connection: Database["connection"] = db.connection,
+): Promise<void> => {
+  const { name, joinColumn, inverseJoinColumn } = linkTable(uid, field);
+  await connection(name).insert({ [joinColumn.name]: from, [inverseJoinColumn.name]: to });
 };
+
+const linkTable = (uid: string, field: string) =>
+  (
+    db.metadata.get(uid).attributes[field] as unknown as {
+      joinTable: {
+        name: string;
+        joinColumn: { name: string };
+        inverseJoinColumn: { name: string };
+      };
+    }
+  ).joinTable;
+
+/** How a promise turned out, without throwing. */
+const settle = (work: PromiseLike<unknown>): Promise<"done" | "failed"> =>
+  Promise.resolve(work).then(
+    () => "done",
+    () => "failed",
+  );
+
+/** Whether work is still waiting after a while: on a lock, here. */
+const after = <T>(work: Promise<T>, ms = 500): Promise<T | "waiting"> =>
+  Promise.race([work, new Promise<"waiting">((done) => setTimeout(() => done("waiting"), ms))]);
+
+/**
+ * Holds the next delete of the type once the on-delete middleware has let it through, before
+ * Strapi removes its entries: where another request's write could slip in between the two.
+ */
+let held: { uid: string; reached: () => void; release: Promise<void> } | undefined;
+const holdDelete = (uid: string) => {
+  let reached!: () => void;
+  let release!: () => void;
+  const hold = {
+    reached: new Promise<void>((done) => (reached = done)),
+    release: () => release(),
+  };
+  held = { uid, reached, release: new Promise<void>((done) => (release = done)) };
+  return hold;
+};
+
+/** The first deletes of a type that wait for each other here, before the on-delete middleware. */
+const meeting = {
+  uid: "",
+  waiting: 0,
+  all: 0,
+  met: () => undefined as void,
+  together: Promise.resolve(),
+};
+const meetBeforeDeleting = (uid: string, all: number): void => {
+  let met!: () => void;
+  const together = new Promise<void>((done) => (met = done));
+  Object.assign(meeting, { uid, waiting: 0, all, met, together });
+  // Not forever: a delete that never comes must not hang the test.
+  setTimeout(met, 3000);
+};
+
+/** An error as the database driver gives it for a lock it cannot take. */
+const lockError = (code: string): Error =>
+  Object.assign(new Error(`lock conflict (${code})`), { code });
 
 const count = (uid: string, where: Record<string, unknown> = {}): Promise<number> =>
   db.query(uid).count({ where });
@@ -295,7 +353,24 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     (globalThis as { strapi?: unknown }).strapi = strapi;
     db = await open(server, directory);
     middlewares.length = 0;
+    middlewares.push(async (ctx, next) => {
+      if (ctx.uid === meeting.uid && ctx.action === "delete" && db.inTransaction()) {
+        meeting.waiting += 1;
+        if (meeting.waiting === meeting.all) meeting.met();
+        if (meeting.waiting <= meeting.all) await meeting.together;
+      }
+      return next();
+    });
     guardDeletes(strapi, RULES);
+    middlewares.push(async (ctx, next) => {
+      const hold = held;
+      if (hold !== undefined && ctx.uid === hold.uid && ctx.action === "delete") {
+        held = undefined;
+        hold.reached();
+        await hold.release;
+      }
+      return next();
+    });
   });
 
   afterAll(async () => {
@@ -452,12 +527,24 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       const target = await entry(PROPERTY, property);
       const many = BATCH_SIZE * 2 + 5;
       for (let i = 0; i < many; i++) await create(EVENT, { property: target });
-      reads.length = 0;
-      await strapi.documents(PROPERTY).delete({ documentId: property });
+      const queries: { sql: string; bindings?: unknown[] }[] = [];
+      const listen = (query: { sql: string; bindings?: unknown[] }) => queries.push(query);
+      db.connection.on("query", listen);
+      try {
+        await strapi.documents(PROPERTY).delete({ documentId: property });
+      } finally {
+        db.connection.off("query", listen);
+      }
       expect(await count(EVENT)).toBe(0);
-      const batches = reads.filter((r) => r.uid === EVENT);
+      // Each read of the event's link to the property, a batch at a time.
+      const batches = queries.filter(
+        (q) =>
+          /^select/i.test(q.sql) &&
+          q.sql.includes(linkTable(EVENT, "property").name) &&
+          /\blimit\b/i.test(q.sql),
+      );
       expect(batches.length).toBeGreaterThanOrEqual(3);
-      expect(batches.every((r) => r.params.limit === BATCH_SIZE)).toBe(true);
+      expect(batches.every((q) => q.bindings?.includes(BATCH_SIZE))).toBe(true);
     });
 
     it("starts each delete afresh: one refused and rolled back leaves the next one whole", async () => {
@@ -507,11 +594,11 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     });
 
     it("goes ahead where nothing cascades from the type, restrict having found nothing", async () => {
-      const event = await create(EVENT);
+      const ticket = await create(TICKET);
       await strapi
-        .documents(EVENT)
-        .delete({ documentId: event, filters: { publishedAt: { $notNull: true } } });
-      expect(await count(EVENT, { documentId: event })).toBe(1);
+        .documents(TICKET)
+        .delete({ documentId: ticket, filters: { publishedAt: { $notNull: true } } });
+      expect(await count(TICKET, { documentId: ticket })).toBe(1);
     });
 
     it("goes ahead where the filters keep every entry", async () => {
@@ -594,6 +681,175 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       await strapi.documents(SHELF).delete({ documentId: shelf, locale: "en" });
       expect(await count(SHELF)).toBe(1);
     });
+  });
+
+  describe("the order of a type's rules", () => {
+    it("applies them in the order the relations are declared, as the Filament target does", async () => {
+      // The contract restricts the property's delete and cascades from the event's: deleting the
+      // property deletes its event first, and the contract with it, so nothing restricts it then.
+      const property = await create(PROPERTY);
+      const target = await entry(PROPERTY, property);
+      const event = await create(EVENT, { property: target });
+      await create(CONTRACT, { property: target, event: await entry(EVENT, event) });
+
+      await strapi.documents(PROPERTY).delete({ documentId: property });
+
+      expect(await count(PROPERTY)).toBe(0);
+      expect(await count(EVENT)).toBe(0);
+      expect(await count(CONTRACT)).toBe(0);
+    });
+
+    it("refuses it still where the contract hangs from no event the delete takes", async () => {
+      const property = await create(PROPERTY);
+      const target = await entry(PROPERTY, property);
+      await create(EVENT, { property: target });
+      await create(CONTRACT, { property: target, event: await entry(EVENT, await create(EVENT)) });
+      expect(
+        await refused(strapi.documents(PROPERTY).delete({ documentId: property })),
+      ).toMatchObject({ status: 409 });
+      expect(await count(EVENT)).toBe(4);
+    });
+  });
+
+  describe("a delete naming no entry", () => {
+    it("is refused (400) for a type whose delete restricts or cascades, deleting nothing", async () => {
+      const property = await create(PROPERTY, { name: "House" });
+      await create(EVENT, { property: await entry(PROPERTY, property) });
+      for (const params of [{}, { filters: { name: { $eq: "House" } } }, { documentId: 7 }]) {
+        const error = await refused(strapi.documents(PROPERTY).delete(params));
+        expect(error).toBeInstanceOf(errors.ValidationError);
+        expect(error).toMatchObject({ message: NO_DOCUMENT_MESSAGE });
+      }
+      expect(await count(PROPERTY)).toBe(2);
+      expect(await count(EVENT)).toBe(2);
+    });
+  });
+
+  describe("a lock another delete holds", () => {
+    it("retries the delete from the start when the database gives up a deadlock before it removes anything", async () => {
+      for (const code of ["40P01", "ER_LOCK_DEADLOCK"]) {
+        const property = await create(PROPERTY);
+        await create(EVENT, { property: await entry(PROPERTY, property) });
+        let thrown = 0;
+        // The cascade's delete of the event meets the lock first, once.
+        middlewares.unshift(async (ctx, next) => {
+          if (ctx.uid === EVENT && thrown === 0) {
+            thrown += 1;
+            throw lockError(code);
+          }
+          return next();
+        });
+        try {
+          await strapi.documents(PROPERTY).delete({ documentId: property });
+        } finally {
+          middlewares.shift();
+        }
+        expect(thrown).toBe(1);
+        expect(await count(PROPERTY)).toBe(0);
+        expect(await count(EVENT)).toBe(0);
+      }
+    });
+
+    it("answers 409 rather than retry once Strapi has begun removing the entry", async () => {
+      const property = await create(PROPERTY);
+      await create(EVENT, { property: await entry(PROPERTY, property) });
+      middlewares.push(async (ctx, next) => {
+        if (ctx.uid === PROPERTY) throw lockError("40P01");
+        return next();
+      });
+      try {
+        const error = await refused(strapi.documents(PROPERTY).delete({ documentId: property }));
+        expect(error).toBeInstanceOf(errors.HttpError);
+        expect(error).toMatchObject({ status: 409, name: "HttpError", message: CHANGED_MESSAGE });
+      } finally {
+        middlewares.pop();
+      }
+      expect(CHANGED_MESSAGE).toBe(
+        "This entry changed while it was being deleted: send the delete again.",
+      );
+      expect(await count(PROPERTY)).toBe(2);
+      expect(await count(EVENT)).toBe(2);
+    });
+  });
+
+  // Another request, on a connection of its own, linking an entry to the one being deleted.
+  describe.runIf(server.client !== "sqlite")("another request's link, at the same time", () => {
+    it.each([
+      ["restricts", CONTRACT],
+      ["cascades", EVENT],
+    ])(
+      "makes a link to the entry, through a relation that %s, wait for the delete and then fail",
+      async (_, linking) => {
+        const property = await create(PROPERTY);
+        const target = await entry(PROPERTY, property);
+        const dependent = await entry(linking, await create(linking));
+        const hold = holdDelete(PROPERTY);
+        const deleting = settle(strapi.documents(PROPERTY).delete({ documentId: property }));
+        await hold.reached;
+
+        const linked = settle(link(linking, "property", dependent, target));
+        expect(await after(linked)).toBe("waiting");
+        hold.release();
+
+        expect(await deleting).toBe("done");
+        expect(await linked).toBe("failed");
+        expect(await count(PROPERTY)).toBe(0);
+        expect(await count(linking, { property: { id: { $notNull: true } } })).toBe(0);
+      },
+      20_000,
+    );
+
+    it("refuses the delete when a link begun before it commits while it waits", async () => {
+      const property = await create(PROPERTY);
+      const target = await entry(PROPERTY, property);
+      const contract = await entry(CONTRACT, await create(CONTRACT));
+      const other = await db.connection.transaction();
+      await link(CONTRACT, "property", contract, target, other);
+
+      const deleting = strapi.documents(PROPERTY).delete({ documentId: property });
+      const outcome = refused(deleting);
+      expect(await after(settle(deleting))).toBe("waiting");
+      await other.commit();
+
+      expect(await outcome).toMatchObject({ status: 409, message: CONFLICT_MESSAGE });
+      expect(await count(PROPERTY)).toBe(2);
+      expect(await count(CONTRACT, { property: { id: { $notNull: true } } })).toBe(1);
+    }, 20_000);
+
+    it("deletes the entry a link begun before it commits while it waits, where it cascades", async () => {
+      const property = await create(PROPERTY);
+      const target = await entry(PROPERTY, property);
+      const event = await create(EVENT);
+      const other = await db.connection.transaction();
+      await link(EVENT, "property", await entry(EVENT, event), target, other);
+
+      const deleting = settle(strapi.documents(PROPERTY).delete({ documentId: property }));
+      expect(await after(deleting)).toBe("waiting");
+      await other.commit();
+
+      expect(await deleting).toBe("done");
+      expect(await count(PROPERTY)).toBe(0);
+      expect(await count(EVENT, { documentId: event })).toBe(0);
+    }, 20_000);
+
+    it("finishes two deletes that cascade into each other, neither hanging nor failing", async () => {
+      const first = await create(TASK);
+      const second = await create(TASK, { parent: await entry(TASK, first) });
+      await link(TASK, "parent", await entry(TASK, first), await entry(TASK, second));
+      // Each delete reaches the other's entry while the other holds it.
+      meetBeforeDeleting(TASK, 2);
+      try {
+        const outcomes = await Promise.all(
+          [first, second].map((documentId) =>
+            settle(strapi.documents(TASK).delete({ documentId })),
+          ),
+        );
+        expect(outcomes).toEqual(["done", "done"]);
+      } finally {
+        meeting.uid = "";
+      }
+      expect(await count(TASK)).toBe(0);
+    }, 20_000);
   });
 
   describe("users-permissions' removal of an account", () => {
