@@ -4,7 +4,9 @@
 # overridden; a populate, filter, sort or connect through a tag does not reach another member's
 # note, or take a tag pinned on it; a file's related entries are refused; two relation filters in
 # one request both apply; and the member role has no GET /api/users. See
-# scripts/enforcement-smoke.ts.
+# scripts/enforcement-smoke.ts. Then boots the on-delete fixture's project and checks that a
+# relation's restrict and cascade hold on the content API, the Content Manager's single and bulk
+# deletes and account deletion, refused with the Filament target's 409 (scripts/on-delete-smoke.ts).
 name: strapi-enforcement-boot
 on:
   workflow_dispatch:
@@ -19,8 +21,8 @@ permissions:
 jobs:
   enforcement:
     runs-on: ubuntu-latest
-    # npm install of Strapi plus a develop boot takes a few minutes; a hung boot stops here.
-    timeout-minutes: 30
+    # Each smoke's npm install of Strapi plus a boot takes a few minutes; a hung boot stops here.
+    timeout-minutes: 45
     steps:
       # Actions are pinned by tag, as in the other camis workflows.
       - uses: actions/checkout@v4
@@ -33,3 +35,5 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @camis/adapter-strapi enforcement-smoke
+      - name: A relation's onDelete on every delete path (issue #155)
+        run: pnpm --filter @camis/adapter-strapi on-delete-smoke

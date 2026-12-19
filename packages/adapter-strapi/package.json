@@ -11,7 +11,8 @@
     "test": "vitest run --passWithNoTests",
     "lint": "eslint .",
     "smoke": "tsx scripts/boot-smoke.ts",
-    "enforcement-smoke": "tsx scripts/enforcement-smoke.ts"
+    "enforcement-smoke": "tsx scripts/enforcement-smoke.ts",
+    "on-delete-smoke": "tsx scripts/on-delete-smoke.ts"
   },
   "dependencies": {
     "@camis/adapter-kernel": "workspace:*",
