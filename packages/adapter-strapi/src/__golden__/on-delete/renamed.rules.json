@@ -1,0 +1,9 @@
+{
+  "api::shelf.shelf": [
+    {
+      "uid": "api::box.box",
+      "field": "shelf_ref",
+      "onDelete": "cascade"
+    }
+  ]
+}

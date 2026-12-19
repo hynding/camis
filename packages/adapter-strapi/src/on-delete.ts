@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { stableJson, withMarker, type GeneratedFile } from "@camis/adapter-kernel";
-import type { CapabilityGap, ContentType, IrDocument } from "@camis/ir-schema";
+import {
+  fieldApiName,
+  type CapabilityGap,
+  type ContentType,
+  type IrDocument,
+} from "@camis/ir-schema";
 import { strapiNames } from "@camis/strapi-schema";
 
 export const ON_DELETE_GUARD_PATH = "src/on-delete/guard.ts";
@@ -20,6 +25,8 @@ const uidOf = (ct: ContentType): string => (ct.builtin === "user" ? USER_UID : s
 interface RestrictingRelation {
   holder: ContentType;
   field: string;
+  /** The attribute Strapi keeps it in, which the runtime queries by. */
+  attribute: string;
   onDelete: "restrict" | "cascade";
   target: ContentType;
 }
@@ -32,7 +39,9 @@ const restrictingRelations = (doc: IrDocument): RestrictingRelation[] => {
       if (f.type !== "relation" || (f.onDelete !== "restrict" && f.onDelete !== "cascade"))
         return [];
       const target = byName.get(f.target);
-      return target === undefined ? [] : [{ holder, field: f.name, onDelete: f.onDelete, target }];
+      return target === undefined
+        ? []
+        : [{ holder, field: f.name, attribute: fieldApiName(f), onDelete: f.onDelete, target }];
     }),
   );
 };
@@ -43,7 +52,7 @@ export const onDeleteRules = (doc: IrDocument): Record<string, Dependent[]> => {
   for (const r of restrictingRelations(doc))
     (rules[uidOf(r.target)] ??= []).push({
       uid: uidOf(r.holder),
-      field: r.field,
+      field: r.attribute,
       onDelete: r.onDelete,
     });
   return rules;
