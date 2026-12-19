@@ -1099,6 +1099,45 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect((await db.query(BOX).findMany({})).map((b) => b.documentId)).toEqual([kept]);
     });
 
+    it("reads the locale again for an entry that joins a type it already read, applying the rules to it", async () => {
+      const french = await shelfIn("fr");
+      await create(BOX, { shelf: await entry(SHELF, french, "fr") });
+      let joined: string | undefined;
+      // Once its first read of the shelves is done, a French shelf with a box joins them, in the
+      // delete's own transaction, as a cascade's own work could.
+      const joining = {
+        ...strapi,
+        db: {
+          ...strapi.db,
+          lifecycles: strapi.db.lifecycles,
+          queryBuilder: (uid: string) => {
+            const builder = strapi.db.queryBuilder(uid);
+            if (uid !== SHELF || joined !== undefined) return builder;
+            const execute = builder.execute.bind(builder);
+            return Object.assign(builder, {
+              execute: async (...options: Parameters<typeof execute>) => {
+                const read = await execute(...options);
+                joined = `shelf-${++seq}`;
+                const shelf = (await db
+                  .query(SHELF)
+                  .create({ data: { documentId: joined, locale: "fr" } })) as { id: number };
+                await create(BOX, { shelf: shelf.id });
+                return read;
+              },
+            });
+          },
+        },
+      };
+
+      await guardedLocaleService(joining, service, RULES).delete({ id: 2 });
+
+      expect(joined).toBeDefined();
+      expect(removed).toEqual(["fr"]);
+      expect(await count(SHELF)).toBe(0);
+      // Its box cascaded with it: the rules were applied to it, not only to the first shelf.
+      expect(await count(BOX)).toBe(0);
+    });
+
     it("rolls back what it cascaded when a later entry of the locale refuses", async () => {
       const french = await shelfIn("fr");
       await create(BOX, { shelf: await entry(SHELF, french, "fr") });
