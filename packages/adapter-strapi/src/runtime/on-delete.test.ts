@@ -202,6 +202,19 @@ const entry = async (uid: string, documentId: string, locale?: string): Promise<
     })) as { id: number }
   ).id;
 
+/**
+ * Links an entry to another through the relation's link table: the query engine's update of a
+ * relation reads a booted Strapi's models, which a cycle needs after both entries exist.
+ */
+const link = async (uid: string, field: string, from: number, to: number): Promise<void> => {
+  const { joinTable } = db.metadata.get(uid).attributes[field] as unknown as {
+    joinTable: { name: string; joinColumn: { name: string }; inverseJoinColumn: { name: string } };
+  };
+  await db
+    .connection(joinTable.name)
+    .insert({ [joinTable.joinColumn.name]: from, [joinTable.inverseJoinColumn.name]: to });
+};
+
 const count = (uid: string, where: Record<string, unknown> = {}): Promise<number> =>
   db.query(uid).count({ where });
 
@@ -262,7 +275,8 @@ describe("restrict", () => {
     expect(CONFLICT_MESSAGE).toBe("This entry cannot be deleted while other entries link to it.");
     expect(await count(PROPERTY)).toBe(2);
     expect(await count(EVENT)).toBe(2);
-    expect(await count(EVENT, { property: { documentId: property } })).toBe(1);
+    // The event's draft and published entries, each linking to the property.
+    expect(await count(EVENT, { property: { documentId: property } })).toBe(2);
   });
 
   it("counts a link from any version of the entry that links", async () => {
@@ -341,10 +355,7 @@ describe("cascade", () => {
   it("walks a cycle of parents once, deleting each entry of it and what hangs from it", async () => {
     const first = await create(TASK);
     const second = await create(TASK, { parent: await entry(TASK, first) });
-    await db.query(TASK).update({
-      where: { id: await entry(TASK, first) },
-      data: { parent: await entry(TASK, second) },
-    });
+    await link(TASK, "parent", await entry(TASK, first), await entry(TASK, second));
     await create(TASK, { parent: await entry(TASK, first) });
     const apart = await create(TASK);
 
@@ -357,10 +368,7 @@ describe("cascade", () => {
     for (const deleted of [TASK, MILESTONE]) {
       const task = await create(TASK);
       const milestone = await create(MILESTONE, { task: await entry(TASK, task) });
-      await db.query(TASK).update({
-        where: { id: await entry(TASK, task) },
-        data: { milestone: await entry(MILESTONE, milestone) },
-      });
+      await link(TASK, "milestone", await entry(TASK, task), await entry(MILESTONE, milestone));
       const kept = await create(MILESTONE);
 
       await strapi.documents(deleted).delete({ documentId: deleted === TASK ? task : milestone });
