@@ -7,6 +7,7 @@ import { errors } from "@strapi/utils";
 import {
   BATCH_SIZE,
   CONFLICT_MESSAGE,
+  PARTIAL_DELETE_MESSAGE,
   guardDeletes,
   guardedUserService,
   type OnDeleteRules,
@@ -113,7 +114,14 @@ const repository = (uid: string) => ({
       throw new Error("Cannot delete a draft document");
     const entries = await db
       .query(uid)
-      .findMany({ where: lookup(uid, documentId, params.locale), select: ["id"] });
+      // Its filters narrow the lookup, as transformParamsToQuery makes them its where.
+      .findMany({
+        where: {
+          ...((params.filters as object | undefined) ?? {}),
+          ...lookup(uid, documentId, params.locale),
+        },
+        select: ["id"],
+      });
     for (const entry of entries) await db.query(uid).delete({ where: { id: entry.id } });
     return { documentId, entries };
   },
@@ -436,6 +444,41 @@ describe("cascade", () => {
       ),
     );
     expect(await count(TASK)).toBe(0);
+  });
+});
+
+describe("a delete its filters narrow to some of the entry's entries", () => {
+  it("is refused (400) rather than cascade while part of the entry stays, and deletes nothing", async () => {
+    const property = await create(PROPERTY);
+    await create(EVENT, { property: await entry(PROPERTY, property) });
+    const error = await refused(
+      strapi.documents(PROPERTY).delete({
+        documentId: property,
+        filters: { publishedAt: { $notNull: true } },
+      }),
+    );
+    expect(error).toBeInstanceOf(errors.ValidationError);
+    expect(error).toMatchObject({ name: "ValidationError", message: PARTIAL_DELETE_MESSAGE });
+    expect(await count(PROPERTY)).toBe(2);
+    expect(await count(EVENT)).toBe(2);
+  });
+
+  it("goes ahead where nothing cascades from the type, restrict having found nothing", async () => {
+    const event = await create(EVENT);
+    await strapi
+      .documents(EVENT)
+      .delete({ documentId: event, filters: { publishedAt: { $notNull: true } } });
+    expect(await count(EVENT, { documentId: event })).toBe(1);
+  });
+
+  it("goes ahead where the filters keep every entry", async () => {
+    const property = await create(PROPERTY, { name: "House" });
+    await create(EVENT, { property: await entry(PROPERTY, property) });
+    await strapi
+      .documents(PROPERTY)
+      .delete({ documentId: property, filters: { name: { $eq: "House" } } });
+    expect(await count(PROPERTY)).toBe(0);
+    expect(await count(EVENT)).toBe(0);
   });
 });
 
