@@ -1,12 +1,16 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { TS_MARKER } from "@camis/adapter-kernel";
+import { materialize, mirrorProtected, TS_MARKER } from "@camis/adapter-kernel";
 import type { IrBundle } from "@camis/permissions";
 import { strapiAdapter } from "./generate";
 import { onDeleteBundle } from "./__fixtures__/on-delete";
 import { ownershipBundle } from "./__fixtures__/ownership";
 import { ON_DELETE_GUARD_PATH, ON_DELETE_RULES_PATH } from "./on-delete";
+import { USERS_PERMISSIONS_EXTENSION_PATH } from "./extensions";
+import { SRC_INDEX_TS } from "./skeleton/templates";
 
 // A relation's onDelete (#100, #155). Strapi keeps every relation in a link table whose rows go
 // with either entry, so deleting the linked entry leaves its dependents unlinked: setNull is what
@@ -145,15 +149,42 @@ describe("a relation's onDelete, on Strapi", () => {
     );
   });
 
-  it("registers the document service middleware when Strapi registers the project", async () => {
-    const index = file("src/index.ts");
-    expect(index).toContain('import { guardDeletes } from "./on-delete/guard";');
-    expect(index).toContain('import onDeleteRules from "./on-delete/rules.json";');
-    expect(index).toContain("guardDeletes(strapi, onDeleteRules);");
-    await expect(index).toMatchFileSnapshot("./__golden__/on-delete/index.ts.txt");
-    const bare = file("src/index.ts", generated(shelves()).files);
-    expect(bare).toContain("guardDeletes(strapi, onDeleteRules);");
-    await expect(bare).toMatchFileSnapshot("./__golden__/on-delete/no-roles.index.ts.txt");
+  it("registers the document service middleware with users-permissions, not in src/index.ts", async () => {
+    const extension = file(USERS_PERMISSIONS_EXTENSION_PATH);
+    expect(extension).toContain('import { guardDeletes } from "../../on-delete/guard";');
+    expect(extension).toContain('import onDeleteRules from "../../on-delete/rules.json";');
+    expect(extension).toContain("guardDeletes(deps.strapi, onDeleteRules);");
+    await expect(extension).toMatchFileSnapshot(
+      "./__golden__/on-delete/registered.strapi-server.ts.txt",
+    );
+    // src/index.ts is the project's own as a project without the rules has it.
+    expect(file("src/index.ts")).not.toContain("on-delete");
+    const bare = generated(shelves()).files;
+    expect(file("src/index.ts", bare)).toBe(SRC_INDEX_TS);
+    expect(file(USERS_PERMISSIONS_EXTENSION_PATH, bare)).toContain(
+      "guardDeletes(deps.strapi, onDeleteRules);",
+    );
+  });
+
+  it("keeps the registration when the protected folder replaces src/index.ts", async () => {
+    const root = mkdtempSync(join(tmpdir(), "camis-on-delete-protected-"));
+    try {
+      const out = join(root, "out");
+      const own = join(root, "protected");
+      mkdirSync(join(own, "src"), { recursive: true });
+      writeFileSync(
+        join(own, "src/index.ts"),
+        "export default {\n  register() {},\n  bootstrap() {\n    // the project's own\n  },\n};\n",
+      );
+      await materialize(result, out);
+      await mirrorProtected(own, out, result.manifest.files);
+      expect(readFileSync(join(out, "src/index.ts"), "utf8")).toContain("the project's own");
+      expect(readFileSync(join(out, USERS_PERMISSIONS_EXTENSION_PATH), "utf8")).toContain(
+        "guardDeletes(deps.strapi, onDeleteRules);",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("tells the operator in DEPLOY.md which deletes it covers and which it cannot", async () => {
@@ -271,19 +302,26 @@ describe("a relation's onDelete, on Strapi", () => {
   export const errors: { HttpError: { prototype: Error }; ValidationError: new (message: string) => Error };
 }
 declare const process: { env: Record<string, string | undefined> };
+declare class Buffer { static concat(chunks: Buffer[]): Buffer; readonly length: number; toString(encoding: string): string; }
 declare module "node:async_hooks" {
   export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, callback: () => R): R; }
 }
 `,
       ],
     ]);
-    // What src/index.ts imports: the roles' files and the on-delete ones.
+    // What src/index.ts and the users-permissions extension import: the roles' files and the
+    // on-delete ones.
     for (const f of result.files)
-      if (f.path === "src/index.ts" || /^src\/(permissions|on-delete)\//.test(f.path))
+      if (
+        f.path === "src/index.ts" ||
+        f.path === USERS_PERMISSIONS_EXTENSION_PATH ||
+        /^src\/(permissions|on-delete)\//.test(f.path)
+      )
         sources.set(`/project/${f.path}`, f.content);
     const roots = [
       "/project/stubs.d.ts",
       "/project/src/index.ts",
+      `/project/${USERS_PERMISSIONS_EXTENSION_PATH}`,
       `/project/${ON_DELETE_GUARD_PATH}`,
     ];
     const options: ts.CompilerOptions = {
