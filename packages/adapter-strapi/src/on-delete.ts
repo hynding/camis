@@ -129,3 +129,30 @@ export const strapiOnDeleteGaps = (doc: IrDocument): CapabilityGap[] =>
         ]
       : []),
   ]);
+
+/** DEPLOY.md's section on the deletes a relation's restrict and cascade cover, if any is stated. */
+export const onDeleteDeploy = (doc: IrDocument): string | undefined =>
+  hasOnDeleteRules(doc) ? ON_DELETE_DEPLOY : undefined;
+
+const ON_DELETE_DEPLOY = `## A relation's onDelete
+
+\`src/on-delete/rules.json\` lists, by the type deleted, each relation that restricts or cascades
+its delete. \`src/index.ts\` registers \`src/on-delete/guard.ts\` as a document service middleware,
+which every delete through Strapi's document service passes: the content API, the Content
+Manager's single and bulk deletes, account deletion and any code of the project's that calls
+\`strapi.documents(uid).delete()\`. The users-permissions extension applies the rules into the user
+when its user service removes an account (\`DELETE /api/users/me\`, \`DELETE /api/users/:id\`).
+
+- \`restrict\` refuses the delete with 409 (\`HttpError\`, "This entry cannot be deleted while other
+  entries link to it.") while any entry links to what it removes, and deletes nothing.
+- \`cascade\` deletes each document that links to it first, every version and locale, through the
+  document service, so its own rules apply, whatever the caller may do to it. All of it runs in
+  the delete's transaction.
+- A delete of one locale while another remains cascades nothing (Strapi unlinks what linked to
+  it); unpublishing and discarding a draft remove a version, not the entry, and apply nothing. A
+  delete whose filters leave part of an entry it cascaded from is refused with 400.
+
+A delete that bypasses both, a query engine call such as \`strapi.db.query(uid).delete()\`, a
+plugin doing so, a data transfer import (\`strapi import\`, \`strapi transfer\`) or SQL, only unlinks
+the entries that link to the deleted one: delete or relink them first.
+`;

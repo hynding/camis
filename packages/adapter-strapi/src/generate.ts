@@ -35,6 +35,7 @@ import { skeletonFiles } from "./skeleton";
 import {
   guardsUserRemoval,
   hasOnDeleteRules,
+  onDeleteDeploy,
   onDeleteFiles,
   strapiOnDeleteGaps,
   withOnDeleteRegistration,
@@ -199,6 +200,7 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitDeploy([
         endpointGuardsDeploy(doc),
         ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
+        onDeleteDeploy(doc),
       ]),
       ...emitScheduleFiles(doc),
       ...aiGenFiles,

@@ -1,0 +1,50 @@
+<!-- @camis:generated — do not edit -->
+# Deploying this camis-generated Strapi project
+
+## Admin roles
+
+On every boot, `src/index.ts` seeds each role of the IR as an admin role (Strapi's admin keeps a
+copy of every role) with its permissions and records, in Strapi's core store, the rows it seeded. A
+row it recorded that the IR no longer grants (a grant deleted, or its condition or fields changed)
+is revoked; any other row is left as it is, since an administrator may have added it.
+
+A role camis made is one with no `code`. Strapi's role service always sets one, on its own roles
+(Super Admin, Editor, Author) and on each an administrator makes, so an IR role named as one of
+Strapi's maps onto it and is never adopted: the rows it holds that the IR does not grant (Strapi's
+defaults, or an administrator's) are named once, and again only when they change. A role a seed
+script or a plugin wrote straight to the database, without going through that service, has no
+code either, and counts as camis's.
+
+### Upgrading
+
+A project an earlier camis built (before it recorded what it seeded) has rows of the roles camis
+made that no boot recorded: some may be seeds the IR has since narrowed, still granting what it took
+away. On each boot the bootstrap logs a warning for each role that holds permissions the IR does not
+grant and camis did not record seeding, naming each row. Review the boot's warning before anything
+else, in the admin's Roles settings, then either delete the rows you do not want or boot once with
+`CAMIS_ADOPT_ADMIN_PERMISSIONS=true`: the variable is read once at boot, and for that boot every
+row of a role camis made is claimed as its own and reconciled with the IR, so each the IR does not
+grant is revoked. Unset it afterwards: an administrator's own rows on a role camis made are revoked
+too, as are those of a role a seed script or a plugin wrote with no code.
+
+## A relation's onDelete
+
+`src/on-delete/rules.json` lists, by the type deleted, each relation that restricts or cascades
+its delete. `src/index.ts` registers `src/on-delete/guard.ts` as a document service middleware,
+which every delete through Strapi's document service passes: the content API, the Content
+Manager's single and bulk deletes, account deletion and any code of the project's that calls
+`strapi.documents(uid).delete()`. The users-permissions extension applies the rules into the user
+when its user service removes an account (`DELETE /api/users/me`, `DELETE /api/users/:id`).
+
+- `restrict` refuses the delete with 409 (`HttpError`, "This entry cannot be deleted while other
+  entries link to it.") while any entry links to what it removes, and deletes nothing.
+- `cascade` deletes each document that links to it first, every version and locale, through the
+  document service, so its own rules apply, whatever the caller may do to it. All of it runs in
+  the delete's transaction.
+- A delete of one locale while another remains cascades nothing (Strapi unlinks what linked to
+  it); unpublishing and discarding a draft remove a version, not the entry, and apply nothing. A
+  delete whose filters leave part of an entry it cascaded from is refused with 400.
+
+A delete that bypasses both, a query engine call such as `strapi.db.query(uid).delete()`, a
+plugin doing so, a data transfer import (`strapi import`, `strapi transfer`) or SQL, only unlinks
+the entries that link to the deleted one: delete or relink them first.
