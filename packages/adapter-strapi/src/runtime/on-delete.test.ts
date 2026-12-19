@@ -1056,6 +1056,27 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await count(BOX)).toBe(1);
     });
 
+    it("lets the count i18n's delete leaves running, for its metrics, end after the delete's transaction", async () => {
+      await shelfIn("fr");
+      let counting: Promise<number> | undefined;
+      const wrapped = guardedLocaleService(
+        strapi,
+        {
+          ...service,
+          // As i18n's: its delete sends a metrics event it does not wait for, which counts locales.
+          async delete(params: { id: number }) {
+            const deleted = await service.delete(params);
+            counting = wrapped.count();
+            return deleted;
+          },
+          count: () => db.query(SHELF).count({}),
+        },
+        RULES,
+      );
+      await wrapped.delete({ id: 2 });
+      expect(await counting).toBe(0);
+    });
+
     it("keeps the service's other methods, and a locale it does not know to the service", async () => {
       expect(await guarded().getDefaultLocale()).toBe("en");
       expect(await guarded().delete({ id: 9 })).toBeNull();

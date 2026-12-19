@@ -527,7 +527,9 @@ const localeDeletion = async (dir: string, token: string): Promise<void> => {
     label: "dates",
     shelf_box: { documentId: only, locale: "de" },
   });
-  const shelves = () => sql(dir, "SELECT document_id, locale FROM shelfs WHERE locale = 'de'");
+  // The documents with a German entry (each a draft and a published version).
+  const shelves = () =>
+    sql(dir, "SELECT DISTINCT document_id FROM shelfs WHERE locale = 'de' ORDER BY document_id");
 
   const refused = await call("DELETE", `/i18n/locales/${german}`, token);
   check(
