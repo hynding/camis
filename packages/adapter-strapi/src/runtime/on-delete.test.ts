@@ -191,6 +191,9 @@ const strapi = {
     get dialect() {
       return db.dialect;
     },
+    get lifecycles() {
+      return db.lifecycles;
+    },
   },
   documents,
   getModel,
@@ -342,13 +345,15 @@ const isolated = ({ client, isolation }: Server) =>
         afterCreate: (
           connection: { query(sql: string, done: (error: Error | null) => void): void },
           done: (error: Error | null, connection: unknown) => void,
-        ) =>
+        ): void => {
+          // Not returned: the pool would await mysql2's query, which refuses to be awaited.
           connection.query(
             client === "postgres"
               ? `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${isolation}`
               : `SET SESSION TRANSACTION ISOLATION LEVEL ${isolation}`,
             (error) => done(error, connection),
-          ),
+          );
+        },
       };
 
 const quiet = () => undefined;

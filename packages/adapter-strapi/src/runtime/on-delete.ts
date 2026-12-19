@@ -95,6 +95,13 @@ interface Transaction {
   raw(sql: string): PromiseLike<unknown>;
 }
 
+/** The query engine's event after a deleteMany: the type, its where, and how many rows went. */
+interface DeleteManyEvent {
+  model: { uid: string };
+  params: { where?: Row };
+  result?: unknown;
+}
+
 interface DocumentContext {
   uid: string;
   action: string;
@@ -114,6 +121,9 @@ export interface OnDeleteStrapi {
     transaction<T>(work: (scope: { trx: Transaction }) => Promise<T>): Promise<T>;
     inTransaction(): boolean;
     metadata: { get(uid: string): { attributes: Record<string, unknown> } };
+    lifecycles: {
+      subscribe(subscriber: { afterDeleteMany(event: DeleteManyEvent): Promise<void> }): unknown;
+    };
     dialect: { client: string };
   };
   documents: ((uid: string) => { delete(params: Row): Promise<unknown> }) & {
@@ -458,13 +468,43 @@ export const guardedUserService = <S extends { remove(params: Row): Promise<unkn
   };
 };
 
+/** A locale's delete under way: its code, and how many entries of each guarded type it may remove. */
+const localeDeletion = new AsyncLocalStorage<{ code: string; handled: Map<string, number> }>();
+
+/** The databases' lifecycles the locale's delete watches deleteMany on. */
+const watched = new WeakSet<object>();
+
+/**
+ * i18n's own delete removes every entry in the locale with one deleteMany for each type with
+ * locales, unbounded: one another request added after the rules were applied would go without
+ * them (its restrict dependents unlinked). After each such deleteMany of a guarded type, the count
+ * it removed must be the entries the rules were applied to, which the delete holds locked; any
+ * other refuses the whole delete (409), rolled back.
+ */
+const watchLocaleDeletes = (strapi: OnDeleteStrapi): void => {
+  const { lifecycles } = strapi.db;
+  if (watched.has(lifecycles)) return;
+  watched.add(lifecycles);
+  lifecycles.subscribe({
+    async afterDeleteMany({ model, params, result }) {
+      const deletion = localeDeletion.getStore();
+      const handled = deletion?.handled.get(model.uid);
+      if (handled === undefined || params.where?.locale !== deletion!.code) return;
+      // More than the rules were applied to: an entry another request added after the last read.
+      if (Number((result as { count?: unknown } | undefined)?.count) !== handled)
+        throw httpConflict(CHANGED_MESSAGE);
+    },
+  });
+};
+
 /**
  * i18n's locales service with its delete guarded: an administrator's delete of a locale
  * (Settings > Internationalization) deletes every entry in it, of each type with locales, through
  * the query engine, past the document service. The rules apply first to each document with an
  * entry in the locale, as to a delete of that locale: restrict refuses (409) while an entry links
  * to one, and cascade applies where it is the document's last locale; all in one transaction, so
- * a refusal deletes nothing.
+ * a refusal deletes nothing. An entry of a guarded type i18n's delete removes past them (another
+ * request's, added after the last read) refuses it too (409, "changed"): see watchLocaleDeletes.
  */
 export const guardedLocaleService = <
   S extends {
@@ -484,15 +524,25 @@ export const guardedLocaleService = <
   const remove = (params: { id: number }) =>
     inTransaction(strapi, async () => {
       const deleted = await service.findById(params.id);
-      if (deleted !== null && deleted !== undefined)
-        for (const [uid, dependents] of Object.entries(rules)) {
-          if (!localized(strapi, uid)) continue;
-          const code = String(deleted.code);
+      if (deleted === null || deleted === undefined) return service.delete(params);
+      const code = String(deleted.code);
+      const guarded = Object.entries(rules).filter(([uid]) => localized(strapi, uid));
+      const done = new Map(guarded.map(([uid]) => [uid, new Set<string>()]));
+      // Until a pass finds no document the rules were not applied to: a cascade may delete
+      // entries of a type already read, and another request may add one before its lock.
+      for (;;) {
+        const handled = new Map<string, number>();
+        let found = false;
+        for (const [uid, dependents] of guarded) {
           const entries = await locked(
             strapi,
             strapi.db.queryBuilder(uid).select(["documentId"]).where({ locale: code }),
           );
-          for (const documentId of new Set(entries.map((e) => String(e.documentId))))
+          handled.set(uid, entries.length);
+          for (const documentId of new Set(entries.map((e) => String(e.documentId)))) {
+            if (done.get(uid)!.has(documentId)) continue;
+            done.get(uid)!.add(documentId);
+            found = true;
             await applyRules(
               strapi,
               dependents,
@@ -502,8 +552,13 @@ export const guardedLocaleService = <
               async () => undefined,
               false,
             );
+          }
         }
-      return service.delete(params);
+        if (!found) {
+          watchLocaleDeletes(strapi);
+          return localeDeletion.run({ code, handled }, () => service.delete(params));
+        }
+      }
     });
   const { count } = service;
   return {
