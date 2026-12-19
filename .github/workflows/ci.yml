@@ -78,6 +78,45 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @camis/adapter-strapi exec vitest run src/import/read-admin-roles.databases.test.ts
 
+  on-delete-databases:
+    # A relation's restrict and cascade on the Strapi target (#155): the runtime's tests on each
+    # server, where its row locks keep another request's link from slipping past a delete and two
+    # deletes cascading into each other end (src/runtime/on-delete.test.ts), each server at read
+    # committed and at repeatable read.
+    name: Strapi onDelete runtime on MySQL and PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_DATABASE: camis
+          MYSQL_ROOT_PASSWORD: camis
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: camis
+          POSTGRES_PASSWORD: camis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+    env:
+      # Strapi's dialects take a connection object, which the tests make from the URL's parts
+      # (mysql2 3.24, the lockfile's, connects to MySQL 8 without allowPublicKeyRetrieval).
+      CAMIS_TEST_MYSQL_URL: mysql://root:camis@127.0.0.1:3306/camis
+      CAMIS_TEST_POSTGRES_URL: postgres://postgres:camis@127.0.0.1:5432/camis
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @camis/adapter-strapi exec vitest run src/runtime/on-delete.test.ts
+
   # Later phases add jobs here (kept separate so they're additive, not a rewrite):
   #   expr-php-emit   — needs PHP to run emitted PHP against the conformance vectors
   #   adapter-filament — needs PHP + sqlite/mysql/pgsql service containers

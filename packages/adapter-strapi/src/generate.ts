@@ -15,7 +15,7 @@ import { normalize } from "@camis/ir-core";
 import type { CapabilityGap, Component, ContentType, IrDocument } from "@camis/ir-schema";
 import { aiFieldContentTypes, aiLifecycleFile, aiProviderFile, hasAiField } from "./ai";
 import { apiFactoryFiles } from "./api-files";
-import { usersPermissionsExtensionFile } from "./extensions";
+import { i18nExtensionFile, usersPermissionsExtensionFile } from "./extensions";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles, routerConfig } from "./hooks/route-hooks";
 import { emitEndpointFiles } from "./hooks/endpoints";
@@ -32,7 +32,14 @@ import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique
 import { accountDeletionPlan } from "./permissions/account-deletion";
 import { emitPermissions } from "./permissions/emit";
 import { skeletonFiles } from "./skeleton";
-import { strapiOnDeleteGaps } from "./on-delete";
+import {
+  guardsLocaleDeletion,
+  guardsUserRemoval,
+  hasOnDeleteRules,
+  onDeleteDeploy,
+  onDeleteFiles,
+  strapiOnDeleteGaps,
+} from "./on-delete";
 import {
   componentCategory,
   componentSchema,
@@ -118,11 +125,13 @@ export const strapiAdapter: GenerateAdapter = {
       {},
     );
     const accountDeletion = accountDeletionPlan(doc, ir.roles);
+    const onDelete = hasOnDeleteRules(doc);
     const files: GeneratedFile[] = [
       ...skeletonFiles(options.projectName, {
         cron: (doc.schedules ?? []).length > 0,
         plugins: fieldPlugins(doc),
         endpointGuards: endpointGuardMiddlewares(doc),
+        utils: onDelete,
       }),
       ...doc.contentTypes
         .filter((ct) => ct.builtin === undefined)
@@ -136,10 +145,18 @@ export const strapiAdapter: GenerateAdapter = {
           ),
         ),
       ...doc.components.map((c) => componentFile(c, builtinUsers, uids)),
-      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined
-        ? [usersPermissionsExtensionFile(userInverses, accountDeletion.owned)]
+      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined || onDelete
+        ? [
+            usersPermissionsExtensionFile(
+              userInverses,
+              accountDeletion.owned,
+              onDelete ? { guardsUser: guardsUserRemoval(doc) } : undefined,
+            ),
+          ]
         : []),
       ...accountDeletion.files,
+      ...onDeleteFiles(doc),
+      ...(guardsLocaleDeletion(doc) ? [i18nExtensionFile()] : []),
     ];
     const perm = emitPermissions(doc, ir.roles);
     const controllerPaths = new Map<string, string>(
@@ -154,8 +171,10 @@ export const strapiAdapter: GenerateAdapter = {
         }),
     );
     const withPerm = files.map((f) => {
-      if (f.path === "src/index.ts" && perm.indexContent !== undefined)
-        return { ...f, content: perm.indexContent };
+      if (f.path === "src/index.ts") {
+        const index = perm.indexContent ?? f.content;
+        return { ...f, content: index };
+      }
       const controller = controllerPaths.get(f.path);
       return controller === undefined ? f : { ...f, content: controller };
     });
@@ -187,6 +206,7 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitDeploy([
         endpointGuardsDeploy(doc),
         ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
+        onDeleteDeploy(doc),
       ]),
       ...emitScheduleFiles(doc),
       ...aiGenFiles,

@@ -22,11 +22,12 @@ use Tests\TestCase;
 /**
  * A relation's onDelete (the on-delete fixture, issue #100): deleting a property deletes its events
  * (cascade) with their file links, is refused with 409 while a contract links to it (restrict), and
- * leaves a visit without it (setNull). A cascade deletes the events of a caller whose role may
- * delete properties and nothing else, as the option states. A refused delete changes nothing. A
- * cycle of cascades (a task's parent, a task and its milestone) is walked once, each entry of it
- * deleted, and nothing outside it. CI's
- * on-delete job copies this into the scaffolded app's tests/Feature, once per database.
+ * leaves a visit without it (setNull). A contract naming one of its events goes with the event
+ * before the contracts' restrict is read, as the relations are declared (as on the Strapi target,
+ * #155). A cascade deletes the events of a caller whose role may delete properties and nothing
+ * else, as the option states. A refused delete changes nothing. A cycle of cascades (a task's
+ * parent, a task and its milestone) is walked once, each entry of it deleted, and nothing outside
+ * it. CI's on-delete job copies this into the scaffolded app's tests/Feature, once per database.
  */
 class OnDeleteTest extends TestCase
 {
@@ -131,6 +132,35 @@ class OnDeleteTest extends TestCase
 
         $this->assertEqualsCanonicalizing(['parent', 'child'], $deletedTasks, 'the child is deleted through its model again');
         $this->assertSame(0, Task::query()->count() + Milestone::query()->count());
+    }
+
+    public function test_a_contract_that_goes_with_one_of_the_propertys_events_goes_before_its_restrict_is_read(): void
+    {
+        // The relations into the property apply in the order they are declared, as on the Strapi
+        // target: its events' cascade first, which takes the contract naming one, then the
+        // contracts' restrict, which finds none.
+        $event = Event::forceCreate(['title' => 'Open day', 'property_id' => $this->property->id]);
+        Contract::forceCreate(['reference' => 'C-1', 'property_id' => $this->property->id, 'event_id' => $event->id]);
+
+        $this->as($this->account('authenticated'), 'DELETE', "properties/{$this->property->document_id}")
+            ->assertSuccessful();
+
+        $this->assertSame(0, Property::query()->count());
+        $this->assertSame(0, Event::query()->withoutGlobalScopes()->count());
+        $this->assertSame(0, Contract::query()->count());
+    }
+
+    public function test_a_contract_naming_an_event_of_another_property_still_restricts(): void
+    {
+        Event::forceCreate(['title' => 'Open day', 'property_id' => $this->property->id]);
+        $elsewhere = Event::forceCreate(['title' => 'Elsewhere']);
+        Contract::forceCreate(['reference' => 'C-1', 'property_id' => $this->property->id, 'event_id' => $elsewhere->id]);
+
+        $this->as($this->account('authenticated'), 'DELETE', "properties/{$this->property->document_id}")
+            ->assertStatus(409);
+
+        $this->assertSame(1, Property::query()->count());
+        $this->assertSame(2, Event::query()->withoutGlobalScopes()->count());
     }
 
     public function test_once_no_contract_links_to_it_the_property_is_deleted(): void

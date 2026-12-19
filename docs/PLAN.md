@@ -5027,8 +5027,8 @@ test; what is not fixed is reported as a gap or left to its own issue.
   the delete's transaction (`OnDeleteTest` on all three databases); it is an error on Strapi's
   storage layout and where the linked type keeps drafts or locales. Express states it on the
   foreign key (`smoke:values`; SQLite's restrict refusal mapped to 409). Strapi's link tables
-  already unlink (`setNull`); `restrict` and `cascade` are an error gap there: a document service
-  middleware cannot tell an entry's delete from a version's, and could not be verified here.
+  already unlink (`setNull`); `restrict` and `cascade` were an error gap there: a document service
+  middleware could not be verified against a booted Strapi here. Phase 115 applies them.
 - **Create-only fields (100.4).** `writable: "create"`: the Strapi API style and Express refuse it
   in an update (`Invalid key`), the Laravel API style takes it on create alone, the admin form
   disables it on edit; Strapi and the Filament MCP update tool report `createOnlyField`. Field
@@ -5054,6 +5054,133 @@ Not done here, for its own issue: admin roles named after the API's `public`/`au
 Exit: unit tests and goldens in each package; `RelationConditionsTest`, `PaginationBoundsTest`,
 `JsonObjectsTest`, `OnDeleteTest` and `MediaTypesTest` on all three databases; `smoke:relations`
 and `smoke:values` in the Express boot workflow.
+
+## Phase 115 — a relation's onDelete on the Strapi target (#155) (`adapter-strapi`)
+
+Phase 114 left a relation's `restrict` and `cascade` an error gap on Strapi, so a project with both
+targets (identgineer's `Event.property`, `ConsentRecord.property`, required relations) could not
+build, and with nothing stated the targets disagreed: the Laravel app's foreign key restricts,
+Strapi unlinks and leaves orphans.
+
+- **One place every delete passes: a document service middleware.** Strapi 5 wraps each document
+  service method in the middlewares `strapi.documents.use` adds (ctx: `uid`, `action`, `params`),
+  so `delete` reaches it from the core controller and service (the content API), the Content
+  Manager's `delete` and `deleteMany` (bulk, one transaction), account deletion's owned rows and
+  any project code calling `strapi.documents(uid).delete()`; `publish`, `unpublish` and
+  `discardDraft` are other actions, removing a version rather than the entry, and pass untouched.
+  The users-permissions extension registers it, wrapping the plugin's `register`: every project
+  loads users-permissions, whose register runs before any delete can, and a project's protected
+  folder may well replace `src/index.ts` (whose roles bootstrap, and `config/middlewares.ts`'s
+  endpoint guards, a protected copy drops just the same; `camis build` warns of each file a
+  protected one replaces). The runtime is static TypeScript
+  (`src/runtime/on-delete.ts`, copied with the marker to `src/on-delete/guard.ts`); the rules are
+  data (`src/on-delete/rules.json`, by the type deleted, each relation by its API name: the
+  attribute Strapi keeps it in). The users-permissions user service's
+  `remove` deletes an account through the query engine (`DELETE /api/users/:id`, account
+  deletion's `DELETE /api/users/me`), so the extension wraps the service factory and applies the
+  rules into the user there. i18n's locales service deletes a locale (Settings >
+  Internationalization) by deleting every entry in it through the query engine
+  (`deleteAllLocalizedEntriesFor`); where a type the rules name keeps locales, an i18n extension
+  wraps that service: each document with an entry in the locale has the rules applied as to a
+  delete of that locale (restrict refuses with 409, cascade where it is the document's last
+  locale), in one transaction with i18n's own delete. i18n's delete is one unbounded
+  `deleteMany({ where: { locale } })` for each type with locales, so an entry another request adds
+  to the locale after the rules were applied would go without them: the wrapper reads the locale's
+  entries with locking reads until a pass finds none it has not applied the rules to (a cascade
+  may delete entries of a type already read), and a lifecycle subscriber (`afterDeleteMany`,
+  registered once per database) refuses with 409 ("changed"), rolling the whole delete back, when
+  i18n's deleteMany of a type the rules name removes any other number of rows than that last pass
+  locked. Locking the locale's row in `i18n_locale` would not do: Strapi creates an entry without
+  reading that row, let alone with a lock. The check rests on lifecycles running, which Strapi
+  lets code disable (`strapi.db.lifecycles.disable()`, a flag for the whole process). Strapi
+  5.48's data transfer does: its local providers in the CLI's own process while `strapi import`/`export` runs, and
+  `handleWSUpgrade` (`@strapi/data-transfer`) once a remote transfer's websocket opens, for push
+  and pull alike, until it closes. The routes need a transfer token of that scope, which generated
+  projects enable (`TRANSFER_TOKEN_SALT`), so a token's holder can make a locale's delete run
+  unchecked during a transfer; the content API and Content Manager cannot turn lifecycles off.
+  DEPLOY.md advises against deleting a locale during a transfer and against unneeded transfer
+  tokens.
+  i18n sends a metrics event inside its delete
+  without waiting for it; the wrapped service's `count` waits for the delete's transaction, which
+  it would otherwise run on once committed (an unhandled rejection that stops the server).
+  The other deletes of content entries past the document service in Strapi 5.48's packages:
+  data transfer's restore (`strapi import`, `strapi transfer`) and core's i18n migration, which
+  on the boot after a type stops keeping locales deletes its entries in the other locales, and
+  core's draft and publish migration (`disableDraftAndPublish`), which on the boot after a type
+  stops keeping drafts deletes its draft rows through `queryBuilder(uid).delete()` (an entry never
+  published goes whole); all three stay in the `onDelete` gap. The rest delete no content entry (admin users, roles, tokens and
+  audit logs; content releases and their actions; review workflow stages; upload files and
+  folders; history versions; sessions; users-permissions roles and permissions; a deleted entry's
+  components), or go through the document service (the Content Manager's bulk delete; the draft
+  and publish migration's `discardDraft`, a version's removal).
+- **What a delete applies, as `GuardsDependents` does,** each relation in the order it is declared
+  (a cascade first may delete an entry a later restrict would have counted). `restrict` reads the
+  relation's link table for a link to an entry the delete removes (any version or locale of the
+  dependent) and refuses with 409 before anything is deleted. The refusal is an `HttpError`
+  (`@strapi/utils`, given its prototype as http-errors does, the class being abstract), so Strapi's
+  errors middleware answers `{ data: null, error: { status: 409, name: "HttpError", message,
+  details: {} } }`, the Filament target's Strapi API style body for its `ConflictHttpException`.
+  `cascade` reads the links by id, 100 at a time, and deletes each linking document
+  (`locale: "*"`, every version) through the document service, so its own rules apply; an
+  `AsyncLocalStorage` set of the documents one delete has reached ends cycles; everything runs in
+  one `strapi.db.transaction` (nested ones join it), so a refusal anywhere rolls the cascade back.
+  The caller's grants on dependents are not asked, as on Filament: the option makes them part of
+  the entry.
+- **Drafts and locales.** A delete removes every version of the locales it names. Only the whole
+  entry's delete cascades (a type without locales, `locale: "*"`, or the last locale left);
+  `restrict` refuses a locale's delete while an entry links to that locale's entries (Strapi would
+  unlink it) but nothing cascades from it, and Strapi unlinks what linked to it (`onDeleteLocale`
+  for a cascade into a localized type). Unpublishing and discarding a draft apply nothing
+  (`onDeleteVersion`: a dependent with no drafts links both versions and keeps the draft's link).
+  The Filament target reports any onDelete into a type with drafts or locales as an error, a row's
+  delete there not being its entry's; on Strapi the document service tells the two apart.
+- **A delete its filters narrow.** Strapi's `deleteDocument` reads filters (and pagination) into
+  its lookup, so a caller allowed them may delete part of an entry. `restrict` is checked as for
+  the whole entry (refusing more, never less); a delete that cascaded yet left part of the entry is
+  refused with a `ValidationError` (400) and rolled back. A delete naming no `documentId` is refused
+  (400): Strapi would delete whatever its filters match.
+- **Another request at the same time.** The delete's first read locks the entries it removes
+  (`forUpdate()`, `SELECT ... FOR UPDATE`, on PostgreSQL and MySQL), and its reads of links and
+  dependents are locking reads too, which on MySQL read past the transaction's snapshot. A link
+  inserted after the lock waits on the foreign key check's lock of the entry and fails once the
+  entry is gone; one inserted before holds that lock, so the delete waits for it to commit and then
+  reads it (409, or the cascade takes it). On PostgreSQL the delete's own transaction runs at read
+  committed (`SET TRANSACTION`, its first statement), whatever the server's default: at repeatable
+  read its snapshot would predate the lock it waited for, missing the link committed meanwhile
+  (the foreign key's cascade then failed with 40001 after Strapi had begun, a 409). The delete's
+  filters are narrowed to the ids locked; before letting Strapi remove them it reads the
+  document's entries again (in the locales it deletes), and one it did not lock (a publish's new
+  version committed while it waited, another locale) starts it again; after, one found is refused
+  with 409 and rolled back rather than left. SQLite serialises writes. Two deletes cascading into each other may deadlock: the one the database gives
+  up (PostgreSQL 40P01, MySQL `ER_LOCK_DEADLOCK`, or a lock wait timeout) starts again, up to five
+  times with a short random wait, while its transaction is its own and Strapi has not begun removing
+  its entries (Strapi's middlewares run once a delete); otherwise it answers 409 ("This entry
+  changed while it was being deleted: send the delete again."). No window remains for a delete
+  through the document service or the user service.
+- **Gaps.** No error remains for `restrict` and `cascade`; each such relation reports the
+  `onDelete` downgrade for a delete past both places (a query engine call, a plugin doing so, a
+  data transfer import, SQL), and DEPLOY.md says the same. `setNull` on a required relation stays
+  the IR's `invalid_on_delete` error on every target.
+
+Tests: `src/on-delete.test.ts` (rules, files, registration, a protected `src/index.ts`, API names,
+gaps, goldens under `__golden__/on-delete/`, the emitted files compile);
+`src/runtime/on-delete.test.ts` (the runtime on Strapi's own query engine and link tables, on SQLite
+and, where CI's `on-delete-databases` job names them, PostgreSQL and MySQL, with a stand-in
+document service built as 5.48's: restrict, rollback, cascades, cycles, batches, bulk, declared
+order, versions, locales, narrowed deletes, a delete naming no entry, retries, the user service,
+i18n's delete of a locale, and on the two servers, each at read committed and at repeatable read,
+another request's link during the delete and before it, a publish and an entry added meanwhile,
+two deletes cascading into each other); `scripts/on-delete-smoke.ts` boots the
+fixture's project (`npm install` in CI, or `CAMIS_STRAPI_NODE_MODULES` offline; `tsc` then
+`strapi start`) and checks each path over HTTP: the content API (a role without the grant refused,
+the owner role's cascade taking events it may not delete, a cycle, declared order), the Content
+Manager's single, bulk and account deletes, `DELETE /api/users/me`, `DELETE /api/users/:id`, a
+shelf with drafts and locales whose box and crate keep it in attributes named apart, an
+administrator's delete of a locale, and a narrowed delete. The fixture's contract also cascades from the event it names, and `OnDeleteTest` checks
+that Filament applies the relations in the same order.
+
+Exit: unit tests and goldens in `adapter-strapi`; the runtime tests on all three databases; the
+on-delete smoke in the `strapi-enforcement-boot` workflow; `OnDeleteTest` on all three databases.
 
 ---
 

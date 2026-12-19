@@ -30,7 +30,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   error where a row's delete is not its entry's (the linked type keeps drafts or locales) or on
   Strapi's storage layout. Express: the foreign key states it; SQLite's refusal answers 409 as the
   other databases' do, and a polymorphic link table's rows now go with the row holding them.
-  Strapi: `setNull` is what its link tables do; `restrict` and `cascade` are an error gap. A
+  Strapi: `setNull` is what its link tables do; `restrict` and `cascade` are applied by the
+  generated project (#155, under Changed). A
   database an earlier build made keeps the foreign key it had: on Filament `camis build` prints,
   for each relation stating onDelete, the migration to add under `protected/database/migrations`
   (drop the foreign key, add it again with the new rule); on Express apply the schema as usual
@@ -118,6 +119,55 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Changed
 
+- The Strapi target applies a relation's `restrict` and `cascade` instead of reporting an error
+  gap, so a project stating them builds for Strapi and both targets answer alike (#155). The
+  project's users-permissions extension (`src/extensions/users-permissions/strapi-server.ts`, not
+  `src/index.ts`, which a protected folder may replace) registers `src/on-delete/guard.ts` (the
+  rules in `src/on-delete/rules.json`, each relation by its API name) as a document service
+  middleware, which every delete through Strapi passes: the content API, the Content Manager's
+  single and bulk deletes, account deletion and the project's own `strapi.documents(uid).delete()`;
+  the extension also guards its user service's remove (`DELETE /api/users/me`,
+  `DELETE /api/users/:id`), and, where a type the rules name keeps locales, an i18n extension
+  guards an administrator's delete of a locale, which deletes every entry in it through the query
+  engine (409 while a `restrict` links to one; `cascade` where it is a document's last locale; one
+  transaction; an entry another request adds to the locale meanwhile refuses it with 409, rolled
+  back, the extension counting what i18n's delete removes through Strapi's database lifecycles,
+  which Strapi's data transfer disables for the whole process while a remote transfer, a push or a
+  pull, holds its websocket open: a transfer token's holder can make a locale's delete skip the
+  check meanwhile, which the content API and Content Manager cannot; do not delete a locale during
+  a transfer, and issue no transfer token not needed). Each relation applies in the order it is declared, as on Filament (a
+  cascade first may take an entry a later restrict would have counted). `restrict` refuses with 409
+  and the Filament target's body (`HttpError`, "This entry cannot be deleted while other entries
+  link to it.", nothing deleted) while any version or locale of an entry links to what the delete
+  removes; `cascade` deletes each linking document first, every version and locale, through the
+  document service so its own rules apply, read 100 at a time, each document once (cycles end),
+  in the delete's transaction, whatever the caller's grants on them, as on Filament. Only a
+  delete of the whole entry cascades: a locale's delete while another remains refuses as
+  restrict says but cascades nothing (`onDeleteLocale`), unpublishing and discarding a draft
+  apply nothing (`onDeleteVersion`), and a delete whose filters leave part of an entry it cascaded
+  from is refused with 400 and rolled back, as is a delete naming no `documentId`. On PostgreSQL
+  and MySQL the delete locks the entries it removes (`SELECT ... FOR UPDATE`) and reads their links
+  with locking reads, so another request linking an entry to them meanwhile waits and then fails
+  its foreign key check, and one that linked before is seen (on PostgreSQL the delete's own
+  transaction runs at read committed, whatever the server's default); Strapi removes only the
+  entries locked, and an entry the document gains meanwhile (a publish's new version, another
+  locale) starts the delete again, or, gained after its check, is refused with 409 rather than
+  left (SQLite runs one write at a time). Two
+  deletes cascading into each other can deadlock: the database gives one up, which starts again
+  (up to five times) or, once Strapi has begun removing its entries or inside a transaction the
+  caller opened, answers 409 ("This entry changed while it was being deleted: send the delete
+  again."). A delete past them, a query engine call, a plugin doing so, a data transfer import,
+  SQL, or Strapi's own removal of a type's entries in its other locales on the boot after it stops
+  keeping locales, or of its drafts on the boot after it stops keeping drafts, only unlinks (`onDelete`, a downgrade, and DEPLOY.md).
+  On Filament a relation into a type with drafts or locales, or into the built-in user, stays an
+  error there. **Upgrading:** a project that states no `restrict` or `cascade` generates as before.
+  One that does can now name a Strapi target: `camis build` writes `src/on-delete/`, registers it in
+  the users-permissions extension and adds `@strapi/utils` to `package.json` (run `npm install`). A
+  project whose protected folder holds `src/extensions/users-permissions/strapi-server.ts` must
+  call `guardDeletes(deps.strapi, onDeleteRules)` in the plugin's `register` and wrap its user
+  service as the generated file does, and one holding `src/extensions/i18n/strapi-server.ts` wrap
+  i18n's locales service (`camis build` warns of each file it replaces); one whose protected
+  folder holds `src/index.ts` needs nothing.
 - A Laravel API style project whose non-admin roles read or create a type under a condition no
   longer builds: `laravelApiCondition` is an error, as its list served every row and its store
   any create, whatever the condition. Use `apiStyle: "strapi"`, or hold those actions outright.

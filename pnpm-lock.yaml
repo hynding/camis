@@ -146,6 +146,9 @@ importers:
       '@strapi/database':
         specifier: 5.48.0
         version: 5.48.0(@types/node@22.19.21)(better-sqlite3@12.11.1)(mysql2@3.24.6(@types/node@22.19.21))(pg@8.23.1)
+      '@strapi/utils':
+        specifier: 5.48.0
+        version: 5.48.0
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1

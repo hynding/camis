@@ -1,0 +1,85 @@
+<!-- @camis:generated — do not edit -->
+# Deploying this camis-generated Strapi project
+
+## Admin roles
+
+On every boot, `src/index.ts` seeds each role of the IR as an admin role (Strapi's admin keeps a
+copy of every role) with its permissions and records, in Strapi's core store, the rows it seeded. A
+row it recorded that the IR no longer grants (a grant deleted, or its condition or fields changed)
+is revoked; any other row is left as it is, since an administrator may have added it.
+
+A role camis made is one with no `code`. Strapi's role service always sets one, on its own roles
+(Super Admin, Editor, Author) and on each an administrator makes, so an IR role named as one of
+Strapi's maps onto it and is never adopted: the rows it holds that the IR does not grant (Strapi's
+defaults, or an administrator's) are named once, and again only when they change. A role a seed
+script or a plugin wrote straight to the database, without going through that service, has no
+code either, and counts as camis's.
+
+### Upgrading
+
+A project an earlier camis built (before it recorded what it seeded) has rows of the roles camis
+made that no boot recorded: some may be seeds the IR has since narrowed, still granting what it took
+away. On each boot the bootstrap logs a warning for each role that holds permissions the IR does not
+grant and camis did not record seeding, naming each row. Review the boot's warning before anything
+else, in the admin's Roles settings, then either delete the rows you do not want or boot once with
+`CAMIS_ADOPT_ADMIN_PERMISSIONS=true`: the variable is read once at boot, and for that boot every
+row of a role camis made is claimed as its own and reconciled with the IR, so each the IR does not
+grant is revoked. Unset it afterwards: an administrator's own rows on a role camis made are revoked
+too, as are those of a role a seed script or a plugin wrote with no code.
+
+## A relation's onDelete
+
+`src/on-delete/rules.json` lists, by the type deleted, each relation that restricts or cascades
+its delete. The users-permissions extension (`src/extensions/users-permissions/strapi-server.ts`)
+registers `src/on-delete/guard.ts` as a document service middleware, which every delete through
+Strapi's document service passes: the content API, the Content Manager's single and bulk deletes,
+account deletion and any code of the project's that calls `strapi.documents(uid).delete()`. It
+also applies the rules into the user when its user service removes an account
+(`DELETE /api/users/me`, `DELETE /api/users/:id`). Where a type the rules name keeps locales, the
+i18n extension (`src/extensions/i18n/strapi-server.ts`) applies them to an administrator's delete
+of a locale (Settings > Internationalization), which deletes every entry in it past the document
+service: refused with 409 while a `restrict` links to an entry in it, and cascading where it is a
+document's last locale, all in one transaction. An entry another request adds to the locale while
+the rules are applied refuses the delete with 409 ("This entry changed while it was being deleted:
+send the delete again."), nothing deleted, as i18n would delete it without them: the extension
+counts what i18n's delete of each such type removes against the entries the rules were applied to,
+through Strapi's database lifecycles, so code that disables them turns the check off. Strapi's own
+data transfer does, for the whole process, while a remote transfer's websocket is open
+(`/admin/transfer/runner/push` or `/admin/transfer/runner/pull`: a pull from this server as well as
+a push to it). The project enables transfer tokens (`TRANSFER_TOKEN_SALT`), so whoever holds one
+can make a locale's delete run without the check during a transfer; the content API and the
+Content Manager cannot. Do not delete a locale while a transfer runs, and issue no transfer token
+that is not needed. A protected copy of either extension must keep
+what it does; one of `src/index.ts` need not do anything.
+
+Each relation applies in the order the IR declares it, as on the Filament target:
+
+- `restrict` refuses the delete with 409 (`HttpError`, "This entry cannot be deleted while other
+  entries link to it.") while any entry links to what it removes, and deletes nothing.
+- `cascade` deletes each document that links to it first, every version and locale, through the
+  document service, so its own rules apply, whatever the caller may do to it. All of it runs in
+  the delete's transaction.
+- A delete of one locale while another remains cascades nothing (Strapi unlinks what linked to
+  it); unpublishing and discarding a draft remove a version, not the entry, and apply nothing. A
+  delete whose filters leave part of an entry it cascaded from is refused with 400, as is one
+  naming no `documentId`.
+- On PostgreSQL and MySQL the delete locks the entries it removes first (`SELECT ... FOR UPDATE`):
+  another request linking an entry to them waits, then fails its foreign key check; one that
+  linked before is waited for and counted. On PostgreSQL the delete's own transaction runs at read
+  committed, whatever the server's default, so what it reads after a lock it waited for is what
+  was committed meanwhile. An entry the document gains while the delete waits (a publish's new
+  version, another locale) starts the delete again; one it gains after is refused with 409 rather
+  than left behind. Two deletes cascading into each other can deadlock: the one the
+  database gives up starts again, or answers 409 ("This entry changed while it was being deleted:
+  send the delete again.") once Strapi has begun removing its entries or inside a transaction the
+  caller opened; send it again. On MySQL a link waiting longer than `innodb_lock_wait_timeout`
+  fails with a lock wait timeout instead.
+
+A delete that bypasses them, a query engine call such as `strapi.db.query(uid).delete()`, a
+plugin doing so, a data transfer import (`strapi import`, `strapi transfer`) or SQL, only unlinks
+the entries that link to the deleted one: delete or relink them first. So does Strapi itself on
+the first boot after a type stops keeping locales, when it deletes the type's entries in every
+locale but the default (its i18n migration), and on the first boot after a type stops keeping
+drafts, when it deletes the type's drafts through the query builder, an entry never published
+whole (its draft and publish migration, `disableDraftAndPublish`): delete or relink what links to
+those entries first.

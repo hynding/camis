@@ -1,0 +1,40 @@
+{
+  "api::property.property": [
+    {
+      "uid": "api::event.event",
+      "field": "property",
+      "onDelete": "cascade"
+    },
+    {
+      "uid": "api::contract.contract",
+      "field": "property",
+      "onDelete": "restrict"
+    }
+  ],
+  "api::event.event": [
+    {
+      "uid": "api::contract.contract",
+      "field": "event",
+      "onDelete": "cascade"
+    }
+  ],
+  "api::task.task": [
+    {
+      "uid": "api::task.task",
+      "field": "parent",
+      "onDelete": "cascade"
+    },
+    {
+      "uid": "api::milestone.milestone",
+      "field": "task",
+      "onDelete": "cascade"
+    }
+  ],
+  "api::milestone.milestone": [
+    {
+      "uid": "api::task.task",
+      "field": "milestone",
+      "onDelete": "cascade"
+    }
+  ]
+}

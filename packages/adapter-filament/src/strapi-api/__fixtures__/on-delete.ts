@@ -3,12 +3,14 @@ import type { IrBundle } from "@camis/permissions";
 /**
  * What deleting a property does to what links to it (issue #100, onDelete): its events go with it
  * (cascade), a contract keeps it from being deleted (restrict), and a visit is left without it
- * (setNull). An event holds a file, which goes with it. The `owner` role may delete properties and
- * nothing else: a cascade deletes the property's events whatever the caller's grants on events,
- * as the option states. Cascades may form a cycle: a task goes with its parent task, and a task and
- * its milestone each go with the other, so a delete must reach each entry once. CI's on-delete job
- * overlays it (scripts/overlay.ts --bundle on-delete) and runs OnDeleteTest on SQLite, MySQL and
- * PostgreSQL.
+ * (setNull). An event holds a file, which goes with it. A contract also goes with the event it names
+ * (cascade): the relations apply in the order they are declared, so a property whose event a
+ * contract names loses the contract with the event before the contract's restrict is read, as on
+ * the Strapi target (#155). The `owner` role may delete properties and nothing else: a cascade
+ * deletes the property's events whatever the caller's grants on events, as the option states.
+ * Cascades may form a cycle: a task goes with its parent task, and a task and its milestone each go
+ * with the other, so a delete must reach each entry once. CI's on-delete job overlays it
+ * (scripts/overlay.ts --bundle on-delete) and runs OnDeleteTest on SQLite, MySQL and PostgreSQL.
  */
 export const onDeleteBundle: IrBundle = {
   document: {
@@ -57,6 +59,13 @@ export const onDeleteBundle: IrBundle = {
             relationKind: "manyToOne",
             target: "Property",
             onDelete: "restrict",
+          },
+          {
+            type: "relation",
+            name: "event",
+            relationKind: "manyToOne",
+            target: "Event",
+            onDelete: "cascade",
           },
         ],
       },
