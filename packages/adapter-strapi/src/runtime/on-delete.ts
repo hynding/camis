@@ -13,7 +13,8 @@
 // delete's transaction, so a refusal anywhere leaves everything as it was. A delete of one locale
 // while another remains is not the entry's: restrict still refuses it while an entry links to a
 // locale it deletes (Strapi would unlink it), but nothing cascades. Unpublishing and discarding a
-// draft remove one version, not the entry, and are left alone.
+// draft remove one version, not the entry, and are left alone. A delete whose filters leave part
+// of the entry it cascaded from is refused (400) and rolled back.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { errors } from "@strapi/utils";
 
@@ -32,6 +33,10 @@ export type OnDeleteRules = Record<string, readonly Dependent[]>;
 
 /** The Filament target's message for the same refusal, so both targets answer alike. */
 export const CONFLICT_MESSAGE = "This entry cannot be deleted while other entries link to it.";
+
+/** The answer to a delete that would cascade yet leave part of the entry (400, ValidationError). */
+export const PARTIAL_DELETE_MESSAGE =
+  "This entry's delete leaves some of its versions or locales, so the entries that go with it cannot be deleted: delete it whole.";
 
 /** How many linking entries a cascade reads at a time. */
 export const BATCH_SIZE = 100;
@@ -164,17 +169,25 @@ const applyRules = <T>(
   documentId: string,
   locale: unknown,
   remove: () => Promise<T>,
+  /** Whether `remove` deletes the entry, so what it leaves of the entry is checked. */
+  removes = true,
 ): Promise<T> => {
   const run = async (reached: Set<string>): Promise<T> => {
     const locales = await partialLocales(strapi, uid, documentId, locale);
     for (const d of dependents)
       if (d.onDelete === "restrict") await restrict(strapi, d, documentId, locales);
-    if (locales === undefined) {
+    const cascades = locales === undefined && dependents.some((d) => d.onDelete === "cascade");
+    if (cascades) {
       reached.add(reachedKey(uid, documentId));
       for (const d of dependents)
         if (d.onDelete === "cascade") await cascade(strapi, d, documentId, reached);
     }
-    return remove();
+    const removed = await remove();
+    // A delete's filters narrow which entries Strapi deletes; one that left part of the entry
+    // after its dependents went is refused, and the transaction takes the cascade back.
+    if (removes && cascades && (await strapi.db.query(uid).count({ where: { documentId } })) > 0)
+      throw new errors.ValidationError(PARTIAL_DELETE_MESSAGE);
+    return removed;
   };
   return strapi.db.transaction(() => {
     const reached = reachedByDelete.getStore();
@@ -238,6 +251,7 @@ export const guardedUserService = <
             String(account.documentId),
             undefined,
             async () => undefined,
+            false,
           );
         return service.remove(params);
       }),
