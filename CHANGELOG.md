@@ -121,11 +121,14 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 - The Strapi target applies a relation's `restrict` and `cascade` instead of reporting an error
   gap, so a project stating them builds for Strapi and both targets answer alike (#155). The
-  project's `src/index.ts` registers `src/on-delete/guard.ts` (the rules in
-  `src/on-delete/rules.json`) as a document service middleware, which every delete through Strapi
-  passes: the content API, the Content Manager's single and bulk deletes, account deletion and the
-  project's own `strapi.documents(uid).delete()`; the users-permissions extension guards its user
-  service's remove (`DELETE /api/users/me`, `DELETE /api/users/:id`). `restrict` refuses with 409
+  project's users-permissions extension (`src/extensions/users-permissions/strapi-server.ts`, not
+  `src/index.ts`, which a protected folder may replace) registers `src/on-delete/guard.ts` (the
+  rules in `src/on-delete/rules.json`, each relation by its API name) as a document service
+  middleware, which every delete through Strapi passes: the content API, the Content Manager's
+  single and bulk deletes, account deletion and the project's own `strapi.documents(uid).delete()`;
+  the extension also guards its user service's remove (`DELETE /api/users/me`,
+  `DELETE /api/users/:id`). Each relation applies in the order it is declared, as on Filament (a
+  cascade first may take an entry a later restrict would have counted). `restrict` refuses with 409
   and the Filament target's body (`HttpError`, "This entry cannot be deleted while other entries
   link to it.", nothing deleted) while any version or locale of an entry links to what the delete
   removes; `cascade` deletes each linking document first, every version and locale, through the
@@ -134,12 +137,24 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   delete of the whole entry cascades: a locale's delete while another remains refuses as
   restrict says but cascades nothing (`onDeleteLocale`), unpublishing and discarding a draft
   apply nothing (`onDeleteVersion`), and a delete whose filters leave part of an entry it cascaded
-  from is refused with 400 and rolled back. A delete past both, a query engine call, a plugin
+  from is refused with 400 and rolled back, as is a delete naming no `documentId`. On PostgreSQL
+  and MySQL the delete locks the entries it removes (`SELECT ... FOR UPDATE`) and reads their links
+  with locking reads, so another request linking an entry to them meanwhile waits and then fails
+  its foreign key check, and one that linked before is seen; Strapi removes only the entries
+  locked, so one added to the document meanwhile stays (SQLite runs one write at a time). Two
+  deletes cascading into each other can deadlock: the database gives one up, which starts again
+  (up to five times) or, once Strapi has begun removing its entries or inside a transaction the
+  caller opened, answers 409 ("This entry changed while it was being deleted: send the delete
+  again."). A delete past both, a query engine call, a plugin
   doing so, a data transfer import or SQL, only unlinks (`onDelete`, a downgrade, and DEPLOY.md).
   On Filament a relation into a type with drafts or locales, or into the built-in user, stays an
   error there. **Upgrading:** a project that states no `restrict` or `cascade` generates as before.
   One that does can now name a Strapi target: `camis build` writes `src/on-delete/`, registers it in
-  `src/index.ts` and adds `@strapi/utils` to `package.json` (run `npm install`).
+  the users-permissions extension and adds `@strapi/utils` to `package.json` (run `npm install`). A
+  project whose protected folder holds `src/extensions/users-permissions/strapi-server.ts` must
+  call `guardDeletes(deps.strapi, onDeleteRules)` in the plugin's `register` and wrap its user
+  service as the generated file does (`camis build` warns of the file it replaces); one whose
+  protected folder holds `src/index.ts` needs nothing.
 - A Laravel API style project whose non-admin roles read or create a type under a condition no
   longer builds: `laravelApiCondition` is an error, as its list served every row and its store
   any create, whatever the condition. Use `apiStyle: "strapi"`, or hold those actions outright.

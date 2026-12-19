@@ -38,6 +38,8 @@ also applies the rules into the user when its user service removes an account
 (`DELETE /api/users/me`, `DELETE /api/users/:id`). A protected copy of that extension must keep
 both; one of `src/index.ts` need not do anything.
 
+Each relation applies in the order the IR declares it, as on the Filament target:
+
 - `restrict` refuses the delete with 409 (`HttpError`, "This entry cannot be deleted while other
   entries link to it.") while any entry links to what it removes, and deletes nothing.
 - `cascade` deletes each document that links to it first, every version and locale, through the
@@ -45,7 +47,16 @@ both; one of `src/index.ts` need not do anything.
   the delete's transaction.
 - A delete of one locale while another remains cascades nothing (Strapi unlinks what linked to
   it); unpublishing and discarding a draft remove a version, not the entry, and apply nothing. A
-  delete whose filters leave part of an entry it cascaded from is refused with 400.
+  delete whose filters leave part of an entry it cascaded from is refused with 400, as is one
+  naming no `documentId`.
+- On PostgreSQL and MySQL the delete locks the entries it removes first (`SELECT ... FOR UPDATE`):
+  another request linking an entry to them waits, then fails its foreign key check; one that
+  linked before is waited for and counted. An entry another request adds to the document meanwhile
+  (another locale) is left. Two deletes cascading into each other can deadlock: the one the
+  database gives up starts again, or answers 409 ("This entry changed while it was being deleted:
+  send the delete again.") once Strapi has begun removing its entries or inside a transaction the
+  caller opened; send it again. On MySQL a link waiting longer than `innodb_lock_wait_timeout`
+  fails with a lock wait timeout instead.
 
 A delete that bypasses both, a query engine call such as `strapi.db.query(uid).delete()`, a
 plugin doing so, a data transfer import (`strapi import`, `strapi transfer`) or SQL, only unlinks
