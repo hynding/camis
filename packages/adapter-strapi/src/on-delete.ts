@@ -99,7 +99,7 @@ export const strapiOnDeleteGaps = (doc: IrDocument): CapabilityGap[] =>
     gap(
       "onDelete",
       r,
-      `"${r.field}" states onDelete: ${r.onDelete}, which the project applies to every delete through Strapi's document service (its content API, Content Manager and account deletion), users-permissions' user service and i18n's delete of a locale; a delete that bypasses them only unlinks the entries that link to it: a query engine call such as strapi.db.query(uid).delete(), a data transfer import (strapi import, strapi transfer), SQL, and Strapi's own removal, on the boot after a type stops keeping locales, of its entries in locales other than the default`,
+      `"${r.field}" states onDelete: ${r.onDelete}, which the project applies to every delete through Strapi's document service (its content API, Content Manager and account deletion), users-permissions' user service and i18n's delete of a locale; a delete that bypasses them only unlinks the entries that link to it: a query engine call such as strapi.db.query(uid).delete(), a data transfer import (strapi import, strapi transfer), SQL, and Strapi's own removal, on the boot after a type stops keeping locales or drafts, of its entries in locales other than the default or of its drafts`,
     ),
     ...(r.onDelete === "cascade" && r.target.options?.localized === true
       ? [
@@ -137,7 +137,12 @@ also applies the rules into the user when its user service removes an account
 i18n extension (\`src/extensions/i18n/strapi-server.ts\`) applies them to an administrator's delete
 of a locale (Settings > Internationalization), which deletes every entry in it past the document
 service: refused with 409 while a \`restrict\` links to an entry in it, and cascading where it is a
-document's last locale, all in one transaction. A protected copy of either extension must keep
+document's last locale, all in one transaction. An entry another request adds to the locale while
+the rules are applied refuses the delete with 409 ("This entry changed while it was being deleted:
+send the delete again."), nothing deleted, as i18n would delete it without them: the extension
+counts what i18n's delete of each such type removes against the entries the rules were applied to,
+through Strapi's database lifecycles, so a project or plugin that disables them for the delete
+turns the check off. A protected copy of either extension must keep
 what it does; one of \`src/index.ts\` need not do anything.
 
 Each relation applies in the order the IR declares it, as on the Filament target:
@@ -167,5 +172,8 @@ A delete that bypasses them, a query engine call such as \`strapi.db.query(uid).
 plugin doing so, a data transfer import (\`strapi import\`, \`strapi transfer\`) or SQL, only unlinks
 the entries that link to the deleted one: delete or relink them first. So does Strapi itself on
 the first boot after a type stops keeping locales, when it deletes the type's entries in every
-locale but the default: delete those entries through the document service first.
+locale but the default (its i18n migration), and on the first boot after a type stops keeping
+drafts, when it deletes the type's drafts through the query builder, an entry never published
+whole (its draft and publish migration, \`disableDraftAndPublish\`): delete or relink what links to
+those entries first.
 `;
