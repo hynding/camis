@@ -1,5 +1,6 @@
 export type {
   ApiStyle,
+  EmbedOptions,
   FileMode,
   GeneratedFile,
   GenerateAdapter,
