@@ -5199,3 +5199,37 @@ on-delete smoke in the `strapi-enforcement-boot` workflow; `OnDeleteTest` on all
 - Public API documented; no `any` leaks across package boundaries.
 - One responsibility; no sibling-adapter imports.
 - Golden/conformance tests where codegen or cross-language behavior is involved.
+
+## Phase 116 — a panel embedded in an existing Laravel app (`adapter-kernel`, `adapter-filament`, `cli`)
+
+Driver: 24 Hour Classroom rebuilds its Inertia admin as a camis panel inside its own Laravel API
+app, at `/panel`, beside the old admin, which stays as the measure of what camis still lacks (plan:
+features F1 embed and F2 host roles of eight). Until now the Filament target wrote a whole app:
+models, migrations, `routes/api.php`, `config/auth.php`, `.htaccess`, an `admin_users` sign-in and
+Spatie roles, each of which an existing app already has and relies on.
+
+- **F1, embed.** A Filament target's `embed` (`GenerateOptions.embed`) keeps, of what the app
+  generator writes, only the resources, the policies and `Ring1`, and adds a panel provider whose
+  pages run on the host's `web` group (its session, cookies and CSRF check) and then Filament's
+  `Authenticate` and the host's middleware aliases. Content types bind to the host's models by
+  Laravel's names. `materialize` takes `claimExisting: false`, which `camis build` passes for an
+  embed: a path the host holds that no earlier build wrote is refused, nothing written.
+- **F2, the host's roles.** A policy's `RoleSource` is `spatie`, `strapi` or `host`: on `host` a
+  grant is role membership (as on the Strapi layout), read through `PanelRole::of($user)` from the
+  user's `roleAttribute`, a backed enum read as its value. `PanelAccess` (the host's `User` uses
+  it and implements `FilamentUser`) opens the panel to the roles marked `admin`. No seeder.
+- **Gaps.** Errors where the runtime lives in files the host owns: components, dynamic zones,
+  json, blocks, custom editors (`embedField`), `onDelete` (`embedOnDelete`), a relation picked on
+  its keyless side (`embedInverseRelation`), the Strapi API style or storage (`embedApiStyle`),
+  no admin role (`embedAdminRole`). Downgrades for what only an app of camis's own runs: hooks,
+  schedules, AI fields, the public role, endpoints and route hooks. The Laravel API style's API
+  gaps are not reported: an embed serves no API.
+
+Exit: `embed.test.ts` goldens (file listing, provider, PanelRole, PanelAccess, a conditioned
+policy) and its gap tests; `materialize` refuses a held path and writes nothing; `camis build`
+with an embed refuses a held policy, then writes the panel and prints the wiring notices.
+
+Next (24 Hour Classroom plan): F3 admin actions, F4 list shaping, F5 pages and widgets, F6 host
+enums (a condition over an enum-cast column reads a `BackedEnum`, which Ring 1 does not compare
+with a string yet), F7 field help, F8 an embed test kit.
+

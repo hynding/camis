@@ -99,6 +99,7 @@ export const generateCommand = async (
           : {}),
         ...(t.graphql !== undefined ? { graphql: t.graphql } : {}),
         ...(t.documentation !== undefined ? { documentation: t.documentation } : {}),
+        ...(t.embed !== undefined ? { embed: t.embed } : {}),
       },
     );
     const errorGap = printGaps(io, result.gaps.gaps);
@@ -110,7 +111,18 @@ export const generateCommand = async (
     }
     await opts.onResult?.(t, result);
     if (opts.write) {
-      await io.materialize(result, t.out);
+      if (t.embed === undefined) {
+        await io.materialize(result, t.out);
+      } else {
+        // The app is the host's: a path it already holds is never written over.
+        try {
+          await io.materialize(result, t.out, { claimExisting: false });
+        } catch (e) {
+          io.out(`✗ ${t.target}: ${(e as Error).message}`);
+          exit = 1;
+          continue;
+        }
+      }
       const protectedDir = t.protected ?? cfg.value.protected;
       if (protectedDir !== undefined) {
         const mirrored = await io.mirror(protectedDir, t.out, result.manifest.files);

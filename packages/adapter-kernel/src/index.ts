@@ -1,5 +1,6 @@
 export type {
   ApiStyle,
+  EmbedOptions,
   FileMode,
   GeneratedFile,
   GenerateAdapter,
@@ -37,6 +38,7 @@ export { stableJson } from "./stable-json";
 export { TS_MARKER, withMarker } from "./marker";
 export { buildManifest, MANIFEST_PATH, sha256 } from "./manifest";
 export { materialize } from "./materialize";
+export type { MaterializeOptions } from "./materialize";
 export { mirrorProtected, PROTECTED_RECORD_PATH } from "./mirror";
 export type { MirrorReport } from "./mirror";
 export { isEnvReference } from "./deployment-settings";

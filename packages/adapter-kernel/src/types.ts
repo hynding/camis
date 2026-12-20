@@ -25,6 +25,19 @@ export type ApiStyle = "laravel" | "strapi";
 /** Filament only: which app owns the schema/database. Default "laravel". */
 export type StorageLayout = "laravel" | "strapi";
 
+/**
+ * Filament only: write just an admin panel into a Laravel app that already exists, over its own
+ * models and tables, instead of generating an app.
+ */
+export interface EmbedOptions {
+  /** The panel's id and the path it is served at. */
+  panel: string;
+  /** The host's middleware aliases every panel page passes after signing in, in order. */
+  middleware: readonly string[];
+  /** The host user's attribute holding the name of the role they hold (a string or backed enum). */
+  roleAttribute: string;
+}
+
 export interface GenerateOptions {
   projectName: string;
   /** Filament only: shape of the generated JSON API. Default "laravel". */
@@ -44,6 +57,8 @@ export interface GenerateOptions {
    * at /documentation. Default false.
    */
   documentation?: boolean;
+  /** Filament only: embed a panel in an existing Laravel app. */
+  embed?: EmbedOptions;
 }
 
 export interface GenerationResult {

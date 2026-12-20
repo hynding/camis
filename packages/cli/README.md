@@ -247,6 +247,38 @@ database made before this keeps its string columns until a migration changes the
 }
 ```
 
+### A panel embedded in an existing Laravel app
+
+A `filament` target with `embed` writes only an admin panel into a Laravel app that already
+exists (its `out`), over the app's own models and tables:
+
+```json
+{
+  "target": "filament",
+  "out": "../api",
+  "embed": { "panel": "panel", "middleware": ["verified", "active", "admin"], "roleAttribute": "role" }
+}
+```
+
+- It writes the resources (`app/Filament/Resources`), the policies (`app/Policies`) and `Ring1`
+  they read, `app/Providers/Filament/<Panel>PanelProvider.php` and
+  `app/Filament/CamisPanel/{PanelRole,PanelAccess}.php`; never a model, migration, route, config,
+  `.htaccess`, seeder or the content API. Content types name the app's own models and tables by
+  Laravel's conventions (`Test` is `App\Models\Test` on `tests`).
+- `panel` is the panel's id and path. Its pages run on the app's `web` middleware group, then
+  Filament's `Authenticate`, then each alias in `middleware`, in order. It has no sign-in page: a
+  guest goes to the app's `login` route.
+- Roles are the names held in the user's `roleAttribute` (a string or a backed enum's value), not
+  Spatie's: a policy asks `PanelRole::of($user)`, and only a role marked `admin` opens the panel.
+- The build refuses to write over any file the app holds that no earlier build wrote, and prints
+  what to wire by hand: register the provider in `bootstrap/providers.php`; make `User` implement
+  `FilamentUser` and use `PanelAccess`; require `filament/filament` ^5.0 and run
+  `php artisan filament:assets` on deploy.
+- Error gaps (`embedField`, `embedOnDelete`, `embedInverseRelation`, `embedApiStyle`,
+  `embedAdminRole`) name what an embedded panel cannot edit yet: components, dynamic zones, json,
+  blocks, custom editors, onDelete and a relation picked on its keyless side. Hooks, schedules, AI
+  fields, the public role and endpoints are downgrades: the app keeps its own.
+
 - `ir` and each `out` resolve relative to the config file's directory.
 - `target` is `express` | `strapi` | `filament`; `dialect` (`sqlite` | `mysql` | `pgsql`) is Express-only.
 - `projectName` defaults to the `out` directory's basename.

@@ -58,3 +58,30 @@ describe("materialize seed mode", () => {
     expect(await readFile(join(dir, ".env"), "utf8")).toBe("USER_EDITED");
   });
 });
+
+describe("materialize into an app it does not own", () => {
+  const unowned = { claimExisting: false } as const;
+
+  it("refuses, writing nothing, a path the app already holds that no earlier build wrote", async () => {
+    await writeFile(join(dir, "mine.php"), "HOST");
+    await expect(
+      materialize(
+        result([
+          { path: "new.php", content: "N" },
+          { path: "mine.php", content: "CAMIS" },
+        ]),
+        dir,
+        unowned,
+      ),
+    ).rejects.toThrow(/mine\.php/);
+    expect(await readFile(join(dir, "mine.php"), "utf8")).toBe("HOST");
+    expect(existsSync(join(dir, "new.php"))).toBe(false);
+    expect(existsSync(join(dir, ".camis/manifest.json"))).toBe(false);
+  });
+
+  it("overwrites what an earlier build wrote", async () => {
+    await materialize(result([{ path: "a.php", content: "A" }]), dir, unowned);
+    await materialize(result([{ path: "a.php", content: "A2" }]), dir, unowned);
+    expect(await readFile(join(dir, "a.php"), "utf8")).toBe("A2");
+  });
+});
