@@ -9,6 +9,13 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Added
 
+- A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel
+  into a Laravel app that already exists, over its own models and tables: resources, policies,
+  `Ring1`, a panel provider on the app's `web` group and middleware, and
+  `app/Filament/CamisPanel/{PanelRole,PanelAccess}.php`. Policies read the role from the user's own
+  attribute instead of Spatie. `camis build` refuses to write over a file the app holds that no
+  earlier build wrote, and prints the wiring left to do. Components, dynamic zones, json, blocks,
+  custom editors, `onDelete` and keyless-side relations are error gaps there (Phase 116).
 - IR `writable: false` on a content type's own scalar field: the server alone writes it. Strapi
   gets a non-writable attribute; the Strapi API style refuses it in a body with 400
   `Invalid key <field>`; the Laravel API style leaves it out of the input; the admin form shows it
