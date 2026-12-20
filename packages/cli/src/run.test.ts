@@ -77,6 +77,55 @@ describe("run", () => {
     expect(lines.join("\n")).toContain("wrote");
   });
 
+  it("embeds a Filament panel in an existing app, never over a file the app holds", async () => {
+    tmp = await mkdtemp(join(tmpdir(), "camis-cli-embed-"));
+    await writeFile(
+      join(tmp, "camis.json"),
+      JSON.stringify({
+        version: 1,
+        contentTypes: [
+          { name: "User", kind: "collection", builtin: "user", fields: [] },
+          { name: "Note", kind: "collection", fields: [{ type: "string", name: "body" }] },
+        ],
+        components: [],
+      }),
+    );
+    await writeFile(
+      join(tmp, "roles.json"),
+      JSON.stringify({
+        roles: [
+          { name: "admin", admin: true, grants: [{ contentType: "Note", actions: ["read"] }] },
+        ],
+      }),
+    );
+    const embed = { panel: "panel", middleware: ["verified"], roleAttribute: "role" };
+    await writeFile(
+      join(tmp, "camis.config.json"),
+      JSON.stringify({
+        ir: "./camis.json",
+        roles: "./roles.json",
+        targets: [{ target: "filament", out: "./app", embed }],
+      }),
+    );
+    await mkdir(join(tmp, "app/app/Policies"), { recursive: true });
+    await writeFile(join(tmp, "app/app/Policies/NotePolicy.php"), "HOST");
+
+    const config = join(tmp, "camis.config.json");
+    expect(await run(["build", "--config", config], realIo(tmp))).toBe(1);
+    expect(await readFile(join(tmp, "app/app/Policies/NotePolicy.php"), "utf8")).toBe("HOST");
+    expect(lines.join("\n")).toContain("app/Policies/NotePolicy.php");
+
+    await rm(join(tmp, "app/app/Policies/NotePolicy.php"));
+    lines.length = 0;
+    expect(await run(["build", "--config", config], realIo(tmp))).toBe(0);
+    const provider = await readFile(
+      join(tmp, "app/app/Providers/Filament/PanelPanelProvider.php"),
+      "utf8",
+    );
+    expect(provider).toContain("'verified'");
+    expect(lines.join("\n")).toContain("bootstrap/providers.php");
+  });
+
   it("imports a Strapi project with plugin user relations end-to-end", async () => {
     tmp = await mkdtemp(join(tmpdir(), "camis-cli-user-"));
     const schemaDir = join(tmp, "strapi-app/src/api/note/content-types/note");

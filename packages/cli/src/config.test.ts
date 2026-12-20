@@ -213,3 +213,38 @@ describe("loadConfig — storageLayout", () => {
     expect((await loadConfig(io, "camis.config.json")).ok).toBe(false);
   });
 });
+
+describe("loadConfig — embed", () => {
+  const load = (target: Record<string, unknown>) =>
+    loadConfig(
+      fakeIo({ "/proj/c.json": JSON.stringify({ ir: "./x.json", targets: [target] }) }),
+      "c.json",
+    );
+  const embed = { panel: "panel", middleware: ["verified", "admin"], roleAttribute: "role" };
+
+  it("takes an embedded panel on the Filament target", async () => {
+    const cfg = await load({ target: "filament", out: "../api", embed });
+    expect(cfg.ok).toBe(true);
+    if (cfg.ok) expect(cfg.value.targets[0]!.embed).toEqual(embed);
+  });
+
+  it("defaults the panel's extra middleware to none", async () => {
+    const cfg = await load({
+      target: "filament",
+      out: "../api",
+      embed: { panel: "admin", roleAttribute: "role" },
+    });
+    expect(cfg.ok && cfg.value.targets[0]!.embed?.middleware).toEqual([]);
+  });
+
+  it("refuses it on another target, a panel id that is no path segment, or a role attribute that is no identifier", async () => {
+    expect((await load({ target: "express", out: "./o", embed })).ok).toBe(false);
+    expect(
+      (await load({ target: "filament", out: "./o", embed: { ...embed, panel: "a/b" } })).ok,
+    ).toBe(false);
+    expect(
+      (await load({ target: "filament", out: "./o", embed: { ...embed, roleAttribute: "role()" } }))
+        .ok,
+    ).toBe(false);
+  });
+});
