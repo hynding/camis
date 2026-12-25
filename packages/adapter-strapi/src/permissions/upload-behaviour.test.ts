@@ -109,6 +109,10 @@ const uploadController = () => ({
   async find(ctx: Context) {
     ctx.body = tables[FILE];
   },
+  // GET /api/upload/files/page: a page of what find lists.
+  async findPage(ctx: Context) {
+    ctx.body = { data: tables[FILE], meta: {} };
+  },
   async findOne(ctx: Context) {
     ctx.body = tables[FILE]!.find((f) => f.id === Number(ctx.params.id));
   },
@@ -237,14 +241,15 @@ describe("the upload extension", () => {
 // Strapi's sanitizer keeps a file's polymorphic related list whole when it can read none of its
 // entries (seen on 5.48: a role reading only the media library got another user's note), so a
 // restricted caller's populate of it is refused in every form, before the plugin reads anything.
-describe("GET /api/upload/files and /api/upload/files/:id", () => {
+describe("GET /api/upload/files, /api/upload/files/page and /api/upload/files/:id", () => {
   const guest = { auth: { strategy: { name: "users-permissions" } } };
-  const read = async (state: unknown, populate: unknown, one: boolean) => {
+  const ROUTES = ["find", "findPage", "findOne"] as const;
+  const read = async (state: unknown, populate: unknown, route: (typeof ROUTES)[number]) => {
     const ctx = context(state, {
-      params: one ? { id: "2" } : {},
+      params: route === "findOne" ? { id: "2" } : {},
       query: populate === undefined ? {} : { populate },
     });
-    await (one ? upload.findOne(ctx) : upload.find(ctx));
+    await upload[route](ctx);
     return ctx;
   };
   const related: unknown[] = [
@@ -266,33 +271,33 @@ describe("GET /api/upload/files and /api/upload/files/:id", () => {
   ];
   it("is 400 for a populate of a file's related entries in any form, reading nothing", async () => {
     for (const state of [alice(), guest])
-      for (const one of [false, true])
+      for (const route of ROUTES)
         for (const populate of related) {
-          const ctx = await read(state, populate, one);
-          expect(ctx.status, `${JSON.stringify(populate)} ${String(one)}`).toBe(400);
+          const ctx = await read(state, populate, route);
+          expect(ctx.status, `${JSON.stringify(populate)} ${route}`).toBe(400);
           expect(ctx.body).toBeUndefined();
         }
   });
   it("answers a query that populates no related entries", async () => {
     for (const populate of [undefined, "folder", ["folder"], { folder: true }, { related: false }])
-      for (const one of [false, true]) {
-        const ctx = await read(alice(), populate, one);
+      for (const route of ROUTES) {
+        const ctx = await read(alice(), populate, route);
         expect(ctx.status, JSON.stringify(populate)).toBeUndefined();
         expect(ctx.body).toBeDefined();
       }
   });
   it("refuses a custom API token's read, populate or not, reading nothing", async () => {
-    for (const one of [false, true])
+    for (const route of ROUTES)
       for (const populate of [undefined, "folder", "related"]) {
-        const ctx = await read(tokenState("custom"), populate, one);
-        expect(ctx.status, `${JSON.stringify(populate)} ${String(one)}`).toBe(403);
+        const ctx = await read(tokenState("custom"), populate, route);
+        expect(ctx.status, `${JSON.stringify(populate)} ${route}`).toBe(403);
         expect(ctx.body).toBeUndefined();
       }
   });
   it("leaves a full-access or read-only API token's and an admin role's query to Strapi", async () => {
     for (const state of [token, tokenState("read-only"), user(30, "manager")])
-      for (const one of [false, true]) {
-        const ctx = await read(state, "related", one);
+      for (const route of ROUTES) {
+        const ctx = await read(state, "related", route);
         expect(ctx.status).toBeUndefined();
         expect(ctx.body).toBeDefined();
       }
@@ -301,7 +306,7 @@ describe("GET /api/upload/files and /api/upload/files/:id", () => {
     const ctx = await read(
       { auth: { strategy: { name: "users-permissions" } }, user: { id: 10 } },
       undefined,
-      false,
+      "find",
     );
     expect(ctx.status).toBe(403);
   });
