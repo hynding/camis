@@ -28,6 +28,7 @@ export {
 export { endpointLeftOut, endpointOnlyMiddlewares } from "./endpoint-middlewares";
 export { fieldEditorGaps } from "./field-editors";
 export { jsonMaxBytesGaps } from "./json-max-bytes";
+export { EMAIL_ADDRESS_VECTORS } from "./email-address-vectors";
 export { JSON_BYTES_VECTORS } from "./json-bytes-vectors";
 export { JSON_STORED_VECTORS } from "./json-stored-vectors";
 export { mediaMimeTypesGaps } from "./media-mime-types";
