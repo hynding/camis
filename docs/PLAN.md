@@ -5184,6 +5184,118 @@ on-delete smoke in the `strapi-enforcement-boot` workflow; `OnDeleteTest` on all
 
 ---
 
+## Phase 116 — accounts: sessions, credential changes, addresses, limits (#159) (`adapter-kernel`, `ir-schema`, `adapter-strapi`, `adapter-filament`)
+
+A project that keeps accounts had to write by hand what the generated auth API leaves open: a
+password change ended no session on Strapi (and an administrator's edit none on either target), a
+sign-in checking the old password could outlive its change, a failed query's values reached the
+log, and an address such as `"a b"@[127.0.0.1]` registered. Safe defaults need no request: ending
+sessions, logs without values and strict addresses apply to every project (CHANGELOG says so as a
+behaviour change). Everything else is asked for and changes nothing until it is.
+
+**What says it.** Deployment settings, not the IR, for what differs between environments: the
+session settings and limits are `CAMIS_*` variables that both targets read by the same name. The IR
+says what is the project's own: a hook on the built-in User (`afterPasswordChange`, and the record
+triggers, which reached no User before).
+
+| Part | IR | Settings | Ring 2 |
+|---|---|---|---|
+| Sessions | – | `CAMIS_JWT_MANAGEMENT`, `CAMIS_JWT_LIFESPAN`, `CAMIS_ACCESS_TOKEN_LIFESPAN`, `CAMIS_SESSIONS_*` | `endSessions` |
+| Hooks | `hooks[].trigger: afterPasswordChange`; triggers on User | – | the hook |
+| Failed queries | – | – | – |
+| Addresses | – | – | – |
+| Limits | – | `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR`, `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR`, `CAMIS_ACCOUNT_MAIL_PER_HOUR` | – |
+
+### Ending every session
+
+A *credential change* is a write that changes an account's password or its address (compared
+without case), whoever makes it: the owner, a reset, an administrator, the project's own code. It
+ends every session the account has, and no sign-in may race it.
+
+**Strapi.** users-permissions' default token is stateless, so there is nothing to delete. Each
+account whose credentials have changed has a random *stamp* in a table of its own
+(`camis_account_stamps`, registered as a model, as Strapi's own core store is; no content type, so
+`strapi transfer`'s schema comparison does not see it, and no attribute on the user, which it would
+refuse). A token carries the stamp current when it was issued, and is accepted only while it still
+is. No clock is compared. An account with no stamp takes tokens that carry none, so upgrading signs
+nobody out. With `CAMIS_JWT_MANAGEMENT=refresh` Strapi keeps a row per session: the change deletes
+them, and an access token is accepted only while its session's row exists.
+
+- The change locks the user's row, renews the stamp, writes the row and deletes the sessions in one
+  transaction (users-permissions' `user.edit` is wrapped in one; the document service, which the
+  Content Manager uses, has its own). A bare `strapi.db.query(USER).update()` outside a transaction
+  renews the stamp both before the row is written and after.
+- A request that signs in learns the stamp together with the row whose password it checks: a
+  lifecycle on the user's `findOne` reads the stamp, then the row again, and only if the password
+  and address are still those found is the stamp the row's. (A password's hash never returns to an
+  earlier one, its salt being random.) The token carries that stamp, not the one current when it is
+  issued.
+- A session row (`generateRefreshToken`, `rotateRefreshToken`) is created in a transaction that
+  locks the user's row first, and only if the stamp is still the one learned.
+- A request that proves an old credential and then writes (change-password with the old password,
+  reset-password with a code, a mail code stored for the address found) is refused once the stamp
+  moved, so it cannot undo a change it raced. A change also clears an outstanding reset code.
+
+The interleavings, S the sign-in with the old password and C the change:
+
+| Order | Result |
+|---|---|
+| S reads stamp and row, C commits, S issues | the token carries the old stamp: refused; with sessions, refused at the lock |
+| S reads the row, C commits, S reads the stamp | the row read again differs: a stamp no account has |
+| S creates its session row, C commits | C waited for the row's lock, then deletes the session |
+| C holds the lock, S creates its session | S waits, sees the new stamp, refuses |
+| a refresh token rotates while C commits | either C deletes the child, or the rotation finds no parent |
+| C commits, S reads | the old password does not match |
+
+**Laravel.** Sanctum tokens and `strapi_sessions` are rows. A sign-in creates its token in a
+transaction that locks the user's row and requires the stored password and address to be those it
+checked. The User model's `updated` event, registered by the generated provider, deletes every
+token and session, whichever code saved the model; the auth endpoints and the API's user update do
+both in one transaction. A sign-in's rehash of an unchanged password writes only over the hash it
+read and is no change. In the Strapi-storage layout the token is Strapi's own JWT, and the app reads
+and renews the same stamps.
+
+**Hooks.** `endSessions(strapi, userId)` from `src/accounts/sessions` on Strapi, and
+`App\Support\StrapiSessions::end($user)` on Laravel, end every session without a change.
+
+### Hooks on an account
+
+`afterPasswordChange` runs once the password is written, on the built-in User only
+(`password_hook_not_user` otherwise), and gives the hook the fields it names, never the password or
+its hash. The record triggers now run on User too, on both targets: Strapi subscribes to the
+plugin's type, and Laravel observes the host's model. A hook on the User may name `id`, which it
+needs to call `endSessions`. Express runs no hooks (its `hook` gap).
+
+### Failed queries
+
+knex and Laravel both write a failed statement with its values into the error's message, which is
+logged and, on Strapi, answered to the client by users-permissions' own controllers. Both targets
+now keep the statement with its placeholders and the driver's code, and drop the driver's text,
+which quotes values on PostgreSQL and MySQL.
+
+### Addresses
+
+`EMAIL_ADDRESS_VECTORS` in `adapter-kernel` hold both targets to one rule at registration and
+wherever a user's address is written through the API: printable ASCII, at most 254 characters, a
+dot-atom local part of at most 64, a domain of two or more LDH labels whose last is not a number.
+ASCII is checked before lowercasing, since `K` (U+212A) lowercases to `k`. An account that already
+has another address keeps it and signs in.
+
+### Limits per account
+
+They count beside the limits per caller address, by the same variables on both targets:
+
+- `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR` (off unless set): sign-ins per name given, from any address.
+  Off by default because whoever knows a name can use its turns up and keep its owner from signing
+  in; a project that faces guessing from many addresses sets it.
+- `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR` (off unless set): change-password and account deletion per
+  account. The Laravel app also has its limit a minute per account, as before.
+- `CAMIS_ACCOUNT_MAIL_PER_HOUR`: reset and confirmation mail per recipient. The Laravel app has it
+  already (3 unless set); Strapi reads it where it is set.
+
+An unknown name or address is counted as a known one is, so a refusal does not tell them apart.
+Strapi counts in its process's memory, as users-permissions' own limit does; Laravel in its cache.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
