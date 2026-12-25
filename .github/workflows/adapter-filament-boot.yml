@@ -734,8 +734,9 @@ jobs:
             mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
             pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
           esac
-          cp ../packages/adapter-filament/scripts/php/AccountDeletionTest.php tests/Feature/
+          cp ../packages/adapter-filament/scripts/php/AccountDeletionTest.php ../packages/adapter-filament/scripts/php/AccountHooksTest.php tests/Feature/
           php artisan test tests/Feature/AccountDeletionTest.php
+          php artisan test tests/Feature/AccountHooksTest.php
   relation-conditions:
     # A condition one owning relation deep (issue #99) lists through a join each database plans on its
     # own, and a refused create or move must roll back whole, so it runs on all three.
