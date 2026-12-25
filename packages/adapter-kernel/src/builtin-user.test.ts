@@ -94,6 +94,31 @@ describe("a rule on a field the target's users hold", () => {
   });
 });
 
+describe("a rule of the builtin user's field", () => {
+  const ruleOf = (field: ContentType["fields"][number]) =>
+    gapsOf([field]).map((gap) => [gap.feature, gap.message.replace(/^.*do not apply its /, "")]);
+
+  it("names a stated writable, which registration and the account's own forms write", () => {
+    for (const writable of [false, "create"] as const)
+      expect(ruleOf({ type: "email", name: "email", writable })).toEqual([
+        ["builtinUserRule", "writable"],
+      ]);
+    expect(ruleOf({ type: "email", name: "email", writable: true })).toEqual([]);
+  });
+
+  it("names a default other than the one they apply, a false one too", () => {
+    const native: NativeUserFields = {
+      confirmed: { types: ["boolean"], states: { default: true } },
+      blocked: { types: ["boolean"] },
+    };
+    const names = (field: ContentType["fields"][number]) =>
+      builtinUserGaps(withUser([field]), "a target", native).map((gap) => gap.location.field);
+    expect(names({ type: "boolean", name: "confirmed", default: false })).toEqual(["confirmed"]);
+    expect(names({ type: "boolean", name: "blocked", default: false })).toEqual(["blocked"]);
+    expect(names({ type: "boolean", name: "confirmed", default: true })).toEqual([]);
+  });
+});
+
 describe("withKeptUserFields", () => {
   it("leaves out of the builtin user what the target drops, and nothing else", () => {
     const doc = withUser([

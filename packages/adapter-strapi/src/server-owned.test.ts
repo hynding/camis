@@ -42,3 +42,42 @@ describe("a field the server owns, on Strapi", () => {
     expect(gaps[0]!.message).toContain("data transfer");
   });
 });
+
+// camis does not hold the users-permissions plugin's own type to it: registration, the reset of a
+// password and an administrator all write these fields.
+describe("a field of the builtin user stated as read-only, on Strapi", () => {
+  it("is one gap, which claims no enforcement", () => {
+    const { gaps } = strapiAdapter.generate(
+      {
+        document: {
+          version: 1,
+          contentTypes: [
+            {
+              name: "User",
+              kind: "collection",
+              builtin: "user",
+              fields: [
+                { type: "string", name: "username", required: true, writable: "create" },
+                { type: "email", name: "email", required: true, writable: false },
+              ],
+            },
+          ],
+          components: [],
+        },
+        roles: [],
+      },
+      { projectName: "users" },
+    );
+    expect(
+      gaps.gaps
+        .filter((g) => g.location.contentType === "User" && g.location.field !== undefined)
+        .map((g) => [g.feature, g.location.field, g.message]),
+    ).toEqual(
+      ["username", "email"].map((name) => [
+        "builtinUserRule",
+        name,
+        `"${name}" is a field of the users Strapi brings, which do not apply its writable`,
+      ]),
+    );
+  });
+});
