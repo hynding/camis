@@ -21,6 +21,10 @@ export const packageJson = (projectName: string, plugins: readonly string[] = []
       dependencies: {
         ...Object.fromEntries(plugins.map((p) => [`@strapi/plugin-${p}`, STRAPI_VERSION])),
         "@strapi/plugin-users-permissions": STRAPI_VERSION,
+        // Peers of any 5.x to Strapi's own packages: left out, npm adds the newest release of each
+        // beside this one, and the admin panel is made of two.
+        "@strapi/admin": STRAPI_VERSION,
+        "@strapi/data-transfer": STRAPI_VERSION,
         "@strapi/strapi": STRAPI_VERSION,
         // The errors the project's own runtime answers with (accounts, a relation's onDelete).
         "@strapi/utils": STRAPI_VERSION,
