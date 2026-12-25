@@ -101,20 +101,26 @@ describe("hooks on the built-in User", () => {
     expect(issues(doc(hooks)).map(({ code }) => code)).toContain("hook_output_not_written");
   });
 
-  it("never hands a hook the password or a code that proves an account", () => {
+  it("never hands a hook the password, declared or not", () => {
     const declared = {
       ...user,
       fields: [{ name: "password", type: "string", required: false }],
     };
-    for (const name of ["password", "resetPasswordToken", "confirmationToken"])
+    for (const type of [user, declared])
       expect(
         issues({
           ...base,
-          contentTypes: [...base.contentTypes, name === "password" ? declared : user],
-          hooks: [onUser("afterUpdate", [name])],
+          contentTypes: [...base.contentTypes, type],
+          hooks: [onUser("afterUpdate", ["password"])],
         }).map(({ code }) => code),
-        name,
-      ).toContain("hook_field_secret");
+      ).toEqual(["hook_field_secret"]);
+  });
+
+  // What else proves an account is a field of the target's own users, for its adapter to refuse.
+  it("knows no other field a target keeps of an account", () => {
+    expect(issues(doc([onUser("afterUpdate", ["resetPasswordToken"])]))).toEqual([
+      { code: "unknown_hook_field", path: ["hooks", 0, "input", 0, "name"] },
+    ]);
   });
 
   it("names no id on another type, as before", () => {
