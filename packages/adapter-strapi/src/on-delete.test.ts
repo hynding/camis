@@ -334,7 +334,7 @@ const compileErrors = (files: readonly { path: string; content: string }[]): str
     if (
       f.path === "src/index.ts" ||
       extension.test(f.path) ||
-      /^src\/(accounts|permissions|on-delete)\//.test(f.path)
+      /^src\/(accounts|database|permissions|on-delete)\//.test(f.path)
     )
       sources.set(`/project/${f.path}`, f.content);
   const roots = [

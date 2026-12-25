@@ -1,7 +1,8 @@
 // Generates a Strapi project, boots it once with the default tokens and once with refresh tokens,
 // and checks over HTTP what phase 116 (#159) says of accounts: every credential change ends every
 // session, no sign-in or refresh racing one outlives it, the project's settings reach
-// users-permissions, and its hooks on accounts run. The unit tests (src/runtime/accounts.test.ts) hold each interleaving still;
+// users-permissions, its hooks on accounts run, and a failed query's values reach neither its log nor
+// its answers. The unit tests (src/runtime/accounts.test.ts) hold each interleaving still;
 // this runs many at once, against Strapi's own controllers and session manager.
 //
 // CI installs the project with npm, on SQLite. Offline, CAMIS_STRAPI_NODE_MODULES names an
@@ -9,7 +10,15 @@
 // default), and CAMIS_SMOKE_POSTGRES_URL a PostgreSQL database to run on (its tables are dropped;
 // node_modules must hold pg).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -23,6 +32,7 @@ import { stopProcessGroup } from "./stop-process-group";
 const PORT = process.env.CAMIS_SMOKE_PORT ?? "1337";
 const BASE = `http://127.0.0.1:${PORT}`;
 const POSTGRES = process.env.CAMIS_SMOKE_POSTGRES_URL;
+const LOG = "strapi.log";
 const OLD = "Passw0rd!camis";
 const NEW = "An0ther!camis";
 
@@ -271,6 +281,28 @@ const runsHooks = async (dir: string, admin: string): Promise<void> => {
   );
 };
 
+/** An account the database refuses: neither the answer nor the log says what was sent for it. */
+const keepsValuesOut = async (dir: string, db: Knex): Promise<void> => {
+  const index =
+    "camis_refused ON up_users (provider) WHERE username >= 'refused' AND username < 'refusee'";
+  await db.raw(`CREATE UNIQUE INDEX ${index}`);
+  const send = (username: string) =>
+    call("POST", "/api/auth/local/register", {
+      username,
+      email: `${username}@example.test`,
+      password: OLD,
+    });
+  await send("refused-first");
+  const answer = await send("refused-second");
+  await db.raw("DROP INDEX camis_refused");
+  const said = `${JSON.stringify(answer)}\n${readFileSync(join(dir, LOG), "utf8")}`;
+  check(
+    "a failed query is answered and logged by its code, without its values",
+    answer.status !== 200 && /SQLITE_CONSTRAINT|23505/.test(said) && !/refused-second/.test(said),
+    said.slice(0, 2000),
+  );
+};
+
 const grantUserUpdate = async (db: Knex): Promise<void> => {
   const now = POSTGRES === undefined ? 0 : new Date(0);
   await db.raw(
@@ -347,9 +379,10 @@ const booted = async (
   env: Record<string, string>,
   work: () => Promise<void>,
 ): Promise<void> => {
+  const log = openSync(join(dir, LOG), "a");
   const proc: ChildProcess = spawn(join(dir, "node_modules", ".bin", "strapi"), ["start"], {
     cwd: dir,
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", log, "inherit"],
     detached: true,
     env: {
       ...process.env,
@@ -366,6 +399,7 @@ const booted = async (
     failures.push(String(error));
   } finally {
     await stopProcessGroup(proc);
+    closeSync(log);
   }
 };
 
@@ -448,6 +482,7 @@ try {
         check(`the project issues ${mode} tokens`, (refreshToken !== undefined) === !first);
         await endsSessions(db, admin);
         await runsHooks(dir, admin);
+        await keepsValuesOut(dir, db);
         await race(db, admin, 15);
         await raceChanges(db);
       });

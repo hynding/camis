@@ -15,6 +15,7 @@ overwrite src/api/author/content-types/author/schema.json
 overwrite src/api/author/controllers/author.ts
 overwrite src/api/author/routes/author.ts
 overwrite src/api/author/services/author.ts
+overwrite src/database/failed-queries.ts
 overwrite src/extensions/users-permissions/strapi-server.ts
 overwrite src/index.ts
 overwrite tsconfig.json

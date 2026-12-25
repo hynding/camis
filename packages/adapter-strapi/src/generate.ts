@@ -32,7 +32,12 @@ import {
   endpointGuardMiddlewares,
 } from "./hooks/endpoint-guards";
 import { emitScheduleFiles } from "./hooks/schedules";
-import { ACCOUNTS_DEPLOY, accountFiles } from "./accounts";
+import {
+  ACCOUNTS_DEPLOY,
+  accountFiles,
+  FAILED_QUERIES_DEPLOY,
+  failedQueriesFile,
+} from "./accounts";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
 import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique-index";
@@ -158,6 +163,7 @@ export const strapiAdapter: GenerateAdapter = {
         accountHooks(doc).length > 0,
       ),
       ...accountFiles(),
+      failedQueriesFile(),
       ...accountHookFiles(doc),
       ...accountDeletion.files,
       ...onDeleteFiles(doc),
@@ -211,6 +217,7 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitDeploy([
         ACCOUNTS_DEPLOY,
         accountHooksDeploy(doc),
+        FAILED_QUERIES_DEPLOY,
         endpointGuardsDeploy(doc),
         ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
         onDeleteDeploy(doc),

@@ -47,6 +47,15 @@ The session settings are the variables the Laravel app reads; unset, each is Str
 The Laravel app's cookie is stricter where these are unset (Secure, SameSite=Strict, `/api/auth`);
 Strapi's is `lax` on `/`, and Secure in production.
 
+## Failed queries in the log
+
+knex writes a failed query's values into its error, and PostgreSQL and MySQL quote the one they
+refused: an address or a password's hash in Strapi's log. `src/database/failed-queries.ts`, which
+the users-permissions extension registers, takes them out of the error itself, so no log, error
+tracker or answer has them: what is left is the statement with its placeholders (or its first word,
+where it may hold a value of its own) and the driver's code. To see the values, repeat the query in
+development with knex's `debug`.
+
 ## Admin roles
 
 On every boot, `src/index.ts` seeds each role of the IR as an admin role (Strapi's admin keeps a

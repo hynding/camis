@@ -40,7 +40,6 @@ describe.each(SERVERS.filter(({ isolation }) => isolation === undefined))(
         await db.getConnection("readers").insert({ email: SECRET });
       });
       afterAll(async () => {
-        await db.schema.reset();
         await db.destroy();
         rmSync(directory, { recursive: true, force: true });
       });

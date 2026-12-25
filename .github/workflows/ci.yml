@@ -84,7 +84,8 @@ jobs:
     # deletes cascading into each other end (src/runtime/on-delete.test.ts), each server at read
     # committed and at repeatable read. Likewise what ends an account's sessions with its
     # credentials (#159), where the user's row lock decides between a sign-in and a change
-    # (src/runtime/accounts.test.ts); apart, since both use the one database.
+    # (src/runtime/accounts.test.ts), and what a failed query's error keeps of its values
+    # (src/runtime/failed-queries.test.ts); apart, since all use the one database.
     name: Strapi onDelete and account runtimes on MySQL and PostgreSQL
     runs-on: ubuntu-latest
     services:
@@ -119,6 +120,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @camis/adapter-strapi exec vitest run src/runtime/on-delete.test.ts
       - run: pnpm --filter @camis/adapter-strapi exec vitest run src/runtime/accounts.test.ts
+      - run: pnpm --filter @camis/adapter-strapi exec vitest run src/runtime/failed-queries.test.ts
 
   # Later phases add jobs here (kept separate so they're additive, not a rewrite):
   #   expr-php-emit   — needs PHP to run emitted PHP against the conformance vectors

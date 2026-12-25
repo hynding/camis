@@ -8,7 +8,7 @@ import {
   ACCOUNT_DELETION_PATH,
   accountDeletionPlan,
 } from "./account-deletion";
-import { ACCOUNT_SESSIONS_PATH } from "../accounts";
+import { ACCOUNT_SESSIONS_PATH, FAILED_QUERIES_PATH } from "../accounts";
 
 const EXTENSION = "src/extensions/users-permissions/strapi-server.ts";
 const result = strapiAdapter.generate(ownershipBundle, { projectName: "notes" });
@@ -78,7 +78,7 @@ describe("DELETE /api/users/me on Strapi", () => {
   // The generated project's tsconfig sets noEmitOnError, so a type error stops Strapi building.
   it("compiles under the generated project's tsconfig", () => {
     const sources = new Map([
-      ...[EXTENSION, ACCOUNT_DELETION_PATH, ACCOUNT_SESSIONS_PATH].map(
+      ...[EXTENSION, ACCOUNT_DELETION_PATH, ACCOUNT_SESSIONS_PATH, FAILED_QUERIES_PATH].map(
         (path) => [`/project/${path}`, file(path)] as const,
       ),
       [

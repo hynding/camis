@@ -14,6 +14,27 @@ export const accountFiles = (): GeneratedFile[] => [
   },
 ];
 
+export const FAILED_QUERIES_PATH = "src/database/failed-queries.ts";
+
+/** The runtime that keeps a failed query's values out of its error, in every project too. */
+export const failedQueriesFile = (): GeneratedFile => ({
+  path: FAILED_QUERIES_PATH,
+  content: withMarker(
+    readFileSync(new URL("./runtime/failed-queries.ts", import.meta.url), "utf8"),
+  ),
+});
+
+/** DEPLOY.md's section on what a failed query leaves in the log. */
+export const FAILED_QUERIES_DEPLOY = `## Failed queries in the log
+
+knex writes a failed query's values into its error, and PostgreSQL and MySQL quote the one they
+refused: an address or a password's hash in Strapi's log. \`src/database/failed-queries.ts\`, which
+the users-permissions extension registers, takes them out of the error itself, so no log, error
+tracker or answer has them: what is left is the statement with its placeholders (or its first word,
+where it may hold a value of its own) and the driver's code. To see the values, repeat the query in
+development with knex's \`debug\`.
+`;
+
 /** DEPLOY.md's section on accounts. */
 export const ACCOUNTS_DEPLOY = `## Accounts and their sessions
 

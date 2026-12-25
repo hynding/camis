@@ -33,6 +33,13 @@ describe("an account's sessions, on Strapi", () => {
     expect(guarded.indexOf("guardAccounts(plugin)")).toBeLessThan(guarded.indexOf("guardDeletes("));
   });
 
+  it("keeps a failed query's values out of its error, before anything else is registered", () => {
+    expect(content("src/database/failed-queries.ts")).toContain("export const hideQueryValues");
+    const extension = content(USERS_PERMISSIONS_EXTENSION_PATH);
+    expect(extension).toContain("  hideQueryValues(plugin);\n");
+    expect(content("DEPLOY.md")).toContain("## Failed queries in the log");
+  });
+
   it("depends on @strapi/utils, whose errors the runtime throws", () => {
     const pkg = JSON.parse(content("package.json")) as { dependencies: Record<string, string> };
     expect(pkg.dependencies["@strapi/utils"]).toBe(pkg.dependencies["@strapi/strapi"]);
