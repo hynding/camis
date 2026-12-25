@@ -24,26 +24,35 @@ export interface AccountHooks {
 }
 
 interface UserEvent {
-  params: { where?: Row; data?: Row };
+  params: { where?: Row; data?: Row; filters?: Row; _q?: string };
   result?: unknown;
   /** Each subscriber's own, kept from a call's before to its after. */
-  state: { updated?: unknown[]; passwords?: unknown[]; deleted?: Row[] };
+  state: { found?: unknown[]; passwords?: unknown[]; removing?: Row[] };
 }
 
 export interface HooksStrapi {
   db: {
-    query(uid: string): { findMany(params: { where: Row }): Promise<Row[]> };
+    query(uid: string): {
+      findOne(params: { where: Row }): Promise<Row | null>;
+      findMany(params: { where: Row; filters?: Row; _q?: string }): Promise<Row[]>;
+    };
     lifecycles: { subscribe(subscriber: object): unknown };
   };
 }
 
 const subscriber = (strapi: HooksStrapi, hooks: AccountHooks): object => {
+  const users = () => strapi.db.query(USER_UID);
   const accounts = (where: Row | undefined): Promise<Row[]> =>
-    strapi.db.query(USER_UID).findMany({ where: where ?? {} });
-  const byId = (ids: unknown[]): Promise<Row[]> =>
+    users().findMany({ where: where ?? {} });
+  const byId = (ids: readonly unknown[]): Promise<Row[]> =>
     ids.length === 0 ? Promise.resolve([]) : accounts({ id: { $in: ids } });
   const each = async (hook: Hook | undefined, records: readonly Row[]): Promise<void> => {
     if (hook !== undefined) for (const record of records) await hook(record);
+  };
+  /** The accounts a call wrote, of those its filter found: one on one writes the first alone. */
+  const written = (result: unknown, found: readonly unknown[] = []): readonly unknown[] => {
+    const id = (result as Row | null)?.id;
+    return id === undefined ? found : found.filter((one) => one === id);
   };
   const beforeUpdate = async ({ params, state }: UserEvent): Promise<void> => {
     const data = (params.data ??= {});
@@ -51,24 +60,36 @@ const subscriber = (strapi: HooksStrapi, hooks: AccountHooks): object => {
     const setsPassword = hooks.afterPasswordChange !== undefined && data.password !== undefined;
     if (!setsPassword && hooks.afterUpdate === undefined) return;
     const found = await accounts(params.where);
-    state.updated = found.map((account) => account.id);
+    state.found = found.map((account) => account.id);
     if (setsPassword)
       state.passwords = found
         .filter((account) => account.password !== data.password)
         .map((account) => account.id);
   };
-  const afterUpdate = async ({ state }: UserEvent): Promise<void> => {
+  const afterUpdate = async ({ result, state }: UserEvent): Promise<void> => {
     if (hooks.afterUpdate !== undefined)
-      await each(hooks.afterUpdate, await byId(state.updated ?? []));
-    await each(hooks.afterPasswordChange, await byId(state.passwords ?? []));
+      await each(hooks.afterUpdate, await byId(written(result, state.found)));
+    await each(hooks.afterPasswordChange, await byId(written(result, state.passwords)));
   };
+  const deletes = hooks.beforeDelete !== undefined || hooks.afterDelete !== undefined;
   const beforeDelete = async ({ params, state }: UserEvent): Promise<void> => {
-    if (hooks.beforeDelete === undefined && hooks.afterDelete === undefined) return;
-    state.deleted = await accounts(params.where);
-    await each(hooks.beforeDelete, state.deleted);
+    if (!deletes) return;
+    const account = await users().findOne({ where: params.where ?? {} });
+    state.removing = account === null ? [] : [account];
+    await each(hooks.beforeDelete, state.removing);
+  };
+  const beforeDeleteMany = async ({ params, state }: UserEvent): Promise<void> => {
+    if (!deletes) return;
+    const { where, filters, _q } = params;
+    state.removing = await users().findMany({
+      where: where ?? {},
+      ...(filters === undefined ? {} : { filters }),
+      ...(_q === undefined ? {} : { _q }),
+    });
+    await each(hooks.beforeDelete, state.removing);
   };
   const afterDelete = ({ state }: UserEvent): Promise<void> =>
-    each(hooks.afterDelete, state.deleted ?? []);
+    each(hooks.afterDelete, state.removing ?? []);
   return {
     models: [USER_UID],
     async beforeCreate({ params }: UserEvent) {
@@ -83,7 +104,7 @@ const subscriber = (strapi: HooksStrapi, hooks: AccountHooks): object => {
     afterUpdateMany: afterUpdate,
     beforeDelete,
     afterDelete,
-    beforeDeleteMany: beforeDelete,
+    beforeDeleteMany,
     afterDeleteMany: afterDelete,
   };
 };

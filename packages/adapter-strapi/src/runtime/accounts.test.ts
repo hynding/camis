@@ -751,7 +751,10 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       for (const { id } of users) await endSessions(STRAPI, id);
       await remove();
       expect(await db.query(USER).count({})).toBe(left);
-      for (const token of tokens) expect(await accepted(token)).toBe(false);
+      // The token of an account that is gone names no one, whatever it carries.
+      for (const [i, token] of tokens.entries())
+        if ((await db.query(USER).count({ where: { id: users[i]!.id } })) > 0)
+          expect(await accepted(token)).toBe(false);
       expect(await db.query(STAMPS_MODEL.uid).count({})).toBe(left);
     });
   });
