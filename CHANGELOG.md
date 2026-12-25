@@ -9,6 +9,22 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Added
 
+- IR `accounts.emailChange`: an account changes its address by a link mailed to the new one (#162).
+  The Strapi target and the Strapi API style generate the same routes and answers:
+  `POST /api/account/email-change` (with the current password), `/resend` and `/confirm`, and the
+  type `EmailChange` a waiting change is looked up and cancelled as; the Laravel app adds three
+  GraphQL mutations and the OpenAPI paths. Whether an address is taken is in no answer, only the
+  code's hash is kept, a waiting change ends with the password or address it was asked with, and
+  confirming ends every session and tells the old address. The server alone writes a waiting change,
+  whatever a token or an administrator's role may do, and no webhook has its address.
+  `expiresInMinutes` and the `mails`' texts
+  are the IR's; `CAMIS_EMAIL_CHANGE_URL` (required) and `CAMIS_EMAIL_CHANGE_PER_HOUR` the
+  environment's. A Laravel app that stops asking for it keeps the table `email_changes`: that
+  `camis build` prints the statements that drop it, to run before the option is turned on again (a
+  link mailed before would still work, whatever became of the password). The Laravel API style and
+  Express report `emailChange`; the Strapi storage layout
+  leaves the routes to the Strapi app (`endpoint`). A project that does not ask for it is
+  generated as before.
 - Ending an account's sessions from a project's own code, on both targets (#159):
   `endSessions(strapi, userId)` from `src/accounts/sessions`, and
   `\App\Support\StrapiSessions::end($user)`.
@@ -339,6 +355,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Fixed
 
+- On Strapi, `DELETE /api/users/me` that the database gives up for another write of the same rows
+  begins again, up to five times, then answers 400 to try again, no longer 500 (#159). The project's
+  delete hooks run again with each attempt.
 - **A Strapi restart no longer deletes permissions of users-permissions' roles (#159).** This
   concerns projects built from master since #161 (`16e0fa16`) only; 0.2.0 and master before it are
   not affected. There each start of Strapi deleted one role's permission, so in time every role's, of

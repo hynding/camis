@@ -19,6 +19,7 @@ import { openDatabase, SERVERS } from "./__fixtures__/servers";
 const USER = "plugin::users-permissions.user";
 const SESSION = "admin::session";
 const ROLE = "plugin::users-permissions.role";
+const NOTE = "api::note.note";
 
 const models = [
   {
@@ -44,6 +45,17 @@ const models = [
       id: { type: "increments" },
       name: { type: "string" },
       users: { type: "relation", relation: "oneToMany", target: USER, mappedBy: "role" },
+    },
+  },
+  {
+    uid: NOTE,
+    singularName: "note",
+    tableName: "notes",
+    attributes: {
+      id: { type: "increments" },
+      documentId: { type: "string" },
+      title: { type: "string" },
+      owner: { type: "relation", relation: "manyToOne", target: USER },
     },
   },
   {
@@ -321,6 +333,23 @@ const newUser = async (name = "ada", more: Row = {}): Promise<{ id: number; emai
 
 const signIn = (user: { email: string }, password = "old password"): Promise<Session> =>
   request(() => auth.callback({ identifier: user.email, password }));
+
+const newNote = ({ id }: { id: number }): Promise<{ id: number }> =>
+  db.query(NOTE).create({ data: { documentId: "note", title: "a", owner: id } }) as never;
+
+/** The rows an account owns, and Strapi as account deletion is given it. */
+const OWNED = { [NOTE]: ["owner"] };
+const deleting = {
+  ...strapi,
+  db: strapi.db,
+  documents: (uid: string) => ({
+    delete: async ({ documentId }: { documentId: string }) => {
+      await pause("owned rows found");
+      await db.query(uid).deleteMany({ where: { documentId } });
+    },
+  }),
+  plugin: () => ({ service: () => services.user }),
+} as unknown as Parameters<typeof deleteAccount>[0];
 
 /** Whether a request with the token is let in, as the strategy's getToken and verify decide. */
 const accepted = (token: string): Promise<boolean> =>
@@ -943,28 +972,8 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     ])("deletes an account whose session is refreshed %s, and leaves none", async (_, where) => {
       const user = await newUser();
       const { jwt, refreshToken } = await signIn(user);
-      const NOTE = "api::note.note";
-      // The rows the account owns: found by a query, then removed by the document service.
-      const deleting = {
-        ...strapi,
-        db: Object.create(strapi.db, {
-          query: {
-            value: (uid: string) =>
-              uid === NOTE
-                ? {
-                    findMany: async () => {
-                      await db.query(ROLE).findMany({});
-                      return [{ documentId: "note" }];
-                    },
-                  }
-                : db.query(uid),
-          },
-        }) as typeof strapi.db,
-        documents: () => ({ delete: () => pause("owned rows found") }),
-        plugin: () => ({ service: () => services.user }),
-      } as unknown as Parameters<typeof deleteAccount>[0];
-      const deletion = () =>
-        settled(signedIn(jwt, () => deleteAccount(deleting, { [NOTE]: ["owner"] }, user.id)));
+      await newNote(user);
+      const deletion = () => settled(signedIn(jwt, () => deleteAccount(deleting, OWNED, user.id)));
       const refresh = () =>
         settled(strapi.sessionManager("users-permissions").rotateRefreshToken(refreshToken!));
       const deletionFirst = where === "owned rows found";
@@ -979,6 +988,79 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await db.query(USER).count({})).toBe(0);
       expect(await db.query(SESSION).count({})).toBe(0);
     });
+
+    // A write that sets a row's owner again holds the row and then wants the account's, which its
+    // link refers to; the deletion holds the account and then wants the row.
+    it.skipIf(server.client === "sqlite")(
+      "deletes an account whose own row is written to it again meanwhile",
+      async () => {
+        const user = await newUser();
+        const note = await newNote(user);
+        const where = { id: note.id };
+        const hold = holdAt("row written");
+        const write = settled(
+          db.transaction(async () => {
+            await db.query(NOTE).update({ where, data: { title: "b" } });
+            await pause("row written");
+            await db.query(NOTE).update({ where, data: { owner: user.id } });
+          }) as Promise<unknown>,
+        );
+        await hold.reached;
+        const deletion = settled(request(() => deleteAccount(deleting, OWNED, user.id)));
+        expect(await after(deletion)).toBe("waiting");
+        hold.release();
+        expect(await deletion).toMatchObject({ done: { id: user.id } });
+        await write;
+        expect(await db.query(USER).count({})).toBe(0);
+        expect(await db.query(NOTE).count({})).toBe(0);
+      },
+    );
+
+    it("asks to try again when another write is first each time, or in a transaction not its own", async () => {
+      const user = await newUser();
+      await newNote(user);
+      let deletes = 0;
+      const refusing = {
+        ...deleting,
+        documents: () => ({
+          delete: async () => {
+            deletes += 1;
+            throw Object.assign(new Error("deadlock"), { code: "40P01" });
+          },
+        }),
+      } as typeof deleting;
+      const deletion = () => settled(deleteAccount(refusing, OWNED, user.id));
+      const tryAgain = {
+        failed: { name: "ApplicationError", message: expect.stringMatching(/: try again$/) },
+      };
+      expect(await deletion()).toMatchObject(tryAgain);
+      expect(deletes).toBeGreaterThan(1);
+      deletes = 0;
+      expect(await (db.transaction(deletion) as Promise<unknown>)).toMatchObject(tryAgain);
+      expect(deletes).toBe(1);
+      expect(await db.query(USER).count({})).toBe(1);
+    });
+
+    it.skipIf(server.client === "sqlite")(
+      "leaves no row made for an account while its deletion runs",
+      async () => {
+        const user = await newUser();
+        await newNote(user);
+        const hold = holdAt("owned rows found");
+        const deletion = settled(request(() => deleteAccount(deleting, OWNED, user.id)));
+        await hold.reached;
+        const making = settled(
+          db.transaction(() =>
+            db.query(NOTE).create({ data: { documentId: "late", owner: user.id } }),
+          ) as Promise<unknown>,
+        );
+        await after(making);
+        hold.release();
+        expect(await deletion).toMatchObject({ done: { id: user.id } });
+        await making;
+        expect(await db.query(NOTE).count({})).toBe(0);
+      },
+    );
 
     it("leaves the document service's other calls as they are", async () => {
       const inside: boolean[] = [];

@@ -1,25 +1,127 @@
 import { readFileSync } from "node:fs";
-import { withMarker, type GeneratedFile } from "@camis/adapter-kernel";
+import {
+  stableJson,
+  withMarker,
+  type EmailChangeSettings,
+  type GeneratedFile,
+} from "@camis/adapter-kernel";
 
 export const ACCOUNT_SESSIONS_PATH = "src/accounts/sessions.ts";
 export const ACCOUNT_ADDRESSES_PATH = "src/accounts/addresses.ts";
 export const ACCOUNT_LIMITS_PATH = "src/accounts/limits.ts";
 
+const runtimeSource = (source: string): string =>
+  readFileSync(new URL(`./runtime/${source}`, import.meta.url), "utf8");
+
 const runtimeFile = (path: string, source: string): GeneratedFile => ({
   path,
-  content: withMarker(readFileSync(new URL(`./runtime/${source}`, import.meta.url), "utf8")),
+  content: withMarker(runtimeSource(source)),
 });
+
+/** What closes a runtime that a change of address builds on: the names it exports for that alone. */
+const SHARED_WITH_EMAIL_CHANGE = "\n/** What a change of address ";
+
+/** The runtime without them, for a project that has no such flow. */
+const unshared = (path: string, source: string): GeneratedFile => {
+  const parts = runtimeSource(source).split(SHARED_WITH_EMAIL_CHANGE);
+  if (parts.length !== 2)
+    throw new Error(`${source} names what it shares ${parts.length - 1} times`);
+  return { path, content: withMarker(parts[0]!) };
+};
 
 /**
  * The runtimes that end an account's sessions with a change of its credentials, check the address
  * it is given and limit what is asked of it (#159). Every project has them: users-permissions,
  * which gives every project its accounts, does none of it.
  */
-export const accountFiles = (): GeneratedFile[] => [
-  runtimeFile(ACCOUNT_SESSIONS_PATH, "accounts.ts"),
-  runtimeFile(ACCOUNT_ADDRESSES_PATH, "addresses.ts"),
-  runtimeFile(ACCOUNT_LIMITS_PATH, "limits.ts"),
-];
+export const accountFiles = (
+  /** The project's change of address, whose runtime goes beside them. */
+  emailChange?: EmailChangeSettings,
+): GeneratedFile[] => {
+  const shared = emailChange === undefined ? unshared : runtimeFile;
+  return [
+    shared(ACCOUNT_SESSIONS_PATH, "accounts.ts"),
+    runtimeFile(ACCOUNT_ADDRESSES_PATH, "addresses.ts"),
+    shared(ACCOUNT_LIMITS_PATH, "limits.ts"),
+    ...(emailChange === undefined ? [] : emailChangeFiles(emailChange)),
+  ];
+};
+
+const RUNTIME_IMPORT = 'from "./accounts"';
+
+const emailChangeFiles = (settings: EmailChangeSettings): GeneratedFile[] => {
+  const source = runtimeSource("email-change.ts");
+  if (source.split(RUNTIME_IMPORT).length !== 2)
+    throw new Error(`email-change.ts does not name ${RUNTIME_IMPORT} once`);
+  return [
+    {
+      path: "src/accounts/email-change.ts",
+      content: withMarker(source.replace(RUNTIME_IMPORT, 'from "./sessions"')),
+    },
+    { path: "src/accounts/email-change.json", content: stableJson(settings) },
+  ];
+};
+
+/** The action of the runtime that answers each endpoint of a change of address. */
+const EMAIL_CHANGE_ACTIONS: Record<string, string> = {
+  RequestEmailChange: "request",
+  ResendEmailChange: "resend",
+  ConfirmEmailChange: "confirm",
+};
+
+/** The controller of an endpoint of a change of address: camis's own, so generated and not seeded. */
+export const emailChangeController = (endpoint: string): string => {
+  const action = EMAIL_CHANGE_ACTIONS[endpoint];
+  if (action === undefined) throw new Error(`${endpoint} is no endpoint of a change of address`);
+  return withMarker(`import { emailChanges, type EmailChangeContext } from "../../../accounts/email-change";
+import settings from "../../../accounts/email-change.json";
+
+export default ({ strapi }: { strapi: any }) => ({
+  handle: (ctx: EmailChangeContext) => emailChanges(strapi, settings).${action}(ctx),
+});
+`);
+};
+
+/** DEPLOY.md's section on changes of address. */
+export const emailChangeDeploy = ({
+  minutes,
+}: EmailChangeSettings): string => `## Changes of address
+
+An account changes its address by a link mailed to the new one: \`POST /api/account/email-change\`
+with \`{ "email", "password" }\` asks for it, \`/resend\` mails another link, and the page the link
+opens posts its \`code\` to \`/confirm\` as \`{ "token" }\`, by a button of the reader's rather than as it
+loads. \`GET /api/email-changes\` and \`DELETE\` look a waiting change up and cancel it. The change ends
+every session of the account.
+
+- \`CAMIS_EMAIL_CHANGE_URL\`: the page of the site a link opens, to which \`?code=\` and the code are
+  added. An https address (http on this machine alone), with no query, fragment or credentials.
+  Without it asking answers 503.
+- \`CAMIS_EMAIL_CHANGE_PER_HOUR\` (5 unless set): the asks and resends of one account an hour, a wrong
+  password among them. Counted in the server's memory, as the limits below are.
+- \`CAMIS_ACCOUNT_MAIL_PER_HOUR\` bounds the mails to one new address too, whoever asks. One over it is
+  skipped and answered as sent, and a link that address has been sent stays good.
+
+The mails go through the email plugin: a server without a provider that sends answers 503, and so
+does one whose provider fails. A link is good for ${minutes} minutes, once, until the account asks again or its
+password or address changes. An address another account has is answered as any other, and mailed a
+notice. An account made by a sign-in provider has no password, so it cannot ask. The old address is
+told where it can be: one whose mailbox refuses the notice keeps no account to itself, so the change
+goes on and the log says so.
+
+The server alone writes a waiting change: the Content Manager shows and deletes one, and answers
+403 to anything else, whatever the role. The type lists people's addresses, so the stock Editor and
+Author are given no permission on it, as they are given none on the users; give a role its own where
+it needs one. Changes that expired are deleted by the next ask. Without \`accounts.emailChange\`
+again, Strapi drops the table as it starts.
+
+An account written at the same moment by two requests may answer one of them 400 \`try again\`. Code
+of your own that deletes users by \`strapi.db.query\`, on PostgreSQL at \`repeatable read\`, gets the
+database's own error (40001) instead, to retry as any there.
+
+Strapi has no unique index on the address of its users: an account registering with an address at
+the very moment another confirms it leaves two with it, as two registering at once do. A project that
+must rule that out adds the index to \`up_users\` (\`email\`) in a migration of its own.
+`;
 
 export const FAILED_QUERIES_PATH = "src/database/failed-queries.ts";
 

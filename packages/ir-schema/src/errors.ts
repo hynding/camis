@@ -49,7 +49,11 @@ export type IrErrorCode =
   | "unwritable_field"
   | "builtin_file_fields"
   | "duplicate_builtin_file"
-  | "relation_to_builtin_file";
+  | "relation_to_builtin_file"
+  | "email_change_without_user"
+  | "email_change_name_taken"
+  | "email_change_mail_placeholder"
+  | "email_change_mail_link";
 
 export interface IrErrorLocation {
   contentType?: string;

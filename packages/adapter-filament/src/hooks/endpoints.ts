@@ -171,13 +171,18 @@ const middlewareRows = (endpoints: Endpoint[]): string =>
     )
     .join("\n");
 
-const controller = (endpoints: Endpoint[], roles: Role[], secured: boolean): string => {
+const controller = (
+  endpoints: Endpoint[],
+  roles: Role[],
+  secured: boolean,
+  generated: ReadonlyMap<string, string>,
+): string => {
   const wrapped = middlewareRows(endpoints);
   const rows = [...endpoints]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((e) => {
       const who = callers(e, roles, secured);
-      return `        ${phpSingleQuoted(e.name)} => [\\App\\Hooks\\${e.name}::class, ${
+      return `        ${phpSingleQuoted(e.name)} => [${generated.get(e.name) ?? `\\App\\Hooks\\${e.name}`}::class, ${
         who === null ? "null" : `[${who.map(phpSingleQuoted).join(", ")}]`
       }],`;
     })
@@ -264,14 +269,18 @@ export const emitEndpointFiles = (
   roles: Role[],
   secured: boolean,
   seeded: string[] = [],
+  /** The class answering each endpoint a generated handler does, which has no contract or stub. */
+  generated: ReadonlyMap<string, string> = new Map(),
 ): GeneratedFile[] =>
   endpoints.length === 0
     ? []
     : [
-        ...endpoints.flatMap((e): GeneratedFile[] => [
-          { path: `app/Hooks/Contracts/${e.name}Endpoint.php`, content: contract(e) },
-          { path: `app/Hooks/${e.name}.php`, content: stub(e), mode: "seed" },
-        ]),
+        ...endpoints
+          .filter((e) => !generated.has(e.name))
+          .flatMap((e): GeneratedFile[] => [
+            { path: `app/Hooks/Contracts/${e.name}Endpoint.php`, content: contract(e) },
+            { path: `app/Hooks/${e.name}.php`, content: stub(e), mode: "seed" },
+          ]),
         ...seeded.flatMap((name): GeneratedFile[] => {
           const wrapped = endpoints.filter((e) => (e.middlewares ?? []).includes(name));
           return [
@@ -284,6 +293,6 @@ export const emitEndpointFiles = (
         }),
         {
           path: `app/Http/Controllers/Api/${ENDPOINTS_CONTROLLER}.php`,
-          content: controller(endpoints, roles, secured),
+          content: controller(endpoints, roles, secured, generated),
         },
       ];

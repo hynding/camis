@@ -53,7 +53,10 @@ export const emitContentTypeBuilder = (document: IrDocument, secured: boolean): 
   { path: CONTENT_TYPE_BUILDER_PATH, content: emitContentTypeBuilderRuntime() },
   {
     path: CONTENT_TYPE_BUILDER_SCHEMA_PATH,
-    content: emitContentTypeBuilderSchema(hasTrimmedText(document)),
+    content: emitContentTypeBuilderSchema(
+      hasTrimmedText(document),
+      document.accounts?.emailChange !== undefined,
+    ),
   },
   { path: SCHEMA_SYNC_PATH, content: emitSchemaSync() },
   { path: COLUMN_CONVERSION_PATH, content: emitColumnConversion() },

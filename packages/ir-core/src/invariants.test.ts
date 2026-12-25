@@ -609,3 +609,39 @@ describe("onDelete invariants", () => {
     ).toEqual([["invalid_on_delete", "Stay"]]);
   });
 });
+
+// accounts.emailChange adds a type of its own to the project, whose names clash as any other's do.
+describe("the names a change of address takes", () => {
+  const withType = (more: object, accounts: object = { emailChange: {} }): IrDocument => ({
+    version: 1,
+    contentTypes: [
+      { name: "User", kind: "collection", builtin: "user", fields: [] },
+      { name: "Letter", kind: "collection", fields: [], ...more },
+    ],
+    components: [],
+    accounts,
+  });
+  const refusals = (doc: IrDocument) =>
+    validateInvariants(doc).map(({ code, location }) => ({ code, location }));
+
+  it.each([
+    ["a plural of the same path", { names: { plural: "EmailChanges" } }, "Letter"],
+    ["a plural written otherwise", { names: { plural: "email-changes" } }, "Letter"],
+    ["a plural that is the type's own name", { names: { plural: "EmailChange" } }, "Letter"],
+    ["a type named as its plural", { name: "EmailChanges" }, "EmailChanges"],
+    [
+      "a type named as its plural, with another plural",
+      { name: "EmailChanges", names: { plural: "Letters" } },
+      "EmailChanges",
+    ],
+  ])("refuses %s, at the project's type", (_, more, contentType) => {
+    expect(refusals(withType(more))).toEqual([
+      { code: "email_change_name_taken", location: { contentType } },
+    ]);
+  });
+
+  it("takes them in a project that does not ask for it", () => {
+    expect(refusals(withType({ names: { plural: "EmailChanges" } }, {}))).toEqual([]);
+    expect(refusals(withType({}))).toEqual([]);
+  });
+});

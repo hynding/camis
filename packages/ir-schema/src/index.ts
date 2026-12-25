@@ -43,5 +43,16 @@ export type {
   Schedule,
   ShapeField,
 } from "./hooks";
+export {
+  DEFAULT_EMAIL_CHANGE_MINUTES,
+  EMAIL_CHANGE_ENDPOINTS,
+  EMAIL_CHANGE_MAIL_KINDS,
+  EMAIL_CHANGE_MAILS,
+  EMAIL_CHANGE_CONFIRMED,
+  EMAIL_CHANGE_SENT,
+  EMAIL_CHANGE_TYPE,
+  emailChangeType,
+} from "./accounts";
+export type { Accounts, EmailChange, EmailChangeMailKind, MailText } from "./accounts";
 export { ai, aiPlaceholders, AI_TRIGGERS } from "./ai";
 export type { Ai, AiTrigger } from "./ai";

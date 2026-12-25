@@ -405,6 +405,75 @@ describe("generateCommand on a Filament app whose bootstrap/providers.php lost c
   });
 });
 
+// Laravel keeps the table of accounts' waiting changes once a build no longer has the flow, and
+// that build's own DEPLOY.md cannot name what the project no longer asks for (#162).
+describe("generateCommand on a Filament app that no longer asks for changes of address", () => {
+  const appConfig = JSON.stringify({
+    ir: "./camis.json",
+    roles: "./roles.json",
+    targets: [{ target: "filament", out: "./out/admin", apiStyle: "strapi" }],
+  });
+  const documentWith = (accounts: object): string =>
+    JSON.stringify({
+      version: 1,
+      contentTypes: [{ name: "User", kind: "collection", builtin: "user", fields: [] }],
+      components: [],
+      accounts,
+    });
+  const manifestOf = (...paths: string[]): string =>
+    JSON.stringify({ files: paths.map((path) => ({ path, mode: "overwrite" })) });
+  const FLOW = "app/Support/CamisEmailChanges.php";
+  const outputOf = async (
+    manifest: string | undefined,
+    accounts: object = {},
+    write = true,
+  ): Promise<string> => {
+    const lines: string[] = [];
+    let written = false;
+    const code = await generateCommand(
+      "camis.config.json",
+      {
+        ...io(
+          lines,
+          vi.fn(async () => void (written = true)),
+        ),
+        readFile: async (path) => {
+          if (path.endsWith("camis.config.json")) return appConfig;
+          if (path.endsWith("roles.json")) return JSON.stringify([{ name: "member", grants: [] }]);
+          if (path.endsWith("camis.json")) return documentWith(accounts);
+          // The build before this one, until this one's takes its place.
+          if (path === "/p/out/admin/.camis/manifest.json" && manifest !== undefined)
+            return written ? manifestOf() : manifest;
+          throw new Error("ENOENT");
+        },
+      },
+      { write },
+    );
+    expect(code).toBe(0);
+    return lines.join("\n");
+  };
+
+  it("says what is left in the database, and how to drop it", async () => {
+    const output = await outputOf(manifestOf("composer.json", FLOW));
+    expect(output).toContain("⚠ filament: this build no longer changes accounts' addresses");
+    expect(output).toContain("DROP TABLE email_changes;");
+    expect(output).toContain(
+      "DELETE FROM migrations WHERE migration LIKE '%_create_email_changes_table';",
+    );
+  });
+
+  it("says nothing where there was none, where it stays, or where nothing is written", async () => {
+    for (const output of [
+      await outputOf(undefined),
+      await outputOf("no manifest"),
+      await outputOf(manifestOf("composer.json")),
+      await outputOf(manifestOf(FLOW), { emailChange: {} }),
+      await outputOf(manifestOf(FLOW), {}, false),
+    ])
+      expect(output).not.toContain("email_changes");
+  });
+});
+
 describe("generateCommand — names a target reserves", () => {
   const reservedIr = JSON.stringify({
     version: 1,

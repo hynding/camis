@@ -18,9 +18,12 @@ export interface AccountRegistration {
 export const accountRegistration = (
   /** Whether the project has hooks on its accounts. */
   hooked: boolean,
+  /** Whether its accounts change their address by a mailed link. */
+  emailChange = false,
 ): AccountRegistration => ({
   imports: [
     `import { guardAddresses } from "../../accounts/addresses";`,
+    ...(emailChange ? [`import { guardEmailChanges } from "../../accounts/email-change";`] : []),
     ...(hooked ? [`import { accountHooks } from "../../accounts/hooks";`] : []),
     `import { limitAccounts } from "../../accounts/limits";`,
     ...(hooked ? [`import { runAccountHooks } from "../../accounts/run-hooks";`] : []),
@@ -34,6 +37,12 @@ export const accountRegistration = (
     hooked
       ? "guardAccounts(strapi, () => runAccountHooks(strapi, accountHooks));"
       : "guardAccounts(strapi);",
+    ...(emailChange
+      ? [
+          "// It ends a change of address that waits for its link, too.",
+          "guardEmailChanges(strapi);",
+        ]
+      : []),
     "// An account is given only an address every mailer and database reads alike.",
     "guardAddresses(strapi);",
   ],
@@ -70,8 +79,10 @@ export const usersPermissionsExtensionFile = (
   onDelete?: { guardsUser: boolean },
   /** Whether the project has hooks on its accounts. */
   hooked = false,
+  /** Whether its accounts change their address by a mailed link. */
+  emailChange = false,
 ): GeneratedFile => {
-  const accounts = accountRegistration(hooked);
+  const accounts = accountRegistration(hooked, emailChange);
   const lines = [
     // Ahead of the accounts' own middleware, which opens the transaction of a user's delete:
     // guardDeletes starts one that met a deadlock again only while the transaction is its own.
