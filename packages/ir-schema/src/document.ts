@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accounts, refineEmailChange } from "./accounts";
 import { componentField, field, fieldApiName } from "./fields";
 import {
   ACCOUNT_HOOK_FIELDS,
@@ -196,8 +197,10 @@ export const irDocument = z
     middlewares: z.array(routeHook).optional(),
     schedules: z.array(schedule).optional(),
     endpoints: z.array(endpoint).optional(),
+    accounts: accounts.optional(),
   })
   .superRefine((doc, ctx) => {
+    if (doc.accounts?.emailChange !== undefined) refineEmailChange(doc, ctx);
     const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
     const unknownType = (list: string, i: number, name: string, contentType: string): void => {
       if (byName.has(contentType)) return;
