@@ -6,6 +6,7 @@ import {
 } from "@camis/adapter-kernel";
 import type { IrBundle } from "@camis/permissions";
 import { filamentAdapter } from "../../generate";
+import { EMAIL_CHANGES_DROPPED } from "./email-change";
 
 // accounts.emailChange (#162) in the generated app; what it answers is scripts/php/EmailChangeTest.php.
 const generate = (
@@ -156,7 +157,9 @@ describe("a project that asks for it", () => {
     const guide = on.at("DEPLOY.md");
     expect(guide).toContain("CAMIS_EMAIL_CHANGE_URL");
     expect(guide).toContain("CAMIS_EMAIL_CHANGE_PER_HOUR");
-    expect(guide).toContain("Schema::dropIfExists('email_changes')");
+    // Before the flow is turned on again too: a link mailed before outlives a change of password.
+    expect(guide).toContain("Before turning it on again");
+    expect(guide).toContain(EMAIL_CHANGES_DROPPED);
     expect(guide).toContain("CAMIS_ENDPOINT_REQUEST_EMAIL_CHANGE_THROTTLE_PER_MINUTE");
   });
 
