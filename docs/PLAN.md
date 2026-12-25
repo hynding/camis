@@ -5412,6 +5412,139 @@ the `strapi-enforcement-boot` workflow; the PHP tests and the races in `adapter-
 
 ---
 
+## Phase 118 — an account changes its address by a mailed link (#162) (`ir-schema`, `adapter-kernel`, `adapter-strapi`, `adapter-filament`, `adapter-express`)
+
+`PUT /api/users/:id` writes any address a caller names, so a project that wants the new address
+proved wrote the flow by hand, twice, on two sets of internals. A project now asks for it, and both
+targets serve the same routes with the same answers. One that does not ask gets the bytes it got.
+
+### What turns it on
+
+The IR: `accounts: { "emailChange": {} }` on the document.
+
+It adds routes, a content type, a table and grants, on every target alike, which is what the IR
+says of a project; a target's config would let two targets of one project disagree. What differs
+between environments is a variable both targets read by one name:
+
+| Where | What | Unset |
+|---|---|---|
+| IR `accounts.emailChange.expiresInMinutes` | how long a link is good, 5 to 1440 | 30 |
+| IR `accounts.emailChange.mails` | the texts, below | English ones |
+| `CAMIS_EMAIL_CHANGE_URL` | the site's page a link opens | asking answers 503 |
+| `CAMIS_EMAIL_CHANGE_PER_HOUR` | asks and resends an hour, per account | 5 |
+
+The document must have the built-in User (`email_change_without_user`), and may not itself use the
+names the flow takes (`email_change_name_taken`): the type `EmailChange`, the endpoints below and
+their routes.
+
+### What it adds
+
+`withEmailChange(bundle)` in `adapter-kernel` adds IR to the IR, before an adapter reads it, so
+the routes, guards, migration, admin pages, private fields and deletion with the account come from
+what already does those for any type. Only the three handlers are new, and they are generated, not
+seeded: a project changes the texts and the settings, not the order of the checks.
+
+- The type `EmailChange` (table `email_changes`), one row per account: `owner`, `newEmail`,
+  `tokenHash` (the code's SHA-256, private), `expiresAt`; none writable by a client. It serves
+  list, read and delete, which look a pending change up and cancel it.
+- The endpoints, each with its declared guards (their `CAMIS_*_THROTTLE_PER_MINUTE` as any's):
+
+| Endpoint | Route under `/api` | Body | 200 |
+|---|---|---|---|
+| `RequestEmailChange` | `POST /account/email-change` | `{email, password}` | `{data: {email, expiresAt}}` |
+| `ResendEmailChange` | `POST /account/email-change/resend` | – | `{data: {email, expiresAt}}` |
+| `ConfirmEmailChange` | `POST /account/email-change/confirm`, public | `{token}` | `{data: {email}}` |
+| – | `GET /email-changes`, `DELETE /email-changes/:documentId` | – | the type's own |
+
+- Grants, on the roles the IR declares: each but `public` calls the first two, and reads and
+  deletes the rows it owns (`record.ownerId == user.id`), as each may delete its account. An admin
+  role that reads every user reads every row, and one that deletes them deletes every row. With no
+  roles, nobody could be granted it (Strapi) or anybody would be (Laravel), so it is not generated
+  and reported (`emailChange`).
+
+### The answers
+
+`EMAIL_CHANGE_VECTORS` in `adapter-kernel` are a script of requests, answers and mails that both
+targets' jobs run over HTTP.
+
+| Case | Answer |
+|---|---|
+| no session, or an API token | 403 `Forbidden` |
+| an address not to give an account (`EMAIL_ADDRESS_VECTORS`) | 400, on `email`; not counted |
+| over the account's hour, asks and resends together | 429 with `Retry-After` |
+| a wrong, missing or empty password, or one over 4096 bytes | 400 `The provided current password is invalid`; counted |
+| the account's own address | 400, on `email` |
+| nothing pending to resend | 404 `No change of address is waiting` |
+| a code used, replaced, expired, guessed, malformed, or whose address was taken since | 400 `This link is not valid, or has expired` |
+| no link URL, or a failed mail or query | 503, nothing kept, logged by its reason alone |
+
+An address another account has, as its address or its username, is answered as a free one and a row
+kept for it; it is sent a notice in place of the link, so no code exists that would confirm it. All
+answers of the handlers are `no-store`.
+
+- **The code** is 32 random bytes, only ever in the link mailed (`<url>?code=<code>`). The page
+  there posts it back, so a mail scanner following links changes nothing. The URL must be https, or
+  http to this machine, without query, fragment or credentials.
+- **Asking** checks the address's form, takes a turn, then checks the password, by one hash check.
+  A new ask replaces the row and its code; so does a resend, which does not tell the old address
+  again. Where `CAMIS_ACCOUNT_MAIL_PER_HOUR` has been reached for the new address the mail is
+  skipped and answered as sent, and a link already sent to it stays good.
+- **Confirming** holds the account's row, deletes the pending row and, only if it was there to
+  delete, writes the address (`confirmed` with it, and the username where it was the old address).
+  That is a credential change (phase 117): every session ends, reset and confirmation codes go. The
+  old address is told once it is committed.
+
+### When a pending change dies
+
+With any credential change, whoever makes it, in the same transaction. Asking stores its row
+holding the account's row, and only while the credentials are those it checked.
+
+- **Strapi** renews the account's stamp with each such change. A lifecycle on the stamps deletes
+  the account's row with it. The row also holds the stamp it was made with (`accountStamp`,
+  private, a column Strapi alone has), compared on confirming: during a data transfer Strapi runs no
+  lifecycles. Strapi has no unique index on users, so confirmations of one address, in however many
+  processes, lock every pending row of that address first and check it again. A registration at that
+  same moment is not held off, as two registrations are not.
+- **Laravel** deletes it beside the sessions (`StrapiAccountCredentials`). A write past Eloquent
+  ends neither. The unique index on `users.email` decides between two that take one address.
+
+### On each target
+
+- **Strapi**: the handlers are `src/accounts/email-change.ts`, behind generated controllers, sending
+  by the email plugin. DEPLOY.md has the settings. A protected copy of the users-permissions
+  extension loses the lifecycle, so `camis-safeguards` registers it then, as phase 117's.
+- **Laravel, Strapi API style**: `App\Support\CamisEmailChanges`, behind `CamisEndpoints`, sending
+  by Laravel's mailer. The OpenAPI document has the three routes beside the type's; GraphQL has
+  `requestEmailChange(email, password)`, `resendEmailChange` and `confirmEmailChange(token)`, with
+  the same throttles, and the type's own query and delete.
+- **Strapi storage layout**: the Strapi app serves the flow and owns the table; the Laravel app
+  routes no endpoint there (the `endpoint` gap), and its credential changes renew the same stamps,
+  so a pending change dies with them.
+- **Laravel API style, Express**: neither has these accounts. A gap (`emailChange`), and nothing
+  is generated.
+
+**The table.** Strapi makes it from the schema as it boots; Laravel by the type's migration. An
+existing project takes it as any new type.
+
+**The admin** sees the type as "Email change": the address, the owner and the expiry, to read or
+delete. Neither the hash nor the stamp shows, and nothing can be created or edited there.
+
+### Texts
+
+`mails` has four, each `{subject, text}`, plain text so that no address is read as markup: `link` (to the
+new address), `taken` (to one in use), `asked` and `changed` (to the old address). Each may name
+`{{site}}` (the link's host); `link` must name `{{url}}` in its text, and no other may; `link` and
+`asked` may name `{{minutes}}`, `asked` and `changed` `{{newEmail}}`. A subject names `{{site}}`
+alone. Any other name is refused (`email_change_mail_placeholder`), so `taken` cannot say more than
+it should. They are in the IR since both targets send them.
+
+### What a hook sees
+
+No new trigger. The confirmed change runs a hook on User (`beforeUpdate`, `afterUpdate`) in its
+transaction, so one that throws keeps the old address and the link. `EmailChange` is not in the
+project's document, so no hook, policy or role names it, and its writes send no webhook: they
+would tell the receiver an address nobody has proved.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
