@@ -1,6 +1,15 @@
 // Materializes the Filament overlay (content + relations + permissions) into an already-scaffolded
 // Laravel app dir (argv[2]). Runs only in the gated adapter-filament-boot job; not in unit tests.
-import { materialize } from "@camis/adapter-kernel";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  EMAIL_CHANGE_PASSWORD,
+  EMAIL_CHANGE_VECTORS,
+  EMAIL_CHANGE_VECTORS_BUNDLE,
+  EMAIL_CHANGE_VECTORS_URL,
+  materialize,
+} from "@camis/adapter-kernel";
+import { EMAIL_CHANGE_MAILS } from "@camis/ir-schema";
 import { filamentAdapter } from "../src/generate";
 import { bootBundle } from "../src/__fixtures__/boot";
 import { authorRoleBundle } from "../src/strapi-api/__fixtures__/author-role";
@@ -45,6 +54,8 @@ const BUNDLES = {
   "inverse-writes": { bundle: inverseWritesBundle, projectName: "estates" },
   "on-delete": { bundle: onDeleteBundle, projectName: "estates" },
   "media-types": { bundle: mediaTypesBundle, projectName: "claims" },
+  // EmailChangeTest asks, resends and confirms over GraphQL as well as REST.
+  "email-change": { bundle: EMAIL_CHANGE_VECTORS_BUNDLE, projectName: "notes", graphql: true },
 } as const;
 const bundle = flag("--bundle");
 const own = bundle === undefined ? undefined : BUNDLES[bundle as keyof typeof BUNDLES];
@@ -54,7 +65,7 @@ if (
   (bundle !== undefined && (own === undefined || style !== "strapi" || storage !== undefined))
 ) {
   console.error(
-    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|trimmed-texts|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|on-delete|media-types]]",
+    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|trimmed-texts|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|on-delete|media-types|email-change]]",
   );
   process.exit(1);
 }
@@ -80,6 +91,22 @@ const result =
           })
         : filamentAdapter.generate(bootBundle, { projectName: "blog" });
 await materialize(result, dest);
+// The scenarios both targets answer alike, for EmailChangeTest to read.
+if (bundle === "email-change") {
+  const fixtures = join(dest, "tests", "Fixtures");
+  mkdirSync(fixtures, { recursive: true });
+  writeFileSync(
+    join(fixtures, "email-change-vectors.json"),
+    JSON.stringify({
+      url: EMAIL_CHANGE_VECTORS_URL,
+      password: EMAIL_CHANGE_PASSWORD,
+      subjects: Object.fromEntries(
+        Object.entries(EMAIL_CHANGE_MAILS).map(([kind, { subject }]) => [kind, subject]),
+      ),
+      scenarios: EMAIL_CHANGE_VECTORS,
+    }),
+  );
+}
 const described = [
   style && `apiStyle ${style}`,
   storage && `storageLayout ${storage}`,

@@ -1,0 +1,641 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Filament\Resources\EmailChanges\Pages\ListEmailChanges;
+use App\Models\AdminUser;
+use App\Models\EmailChange;
+use App\Models\StrapiWebhook;
+use App\Models\User;
+use App\Support\StrapiAccounts;
+use App\Support\StrapiApiTokens;
+use App\Support\StrapiWebhooks;
+use Filament\Facades\Filament;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Hashing\BcryptHasher;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\Mailer\Envelope;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\TransportInterface;
+use Symfony\Component\Mime\Email;
+use Symfony\Component\Mime\RawMessage;
+use Tests\TestCase;
+
+/**
+ * An account changes its address by a mailed link (the email-change fixture, issue #162). First the
+ * scenarios both targets answer alike (EMAIL_CHANGE_VECTORS, which the overlay writes to
+ * tests/Fixtures; the Strapi target's smoke sends the same over HTTP), then what they cannot reach:
+ * failures, writes at the same moment, GraphQL and the admin. CI's email-change job copies this
+ * into the scaffolded app's tests/Feature, once per database.
+ */
+class EmailChangeTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const ASK = '/api/account/email-change';
+
+    private const RESEND = self::ASK.'/resend';
+
+    private const CONFIRM = self::ASK.'/confirm';
+
+    private const REFUSED = 'This link is not valid, or has expired';
+
+    private string $log;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $vectors = self::vectors();
+        config([
+            'camis.auth_throttle_per_minute' => 600,
+            'camis-email-change.url' => $vectors['url'],
+        ]);
+        foreach (['RequestEmailChange', 'ResendEmailChange', 'ConfirmEmailChange'] as $endpoint) {
+            config(["camis-endpoints.{$endpoint}.throttle_per_minute" => 1000]);
+        }
+        $this->log = sys_get_temp_dir().'/camis-email-change-'.bin2hex(random_bytes(4)).'.log';
+        config(['logging.channels.probe' => ['driver' => 'single', 'path' => $this->log], 'logging.default' => 'probe']);
+        Log::setDefaultDriver('probe');
+        Mail::getSymfonyTransport()->flush();
+    }
+
+    protected function tearDown(): void
+    {
+        $log = is_file($this->log) ? (string) file_get_contents($this->log) : '';
+        @unlink($this->log);
+        parent::tearDown();
+        // Whatever a test did, no address and no code of it is in the log.
+        self::assertStringNotContainsString('@camis.test', $log);
+        self::assertDoesNotMatchRegularExpression('/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/', $log);
+    }
+
+    /** @return array{url: string, password: string, subjects: array<string, string>, scenarios: list<array<string, mixed>>} */
+    private static function vectors(): array
+    {
+        return json_decode((string) file_get_contents(__DIR__.'/../Fixtures/email-change-vectors.json'), true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    // --------------------------------------------------------------------------- the scenarios
+
+    /** @return iterable<string, array{array<string, mixed>, string}> */
+    public static function scenarios(): iterable
+    {
+        foreach (['legacy-support', 'refresh'] as $mode) {
+            foreach (self::vectors()['scenarios'] as $scenario) {
+                yield "{$scenario['name']} ({$mode})" => [$scenario, $mode];
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $scenario */
+    #[DataProvider('scenarios')]
+    public function test_the_answers_and_mails_are_those_of_every_target(array $scenario, string $mode): void
+    {
+        config(['camis.users_permissions.jwt_management' => $mode]);
+        $sessions = [];
+        foreach ($scenario['accounts'] as $account) {
+            $sessions[$account] = $this->register($account);
+        }
+        $kept = [];
+        $filled = function (mixed $value) use (&$kept, &$filled): mixed {
+            return match (true) {
+                is_string($value) => (string) preg_replace_callback('/\{\{(\w+)\}\}/', fn (array $m): string => $kept[$m[1]], $value),
+                is_array($value) => array_map($filled, $value),
+                default => $value,
+            };
+        };
+        foreach ($scenario['steps'] as $i => $step) {
+            $at = "step {$i} ({$step['method']} {$step['path']})";
+            if (isset($step['expiresFirst'])) {
+                DB::table('email_changes')->update(['expires_at' => now()->subSecond()]);
+            }
+            $before = count(self::mails());
+            $response = $this->send($step['method'], '/api'.$filled($step['path']), $filled($step['body'] ?? null), isset($step['as']) ? $sessions[$step['as']] : null);
+            self::assertSame($step['status'], $response->getStatusCode(), "{$at}: {$response->getContent()}");
+            $body = $response->getStatusCode() === 204 ? null : $response->json();
+            foreach ($step['answer'] ?? [] as $path => $value) {
+                $value = $filled($value);
+                $actual = str_ends_with($path, '.length') ? count(data_get($body, substr($path, 0, -7))) : data_get($body, $path);
+                $value === '*' ? self::assertIsString($actual, "{$at}: {$path}") : self::assertEquals($value, $actual, "{$at}: {$path}");
+            }
+            foreach ($step['absent'] ?? [] as $path) {
+                self::assertSame('none', data_get($body, $path, 'none'), "{$at}: {$path}");
+            }
+            if (str_starts_with($step['path'], '/account/') && $step['status'] !== 403) {
+                self::assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'), $at);
+            }
+            if ($step['status'] === 429) {
+                self::assertGreaterThan(0, (int) $response->headers->get('Retry-After'), $at);
+            }
+            $this->assertMailed($step['mails'] ?? [], array_slice(self::mails(), $before), $at);
+            if (isset($step['keepCode'])) {
+                $kept[$step['keepCode']] = $this->lastCode();
+            }
+            if (isset($step['keepId'])) {
+                $kept[$step['keepId']] = data_get($body, 'data.0.documentId');
+            }
+            if (isset($step['signsIn'])) {
+                $sessions[$step['signsIn']] = (string) data_get($body, 'jwt');
+            }
+        }
+    }
+
+    /**
+     * @param list<array{to: string, kind: string, about?: string}> $wanted
+     * @param list<Email> $sent
+     */
+    private function assertMailed(array $wanted, array $sent, string $at): void
+    {
+        $subjects = array_flip(self::vectors()['subjects']);
+        $got = array_map(fn (Email $mail): string => $subjects[$mail->getSubject()].' to '.$mail->getTo()[0]->getAddress(), $sent);
+        self::assertEqualsCanonicalizing(array_map(fn (array $mail): string => "{$mail['kind']} to {$mail['to']}", $wanted), $got, $at);
+        foreach ($sent as $i => $mail) {
+            $text = (string) $mail->getTextBody();
+            self::assertNull($mail->getHtmlBody(), $at);
+            self::assertStringNotContainsString('{{', $text, $at);
+            self::assertSame(str_starts_with($got[$i], 'link '), str_contains($text, self::vectors()['url'].'?code='), $at);
+            foreach ($wanted as $one) {
+                if ("{$one['kind']} to {$one['to']}" === $got[$i] && isset($one['about'])) {
+                    self::assertStringContainsString($one['about'], $text, $at);
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------------------------- helpers
+
+    /** As a fresh request finds the app: StrapiCredentials switches the default guard. */
+    private function send(string $method, string $path, mixed $body = null, ?string $jwt = null): TestResponse
+    {
+        $this->app['auth']->shouldUse('web');
+        $this->app['auth']->forgetGuards();
+        $this->flushHeaders();
+        if ($jwt !== null) {
+            $this->withToken($jwt);
+        }
+        if ($body !== null) {
+            return $this->json($method, $path, $body);
+        }
+
+        return $this->call($method, $path, [], [], [], $this->transformHeadersToServerVars(['Accept' => 'application/json'] + $this->defaultHeaders));
+    }
+
+    private function register(string $name): string
+    {
+        $email = str_contains($name, '@') ? $name : "{$name}@camis.test";
+
+        return (string) $this->send('POST', '/api/auth/local/register', ['username' => $name, 'email' => $email, 'password' => self::password()])->assertOk()->json('jwt');
+    }
+
+    private static function password(): string
+    {
+        return self::vectors()['password'];
+    }
+
+    private static function account(string $name): User
+    {
+        return User::query()->where('username', $name)->sole();
+    }
+
+    private function ask(string $jwt, string $email): TestResponse
+    {
+        return $this->send('POST', self::ASK, ['email' => $email, 'password' => self::password()], $jwt);
+    }
+
+    private function confirm(string $code): TestResponse
+    {
+        return $this->send('POST', self::CONFIRM, ['token' => $code]);
+    }
+
+    /** An account that has asked for $email: its session and the link's code. */
+    private function asked(string $name, string $email): array
+    {
+        $jwt = $this->register($name);
+        $this->ask($jwt, $email)->assertOk();
+
+        return [$jwt, $this->lastCode()];
+    }
+
+    /** @return list<Email> */
+    private static function mails(): array
+    {
+        return Mail::getSymfonyTransport()->messages()->map(fn (SentMessage $sent): Email => $sent->getOriginalMessage())->values()->all();
+    }
+
+    private function lastCode(): string
+    {
+        foreach (array_reverse(self::mails()) as $mail) {
+            if (preg_match('/\?code=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/', (string) $mail->getTextBody(), $match) === 1) {
+                return $match[1];
+            }
+        }
+        self::fail('no link was mailed');
+    }
+
+    private function assertRefused(TestResponse $response): void
+    {
+        $response->assertStatus(400)->assertJsonPath('error.message', self::REFUSED);
+    }
+
+    private function assertUnavailable(TestResponse $response, string $why): void
+    {
+        $response->assertStatus(503)->assertExactJson(['data' => null, 'error' => ['status' => 503, 'name' => 'ServiceUnavailableError', 'message' => 'Service Unavailable', 'details' => []]]);
+        self::assertStringContainsString("camis: a change of address was answered 503: {$why}", (string) file_get_contents($this->log));
+    }
+
+    /** Runs $work once, right after the next password found to match. */
+    private function onceAPasswordMatched(\Closure $work): void
+    {
+        app('hash')->extend('camis-hook', fn () => new class ($work) extends BcryptHasher {
+            public function __construct(private ?\Closure $work)
+            {
+                parent::__construct(['rounds' => 4]);
+            }
+
+            public function check(#[\SensitiveParameter] $value, $hashedValue, array $options = []): bool
+            {
+                $matches = parent::check($value, $hashedValue, $options);
+                if ($matches && $this->work !== null) {
+                    [$work, $this->work] = [$this->work, null];
+                    $work();
+                }
+
+                return $matches;
+            }
+        });
+        config(['hashing.driver' => 'camis-hook']);
+        app('hash')->forgetDrivers();
+    }
+
+    // ----------------------------------------------------------------------- what is kept, sent
+
+    public function test_only_the_hash_of_the_code_is_kept(): void
+    {
+        [, $code] = $this->asked('ada', 'ada.new@camis.test');
+
+        $row = (array) DB::table('email_changes')->sole();
+        self::assertSame(hash('sha256', $code), $row['token_hash']);
+        self::assertStringNotContainsString($code, (string) json_encode($row));
+        self::assertEqualsWithDelta(now()->addMinutes(30)->getTimestamp(), EmailChange::query()->sole()->expires_at->getTimestamp(), 5);
+    }
+
+    public function test_the_answer_tells_the_expiry_the_type_answers(): void
+    {
+        $jwt = $this->register('ada');
+        $expiry = $this->ask($jwt, 'ada.new@camis.test')->json('data.expiresAt');
+
+        self::assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/', $expiry);
+        self::assertSame($expiry, $this->send('GET', '/api/email-changes', null, $jwt)->json('data.0.expiresAt'));
+    }
+
+    public function test_an_address_that_reads_as_a_placeholder_is_left_as_it_is(): void
+    {
+        $jwt = $this->register('ada');
+        $this->ask($jwt, '{{minutes}}@camis.test')->assertOk();
+
+        $asked = collect(self::mails())->last(fn (Email $mail): bool => $mail->getTo()[0]->getAddress() === 'ada@camis.test');
+        self::assertStringContainsString('{{minutes}}@camis.test', (string) $asked->getTextBody());
+    }
+
+    public function test_its_writes_send_no_webhook(): void
+    {
+        Http::fake();
+        StrapiWebhook::create(['name' => 'site', 'url' => 'https://example.test/hook', 'headers' => [], 'events' => ['entry.create', 'entry.update', 'entry.delete']]);
+        [$jwt] = $this->asked('ada', 'ada.new@camis.test');
+        $this->send('POST', self::RESEND, null, $jwt)->assertOk();
+        $this->confirm($this->lastCode())->assertOk();
+        StrapiWebhooks::flush();
+
+        Http::assertNotSent(fn ($request): bool => ($request['model'] ?? null) === 'email-change');
+    }
+
+    /** A bound of the mails to one address, whoever asks: the mail is skipped, and answered as sent. */
+    public function test_an_address_over_its_mails_keeps_the_link_it_has(): void
+    {
+        config(['camis.users_permissions.account_mail_per_hour' => 1]);
+        [$jwt, $code] = $this->asked('ada', 'ada.new@camis.test');
+        $before = count(self::mails());
+
+        $this->send('POST', self::RESEND, null, $jwt)->assertOk()->assertJsonPath('data.email', 'ada.new@camis.test');
+
+        self::assertCount($before, self::mails());
+        $this->confirm($code)->assertOk();
+    }
+
+    // -------------------------------------------------------------------------------- failures
+
+    /** @return iterable<string, array{?string}> */
+    public static function urls(): iterable
+    {
+        yield 'none' => [null];
+        yield 'empty' => [''];
+        yield 'no address' => ['site.camis.test/confirm'];
+        yield 'plain http' => ['http://site.camis.test/confirm'];
+        yield 'a query' => ['https://site.camis.test/confirm?a=b'];
+        yield 'a fragment' => ['https://site.camis.test/confirm#a'];
+        yield 'credentials' => ['https://user:secret@site.camis.test/confirm'];
+        yield 'another scheme' => ['javascript://site.camis.test/%0aalert(1)'];
+        yield 'a host that only begins as this machine' => ['http://localhost.camis.test/confirm'];
+        yield 'a line break' => ["https://site.camis.test/confirm\n"];
+        yield 'a backslash' => ['http://site.camis.test\\@localhost/confirm'];
+    }
+
+    #[DataProvider('urls')]
+    public function test_a_link_that_could_be_read_on_its_way_is_never_mailed(?string $url): void
+    {
+        $jwt = $this->register('ada');
+        config(['camis-email-change.url' => $url]);
+
+        $this->assertUnavailable($this->ask($jwt, 'ada.new@camis.test'), 'CAMIS_EMAIL_CHANGE_URL');
+
+        self::assertSame(0, EmailChange::query()->count());
+        self::assertSame([], self::mails());
+    }
+
+    public function test_a_page_on_this_machine_may_be_plain_http(): void
+    {
+        $jwt = $this->register('ada');
+        foreach (['http://localhost:3000/confirm', 'http://127.0.0.1/confirm', 'http://[::1]:8080/confirm'] as $url) {
+            config(['camis-email-change.url' => $url]);
+            $this->ask($jwt, 'ada.new@camis.test')->assertOk();
+        }
+    }
+
+    public function test_a_mail_that_fails_keeps_nothing(): void
+    {
+        $jwt = $this->register('ada');
+        app('mailer')->setSymfonyTransport(new class implements TransportInterface {
+            public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
+            {
+                throw new TransportException('550 <ada.new@camis.test> unknown');
+            }
+
+            public function __toString(): string
+            {
+                return 'failing://';
+            }
+        });
+
+        $this->assertUnavailable($this->ask($jwt, 'ada.new@camis.test'), 'the mail could not be sent (TransportException)');
+
+        self::assertSame(0, EmailChange::query()->count());
+        $this->send('POST', self::RESEND, null, $jwt)->assertStatus(404);
+    }
+
+    public function test_a_confirmation_whose_notice_fails_is_a_confirmation(): void
+    {
+        [, $code] = $this->asked('ada', 'ada.new@camis.test');
+        app('mailer')->setSymfonyTransport(new class implements TransportInterface {
+            public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
+            {
+                throw new TransportException('550 <ada@camis.test> unknown');
+            }
+
+            public function __toString(): string
+            {
+                return 'failing://';
+            }
+        });
+
+        $this->confirm($code)->assertOk()->assertExactJson(['data' => ['email' => 'ada.new@camis.test']]);
+
+        self::assertStringContainsString('TransportException', (string) file_get_contents($this->log));
+    }
+
+    public function test_a_hook_that_throws_keeps_the_old_address_and_the_link(): void
+    {
+        [, $code] = $this->asked('ada', 'ada.new@camis.test');
+        $throws = true;
+        User::updating(function () use (&$throws): void {
+            if ($throws) {
+                throw new \RuntimeException('not ada.new@camis.test');
+            }
+        });
+
+        $this->assertUnavailable($this->confirm($code), 'it failed (RuntimeException)');
+
+        self::assertSame('ada@camis.test', self::account('ada')->email);
+        $throws = false;
+        $this->confirm($code)->assertOk();
+    }
+
+    // ------------------------------------------------------------------- when a change dies
+
+    /** @return array<string, array{\Closure(self, User): mixed}> */
+    public static function credentialChanges(): array
+    {
+        return [
+            'an administrator sets the password' => [fn (self $test, User $user) => $user->forceFill(['password' => bcrypt('another one')])->save()],
+            'an administrator changes the address' => [fn (self $test, User $user) => $user->forceFill(['email' => 'moved@camis.test'])->save()],
+            'a code resets the password' => [function (self $test, User $user): void {
+                $user->forceFill(['reset_password_token' => 'a-code'])->save();
+                $test->send('POST', '/api/auth/reset-password', ['code' => 'a-code', 'password' => 'another one', 'passwordConfirmation' => 'another one'])->assertOk();
+            }],
+        ];
+    }
+
+    #[DataProvider('credentialChanges')]
+    public function test_it_ends_with_the_credentials_it_was_asked_with(\Closure $change): void
+    {
+        [, $code] = $this->asked('ada', 'ada.new@camis.test');
+        [, $other] = $this->asked('grace', 'grace.new@camis.test');
+
+        $change($this, self::account('ada'));
+
+        self::assertSame(['grace.new@camis.test'], EmailChange::query()->pluck('new_email')->all());
+        $this->assertRefused($this->confirm($code));
+        $this->confirm($other)->assertOk();
+    }
+
+    public function test_it_outlives_a_write_that_changes_no_credential(): void
+    {
+        [$jwt, $code] = $this->asked('ada', 'ada.new@camis.test');
+        self::account('ada')->forceFill(['username' => 'countess'])->save();
+        $this->send('POST', '/api/auth/logout', null, $jwt);
+
+        $this->confirm($code)->assertOk();
+    }
+
+    /** @return array<string, array{\Closure(self, User, string): mixed}> */
+    public static function deletions(): array
+    {
+        return [
+            'its owner' => [fn (self $test, User $user, string $jwt) => $test->send('DELETE', '/api/users/me', ['password' => self::password()], $jwt)->assertOk()],
+            'an administrator' => [fn (self $test, User $user) => StrapiAccounts::delete($user)],
+            'the model' => [fn (self $test, User $user) => $user->delete()],
+        ];
+    }
+
+    #[DataProvider('deletions')]
+    public function test_it_goes_with_the_account_deleted_by(\Closure $delete): void
+    {
+        [$jwt, $code] = $this->asked('ada', 'ada.new@camis.test');
+
+        $delete($this, self::account('ada'), $jwt);
+
+        self::assertSame(0, EmailChange::query()->count());
+        self::assertSame(0, User::query()->where('username', 'ada')->count());
+        $this->assertRefused($this->confirm($code));
+    }
+
+    public function test_a_blocked_account_confirms_nothing(): void
+    {
+        [, $code] = $this->asked('ada', 'ada.new@camis.test');
+        self::account('ada')->forceFill(['blocked' => true])->save();
+
+        $this->assertRefused($this->confirm($code));
+
+        self::assertSame('ada@camis.test', self::account('ada')->email);
+    }
+
+    public function test_confirming_clears_the_codes_mailed_before_it(): void
+    {
+        [, $code] = $this->asked('ada', 'ada.new@camis.test');
+        self::account('ada')->forceFill(['reset_password_token' => 'to the old address', 'confirmation_token' => 'this too'])->save();
+
+        $this->confirm($code)->assertOk();
+
+        $ada = self::account('ada');
+        self::assertSame([null, null, true], [$ada->reset_password_token, $ada->confirmation_token, (bool) $ada->confirmed]);
+    }
+
+    // ---------------------------------------------------------------- writes at the same moment
+
+    public function test_a_password_changed_while_it_was_checked_keeps_nothing(): void
+    {
+        $jwt = $this->register('ada');
+        $this->onceAPasswordMatched(fn () => self::account('ada')->forceFill(['password' => password_hash('another one', PASSWORD_BCRYPT, ['cost' => 4])])->save());
+
+        $this->ask($jwt, 'ada.new@camis.test')->assertStatus(401);
+
+        self::assertSame(0, EmailChange::query()->count());
+        self::assertSame([], self::mails());
+    }
+
+    public function test_an_address_taken_as_it_is_confirmed_is_refused_as_any_code(): void
+    {
+        [$jwt, $code] = $this->asked('ada', 'wanted@camis.test');
+        $pending = true;
+        // Another account's write, after the check of an address in use and before this one's.
+        User::updating(function (User $user) use (&$pending): void {
+            if ($pending) {
+                $pending = false;
+                DB::table('users')->insert(['name' => 'grace', 'username' => 'grace', 'email' => 'wanted@camis.test', 'password' => 'x', 'document_id' => 'g', 'created_at' => now(), 'updated_at' => now()]);
+            }
+        });
+
+        $this->assertRefused($this->confirm($code));
+
+        self::assertFalse($pending);
+        self::assertSame('ada@camis.test', self::account('ada')->email);
+        self::assertSame(0, EmailChange::query()->count());
+        $this->send('GET', '/api/users/me', null, $jwt)->assertOk();
+    }
+
+    public function test_a_code_used_while_it_was_looked_up_is_refused(): void
+    {
+        [, $code] = $this->asked('ada', 'ada.new@camis.test');
+        $pending = true;
+        DB::listen(function ($query) use (&$pending, $code): void {
+            if ($pending && str_starts_with($query->sql, 'select') && str_contains($query->sql, 'token_hash')) {
+                $pending = false;
+                $this->confirm($code)->assertOk();
+            }
+        });
+
+        $this->assertRefused($this->confirm($code));
+
+        self::assertFalse($pending);
+        self::assertCount(1, array_filter(self::mails(), fn (Email $mail): bool => $mail->getSubject() === self::vectors()['subjects']['changed']));
+    }
+
+    // ------------------------------------------------------------------------ who may, how often
+
+    public function test_an_api_token_is_no_account(): void
+    {
+        $key = StrapiApiTokens::create(['name' => 'full', 'type' => 'full-access'])['accessKey'];
+
+        $this->ask($key, 'x@camis.test')->assertStatus(403);
+        $this->send('POST', self::RESEND, null, $key)->assertStatus(403);
+    }
+
+    public function test_each_route_has_a_limit_of_its_own_per_caller(): void
+    {
+        config(['camis-endpoints.ConfirmEmailChange.throttle_per_minute' => 2]);
+        $this->assertRefused($this->confirm('x'));
+        $this->assertRefused($this->confirm('x'));
+        $this->confirm('x')->assertStatus(429);
+    }
+
+    public function test_an_accounts_turns_are_counted_under_a_key_of_its_own_setting(): void
+    {
+        config(['camis-email-change.per_hour' => 1]);
+        [$jwt] = $this->asked('ada', 'ada.new@camis.test');
+        $this->send('POST', self::RESEND, null, $jwt)->assertStatus(429)->assertHeader('Retry-After');
+        $this->travel(61)->minutes();
+        // The link has expired by now, and the turn is there again.
+        $this->send('POST', self::RESEND, null, $jwt)->assertStatus(404);
+    }
+
+    // --------------------------------------------------------------------------------- GraphQL
+
+    private function graphql(string $query, ?string $jwt = null): TestResponse
+    {
+        return $this->send('POST', '/graphql', ['query' => $query], $jwt)->assertOk();
+    }
+
+    public function test_graphql_asks_resends_looks_up_and_confirms(): void
+    {
+        $jwt = $this->register('ada');
+        $ask = 'mutation { requestEmailChange(email: "Ada.New@camis.test", password: "'.self::password().'") { email expiresAt } }';
+        self::assertIsString($this->graphql($ask, $jwt)->assertJsonPath('data.requestEmailChange.email', 'ada.new@camis.test')->json('data.requestEmailChange.expiresAt'));
+        $first = $this->lastCode();
+        $this->graphql('mutation { resendEmailChange { email } }', $jwt)->assertJsonPath('data.resendEmailChange.email', 'ada.new@camis.test');
+        $this->graphql('{ emailChanges { newEmail } }', $jwt)->assertJsonPath('data.emailChanges', [['newEmail' => 'ada.new@camis.test']]);
+        $this->graphql('mutation { confirmEmailChange(token: "'.$first.'") { email } }')->assertJsonPath('errors.0.message', self::REFUSED);
+        $this->graphql('mutation { confirmEmailChange(token: "'.$this->lastCode().'") { email } }')->assertJsonPath('data.confirmEmailChange', ['email' => 'ada.new@camis.test']);
+
+        self::assertSame('ada.new@camis.test', self::account('ada')->email);
+    }
+
+    public function test_graphql_refuses_as_the_routes_do_and_shares_their_limits(): void
+    {
+        $ask = 'mutation { requestEmailChange(email: "x@camis.test", password: "wrong") { email } }';
+        $this->graphql($ask)->assertJsonPath('errors.0.extensions.code', 'FORBIDDEN');
+        $this->graphql($ask, StrapiApiTokens::create(['name' => 'full', 'type' => 'full-access'])['accessKey'])->assertJsonPath('errors.0.extensions.code', 'FORBIDDEN');
+        $jwt = $this->register('ada');
+        $this->graphql($ask, $jwt)->assertJsonPath('errors.0.message', 'The provided current password is invalid');
+        config(['camis-endpoints.ConfirmEmailChange.throttle_per_minute' => 1]);
+        $this->confirm('x')->assertStatus(400);
+        $this->graphql('mutation { confirmEmailChange(token: "x") { email } }')->assertJsonPath('errors.0.extensions.error.name', 'RateLimitError');
+    }
+
+    // ------------------------------------------------------------------------------- the admin
+
+    public function test_an_administrator_reads_and_deletes_a_change_and_writes_none(): void
+    {
+        $this->asked('ada', 'ada.new@camis.test');
+        $admin = AdminUser::forceCreate(['firstname' => 'Admin', 'email' => 'admin@example.test', 'is_active' => true]);
+        $admin->assignRole('manager');
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($admin, 'admin');
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $change = EmailChange::query()->sole();
+
+        self::assertSame([true, true, false, false], array_map(fn (string $ability): bool => $admin->can($ability, $ability === 'create' ? EmailChange::class : $change), ['view', 'delete', 'create', 'update']));
+        Livewire::test(ListEmailChanges::class)
+            ->assertCanSeeTableRecords([$change])
+            ->assertSee('ada.new@camis.test')
+            ->assertDontSee($change->token_hash);
+    }
+}
