@@ -7,6 +7,7 @@ import type { StrapiApiEmission, StrapiApiInput } from "../emit";
 import { emitStrapiErrorsMiddleware, emitStrapiJsonBody } from "../core/errors";
 import { emitStrapiError } from "../core/rest-runtime";
 import { emitApiConfig, emitStrapiRoutes } from "../core/routes";
+import { hasAccountHooks } from "../../hooks/emit";
 import { emitCorsConfig } from "../core/cors";
 import { httpSecurityFiles } from "../core/http-security";
 import { emitScopeMethod } from "../core/scope";
@@ -148,7 +149,10 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   }
 
   // Strapi's users-permissions tables: the host Laravel app owns no `users` table here.
-  files.push({ path: "app/Models/User.php", content: emitStorageUserModel() });
+  files.push({
+    path: "app/Models/User.php",
+    content: emitStorageUserModel(hasAccountHooks(doc, observedModels ?? new Set())),
+  });
   files.push({ path: "app/Models/UpRole.php", content: emitStorageUpRoleModel() });
 
   files.push({ path: "app/Casts/StrapiDateTime.php", content: emitStrapiDateTime() });

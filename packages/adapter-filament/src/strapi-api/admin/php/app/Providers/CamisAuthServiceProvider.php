@@ -12,7 +12,8 @@ use Illuminate\Support\ServiceProvider;
  * Puts the admin guard's accounts behind CamisAdminUserProvider. config/auth.php keeps Laravel's
  * eloquent driver, so an app that does not register this provider (one scaffolded before it, until
  * bootstrap/providers.php lists it) still signs its admins in as before. It also ends an account's
- * sessions with any save that changes its credentials (StrapiAccountCredentials::watch).
+ * sessions with any save that changes its credentials (StrapiAccountCredentials::watch), and runs
+ * the project's hooks on its accounts.
  */
 final class CamisAuthServiceProvider extends ServiceProvider
 {
@@ -35,6 +36,11 @@ final class CamisAuthServiceProvider extends ServiceProvider
         // A project whose auth is not Strapi's has no such accounts.
         if (class_exists(\App\Support\StrapiAccountCredentials::class)) {
             \App\Support\StrapiAccountCredentials::watch();
+        }
+        // The project's hooks on its accounts, if any: the User model is the app's own.
+        $observer = 'App\\Observers\\CamisUserObserver';
+        if (class_exists($observer)) {
+            \App\Models\User::observe($observer);
         }
         if (! class_exists(\App\Http\Middleware\CamisRequestBody::class)) {
             return;

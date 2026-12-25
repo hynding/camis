@@ -714,6 +714,8 @@ export interface DeployExtras {
   cors?: boolean;
   /** users-permissions' sessions and credential routes: the Strapi API style over Laravel storage. */
   sessions?: boolean;
+  /** The project has hooks on its accounts. */
+  accountHooks?: boolean;
   /** The served endpoints, whose declared guards their routes check (config/camis-endpoints.php). */
   endpoints?: Endpoint[];
   /** A type's PUT creates its entry when none has the key (upsertBy): StrapiUpserts locks it. */
@@ -802,6 +804,18 @@ sees the Content Manager's and the Media Library's tools its permissions reach, 
 the token's owner holds. Each request is answered on its own, so it needs no sticky sessions
 behind a load balancer; set \`CAMIS_MCP_ENABLED\` before \`php artisan config:cache\`.`;
 
+const accountHooksSection = `
+
+## Hooks on accounts
+
+A hook on the built-in User runs from \`app/Observers/CamisUserObserver.php\`, whichever code saves
+the \`User\` model. \`CamisAuthServiceProvider\` registers it, so \`bootstrap/providers.php\` must
+list that provider (with the Strapi storage layout the generated model declares it instead).
+\`afterPasswordChange\` runs once an account's stored password is another one, in the same
+transaction where the write has one: throwing there undoes the change, and what takes long (a mail)
+is better queued. A hook is given only the fields it names, never the password. \`saveQuietly()\`,
+\`User::query()->update()\` and SQL run none.`;
+
 const schedulesSection = `
 
 ## Scheduled tasks
@@ -835,6 +849,7 @@ export const deployFile = (
     mcp = false,
     cors = false,
     sessions = false,
+    accountHooks = false,
     endpoints = [],
     upserts = false,
     apiTokens = false,
@@ -882,7 +897,7 @@ changed later: \`camis build\` prints, for each such relation, the migration of 
 
 ${firstDeploy(layout)}
 
-${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
+${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${accountHooks ? accountHooksSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
 
 Build locally (scaffold + \`camis build\` + \`composer install\`), upload the whole app
 directory, and point the document root at \`public/\` (or see Document root at the app directory). camis
