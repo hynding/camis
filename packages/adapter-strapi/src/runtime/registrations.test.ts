@@ -149,5 +149,7 @@ describe("the other registrations", () => {
     expect(strapi.routes.map((r) => r.path)).toEqual(["/users/me", "/users/:id"]);
     expect(controllers[USER]!.destroyMe).toBe(destroyMe);
     expect(controllers[USER]!.find).toBe("find");
+    // Its own, or users-permissions deletes the action's permissions at the next boot.
+    expect(Object.keys(controllers[USER]!).sort()).toEqual(["destroyMe", "find"]);
   });
 });

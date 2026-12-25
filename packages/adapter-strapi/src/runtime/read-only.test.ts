@@ -433,6 +433,8 @@ describe("a field given when the entry is created", () => {
     expect(written).toEqual([]);
     await expect(api(DEVICE).update(update({ name: "a" }))).resolves.toBe("updated");
     await expect(api(DEVICE).find()).resolves.toBe("found");
+    // Its own, or users-permissions deletes the action's permissions at the next boot.
+    expect(Object.keys(api(DEVICE)).sort()).toEqual(["find", "update"]);
   });
 
   it("is taken by the content API with the first version in a locale, unless shared", async () => {

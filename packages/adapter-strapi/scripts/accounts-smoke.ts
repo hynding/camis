@@ -356,6 +356,12 @@ const grantUserUpdate = async (db: Knex): Promise<void> => {
   );
 };
 
+/** Each permission of a role over the API, as its row's id: one deleted and made again is another. */
+const permissions = async (db: Knex): Promise<string[]> =>
+  (await db("up_permissions").select("id", "action").orderBy("id")).map(
+    ({ id, action }: { id: number; action: string }) => `${id} ${action}`,
+  );
+
 const administrator = async (first: boolean): Promise<string> => {
   const email = "admin@example.test";
   const answer = first
@@ -514,6 +520,7 @@ try {
   const db = connect(dir);
   try {
     if (POSTGRES !== undefined) await db.raw("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+    let before: string[] | undefined;
     for (const mode of ["legacy-support", "refresh"]) {
       console.log(`== CAMIS_JWT_MANAGEMENT=${mode}`);
       await booted(
@@ -525,6 +532,13 @@ try {
         async () => {
           const first = mode === "legacy-support";
           if (first) await grantUserUpdate(db);
+          const kept = await permissions(db);
+          check(
+            "a restart keeps every permission of the API's roles",
+            before === undefined || before.join() === kept.join(),
+            { before, kept },
+          );
+          before = kept;
           const admin = await administrator(first);
           const { refreshToken } = session(await signIn((await register("mode")).user.email, OLD));
           check(`the project issues ${mode} tokens`, (refreshToken !== undefined) === !first);

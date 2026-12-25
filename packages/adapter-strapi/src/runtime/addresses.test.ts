@@ -117,6 +117,12 @@ describe("an account's address", () => {
     expect(ran).toEqual(["destroyMe", "callback"]);
   });
 
+  // At each boot users-permissions deletes the permissions of the actions no controller has as its own.
+  it("leaves every action the controller's own", () => {
+    expect(Object.keys(controller("auth")).sort()).toEqual(["callback", "register"]);
+    expect(Object.keys(controller("user")).sort()).toEqual(["create", "destroyMe", "update"]);
+  });
+
   it("is left to Strapi's own validation where it is missing, empty or no string", async () => {
     for (const body of [{}, { email: "" }, { email: 5 }, undefined])
       await controller("auth").register!(context(body));

@@ -161,6 +161,19 @@ describe("the limits per account on Strapi", () => {
     expect(ran).toEqual(["find", "destroyMe"]);
   });
 
+  // At each boot users-permissions deletes the permissions of the actions no controller has as its own.
+  it("leave every action the controller's own", () => {
+    const uid = "plugin::users-permissions.auth";
+    const actions = { callback: action("callback"), connect: action("connect") };
+    const controllers = registry(
+      { [uid]: () => actions, "plugin::users-permissions.user": {} },
+      () => strapi,
+    );
+    const strapi = { get: () => controllers, db: { query: () => users } };
+    limitAccounts(strapi);
+    expect(Object.keys(controllers.get(uid)).sort()).toEqual(["callback", "connect"]);
+  });
+
   it("skip a mail over its recipient's bound and answer as if it was sent", async () => {
     vi.stubEnv("CAMIS_ACCOUNT_MAIL_PER_HOUR", "1");
     const call = server();
