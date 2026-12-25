@@ -306,6 +306,12 @@ jobs:
           pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app-storage" --style strapi --storage strapi
       - name: PHPStan over the runtime PHP
         run: bash packages/adapter-filament/scripts/runtime-phpstan.sh app app-storage
+      - name: The Strapi storage layout keeps to the stamps the Strapi project ends sessions by
+        run: |
+          cd app-storage
+          export DB_CONNECTION=sqlite DB_DATABASE=:memory:
+          cp ../packages/adapter-filament/scripts/php/StorageAccountStampsTest.php tests/Feature/
+          php artisan test tests/Feature/StorageAccountStampsTest.php
   author-role:
     # Strapi's default Author and Editor admin roles: the Author is held to the entries it created
     # (admin::is-creator). The test runs on :memory: sqlite, so one database is enough.
@@ -1785,6 +1791,33 @@ jobs:
           esac
           cp ../packages/adapter-filament/scripts/php/AccountExistenceTest.php tests/Feature/
           php artisan test tests/Feature/AccountExistenceTest.php
+      - name: Every change of an account's password or address ends its sessions, and nothing racing it outlives it (${{ matrix.db }})
+        run: |
+          cd app
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          cp ../packages/adapter-filament/scripts/php/AccountSessionsTest.php tests/Feature/
+          php artisan test tests/Feature/AccountSessionsTest.php
+      - name: The same races sent to an app of several workers, with either kind of token (${{ matrix.db }})
+        run: |
+          cd app
+          php artisan config:clear
+          php artisan migrate:fresh --force
+          php artisan db:seed --class="Database\\Seeders\\RolePermissionSeeder" --force
+          export PHP_CLI_SERVER_WORKERS=4 CAMIS_AUTH_THROTTLE_PER_MINUTE=100000
+          export CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE=100000 CAMIS_REFRESH_THROTTLE_PER_MINUTE=100000
+          # The throttle's counts in SQLite's one file would be refused as locked, not the races.
+          export CACHE_STORE=file
+          port=8770
+          for mode in legacy-support refresh; do
+            port=$((port + 1))
+            (CAMIS_JWT_MANAGEMENT=$mode php artisan serve --no-reload --host=127.0.0.1 --port=$port > "race-$mode.log" 2>&1 &)
+            for _ in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:$port/api/_health && break; sleep 1; done
+            node ../packages/adapter-filament/scripts/account-race.mjs http://127.0.0.1:$port/api $mode
+          done
       - name: camis:schema-sync brings the database up to the generated migrations and keeps its rows (${{ matrix.db }})
         run: |
           cd app
