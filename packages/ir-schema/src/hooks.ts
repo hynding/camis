@@ -31,12 +31,11 @@ export const WRITING_TRIGGERS: readonly HookTrigger[] = [
 /** What a hook on the built-in User may read beside the fields the project declares on it. */
 export const ACCOUNT_HOOK_FIELDS: readonly string[] = ["id", "username", "email"];
 
-/** What proves an account, which no hook is handed. */
-export const ACCOUNT_SECRETS: readonly string[] = [
-  "password",
-  "resetPasswordToken",
-  "confirmationToken",
-];
+/**
+ * What proves an account, which no hook is handed. The codes a target keeps beside it are fields of
+ * that target's users, which its adapter refuses a hook.
+ */
+export const ACCOUNT_SECRET = "password";
 
 export const hook = z
   .object({

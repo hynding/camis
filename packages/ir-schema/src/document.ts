@@ -2,7 +2,7 @@ import { z } from "zod";
 import { componentField, field, fieldApiName } from "./fields";
 import {
   ACCOUNT_HOOK_FIELDS,
-  ACCOUNT_SECRETS,
+  ACCOUNT_SECRET,
   endpoint,
   hook,
   PASSWORD_TRIGGER,
@@ -237,7 +237,7 @@ export const irDocument = z
       const fields = new Set(type.fields.map((f) => f.name));
       (["input", "output"] as const).forEach((shape) =>
         h[shape].forEach((f, j) => {
-          if (isUser && ACCOUNT_SECRETS.includes(f.name)) {
+          if (isUser && f.name === ACCOUNT_SECRET) {
             ctx.addIssue({
               code: z.ZodIssueCode.custom,
               message: `hook "${h.name}" ${shape} names "${f.name}", which proves an account and is handed to no hook`,
