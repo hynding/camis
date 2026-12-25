@@ -110,6 +110,9 @@ describe("a trimmed text on Filament", () => {
     expect(at(CAST)).toBeDefined();
     expect(holding("'title' => \\App\\Casts\\TrimmedText::class")).toHaveLength(1);
     expect(at(VALIDATOR)).toContain("TrimmedText::of($value)");
+    // A component's row is written past any model, so the text of one is trimmed as it is.
+    expect(at("app/Models/Note.php")!.match(/'trim' => true/g)).toHaveLength(2);
+    expect(at("app/Support/StrapiComponents.php")).toContain("TrimmedText::of($value)");
   });
 
   it("adds nothing to a project that states none", () => {
