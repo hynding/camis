@@ -53,6 +53,7 @@ import { emitField, isSupportedField, type FieldEmit } from "./fields";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
+import { patternGaps } from "./patterns";
 import { emitPermissions } from "./permissions/emit";
 import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
 import { laravelApiConditionGaps } from "./laravel-api-conditions";
@@ -176,6 +177,7 @@ export const filamentAdapter: GenerateAdapter = {
           ? "the Filament admin's form takes a longer value"
           : "the Laravel API style and the Filament admin's form take a longer value",
       ),
+      ...patternGaps(doc),
       ...filamentDecimalGaps(doc, apiStyle, storage),
       ...filamentTextLengthGaps(doc, storage),
       ...filamentStringLengthGaps(doc, storage),

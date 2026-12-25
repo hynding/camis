@@ -2,6 +2,7 @@ import { z } from "zod";
 import { expression } from "@camis/expr";
 import { apiName, fieldName, typeName } from "./identifiers";
 import { ai } from "./ai";
+import { patternOf } from "./pattern";
 
 export const FIELD_TYPES = [
   "string",
@@ -68,13 +69,17 @@ const common = {
 /** A field type's keys: any other is a mistake (a misspelt bound, say), refused rather than dropped. */
 const fieldVariant = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
 
-/** A regular expression's source (no delimiters or flags) the whole value must match. */
+/**
+ * A regular expression's source (no delimiters or flags) the value must match, anchored where it
+ * says so; `patternOf` tells how it is read.
+ */
 const pattern = z
   .string()
   .refine(
     (source) => {
       try {
-        new RegExp(source);
+        const pattern = patternOf(source);
+        new RegExp(pattern.source, pattern.flags);
         return true;
       } catch {
         return false;

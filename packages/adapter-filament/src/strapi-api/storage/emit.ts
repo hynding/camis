@@ -86,6 +86,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   const files: GeneratedFile[] = [];
   const gaps: CapabilityGap[] = [];
   const scopeMethods = new Map<string, string>();
+  let pcre = false;
 
   for (const ct of emitted) {
     const names = filamentNames(ct);
@@ -94,6 +95,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
     const shape = wireShape(doc, ct, [], new Set(), new Set(), undefined, false);
     const entity = entityRules(ct, doc, shape, "strapi", perm.assigns.get(ct.name) ?? []);
     gaps.push(...entity.gaps);
+    pcre ||= entity.pcre;
     files.push({
       path: `app/Http/Serializers/${names.model}Serializer.php`,
       content: emitSerializer(shape, "strapi"),
@@ -158,7 +160,10 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
     content: emitStrapiComponentAttributes(),
   });
   files.push({ path: "app/Http/Middleware/StrapiJwtGuard.php", content: emitStrapiJwtGuard() });
-  files.push({ path: VALIDATOR_PATH, content: emitStrapiValidator() });
+  files.push({
+    path: VALIDATOR_PATH,
+    content: emitStrapiValidator({ pcre }),
+  });
 
   files.push({
     path: "routes/api.php",

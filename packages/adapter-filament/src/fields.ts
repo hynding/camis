@@ -11,6 +11,7 @@ import {
 import type { Field } from "@camis/ir-schema";
 import { beyondPhpFloat } from "./decimals";
 import { snakeColumn } from "./names";
+import { pcreRule } from "./patterns";
 import { phpSingleQuoted, phpValue } from "./php-literal";
 
 export interface FieldEmit {
@@ -70,20 +71,6 @@ const SUPPORTED = new Set<string>([
   "media",
 ]);
 export const isSupportedField = (t: string): boolean => SUPPORTED.has(t);
-
-/**
- * A pattern's source as a PCRE: delimited by `~`, with every unescaped `~` in it escaped, and D so
- * `$` matches only at the very end, as JavaScript's does, not before a final newline.
- */
-const pcre = (source: string): string => {
-  let out = "";
-  let escaped = false;
-  for (const ch of source) {
-    out += ch === "~" && !escaped ? "\\~" : ch;
-    escaped = ch === "\\" && !escaped;
-  }
-  return `~${out}~D`;
-};
 
 const phpDefault = (v: unknown): string =>
   typeof v === "boolean"
@@ -348,8 +335,8 @@ export const emitField = (field: Field, columnOverride?: string): FieldEmit => {
     (required ? "" : "->nullable()") +
     (unique ? "->unique()" : "") +
     (defaulted !== undefined && modelDefault === undefined ? `->default(${defaulted})` : "");
-  const pattern =
-    typeof f.pattern === "string" ? `->regex(${phpSingleQuoted(pcre(f.pattern))})` : "";
+  const rule = typeof f.pattern === "string" ? pcreRule(f.pattern) : undefined;
+  const pattern = rule === undefined ? "" : `->regex(${phpSingleQuoted(rule)})`;
   // A custom field's input when the project registers one under the editor's uid (see
   // App\Support\CustomFields), as Strapi's admin edits a custom field with its plugin's input.
   const input =
