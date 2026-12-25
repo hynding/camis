@@ -147,20 +147,32 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - **Strapi's Content Manager is held to a field stated as `writable: false` or `"create"`**
   (#160): a create, update or clone that would change it is refused with 400 `ValidationError` at
   the field, and the form shows a server-owned one as not editable; the content API's update
-  refuses a create-only one with 400 `Invalid key`, as the Strapi API style does. The project's own
+  refuses a create-only one with 400 `Invalid key`, as the Strapi API style does. In a localized
+  type the first version of an entry in a locale is a create for what each locale keeps, and holds
+  to the entry's value of what they share. The builtin user's fields are not held to it: a
+  `writable` stated there is a `builtinUserRule` gap. The project's own
   code writes both as before. `serverOwnedField` and `createOnlyField` stay downgrades there for
   what goes round it (restoring a version from content history, a data transfer).
-- A pattern matches the same text on every target (#160). The Filament admin form ran it without
-  PHP's `u` flag, byte by byte, so `^[äöü]+$` refused or let through the wrong text; the form and the API now
+- The Strapi and Filament targets read a pattern alike (#160). The Filament admin form ran it
+  without PHP's `u` flag, byte by byte, so `^[äöü]+$` refused or let through the wrong text; the form and the API now
   run one PCRE reading what JavaScript reads (`\d`, `\w`, `\s`, `\b` and `.` as JavaScript's, so
   `\d` no longer matches an Arabic digit). Strapi compiles a pattern without JavaScript's `u` flag,
   so one naming a character beyond U+FFFF, or a Unicode property (`\p{L}`), answered 500 or matched
   the wrong text: it is written out for Strapi. A pattern naming half of a surrogate pair, which
-  PCRE cannot, is a `patternSurrogate` error on Filament.
+  PCRE cannot, is a `patternSurrogate` error on Filament, and one PCRE does not compile (a
+  lookbehind for text of no one length, such as `(?<=a+)b`) a `patternSyntax` error; every write
+  of such a field failed there. One difference is left: a pattern that names no such character or
+  property counts one in the text as two on Strapi and as one on Filament, so `^.$` refuses an
+  emoji on Strapi alone. Express still enforces no pattern.
 - A content type's plural that no path can hold as stated (a space, an accent, punctuation) is
   written in kebab-case, the same on every target (`Field Devices` is served at
   `/api/field-devices`) (#160); Strapi refused to start on it. One nothing can be derived from is
-  the IR error `invalid_plural_name`, naming the content type.
+  the IR error `invalid_plural_name`, naming the content type. **A plural beginning with a digit
+  (`3d-models`, `2024s`) is such an error now:** `camis build` took it before, but Strapi refused to
+  start on it, and the classes and variables named by it are no PHP or TypeScript, so that neither
+  the Filament app nor the Express one ran; state another in `names.plural`. Two types whose
+  plurals are written as one (`Data points` and `data_points`, or `café items` and `cafe items`)
+  would overwrite each other's files and are the IR error `duplicate_plural_name`.
 - A field the IR puts on the builtin user that a target's own users do not hold is a
   `builtinUserField` gap naming it (an error for a relation another type's side names, which kept
   Strapi from starting), and a rule stated there that the target does not apply a `builtinUserRule`

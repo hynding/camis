@@ -5201,7 +5201,10 @@ gap, and what a project's protected file dropped without a word.
 - **Read-only fields on Strapi (#160).** `runtime/read-only.ts` extends the Content Manager's
   document-manager service, which its forms, single types, clones and MCP tools write through: the
   form sends every attribute, so a value equal to the stored one is left out and another refused.
-  Its content-types service answers with `editable: false` for a server-owned field. The document
+  Its content-types service answers with `editable: false` for a server-owned field. An entry's
+  other locales are read with `findMany`: `locale: "*"` is every locale there, and one no entry is
+  in to `findFirst`. An editor who may change a field and not read it gets one answer to every
+  value, or the refusals would tell the stored one. The document
   service is not guarded, a project's own code being what writes such a field.
 - **Trimmed text (#160).** `trim: true` is a property of a text field, not a Ring 1 expression.
   `TRIM_VECTORS` and `trimmedText` (`adapter-kernel`) define it; the generated TypeScript projects
@@ -5212,8 +5215,11 @@ gap, and what a project's protected file dropped without a word.
 - **Patterns (#160).** The IR's pattern is JavaScript's, read with the `u` flag where it names a
   character beyond U+FFFF or a Unicode property (`patternOf`).
   `strapi-schema/src/patterns.ts` writes one naming astral characters or properties without the
-  flag (regexpu-core); `adapter-filament/src/patterns.ts` writes its shorthands for PCRE.
-- **Plurals and the builtin user (#160).** `routablePlural` gives each target the same path;
+  flag (regexpu-core); `adapter-filament/src/patterns.ts` writes its shorthands for PCRE and
+  reports what PCRE does not compile (regjsparser). Without the `u` flag JavaScript counts a
+  character beyond U+FFFF as two, which PCRE cannot be made to: that difference is documented.
+- **Plurals and the builtin user (#160).** `routablePlural` gives each target the same path, and
+  ir-core refuses two types one path would serve;
   `adapter-kernel/src/builtin-user.ts` reports each field and rule a target's own users lack.
 
 Exit: unit tests per package; the trimming and pattern vectors in JavaScript and PHP; the

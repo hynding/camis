@@ -242,7 +242,9 @@ no-break space, Unicode's other spaces, zero-width characters, directional marks
 the byte order mark, 65 code points in all, the ones Laravel's `Str::trim` takes off. Those inside
 the text are kept. It is trimmed before its length, pattern, format and uniqueness are checked, and
 a text holding nothing else is no value: refused where the field is required, null otherwise. A
-`default` is not trimmed: state it as it is to be stored. Without `trim` each target keeps doing
+`default` is not trimmed: state it as it is to be stored. Nor are the rows stored before the field
+stated `trim`: each stays as it is until it is written again, and until then a unique field takes
+the same text trimmed beside it, so trim those rows in the database first. Without `trim` each target keeps doing
 what it did: Strapi and Express store the text as sent, and a Laravel app's `TrimStrings`
 middleware trims every string of an API request, though not of the admin form.
 
@@ -440,7 +442,9 @@ middleware trims every string of an API request, though not of the admin form.
   `src/extensions/i18n/strapi-server.ts`: `onDelete` as a locale is deleted), nothing needs to be
   done: `src/api/camis-safeguards/index.ts`, an API module whose `register` Strapi always runs,
   registers it for the copy, once if the copy does so too. Naming the file here leaves it to the
-  copy. A copy of a file that enforces something itself (under `src/permissions/`, `src/on-delete/`
+  copy. What the replaced file only sets is not restored: a copy of `config/middlewares.ts` sends
+  the response headers it configures `strapi::security` with itself, not the ones the `CAMIS_*`
+  variables ask for, and `X-Powered-By` if it lists `strapi::poweredBy`. A copy of a file that enforces something itself (under `src/permissions/`, `src/on-delete/`
   or `src/safeguards/`, the safeguards module, an enforced controller, the endpoint guards'
   middlewares, `src/extensions/upload/strapi-server.ts`) is a `protectedRegistration` error until it
   is removed or named here. A copy of any other generated file (a router, a lifecycle,
