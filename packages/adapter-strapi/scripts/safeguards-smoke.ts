@@ -5,7 +5,7 @@
 // the user is there, onDelete holds on an account and a locale, an account deletes itself, an
 // endpoint's guards answer and a scheduled task runs. In the same project, what Strapi itself
 // would let through (issue #160): the Content Manager refuses a change of a read-only field and
-// shows it as one, a plural name with a space is served, a pattern names characters beyond U+FFFF,
+// shows it as one, in each locale of a localized type too, a plural name with a space is served, a pattern names characters beyond U+FFFF,
 // and a trimmed text is trimmed on both ways in.
 //
 // CI installs the project with npm. Offline, CAMIS_STRAPI_NODE_MODULES names an installed
@@ -77,6 +77,27 @@ const bundle: IrBundle = {
         fields: [{ type: "string", name: "name" }],
       },
       {
+        name: "Page",
+        kind: "collection",
+        options: { localized: true },
+        fields: [
+          { type: "string", name: "name" },
+          { type: "string", name: "reference", writable: "create", required: true },
+          { type: "string", name: "serial", writable: "create", localized: false },
+          { type: "string", name: "token", writable: false, localized: false },
+        ],
+      },
+      {
+        name: "Banner",
+        kind: "single",
+        options: { localized: true },
+        fields: [
+          { type: "string", name: "name" },
+          { type: "string", name: "motto", writable: "create" },
+          { type: "string", name: "domain", writable: "create", localized: false },
+        ],
+      },
+      {
         name: "Crate",
         kind: "collection",
         fields: [
@@ -115,6 +136,8 @@ const bundle: IrBundle = {
         { contentType: "Loan", actions: ["create", "read", "delete"] },
         { contentType: "Shelf", actions: ["create", "read", "update"] },
         { contentType: "Crate", actions: ["create", "read"] },
+        { contentType: "Page", actions: ["create", "read", "update"] },
+        { contentType: "Banner", actions: ["read", "update"] },
       ],
     },
   ],
@@ -367,6 +390,160 @@ const readOnlyFields = async (dir: string, admin: string): Promise<void> => {
   }
 };
 
+const PAGES = "/content-manager/collection-types/api::page.page";
+const BANNER = "/content-manager/single-types/api::banner.banner";
+
+/** The same fields where an entry has a version a locale; "fr" was added by `registrations`. */
+const localizedFields = async (dir: string, admin: string): Promise<void> => {
+  const { jwt } = await register("translator");
+  const page = await created("pages", jwt, { name: "a", reference: "R-en", serial: "S1" });
+  sql(dir, "UPDATE pages SET token = 't-1' WHERE document_id = ?", page.documentId);
+  const rows = () =>
+    sql(
+      dir,
+      "SELECT locale, name, reference, serial, token FROM pages WHERE document_id = ? AND published_at IS NOT NULL ORDER BY locale",
+      page.documentId,
+    );
+  const english = { locale: "en", name: "a", reference: "R-en", serial: "S1", token: "t-1" };
+  const french = { ...english, locale: "fr", name: "un", reference: "R-fr" };
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const inFrench = `${PAGES}/${page.documentId}?locale=fr`;
+  const form = { name: "un", reference: "R-fr", locale: "fr" };
+  for (const [key, value] of [
+    ["serial", "S2"],
+    ["token", "t-2"],
+  ] as const) {
+    const refused = await call("PUT", inFrench, admin, { ...form, [key]: value });
+    check(
+      `a new locale's form may not change ${key}, which every locale shares (400)`,
+      invalid(refused, key) && same(rows(), [english]),
+      [refused, rows()],
+    );
+  }
+  const shared = await call("PUT", `/api/pages/${page.documentId}?locale=fr`, jwt, {
+    data: { name: "un", reference: "R-fr", serial: "S1" },
+  });
+  check(
+    "nor may the content API's first version in a locale name it (400 Invalid key)",
+    shared.status === 400 && messageOf(shared) === "Invalid key serial" && same(rows(), [english]),
+    [shared, rows()],
+  );
+  const made = await call("PUT", `/api/pages/${page.documentId}?locale=fr`, jwt, {
+    data: { name: "un", reference: "R-fr" },
+  });
+  check(
+    "that version takes a field each locale is given its own of, as a create does",
+    made.status === 200 && same(rows(), [english, french]),
+    [made, rows()],
+  );
+  const again = await call("PUT", `/api/pages/${page.documentId}?locale=fr`, jwt, {
+    data: { reference: "R-2" },
+  });
+  check(
+    "and no other value after (400 Invalid key)",
+    messageOf(again) === "Invalid key reference" && same(rows(), [english, french]),
+    [again, rows()],
+  );
+  const other = await created("pages", jwt, { name: "b", reference: "R-en", serial: "S1" });
+  sql(dir, "UPDATE pages SET token = 't-1' WHERE document_id = ?", other.documentId);
+  const echoed = await call("PUT", `${PAGES}/${other.documentId}?locale=fr`, admin, {
+    ...form,
+    serial: "S1",
+    token: "t-1",
+  });
+  check(
+    "a new locale's form may send the shared values back as they are",
+    entryOf(echoed)?.token === "t-1" && entryOf(echoed)?.reference === "R-fr",
+    echoed,
+  );
+
+  const banner = () =>
+    sql(
+      dir,
+      "SELECT locale, motto, domain FROM banners WHERE published_at IS NOT NULL ORDER BY locale",
+    );
+  const put = (data: object, query = "") => call("PUT", `/api/banner${query}`, jwt, { data });
+  const first = await put({ name: "a", motto: "one", domain: "a.example" });
+  const kept = { locale: "en", motto: "one", domain: "a.example" };
+  check(
+    "a localized single type's first update gives what is given on create",
+    first.status === 200 && same(banner(), [kept]),
+    [first, banner()],
+  );
+  for (const [data, query] of [
+    [{ motto: "two" }, ""],
+    [{ domain: "b.example" }, ""],
+    [{ domain: "b.example" }, "?locale=fr"],
+  ] as const) {
+    const refused = await put(data, query);
+    check(
+      `and no later one ${JSON.stringify(data)}${query} (400 Invalid key)`,
+      refused.status === 400 && same(banner(), [kept]),
+      [refused, banner()],
+    );
+  }
+  const manager = await call("PUT", `${BANNER}?locale=fr`, admin, {
+    locale: "fr",
+    domain: "b.example",
+  });
+  check(
+    "nor may the Content Manager's form of a new locale",
+    invalid(manager, "domain") && same(banner(), [kept]),
+    [manager, banner()],
+  );
+  const second = await put({ motto: "un" }, "?locale=fr");
+  check(
+    "its first version in a locale takes that locale's own",
+    second.status === 200 && same(banner(), [kept, { ...kept, locale: "fr", motto: "un" }]),
+    [second, banner()],
+  );
+};
+
+/** An editor who may change a field and not read it learns nothing of it from the answers. */
+const unreadableField = async (dir: string, admin: string): Promise<void> => {
+  const { jwt } = await register("prober");
+  const device = await created("field-devices", jwt, { title: "pump" });
+  sql(dir, "UPDATE devices SET api_key = 'k-1' WHERE document_id = ?", device.documentId);
+  const role = await call("POST", "/admin/roles", admin, { name: "Prober", description: "" });
+  const { id } = (role.body as { data: { id: number } }).data;
+  const permission = (action: string, fields: string[]) => ({
+    action: `plugin::content-manager.explorer.${action}`,
+    subject: "api::device.device",
+    properties: { fields },
+    conditions: [],
+  });
+  await call("PUT", `/admin/roles/${id}/permissions`, admin, {
+    permissions: [permission("read", ["title"]), permission("update", ["title", "api_key"])],
+  });
+  const invited = await call("POST", "/admin/users", admin, {
+    firstname: "Eve",
+    lastname: "Editor",
+    email: "eve@example.test",
+    roles: [id],
+  });
+  const { registrationToken } = (invited.body as { data: { registrationToken: string } }).data;
+  const session = await call("POST", "/admin/register", undefined, {
+    registrationToken,
+    userInfo: { firstname: "Eve", lastname: "Editor", password: PASSWORD },
+  });
+  const token = (session.body as { data?: { token?: string } }).data?.token;
+  const path = `${DEVICES}/${device.documentId}`;
+  const read = await call("GET", path, token);
+  const guesses = [
+    await call("PUT", path, token, { api_key: "k-0" }),
+    await call("PUT", path, token, { api_key: "k-1" }),
+  ];
+  check(
+    "an editor who may not read the key gets one answer to a wrong guess and a right one (400)",
+    read.status === 200 &&
+      !("api_key" in (entryOf(read) ?? {})) &&
+      guesses.every((r) => invalid(r, "api_key")),
+    [read, guesses],
+  );
+  const saved = await call("PUT", path, token, { title: "valve" });
+  check("and saves the rest of the form", entryOf(saved)?.title === "valve", saved);
+};
+
 const texts = async (admin: string): Promise<void> => {
   const { jwt } = await register("writer");
   const send = (data: object) => call("POST", "/api/field-devices", jwt, { data });
@@ -493,6 +670,8 @@ try {
       if (token === undefined) throw new Error(`register-admin: ${JSON.stringify(admin)}`);
       await registrations(dir, token);
       await readOnlyFields(dir, token);
+      await localizedFields(dir, token);
+      await unreadableField(dir, token);
       await texts(token);
       await scheduled(dir);
     }
