@@ -125,7 +125,9 @@ describe("reference invariants", () => {
 // hyphens or underscores, so two types whose plurals only differ in how they are written would
 // overwrite each other's files, and Strapi does not start (#160).
 describe("two types with one plural", () => {
-  const withTypes = (...types: [name: string, plural?: string, more?: object][]): IrDocument => ({
+  const withTypes = (
+    ...types: [name: string, plural?: string | undefined, more?: object][]
+  ): IrDocument => ({
     version: 1,
     contentTypes: types.map(([name, plural, more]) => ({
       name,
@@ -163,11 +165,14 @@ describe("two types with one plural", () => {
       ["Account", "users"],
       ["User", undefined, { builtin: "user" }],
     ],
-  ] as [name: string, plural?: string, more?: object][][])("is refused: %j and %j", (a, b) => {
-    const errors = collisions(withTypes(a!, b!));
-    expect(errors.map((e) => e.location)).toEqual([{ contentType: b![0] }]);
-    expect(errors[0]!.message).toContain(`"${a![0]}"`);
-  });
+  ] as [name: string, plural?: string | undefined, more?: object][][])(
+    "is refused: %j and %j",
+    (a, b) => {
+      const errors = collisions(withTypes(a!, b!));
+      expect(errors.map((e) => e.location)).toEqual([{ contentType: b![0] }]);
+      expect(errors[0]!.message).toContain(`"${a![0]}"`);
+    },
+  );
 
   it("says what each is written as and the one they become", () => {
     expect(collisions(withTypes(["Point", "Data points"], ["DataPoint"]))[0]!.message).toBe(

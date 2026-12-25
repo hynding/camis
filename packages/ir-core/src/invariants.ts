@@ -1,5 +1,6 @@
 import type { Component, ContentType, IrDocument, IrError } from "@camis/ir-schema";
 import { aiPlaceholders, fieldApiName, inverseApiName } from "@camis/ir-schema";
+import { finalPlural, pluralKey } from "./normalize";
 
 const findDuplicates = (names: string[]): string[] => {
   const seen = new Set<string>();
@@ -59,6 +60,30 @@ export const SERVER_OWNABLE: ReadonlySet<string> = new Set([
   "blocks",
   "color",
 ]);
+
+/**
+ * One error per type whose plural another before it has already. The media library's own type names
+ * nothing by its plural, and a name used twice is an error of its own.
+ */
+const duplicatePlurals = (contentTypes: readonly ContentType[]): IrError[] => {
+  const first = new Map<string, ContentType>();
+  return contentTypes.flatMap((ct): IrError[] => {
+    if (ct.builtin === "file") return [];
+    const key = pluralKey(finalPlural(ct));
+    const other = first.get(key);
+    if (other === undefined) first.set(key, ct);
+    if (other === undefined || other.name === ct.name) return [];
+    const stated = (type: ContentType) => type.names?.plural ?? finalPlural(type);
+    return [
+      {
+        code: "duplicate_plural_name",
+        message: `the plural "${stated(ct)}" of content type "${ct.name}" becomes "${key}", as "${stated(other)}" of "${other.name}" does; both would name one API path and one table, so state another in names.plural`,
+        location: { contentType: ct.name },
+        path: [],
+      },
+    ];
+  });
+};
 
 export const validateInvariants = (doc: IrDocument): IrError[] => {
   const errors: IrError[] = [];
@@ -264,6 +289,7 @@ export const validateInvariants = (doc: IrDocument): IrError[] => {
       path: [],
     });
   }
+  errors.push(...duplicatePlurals(doc.contentTypes));
   for (const name of findDuplicates(doc.components.map((c) => c.name))) {
     errors.push({
       code: "duplicate_component_name",
