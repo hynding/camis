@@ -40,6 +40,7 @@ interface UploadContext {
 /** The parts of the plugin's content API controller wrapped here. */
 interface UploadController {
   find(ctx: UploadContext): Promise<unknown>;
+  findPage(ctx: UploadContext): Promise<unknown>;
   findOne(ctx: UploadContext): Promise<unknown>;
   upload(ctx: UploadContext): Promise<unknown>;
   destroy(ctx: UploadContext): Promise<unknown>;
@@ -132,7 +133,10 @@ export const enforcedUpload =
     };
 
     /** A read, refused first when its populate reaches a file's related entries. */
-    const read = async (ctx: UploadContext, action: "find" | "findOne"): Promise<unknown> => {
+    const read = async (
+      ctx: UploadContext,
+      action: "find" | "findPage" | "findOne",
+    ): Promise<unknown> => {
       if (customToken(ctx.state)) return ctx.forbidden(CUSTOM_TOKEN_REFUSAL);
       const caller = uploadCaller(uploads, ctx.state);
       if (caller.kind === "refused") return ctx.forbidden();
@@ -146,6 +150,10 @@ export const enforcedUpload =
 
       async find(ctx: UploadContext) {
         return read(ctx, "find");
+      },
+
+      async findPage(ctx: UploadContext) {
+        return read(ctx, "findPage");
       },
 
       async findOne(ctx: UploadContext) {
