@@ -9,12 +9,15 @@ import {
 import { decimalDigits } from "@camis/ir-core";
 import {
   fieldApiName,
+  isTrimmed,
   type CapabilityGap,
   type Component,
   type ContentType,
   type Field,
   type IrDocument,
 } from "@camis/ir-schema";
+import { strapiPattern } from "@camis/strapi-schema";
+import { pcrePattern } from "../../patterns";
 import { phpSingleQuoted } from "../../php-literal";
 import { componentUid } from "./names";
 import type { WireChild, WireScalar, WireShape } from "./wire-shape";
@@ -68,6 +71,10 @@ interface RuleContext {
   assigned: ReadonlySet<string>;
   /** Set once that field is a decimal stating its digits, compared as it is stored. */
   uniqueDigits: boolean;
+  /** Set once a pattern is written apart for PHP. */
+  pcre: boolean;
+  /** Set once a text is trimmed before it is checked. */
+  trim: boolean;
 }
 
 const sameKey = (a: readonly string[], b: readonly string[]): boolean =>
@@ -151,9 +158,21 @@ const constraints = (field: Field, locate: Locate, ctx: RuleContext, path: strin
     "maxBytes",
   ] as const)
     if (f[key] !== undefined) rule[key] = f[key];
+  if (isTrimmed(field)) {
+    rule.trim = true;
+    ctx.trim = true;
+  }
   const checked = checkedLength(field, ctx.layout);
   if (checked !== undefined) rule.maxLength = checked;
-  if (f.pattern !== undefined) rule.regex = f.pattern;
+  if (typeof f.pattern === "string") {
+    rule.regex = strapiPattern(f.pattern);
+    // PHP matches it as JavaScript does; undefined, it is an error gap (patternGaps).
+    const pcre = pcrePattern(f.pattern);
+    if (pcre !== undefined && pcre !== rule.regex) {
+      rule.pcre = pcre;
+      ctx.pcre = true;
+    }
+  }
   if (field.type === "enumeration") rule.enum = field.values;
   // A client gives it on a creation only; an update's body may not hold it (StrapiValidator).
   if (field.writable === "create") rule.writable = "create";
@@ -276,6 +295,10 @@ export interface EntityRules {
   unique: boolean;
   /** Whether a unique field is a decimal stating its digits (see `emitStrapiValidator`). */
   uniqueDigits: boolean;
+  /** Whether a pattern is written apart for PHP (see `emitStrapiValidator`). */
+  pcre: boolean;
+  /** Whether a text is trimmed before it is checked (see `emitStrapiValidator`). */
+  trim: boolean;
   gaps: CapabilityGap[];
 }
 
@@ -296,12 +319,16 @@ export const entityRules = (
     unique: false,
     assigned: new Set(assigned),
     uniqueDigits: false,
+    pcre: false,
+    trim: false,
   };
   const built = rules(ct.fields, ctx, pathAt(ctx, []), []);
   return {
     constant: `    /** Each written field's Strapi attribute, for StrapiValidator. */\n    private const RULES = ${literal(built, "    ")};\n`,
     unique: ctx.unique,
     uniqueDigits: ctx.uniqueDigits,
+    pcre: ctx.pcre,
+    trim: ctx.trim,
     gaps: ctx.gaps,
   };
 };

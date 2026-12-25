@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildManifest } from "./manifest";
-import { mirrorProtected, PROTECTED_RECORD_PATH } from "./mirror";
+import { mirrorProtected, protectedFiles, PROTECTED_RECORD_PATH } from "./mirror";
 
 let root: string;
 let protectedDir: string;
@@ -29,6 +29,18 @@ const generated = buildManifest([
   { path: "app/Providers/AppServiceProvider.php", content: "generated" },
   { path: "app/Hooks/Seeded.php", content: "seed", mode: "seed" },
 ]).files;
+
+describe("protectedFiles", () => {
+  it("names what a mirror copies before it does: no link, and nothing of a folder not there", async () => {
+    await put(protectedDir, "src/index.ts", "MINE");
+    await put(protectedDir, "config/middlewares.ts", "MINE");
+    await symlink(join(protectedDir, "src/index.ts"), join(protectedDir, "src/linked.ts"));
+    const named = await protectedFiles(protectedDir);
+    expect(named).toEqual(["config/middlewares.ts", "src/index.ts"]);
+    expect((await mirrorProtected(protectedDir, out, generated)).copied).toEqual(named);
+    expect(await protectedFiles(join(root, "absent"))).toEqual([]);
+  });
+});
 
 describe("mirrorProtected", () => {
   it("copies every protected file into the output and records what it copied", async () => {

@@ -1,5 +1,6 @@
 import type { Component, ContentType, IrDocument, IrError } from "@camis/ir-schema";
 import { aiPlaceholders, fieldApiName, inverseApiName } from "@camis/ir-schema";
+import { duplicatePlurals } from "./duplicate-plurals";
 
 const findDuplicates = (names: string[]): string[] => {
   const seen = new Set<string>();
@@ -264,6 +265,7 @@ export const validateInvariants = (doc: IrDocument): IrError[] => {
       path: [],
     });
   }
+  errors.push(...duplicatePlurals(doc.contentTypes));
   for (const name of findDuplicates(doc.components.map((c) => c.name))) {
     errors.push({
       code: "duplicate_component_name",

@@ -28,6 +28,17 @@ describe("normalize", () => {
     expect(normalize(doc).contentTypes[0]!.names!.collection).toBe("posts");
   });
 
+  // Strapi does not start on a plural name with a space (#160); every target takes the same one.
+  it("writes a plural no path can hold as words joined by hyphens", () => {
+    const doc: IrDocument = {
+      ...base,
+      contentTypes: [{ ...base.contentTypes[0]!, names: { plural: "blog posts" } }],
+    };
+    const once = normalize(doc);
+    expect(once.contentTypes[0]!.names!.plural).toBe("blog-posts");
+    expect(normalize(once)).toEqual(once);
+  });
+
   it("fills option defaults", () => {
     expect(normalize(base).contentTypes[0]!.options).toEqual({
       draftPublish: false,

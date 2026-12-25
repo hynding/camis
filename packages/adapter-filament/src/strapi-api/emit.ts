@@ -1,4 +1,9 @@
-import { endpointOnlyMiddlewares, type GeneratedFile } from "@camis/adapter-kernel";
+import {
+  endpointOnlyMiddlewares,
+  withKeptUserFields,
+  type GeneratedFile,
+} from "@camis/adapter-kernel";
+import { userFieldsOf } from "../builtin-user";
 import type { CapabilityGap, ContentType, Endpoint, IrDocument } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
 import { strapiAdminFiles } from "./admin/admin-api";
@@ -230,7 +235,7 @@ import { wireShape, type WireShape } from "./core/wire-shape";
 import { emitMorphTypes, emitStrapiMorphs, type MorphPlan } from "./core/morphs";
 import { emitStrapiZones } from "./core/zones-runtime";
 import { emitStrapiItems, ITEMS_PATH, writesItems } from "./core/items-runtime";
-import { emitStrapiValidator } from "./core/validation-runtime";
+import { emitStrapiValidator, type ValidatorNeeds } from "./core/validation-runtime";
 import { emitStrapiUpserts, upserts, UPSERTS_PATH } from "./core/upserts-runtime";
 import { entityRules, VALIDATOR_PATH } from "./core/validation";
 import {
@@ -374,7 +379,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     }
   }
   const shapes = new Map<string, WireShape>();
-  let uniqueDigits = false;
+  const needs: ValidatorNeeds = {};
   for (const ct of emitted) {
     const names = filamentNames(ct);
     const shape: WireShape = {
@@ -384,7 +389,9 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     };
     shapes.set(ct.name, shape);
     const entity = entityRules(ct, doc, shape, "laravel", perm.assigns.get(ct.name) ?? []);
-    uniqueDigits ||= entity.uniqueDigits;
+    needs.uniqueDigits ||= entity.uniqueDigits;
+    needs.pcre ||= entity.pcre;
+    needs.trim ||= entity.trim;
     gaps.push(...entity.gaps);
     files.push({
       path: `app/Http/Serializers/${names.model}Serializer.php`,
@@ -486,7 +493,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     }),
     { path: STRAPI_NAVIGATION_PATH, content: emitStrapiNavigation() },
 
-    ...emitContentTypeBuilder(bundle.document, secured),
+    ...emitContentTypeBuilder(withKeptUserFields(bundle.document, userFieldsOf("strapi")), secured),
   );
   if (secured) {
     files.push(
@@ -564,7 +571,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     path: "app/Support/StrapiRelationsOrderer.php",
     content: emitStrapiRelationsOrderer(),
   });
-  files.push({ path: VALIDATOR_PATH, content: emitStrapiValidator(uniqueDigits) });
+  files.push({ path: VALIDATOR_PATH, content: emitStrapiValidator(needs) });
   if (emitted.some((ct) => ct.fields.some((f) => f.type === "dynamicZone")))
     files.push({
       path: "app/Support/StrapiZones.php",

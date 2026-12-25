@@ -21,6 +21,7 @@
     "@camis/ir-schema": "workspace:*",
     "@camis/permissions": "workspace:*",
     "@camis/strapi-schema": "workspace:*",
+    "regjsparser": "1.0.2",
     "zod": "^3.25.76"
   },
   "devDependencies": {

@@ -15,6 +15,7 @@
     "@camis/adapter-kernel": "workspace:*",
     "@camis/ir-core": "workspace:*",
     "@camis/ir-schema": "workspace:*",
-    "@camis/permissions": "workspace:*"
+    "@camis/permissions": "workspace:*",
+    "regexpu-core": "6.6.0"
   }
 }

@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "smoke": "tsx scripts/boot-smoke.ts",
     "enforcement-smoke": "tsx scripts/enforcement-smoke.ts",
-    "on-delete-smoke": "tsx scripts/on-delete-smoke.ts"
+    "on-delete-smoke": "tsx scripts/on-delete-smoke.ts",
+    "safeguards-smoke": "tsx scripts/safeguards-smoke.ts"
   },
   "dependencies": {
     "@camis/adapter-kernel": "workspace:*",

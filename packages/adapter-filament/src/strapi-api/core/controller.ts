@@ -8,6 +8,7 @@ import {
   madeCheck,
   NESTED_STMT,
   routeKey,
+  trimmedKey,
   STMT,
   validate,
 } from "./controller-shared";
@@ -504,7 +505,7 @@ ${
   shape.upsert
     ? `    public function update(Request $request, string $key): JsonResponse
     {
-        // A PUT that finds no row creates one: two of one new key at once would both create it.
+${trimmedKey(spec.ct)}        // A PUT that finds no row creates one: two of one new key at once would both create it.
         return StrapiUpserts::serialize(${M}::class, $key, fn (): JsonResponse => $this->upsert($request, $key));
     }
 

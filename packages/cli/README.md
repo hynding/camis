@@ -234,6 +234,20 @@ Drizzle, not by the database: MySQL takes no default on a TEXT column (a `textDe
 database made before this keeps its string columns until a migration changes them, for instance
 `Schema::table('entries', fn (Blueprint $table) => $table->text('headline')->nullable()->change());`.
 
+### Trimmed text
+
+A `string`, `text`, `email` or `uid` field stating `"trim": true` keeps a value without the white
+space and the invisible characters at its ends, on every target alike: tabs and line breaks, the
+no-break space, Unicode's other spaces, zero-width characters, directional marks, soft hyphens and
+the byte order mark, 65 code points in all, the ones Laravel's `Str::trim` takes off. Those inside
+the text are kept. It is trimmed before its length, pattern, format and uniqueness are checked, and
+a text holding nothing else is no value: refused where the field is required, null otherwise. A
+`default` is not trimmed: state it as it is to be stored. Nor are the rows stored before the field
+stated `trim`: each stays as it is until it is written again, and until then a unique field takes
+the same text trimmed beside it, so trim those rows in the database first. Without `trim` each target keeps doing
+what it did: Strapi and Express store the text as sent, and a Laravel app's `TrimStrings`
+middleware trims every string of an API request, though not of the admin form.
+
 ## camis.config.json
 
 ```json
@@ -395,8 +409,9 @@ database made before this keeps its string columns until a migration changes the
   id); `apiUserWrite` for a non-admin role that may create or update the built-in user
   (users-permissions sets any user's role and password from the body), whatever else it holds. The
   admin-panel copy of a non-admin role cannot read `record.*`, so there its condition denies every
-  entry (`conditionContext`, downgrade). Not enforced: GraphQL (if added by hand) and a `protected/`
-  file replacing a generated controller; a publish condition apart from update's; deleting an entry,
+  entry (`conditionContext`, downgrade). A `protected/`
+  copy of a file that enforces fails the build unless `keptRegistrations` names it (below). Not
+  enforced: GraphQL (if added by hand); a publish condition apart from update's; deleting an entry,
   which drops its links and so changes the entries at their other ends without asking for update on
   them. On MySQL a string comparison follows the column's collation, whose defaults ignore case (and
   mostly accents), so a list or populate filter may let through rows Ring 1 would deny (`user.email
@@ -417,6 +432,23 @@ database made before this keeps its string columns until a migration changes the
   own `protected` (resolved like the project's), mirrored into it in place of the project's, so
   PHP seams stay out of the Strapi project and TypeScript seams out of the PHP one
   (`"targets": [{ "target": "strapi", "out": "./generated/strapi", "protected": "./protected/strapi" }]`).
+- `keptRegistrations` (strapi only, optional) lists protected files that do themselves everything
+  the generated file each one replaces does, by their path in the project
+  (`"keptRegistrations": ["src/permissions/api-controller.ts"]`). A protected file replaces the
+  generated one whole. Where camis registers something in the file it replaces (`src/index.ts`: the
+  roles, their permissions and conditions; `config/middlewares.ts`: the endpoints' guards;
+  `config/server.ts`: the scheduled tasks; `src/extensions/users-permissions/strapi-server.ts`: the
+  relations' inverses on the user, `DELETE /api/users/me` and `onDelete`;
+  `src/extensions/i18n/strapi-server.ts`: `onDelete` as a locale is deleted), nothing needs to be
+  done: `src/api/camis-safeguards/index.ts`, an API module whose `register` Strapi always runs,
+  registers it for the copy, once if the copy does so too. Naming the file here leaves it to the
+  copy. What the replaced file only sets is not restored: a copy of `config/middlewares.ts` sends
+  the response headers it configures `strapi::security` with itself, not the ones the `CAMIS_*`
+  variables ask for, and `X-Powered-By` if it lists `strapi::poweredBy`. A copy of a file that enforces something itself (under `src/permissions/`, `src/on-delete/`
+  or `src/safeguards/`, the safeguards module, an enforced controller, the endpoint guards'
+  middlewares, `src/extensions/upload/strapi-server.ts`) is a `protectedRegistration` error until it
+  is removed or named here. A copy of any other generated file (a router, a lifecycle,
+  `config/cron-tasks.ts`) replaces it as `camis build` says.
 - `apiStyle` (filament only): `laravel` (default) or `strapi`. The Strapi style makes the
   generated JSON API a drop-in for a Strapi 5 client: `{ data }` envelope and
   `{ error: { status, name, message } }` errors, camelCase keys with components re-nested,

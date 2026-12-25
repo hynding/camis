@@ -3,6 +3,7 @@ import { filamentStringLengthGaps } from "./string-columns";
 import { filamentTextDefaultGaps } from "./text-defaults";
 import {
   buildManifest,
+  builtinUserGaps,
   columnField,
   expandComponents,
   createOnlyFieldGaps,
@@ -47,12 +48,15 @@ import { apiCustomSeed, emitApiController, emitApiRoutes } from "./api";
 import { emitBlocksFiles, hasBlocksFields } from "./blocks";
 import { emitJsonEditorFiles, hasJsonFields } from "./json-editor";
 import { jsonCastFiles } from "./json-cast";
+import { trimmedTextFiles } from "./trimmed-text";
 import { deployFile } from "./deploy";
 import { publicHtaccessFile } from "./htaccess";
 import { emitField, isSupportedField, type FieldEmit } from "./fields";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
+import { userFieldsOf } from "./builtin-user";
+import { patternGaps } from "./patterns";
 import { emitPermissions } from "./permissions/emit";
 import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
 import { laravelApiConditionGaps } from "./laravel-api-conditions";
@@ -176,6 +180,8 @@ export const filamentAdapter: GenerateAdapter = {
           ? "the Filament admin's form takes a longer value"
           : "the Laravel API style and the Filament admin's form take a longer value",
       ),
+      ...builtinUserGaps(normalized, "the Filament target", userFieldsOf(apiStyle)),
+      ...patternGaps(doc),
       ...filamentDecimalGaps(doc, apiStyle, storage),
       ...filamentTextLengthGaps(doc, storage),
       ...filamentStringLengthGaps(doc, storage),
@@ -569,7 +575,7 @@ export const filamentAdapter: GenerateAdapter = {
       files.push(...emitBlocksFiles(fileModel !== undefined));
     }
     if (storage !== "strapi" && hasJsonFields(doc)) files.push(...emitJsonEditorFiles());
-    files.push(...jsonCastFiles(doc));
+    files.push(...jsonCastFiles(doc), ...trimmedTextFiles(doc));
     if (storage !== "strapi") {
       const admin = emitAdminAccessFiles(ir.roles);
       files.push(...admin.files);

@@ -361,7 +361,7 @@ final class StrapiValidator
         }
         // An optional field's empty string is no value, which its regex does not apply to.
         $optionalEmpty = $value === '' && ! ($rule['required'] ?? false);
-        if (! $draft && isset($rule['regex']) && ! $optionalEmpty && ! self::matches($rule['regex'], $value)) {
+        if (! $draft && isset($rule['regex']) && ! $optionalEmpty && ! self::matches($rule['pcre'] ?? $rule['regex'], $value)) {
             $found[] = self::mismatch($path, $rule['regex'], $value);
         }
         // Strapi's email and uid add their checks to a string's, unique included.
@@ -374,7 +374,7 @@ final class StrapiValidator
                 $found[] = self::error($path, '{path} cannot be empty', $value);
             }
         }
-        if (! $draft && $type === 'uid' && ! self::matches($rule['regex'] ?? self::UID, $value)) {
+        if (! $draft && $type === 'uid' && ! self::matches($rule['pcre'] ?? $rule['regex'] ?? self::UID, $value)) {
             $found[] = self::mismatch($path, $rule['regex'] ?? self::UID, $value);
         }
 

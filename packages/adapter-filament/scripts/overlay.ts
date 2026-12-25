@@ -8,6 +8,7 @@ import { strapiApiBundle } from "../src/strapi-api/__fixtures__/strapi-api";
 import { uniqueComponentsBundle } from "../src/strapi-api/__fixtures__/unique-components";
 import { textSizesBundle } from "../src/__fixtures__/text-sizes";
 import { stringSizesBundle } from "../src/__fixtures__/string-sizes";
+import { trimmedTextsBundle } from "../src/__fixtures__/trimmed-texts";
 import { nullClearsBundle } from "../src/strapi-api/__fixtures__/null-clears";
 import { accountDeletionBundle } from "../src/strapi-api/__fixtures__/account-deletion";
 import { jsonObjectsBundle } from "../src/strapi-api/__fixtures__/json-objects";
@@ -36,6 +37,7 @@ const BUNDLES = {
   decimals: { bundle: decimalsBundle, projectName: "ledger", graphql: true },
   "text-sizes": { bundle: textSizesBundle, projectName: "docs" },
   "string-sizes": { bundle: stringSizesBundle, projectName: "docs" },
+  "trimmed-texts": { bundle: trimmedTextsBundle, projectName: "stations" },
   "null-clears": { bundle: nullClearsBundle, projectName: "brand" },
   "account-deletion": { bundle: accountDeletionBundle, projectName: "diary" },
   "json-objects": { bundle: jsonObjectsBundle, projectName: "boards" },
@@ -52,7 +54,7 @@ if (
   (bundle !== undefined && (own === undefined || style !== "strapi" || storage !== undefined))
 ) {
   console.error(
-    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|on-delete|media-types]]",
+    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|trimmed-texts|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|on-delete|media-types]]",
   );
   process.exit(1);
 }

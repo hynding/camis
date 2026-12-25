@@ -29,15 +29,19 @@ export { endpointLeftOut, endpointOnlyMiddlewares } from "./endpoint-middlewares
 export { fieldEditorGaps } from "./field-editors";
 export { jsonMaxBytesGaps } from "./json-max-bytes";
 export { JSON_BYTES_VECTORS } from "./json-bytes-vectors";
+export { trimmedText } from "./runtime/trimmed-text";
+export { TRIM_VECTORS, trimmedTextSource } from "./trim-vectors";
 export { JSON_STORED_VECTORS } from "./json-stored-vectors";
 export { mediaMimeTypesGaps } from "./media-mime-types";
+export { builtinUserGaps, withKeptUserFields } from "./builtin-user";
+export type { NativeUserField, NativeUserFields } from "./builtin-user";
 export { privateFieldGaps } from "./private-fields";
 export { createOnlyFieldGaps, serverOwnedFieldGaps } from "./server-owned-fields";
 export { stableJson } from "./stable-json";
 export { TS_MARKER, withMarker } from "./marker";
 export { buildManifest, MANIFEST_PATH, sha256 } from "./manifest";
 export { materialize } from "./materialize";
-export { mirrorProtected, PROTECTED_RECORD_PATH } from "./mirror";
+export { mirrorProtected, protectedFiles, PROTECTED_RECORD_PATH } from "./mirror";
 export type { MirrorReport } from "./mirror";
 export { isEnvReference } from "./deployment-settings";
 export type {
