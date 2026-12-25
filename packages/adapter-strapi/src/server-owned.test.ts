@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { strapiAdapter } from "./generate";
 
-// Strapi's content API refuses a non-writable attribute in a body and sets it itself; its admin
-// panel (the Content Manager) still lets an editor change it, which the report says.
+// Strapi's content API refuses a non-writable attribute in a body and sets it itself; the generated
+// src/safeguards/read-only.ts holds its Content Manager to it (#160), and the report says what is
+// left.
 describe("a field the server owns, on Strapi", () => {
   const result = strapiAdapter.generate(
     {
@@ -34,9 +35,10 @@ describe("a field the server owns, on Strapi", () => {
     expect(schema.attributes.name).toEqual({ type: "string" });
   });
 
-  it("is reported as one an editor can still change in the admin panel", () => {
+  it("is reported as one a restored version or a data transfer can still write", () => {
     const gaps = result.gaps.gaps.filter((g) => g.feature === "serverOwnedField");
     expect(gaps.map((g) => g.location)).toEqual([{ contentType: "Client", field: "apiKey" }]);
-    expect(gaps[0]!.message).toContain("Content Manager");
+    expect(gaps[0]!.message).toContain("content API and Content Manager refuse a value for it");
+    expect(gaps[0]!.message).toContain("data transfer");
   });
 });

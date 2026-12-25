@@ -1026,6 +1026,18 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       beforeDeleting = async () => undefined;
     });
 
+    it("answers alike guarded twice", async () => {
+      const twice = guardedLocaleService(strapi, guarded(), RULES);
+      await shelfIn("en", "fr");
+      const held = await entry(SHELF, await shelfIn("fr"));
+      const crate = await create(CRATE, { shelf: held });
+      expect(await refused(twice.delete({ id: 2 }))).toMatchObject({ status: 409 });
+      await strapi.documents(CRATE).delete({ documentId: crate });
+      await twice.delete({ id: 2 });
+      expect(removed).toEqual(["fr"]);
+      expect(await count(SHELF)).toBe(1);
+    });
+
     it.runIf(server.client !== "sqlite")(
       "refuses (409) rather than delete an entry another request adds to the locale meanwhile",
       async () => {
@@ -1216,6 +1228,20 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await count(USER)).toBe(0);
       expect((await db.query(NOTE).findMany({})).map((n) => n.documentId)).toEqual([others]);
       expect(guarded().fetch()).toBe("kept");
+    });
+
+    // A project's protected copy of the extension may guard what the safeguards module guards.
+    it("answers alike guarded twice", async () => {
+      const twice = guardedUserService(strapi, guarded(), RULES);
+      await create(USER, {}, "user-3");
+      const user = await entry(USER, "user-3");
+      await create(NOTE, { owner: user });
+      const contract = await create(CONTRACT, { signer: user });
+      expect(await refused(twice.remove({ id: user }))).toMatchObject({ status: 409 });
+      await strapi.documents(CONTRACT).delete({ documentId: contract });
+      await twice.remove({ id: user });
+      expect(removed).toEqual([{ id: user }]);
+      expect([await count(USER), await count(NOTE)]).toEqual([0, 0]);
     });
   });
 });
