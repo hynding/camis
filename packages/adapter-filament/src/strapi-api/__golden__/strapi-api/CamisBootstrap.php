@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\Route;
  *   never makes (it has no export or import), which failed with a 500 for anyone. Their routes are
  *   replaced, under the same names, once the providers have booted and Filament's are in; a cached
  *   route list keeps the replacements.
+ * - A failed query is reported without its values (CamisFailedQueries).
  */
 final class CamisBootstrap
 {
@@ -52,6 +53,9 @@ final class CamisBootstrap
     public static function register(Application $app): void
     {
         self::sendBeforeTheApp();
+        if (class_exists(CamisFailedQueries::class)) {
+            CamisFailedQueries::register($app);
+        }
         $app->afterBootstrapping(LoadConfiguration::class, static function (Application $app): void {
             if (! in_array($app['config']->get('app.env'), self::DEVELOPMENT_ENVIRONMENTS, true)) {
                 $app['config']->set('app.debug', false);

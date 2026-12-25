@@ -369,6 +369,7 @@ overwrite app/Policies/UploadFolderPolicy.php
 overwrite app/Policies/UserPolicy.php
 overwrite app/Providers/CamisAuthServiceProvider.php
 overwrite app/Support/CamisBootstrap.php
+overwrite app/Support/CamisFailedQueries.php
 overwrite app/Support/CamisSchemaSync.php
 overwrite app/Support/ColumnConversion.php
 overwrite app/Support/ContentTypeBuilder.php

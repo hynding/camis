@@ -100,6 +100,12 @@ class FailedQueryReportsTest extends TestCase
         report(self::failing(fn () => DB::select("select * from users where no_such_column = '".self::SECRET."'")));
         self::assertStringContainsString('withheld', $this->logged());
         self::assertStringNotContainsString(self::SECRET, $this->logged());
+
+        // Shaped as a name, which on MySQL a string in double quotes may be as well.
+        report(self::failing(fn () => DB::select('select * from no_such_table where name = "lovelace"')));
+        if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+            self::assertStringNotContainsString('lovelace', $this->logged());
+        }
     }
 
     public function test_a_database_that_cannot_be_reached_is_still_named(): void

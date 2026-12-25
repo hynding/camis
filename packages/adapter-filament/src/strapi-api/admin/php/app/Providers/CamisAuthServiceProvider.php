@@ -20,6 +20,10 @@ final class CamisAuthServiceProvider extends ServiceProvider
     /** Defined as the auth manager resolves, not at boot: an earlier provider may resolve the guard while it boots. */
     public function register(): void
     {
+        // CamisBootstrap does so earlier, in an app that has it.
+        if (! class_exists(\App\Support\CamisBootstrap::class)) {
+            \App\Support\CamisFailedQueries::register($this->app);
+        }
         config(['auth.providers.admin_users.driver' => 'camis-admin']);
         $this->callAfterResolving('auth', function (AuthManager $auth): void {
             $auth->provider('camis-admin', fn ($app, array $config): CamisAdminUserProvider => new CamisAdminUserProvider($app['hash'], $config['model']));

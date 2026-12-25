@@ -32,6 +32,7 @@ overwrite app/Models/Author.php
 overwrite app/Models/Concerns/AdminAccess.php
 overwrite app/Models/Tag.php
 overwrite app/Providers/CamisAuthServiceProvider.php
+overwrite app/Support/CamisFailedQueries.php
 overwrite app/Support/InverseLinks.php
 overwrite app/Support/JsonText.php
 overwrite app/Support/StrapiHashes.php
