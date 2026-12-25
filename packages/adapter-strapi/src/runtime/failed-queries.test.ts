@@ -76,6 +76,29 @@ describe.each(SERVERS.filter(({ isolation }) => isolation === undefined))(
         expect(inspect(error, { depth: 5 })).not.toContain(SECRET);
       });
 
+      it("leaves out a number written into it, and keeps its names and placeholders", async () => {
+        const error = await failure(() =>
+          db.connection.raw(
+            "select 4111111111111111, 1.5e3, 0x41424344 from readers r1 where r1.no_such_column = ? and r1.age in (77,-88)",
+            [5],
+          ),
+        );
+        expect(error.message).toMatch(
+          /^select \?, \?, \? from readers r1 where r1\.no_such_column = (\$1|\?) and r1\.age in \(\?,-\?\) - /,
+        );
+        expect(inspect(error, { depth: 5 })).not.toMatch(/4111|41424344|77|88/);
+      });
+
+      it("withholds a statement that may hold a value in double quotes, to MySQL a string", async () => {
+        const error = await failure(() =>
+          db.connection.raw(`select * from readers where no_such_column = "secret_word"`),
+        );
+        if (server.client === "mysql")
+          expect(error.message).toMatch(/^select \[statement withheld/);
+        // To the others it is the name of a column, which the schema knows.
+        else expect(error.message).toContain(`"secret_word"`);
+      });
+
       it.runIf(server.client === "postgres")("leaves out a value the driver quotes", async () => {
         const error = await failure(() => db.getConnection("readers").where({ age: SECRET }));
         expect(inspect(error, { depth: 5 })).not.toContain(SECRET);

@@ -27,6 +27,14 @@ const db = {
 };
 const plain = (address: string): string => address.normalize("NFD").replace(/\u0301/g, "");
 
+interface Write {
+  uid: string;
+  action: string;
+  params: Row;
+}
+type Middleware = (write: Write, next: () => Promise<unknown>) => Promise<unknown>;
+let middlewares: Middleware[];
+
 const action = (name: string) => async (): Promise<void> => void ran.push(name);
 let profile: Row;
 const guarded = () => {
@@ -50,6 +58,7 @@ const guarded = () => {
   );
   const strapi = {
     db,
+    documents: { use: (middleware: Middleware) => void middlewares.push(middleware) },
     get: (name: "controllers" | "services") => (name === "controllers" ? controllers : services),
   };
   controllers.extend("plugin::users-permissions.user", (user) =>
@@ -65,6 +74,7 @@ const context = (body: unknown, params: Row = {}): Context => ({ request: { body
 
 beforeEach(() => {
   ran = [];
+  middlewares = [];
   accounts = [
     { id: 1, documentId: "one", email: QUOTED, provider: "local" },
     { id: 2, documentId: "two", email: "élodie@example.com", provider: "google" },
@@ -119,6 +129,27 @@ describe("an account's address", () => {
     await expect(
       controller("user").update!(context({ email: "\u212aate@example.com" }, { id: 3 })),
     ).rejects.toThrow(MESSAGE);
+  });
+
+  it("is checked in every write through the document service, as the admin's MCP server makes", async () => {
+    guarded();
+    expect(middlewares).toHaveLength(1);
+    const write = (action: string, params: Row, uid = "plugin::users-permissions.user") =>
+      middlewares[0]!({ uid, action, params }, async () => void ran.push(action));
+    const kelvin = "\u212aate@example.com";
+    for (const action of ["create", "clone"])
+      await expect(write(action, { data: { email: kelvin } })).rejects.toThrow(MESSAGE);
+    await expect(
+      write("update", { documentId: "three", data: { email: kelvin } }),
+    ).rejects.toMatchObject({ name: "ValidationError", message: MESSAGE });
+    expect(ran).toEqual([]);
+    // The one it has, one that is right, none, and another type's.
+    await write("update", { documentId: "one", data: { email: QUOTED } });
+    await write("create", { data: { email: "New@example.com" } });
+    await write("update", { documentId: "three", data: { username: "kate" } });
+    await write("findMany", {});
+    await write("create", { data: { email: kelvin } }, "api::reader.reader");
+    expect(ran).toEqual(["update", "create", "update", "findMany", "create"]);
   });
 
   it("is given by a sign-in provider only where it is one, or the account's own", async () => {
