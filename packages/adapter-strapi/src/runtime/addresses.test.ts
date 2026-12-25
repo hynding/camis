@@ -1,6 +1,7 @@
 import { EMAIL_ADDRESS_VECTORS } from "@camis/adapter-kernel";
 import { beforeEach, describe, expect, it } from "vitest";
 import { guardAddresses, storedAddress } from "./addresses";
+import { registry } from "./__fixtures__/registry";
 
 // The addresses an account may be given (issue #159), on users-permissions' controllers and
 // providers as they call them.
@@ -13,41 +14,50 @@ type Context = { request: { body: unknown }; params: Row };
 
 let accounts: Row[];
 let ran: string[];
-const strapi = {
-  db: {
-    query: () => ({
-      findOne: async ({ where }: { where: Row }) =>
-        accounts.find((row) =>
-          Object.entries(where).every(([k, v]) => String(row[k]) === String(v)),
-        ) ?? null,
-      findMany: async ({ where }: { where: { email: string } }) =>
-        // As MySQL's collation compares them: e and é are one letter.
-        accounts.filter((row) => plain(String(row.email)) === plain(where.email)),
-    }),
-  },
+const db = {
+  query: () => ({
+    findOne: async ({ where }: { where: Row }) =>
+      accounts.find((row) =>
+        Object.entries(where).every(([k, v]) => String(row[k]) === String(v)),
+      ) ?? null,
+    findMany: async ({ where }: { where: { email: string } }) =>
+      // As MySQL's collation compares them: e and é are one letter.
+      accounts.filter((row) => plain(String(row.email)) === plain(where.email)),
+  }),
 };
 const plain = (address: string): string => address.normalize("NFD").replace(/\u0301/g, "");
 
 const action = (name: string) => async (): Promise<void> => void ran.push(name);
 let profile: Row;
 const guarded = () => {
-  const plugin = {
-    controllers: {
-      auth: () => ({ register: action("register"), callback: action("callback") }),
-      user: { create: action("create"), update: action("update") },
-      contentmanageruser: { create: action("cm create"), update: action("cm update") },
+  const controllers = registry(
+    {
+      "plugin::users-permissions.auth": () => ({
+        register: action("register"),
+        callback: action("callback"),
+      }),
+      "plugin::users-permissions.user": { create: action("create"), update: action("update") },
+      "plugin::users-permissions.contentmanageruser": {
+        create: action("cm create"),
+        update: action("cm update"),
+      },
     },
-    services: {
-      "providers-registry": () => ({ run: async () => profile }),
-    } as Record<string, (deps: { strapi: unknown }) => object>,
+    () => strapi,
+  );
+  const services = registry(
+    { "plugin::users-permissions.providers-registry": () => ({ run: async () => profile }) },
+    () => strapi,
+  );
+  const strapi = {
+    db,
+    get: (name: "controllers" | "services") => (name === "controllers" ? controllers : services),
   };
-  guardAddresses(plugin);
-  return plugin;
+  guardAddresses(strapi);
+  guardAddresses(strapi);
+  return strapi;
 };
-const controller = (name: string): Record<string, (ctx: Context) => Promise<void>> => {
-  const found = (guarded().controllers as Record<string, unknown>)[name];
-  return (typeof found === "function" ? found({ strapi }) : found) as ReturnType<typeof controller>;
-};
+const controller = (name: string): Record<string, (ctx: Context) => Promise<void>> =>
+  guarded().get("controllers").get(`plugin::users-permissions.${name}`) as never;
 const context = (body: unknown, params: Row = {}): Context => ({ request: { body }, params });
 
 beforeEach(() => {
@@ -57,7 +67,6 @@ beforeEach(() => {
     { id: 2, documentId: "two", email: "élodie@example.com", provider: "google" },
     { id: 3, documentId: "three", email: "kate@example.com", provider: "google" },
   ];
-  (globalThis as { strapi?: unknown }).strapi = strapi;
 });
 
 describe("an account's address", () => {
@@ -106,10 +115,12 @@ describe("an account's address", () => {
   it("is given by a sign-in provider only where it is one, or the account's own", async () => {
     const run = (email: unknown): Promise<unknown> => {
       profile = { username: "x", email };
-      const registry = guarded().services["providers-registry"]!({ strapi }) as {
+      const providers = guarded()
+        .get("services")
+        .get("plugin::users-permissions.providers-registry") as unknown as {
         run(options: Row): Promise<unknown>;
       };
-      return registry.run({ provider: "google" });
+      return providers.run({ provider: "google" });
     };
     await expect(run("New@example.com")).resolves.toMatchObject({ email: "New@example.com" });
     await expect(run("Élodie@example.com")).resolves.toMatchObject({ username: "x" });

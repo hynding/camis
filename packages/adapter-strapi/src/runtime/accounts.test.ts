@@ -6,13 +6,8 @@ import { join } from "node:path";
 import type { Database, Model } from "@strapi/database";
 import { errors } from "@strapi/utils";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  endSessions,
-  guardAccounts,
-  STAMPS_MODEL,
-  type AccountsPlugin,
-  type AccountsStrapi,
-} from "./accounts";
+import { endSessions, guardAccounts, STAMPS_MODEL, type AccountsStrapi } from "./accounts";
+import { registry, type Registry } from "./__fixtures__/registry";
 import { openDatabase, SERVERS } from "./__fixtures__/servers";
 
 // The runtime on Strapi's own query engine (its lifecycles, transactions and row locks), over the
@@ -233,6 +228,8 @@ const plugin = {
   },
 };
 
+let registries: { services: Registry; controllers: Registry };
+
 const strapi = {
   db: {
     query: (uid: string) => db.query(uid),
@@ -246,7 +243,10 @@ const strapi = {
       return db.dialect;
     },
   },
-  get: () => ({ add: (model: { uid: string }) => registered.push(model) }),
+  get: (name: "models" | "services" | "controllers") =>
+    name === "models"
+      ? { add: (model: { uid: string }) => registered.push(model) }
+      : registries[name],
   config: { get: () => mode },
   requestContext: { get: () => requests.getStore() },
   sessionManager: Object.assign((origin: string) => new OriginSessionManager(origin), {
@@ -257,6 +257,7 @@ const strapi = {
 
 /** The stand-in, as the runtime is given Strapi. */
 const STRAPI = strapi as unknown as AccountsStrapi;
+let given: AccountsStrapi;
 
 let services: { user: UserService; jwt: JwtService };
 let auth: AuthController;
@@ -348,20 +349,33 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     directory = mkdtempSync(join(tmpdir(), "camis-accounts-"));
     (globalThis as { strapi?: unknown }).strapi = strapi;
     db = await openDatabase(server, directory, models);
-    const guarded: AccountsPlugin = {
-      services: { ...plugin.services },
-      controllers: { ...plugin.controllers },
+    registries = {
+      services: registry(
+        {
+          "plugin::users-permissions.user": plugin.services.user,
+          "plugin::users-permissions.jwt": plugin.services.jwt,
+        },
+        () => strapi,
+      ),
+      controllers: registry(
+        { "plugin::users-permissions.auth": plugin.controllers.auth },
+        () => strapi,
+      ),
     };
-    guardAccounts(guarded);
     registered.length = 0;
+    // A Strapi of its own for each server: one is guarded once, however often it is asked for.
+    given = { ...strapi, db: strapi.db } as unknown as AccountsStrapi;
     db.lifecycles.subscribe({ models: [USER], afterFindOne: () => pause("user row read") });
-    await guarded.register!({ strapi });
+    guardAccounts(given);
+    guardAccounts(given);
     db.lifecycles.subscribe({ models: [USER], beforeUpdate: () => pause("row not yet written") });
     services = {
-      user: guarded.services.user({ strapi }) as UserService,
-      jwt: guarded.services.jwt({ strapi }) as JwtService,
+      user: registries.services.get("plugin::users-permissions.user") as unknown as UserService,
+      jwt: registries.services.get("plugin::users-permissions.jwt") as unknown as JwtService,
     };
-    auth = (guarded.controllers.auth as (deps: { strapi: unknown }) => AuthController)({ strapi });
+    auth = registries.controllers.get(
+      "plugin::users-permissions.auth",
+    ) as unknown as AuthController;
   });
 
   afterAll(async () => {
@@ -376,7 +390,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     for (const m of models) await db.query(m.uid).deleteMany({});
   });
 
-  it("registers the stamps' table with Strapi", () => {
+  it("registers the stamps' table with Strapi, once however often it is called", () => {
     expect(registered).toEqual([STAMPS_MODEL]);
   });
 

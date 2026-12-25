@@ -41,7 +41,7 @@ describe("hooks on the built-in User, on Strapi", () => {
       "./__golden__/account-hooks.ts.txt",
     );
     expect(content(USERS_PERMISSIONS_EXTENSION_PATH)).toContain(
-      "runAccountHooks(plugin, accountHooks);",
+      "guardAccounts(strapi, () => runAccountHooks(strapi, accountHooks));",
     );
     expect(content("src/accounts/run-hooks.ts")).toContain("@camis:generated");
     expect(gaps.gaps.filter((gap) => gap.feature === "hook")).toEqual([]);

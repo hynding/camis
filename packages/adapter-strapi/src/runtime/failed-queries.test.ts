@@ -33,9 +33,9 @@ describe.each(SERVERS.filter(({ isolation }) => isolation === undefined))(
       beforeAll(async () => {
         directory = mkdtempSync(join(tmpdir(), "camis-failed-queries-"));
         db = await openDatabase(server, directory, models);
-        const plugin: { register?: (deps: { strapi: unknown }) => unknown } = {};
-        hideQueryValues(plugin);
-        await plugin.register!({ strapi: { db } });
+        const strapi = { db };
+        hideQueryValues(strapi);
+        hideQueryValues(strapi);
         await db.getConnection("readers").delete();
         await db.getConnection("readers").insert({ email: SECRET });
       });

@@ -29,14 +29,14 @@ describe("an account's sessions, on Strapi", () => {
       USERS_PERMISSIONS_EXTENSION_PATH,
       strapiAdapter.generate(onDeleteBundle, { projectName: "properties" }).files,
     );
-    expect(guarded.indexOf("guardAccounts(plugin)")).toBeGreaterThan(-1);
-    expect(guarded.indexOf("guardAccounts(plugin)")).toBeLessThan(guarded.indexOf("guardDeletes("));
+    expect(guarded.indexOf("guardAccounts(strapi)")).toBeGreaterThan(-1);
+    expect(guarded.indexOf("guardAccounts(strapi)")).toBeLessThan(guarded.indexOf("guardDeletes("));
   });
 
   it("keeps a failed query's values out of its error, before anything else is registered", () => {
     expect(content("src/database/failed-queries.ts")).toContain("export const hideQueryValues");
     const extension = content(USERS_PERMISSIONS_EXTENSION_PATH);
-    expect(extension).toContain("  hideQueryValues(plugin);\n");
+    expect(extension).toContain("  hideQueryValues(strapi);\n");
     expect(content("DEPLOY.md")).toContain("## Failed queries in the log");
   });
 
@@ -55,7 +55,7 @@ describe("an account's sessions, on Strapi", () => {
   it("limits what is asked of one account, where the settings say so", () => {
     expect(content("src/accounts/limits.ts")).toContain("@camis:generated");
     const extension = content("src/extensions/users-permissions/strapi-server.ts");
-    expect(extension).toContain("limitAccounts(plugin);");
+    expect(extension).toContain("limitAccounts(strapi);");
     const deploy = content("DEPLOY.md");
     for (const name of ["SIGN_IN_PER_ACCOUNT", "PASSWORD_PER_ACCOUNT", "ACCOUNT_MAIL"])
       expect(deploy).toContain(`CAMIS_${name}_PER_HOUR`);

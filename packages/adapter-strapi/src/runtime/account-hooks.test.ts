@@ -56,9 +56,10 @@ describe("a hook on the built-in User", () => {
     db = await openDatabase(SERVERS[0]!, directory, models);
     // Strapi's query engine opens its own transactions through the global strapi.
     (globalThis as { strapi?: unknown }).strapi = { db };
-    const plugin: { register?: (deps: { strapi: unknown }) => unknown } = {};
-    runAccountHooks(plugin, hooks);
-    await plugin.register!({ strapi: { db } });
+    const strapi = { db };
+    runAccountHooks(strapi, hooks);
+    // A second registration, as a protected copy of the extension beside camis's own, runs none twice.
+    runAccountHooks(strapi, hooks);
   });
   afterAll(async () => {
     delete (globalThis as { strapi?: unknown }).strapi;

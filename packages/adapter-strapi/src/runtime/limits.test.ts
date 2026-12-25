@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { limitAccounts } from "./limits";
+import { registry } from "./__fixtures__/registry";
 
 // The limits per account (issue #159), around users-permissions' controllers as Strapi calls them.
 
@@ -18,23 +19,31 @@ let ran: string[];
 const action = (name: string) => async (): Promise<void> => void ran.push(name);
 /** The controllers of a server that has just started: each has counts of its own. */
 const server = (): ((name: string, sent?: Partial<Context>) => Promise<Context>) => {
-  const plugin = {
-    controllers: {
-      auth: () => ({
+  const controllers = registry(
+    {
+      "plugin::users-permissions.auth": () => ({
         callback: action("callback"),
         changePassword: action("changePassword"),
         forgotPassword: action("forgotPassword"),
         sendEmailConfirmation: action("sendEmailConfirmation"),
       }),
-      user: { destroyMe: action("destroyMe") } as object,
+      "plugin::users-permissions.user": { find: action("find") },
     },
-  };
-  limitAccounts(plugin);
-  const auth = (plugin.controllers.auth as (deps: Row) => object)({ strapi: {} });
-  const actions = { ...auth, ...plugin.controllers.user } as Record<
-    string,
-    (ctx: Context) => Promise<void>
-  >;
+    () => strapi,
+  );
+  const strapi = { get: () => controllers };
+  limitAccounts(strapi);
+  // Account deletion registered since, as camis does for a protected copy of the extension that
+  // lacks it: the second call limits it, and counts nothing else twice.
+  controllers.extend("plugin::users-permissions.user", (user) => ({
+    ...user,
+    destroyMe: action("destroyMe"),
+  }));
+  limitAccounts(strapi);
+  const actions = {
+    ...controllers.get("plugin::users-permissions.auth"),
+    ...controllers.get("plugin::users-permissions.user"),
+  } as Record<string, (ctx: Context) => Promise<void>>;
   return async (name, sent = {}) => {
     const ctx: Context = {
       request: { body: {} },
