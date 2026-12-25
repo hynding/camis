@@ -248,6 +248,17 @@ const plugin = {
   },
 };
 
+/** A document service middleware: around a call, given what it is and what goes on with it. */
+type DocumentMiddleware = (call: Row, next: () => Promise<unknown>) => Promise<unknown>;
+let middlewares: DocumentMiddleware[] = [];
+
+/** A call of the document service: its middlewares, around the transaction it writes in. */
+const documentCall = (uid: string, action: string, write: () => Promise<unknown>) =>
+  middlewares.reduceRight<() => Promise<unknown>>(
+    (next, middleware) => async () => middleware({ uid, action }, next),
+    () => db.transaction(write) as Promise<unknown>,
+  )();
+
 let registries: { services: Registry; controllers: Registry };
 
 const strapi = {
@@ -267,6 +278,7 @@ const strapi = {
     name === "models"
       ? { add: (model: { uid: string }) => registered.push(model) }
       : registries[name],
+  documents: { use: (middleware: DocumentMiddleware) => middlewares.push(middleware) },
   config: { get: () => mode },
   requestContext: { get: () => requests.getStore() },
   sessionManager: Object.assign((origin: string) => new OriginSessionManager(origin), {
@@ -412,6 +424,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       ),
     };
     registered.length = 0;
+    middlewares = [];
     // A Strapi of its own for each server: one is guarded once, however often it is asked for.
     given = { ...strapi, db: strapi.db } as unknown as AccountsStrapi;
     db.lifecycles.subscribe({ models: [USER], afterFindOne: () => pause("user row read") });
@@ -820,6 +833,41 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
         expect(sessions).toBeGreaterThan(0);
         expect(await accepted((await signIn(user)).jwt)).toBe(true);
       }
+    });
+
+    // The snapshot of a transaction that waits is no longer the present, and of two accounts'
+    // requests in a row one always comes first: an edit in the Content Manager would never be.
+    it.skipIf(server.client === "sqlite").each([
+      [
+        "update",
+        (id: number) =>
+          db.query(USER).update({ where: { id }, data: { password: salted("new password") } }),
+      ],
+      ["delete", (id: number) => db.query(USER).delete({ where: { id } })],
+    ])("lets the document service's %s wait for a sign-in, not fail", async (action, write) => {
+      const user = await newUser();
+      const hold = holdAt("snapshot taken");
+      const change = documentCall(USER, action, async () => {
+        await db.query(USER).findOne({ where: { id: user.id } });
+        await pause("snapshot taken");
+        await write(user.id);
+      });
+      await hold.reached;
+      await signIn(user);
+      hold.release();
+      await change;
+      if (action === "update") expect(await db.query(SESSION).count({})).toBe(0);
+      expect(await db.query(USER).count({ where: { password: { $contains: "old" } } })).toBe(0);
+    });
+
+    it("leaves the document service's other calls as they are", async () => {
+      const inside: boolean[] = [];
+      for (const [uid, action] of [
+        [ROLE, "update"],
+        [USER, "findOne"],
+      ] as const)
+        await middlewares[0]!({ uid, action }, async () => inside.push(db.inTransaction()));
+      expect(inside).toEqual([false, false]);
     });
 
     it("leaves another origin's sessions, an administrator's, alone", async () => {
