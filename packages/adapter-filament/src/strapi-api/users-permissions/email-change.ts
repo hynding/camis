@@ -24,6 +24,23 @@ const RUNTIME_PATH = "app/Support/CamisEmailChanges.php";
 const MUTATIONS_PATH = "app/GraphQL/CamisEmailChangeMutations.php";
 const PER_HOUR = 5;
 
+/**
+ * What takes the waiting changes out of a database, on each server. The migration's record goes
+ * too, so that the table is made again, empty, should the project ask for the flow again; and as a
+ * migration of the project's own it would drop that one as well.
+ */
+export const EMAIL_CHANGES_DROPPED = `DROP TABLE email_changes;
+DELETE FROM migrations WHERE migration LIKE '%_create_email_changes_table';`;
+
+/** What a build is told that has the flow no longer, given the paths of the build before it. */
+export const emailChangeLeft = (
+  before: readonly string[],
+  now: readonly string[],
+): string | undefined =>
+  !before.includes(RUNTIME_PATH) || now.includes(RUNTIME_PATH)
+    ? undefined
+    : `this build no longer changes accounts' addresses, and leaves the table email_changes as it is, with addresses nobody proved. Before turning accounts.emailChange on again, empty or drop it: a link mailed before would work until it expires, even if its account's password was changed meanwhile. To drop it, once the build is deployed, run on each database:\n${EMAIL_CHANGES_DROPPED}`;
+
 /** The class that answers each of the flow's endpoints, in place of a handler seeded for a hand. */
 export const EMAIL_CHANGE_HANDLERS: ReadonlyMap<string, string> = new Map(
   EMAIL_CHANGE_ENDPOINTS.map(({ name }) => [name, "\\App\\Support\\CamisEmailChanges"]),
@@ -165,7 +182,14 @@ provider has no password, so it cannot ask. The old address is told where it can
 mailbox refuses the notice keeps no account to itself, so the change goes on and the log says so.
 
 The server alone writes a waiting change: an API token, whatever it may do, is answered 403. Those
-that expired are deleted by the next ask. Without \`accounts.emailChange\` again, the table is left as
-it is and goes on losing the rows of accounts deleted; the addresses in it were never proved, so drop
-it by a migration of your own: \`Schema::dropIfExists('email_changes')\`.
+that expired are deleted by the next ask.
+
+Without \`accounts.emailChange\` again, the table is left as it is and goes on losing the rows of
+accounts deleted, but a change of password no longer ends a waiting change. Before turning it on again,
+empty the table or drop it, or a link mailed before works until it expires. The addresses in it were
+never proved, so drop it once the build without the flow is deployed, on each database:
+
+\`\`\`sql
+${EMAIL_CHANGES_DROPPED}
+\`\`\`
 `;

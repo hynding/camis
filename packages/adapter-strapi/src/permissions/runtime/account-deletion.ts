@@ -151,7 +151,9 @@ const metAnother = (error: unknown): boolean =>
  *
  * A write that sets an owned row's owner again holds that row and then wants the user's, the other
  * way round, and the database gives one of the two up. The deletion then begins again, while the
- * transaction is its own; otherwise, or when it keeps being the one, it asks to be sent again.
+ * transaction is its own; otherwise, or when it keeps being the one, it asks to be sent again. The
+ * project's delete hooks run again with each attempt, up to five times: what one does in the
+ * database is undone with the attempt, what it does elsewhere (a mail, a request) is not.
  */
 export const deleteAccount = async (
   strapi: StrapiServices,

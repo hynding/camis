@@ -19,7 +19,10 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   whatever a token or an administrator's role may do, and no webhook has its address.
   `expiresInMinutes` and the `mails`' texts
   are the IR's; `CAMIS_EMAIL_CHANGE_URL` (required) and `CAMIS_EMAIL_CHANGE_PER_HOUR` the
-  environment's. The Laravel API style and Express report `emailChange`; the Strapi storage layout
+  environment's. A Laravel app that stops asking for it keeps the table `email_changes`: that
+  `camis build` prints the statements that drop it, to run before the option is turned on again (a
+  link mailed before would still work, whatever became of the password). The Laravel API style and
+  Express report `emailChange`; the Strapi storage layout
   leaves the routes to the Strapi app (`endpoint`). A project that does not ask for it is
   generated as before.
 - Ending an account's sessions from a project's own code, on both targets (#159):
@@ -352,6 +355,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Fixed
 
+- On Strapi, `DELETE /api/users/me` that the database gives up for another write of the same rows
+  begins again, up to five times, then answers 400 to try again, no longer 500 (#159). The project's
+  delete hooks run again with each attempt.
 - **A Strapi restart no longer deletes permissions of users-permissions' roles (#159).** This
   concerns projects built from master since #161 (`16e0fa16`) only; 0.2.0 and master before it are
   not affected. There each start of Strapi deleted one role's permission, so in time every role's, of

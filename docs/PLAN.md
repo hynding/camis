@@ -5529,6 +5529,10 @@ holding the account's row, and only while the credentials are those it checked. 
 locks is everywhere the account's row, then its change's. An expired row is deleted by the next ask
 of any account, a hundred at most each time.
 
+Deleting an account on Strapi (`DELETE /api/users/me`) begins again, up to five times, when the
+database gives it up over a lock. The project's delete hooks run again with each attempt, so one that
+mails or calls another service may do so more than once; what it writes to the database is undone.
+
 - **Strapi** renews the account's stamp with each such change. A lifecycle on the stamps deletes
   the account's row with it. The row also holds the hash above (`accountStamp`, private, a column
   Strapi alone has), compared on confirming: during a data transfer Strapi runs no lifecycles.
@@ -5560,11 +5564,16 @@ may not see is 404 on Strapi and 204 on Laravel. Neither deletes it.
 **The table.** Strapi makes it from the schema as it boots; Laravel by the type's migration. An
 existing project takes it as any new type. Once a project no longer asks for the flow, Strapi drops
 the table as it starts, as it does any removed type's; Laravel keeps it, as a migration that ran is
-never taken back, and its foreign key still lets accounts be deleted. DEPLOY.md says how to drop it.
+never taken back, and its foreign key still lets accounts be deleted. Nothing there ends a waiting
+change with a new password any longer, so a link would work again if the flow came back within its
+lifetime (a day at most). The row binds to nothing that tells: the password's hash is all a change of
+password is sure to alter, and it may be put through no fast hash. So the build that stops the flow
+says to empty or drop the table, and how (DEPLOY.md of a build with the flow says it too). It is dropped by hand,
+with its migration's record: a migration that drops it would take the table of a flow turned on again.
 
 **The admin** sees the type as "Email change": the address, the owner and the expiry, to read or
 delete; nothing can be created or edited there, whoever asks. It lists addresses, so it is for those
-who see the users: on Strapi the stock Editor and Author, whom Strapi gives every new type, get no
+who see the users: on Strapi the stock Editor and Author, whom Strapi gives every type at its first start, get no
 permission on it, as they get none on the users, and any role can be granted it by hand; on Laravel
 a role has it as it has the users. As with any private field, each target's admin also
 shows the hash of the code (Strapi's that of the stamp too): neither opens a link.
