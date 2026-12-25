@@ -239,7 +239,8 @@ const plugin = {
       async emailConfirmation({ confirmation }) {
         const [user] = await db
           .query(USER)
-          .findMany({ where: { confirmationToken: confirmation } });
+          // The first created, so that a test of a code many accounts have knows which is read.
+          .findMany({ where: { confirmationToken: confirmation }, orderBy: { id: "asc" } });
         if (!user) throw new errors.ValidationError("Invalid token");
         await pause("confirmation read");
         await services.user.edit(user.id, { confirmed: true, confirmationToken: null });
@@ -936,7 +937,10 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       },
     );
 
-    it("deletes an account whose session is refreshed meanwhile, and leaves no session", async () => {
+    it.each([
+      ["once its deletion has begun", "owned rows found"],
+      ["as its deletion begins", "parent read"],
+    ])("deletes an account whose session is refreshed %s, and leaves none", async (_, where) => {
       const user = await newUser();
       const { jwt, refreshToken } = await signIn(user);
       const NOTE = "api::note.note";
@@ -959,18 +963,19 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
         documents: () => ({ delete: () => pause("owned rows found") }),
         plugin: () => ({ service: () => services.user }),
       } as unknown as Parameters<typeof deleteAccount>[0];
-      const hold = holdAt("owned rows found");
-      const deletion = settled(
-        signedIn(jwt, () => deleteAccount(deleting, { [NOTE]: ["owner"] }, user.id)),
-      );
+      const deletion = () =>
+        settled(signedIn(jwt, () => deleteAccount(deleting, { [NOTE]: ["owner"] }, user.id)));
+      const refresh = () =>
+        settled(strapi.sessionManager("users-permissions").rotateRefreshToken(refreshToken!));
+      const deletionFirst = where === "owned rows found";
+      const hold = holdAt(where);
+      const first = (deletionFirst ? deletion : refresh)();
       await hold.reached;
-      const refresh = settled(
-        strapi.sessionManager("users-permissions").rotateRefreshToken(refreshToken!),
-      );
-      await after(refresh);
+      const second = (deletionFirst ? refresh : deletion)();
+      await after(second);
       hold.release();
-      expect(await deletion).toMatchObject({ done: { id: user.id } });
-      await refresh;
+      const outcomes = [await first, await second];
+      expect(outcomes[deletionFirst ? 0 : 1]).toMatchObject({ done: { id: user.id } });
       expect(await db.query(USER).count({})).toBe(0);
       expect(await db.query(SESSION).count({})).toBe(0);
     });
