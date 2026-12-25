@@ -90,8 +90,15 @@ export const accountHooksDeploy = (doc: IrDocument): string | undefined =>
 A hook on the built-in User runs from the users-permissions extension (\`runAccountHooks\`), whichever
 code writes the account: the auth endpoints, the API, the Content Manager or the project's own.
 \`afterPasswordChange\` runs once an account's stored password is another one, in the same
-transaction where the write has one: throwing there undoes the change, and what takes long (a mail)
-is better started than waited for. Its sessions have ended by then, and a hook is given only the
-fields it names, never the password. A write by SQL runs no hook, nor does one made while a data
+transaction where the write has one, and throwing there undoes the change. What cannot be undone (a
+mail, a call to another service) belongs after the commit, or it is sent for a change that was
+rolled back:
+
+\`\`\`ts
+await strapi.db.transaction(({ onCommit }) => onCommit(() => void sendMail()));
+\`\`\`
+
+The account's sessions have ended by the time a hook runs, and a hook that throws keeps none of
+them. A hook is given only the fields it names, never the password. A write by SQL runs no hook, nor does one made while a data
 transfer is open, when Strapi runs no lifecycles.
 `;

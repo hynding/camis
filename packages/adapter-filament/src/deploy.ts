@@ -197,7 +197,10 @@ const sessionsSection = `
 A change of an account's password or address (compared without case) ends every session and token
 it has, whoever makes it: the account's owner, a reset, an administrator in the panel or the API,
 the project's own code saving the \`User\` model. No sign-in, refresh or second change that began
-before the change outlives it, and the request that made the change answers with a new session. A
+before the change outlives it, whatever isolation level the database defaults to, and the request
+that made the change answers with a new session. A request whose session has ended meanwhile neither
+edits nor deletes its own account: it answers 401. What the database refuses because two changes of
+one account met answers 400 "The account was changed at the same time: try again". A
 code mailed before the change is taken back. A hook, or any code of the project's, ends an account's
 sessions for another reason with \`\\App\\Support\\StrapiSessions::end($user)\`.
 
@@ -228,7 +231,9 @@ token gets no more guesses from more addresses. Every other group counts per cli
 Two limits an hour bound what is asked of one account from however many addresses; each is off
 unless set. \`CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR\` counts the sign-ins to one name: whoever knows it
 can use its turns up, which keeps the account's owner from signing in with it meanwhile, so set it
-well above what a person needs (30, say). \`CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR\` counts the changes
+well above what a person needs (30, say). With it set, a name the database takes for an account's
+though it is counted as another (MySQL's collation ignores control characters) finds no account.
+\`CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR\` counts the changes
 of password and the account deletions of one account together. A turn the throttle refused is not
 counted in them, and a refusal answers 429 with \`Retry-After\`, as the throttle's does.
 
@@ -828,8 +833,9 @@ A hook on the built-in User runs from \`app/Observers/CamisUserObserver.php\`, w
 the \`User\` model. \`CamisAuthServiceProvider\` registers it, so \`bootstrap/providers.php\` must
 list that provider (with the Strapi storage layout the generated model declares it instead).
 \`afterPasswordChange\` runs once an account's stored password is another one, in the same
-transaction where the write has one: throwing there undoes the change, and what takes long (a mail)
-is better queued. A hook is given only the fields it names, never the password. \`saveQuietly()\`,
+transaction where the write has one, and throwing there undoes the change. What cannot be undone (a
+mail, a call to another service) belongs after the commit, or it is sent for a change that was
+rolled back: \`DB::afterCommit(fn () => ...)\`, or a job dispatched with \`->afterCommit()\`. A hook is given only the fields it names, never the password. \`saveQuietly()\`,
 \`User::query()->update()\` and SQL run none.`;
 
 const schedulesSection = `

@@ -5279,6 +5279,18 @@ them, and an access token is accepted only while its session's row exists.
 - A request that proves an old credential and then writes (change-password with the old password,
   reset-password with a code, a mail code stored for the address found) is refused once the stamp
   moved, so it cannot undo a change it raced. A change also clears an outstanding reset code.
+- So is a request that edits or deletes the account it is signed in to, once the stamp its token was
+  accepted with has moved: a `PUT /users/:id` in flight as the owner changes the password would
+  otherwise take the account over. Laravel checks, holding the row, that the caller's token exists.
+- Whatever holds the row to issue a session also writes it (`id = id`) on PostgreSQL. At repeatable
+  read a change begun before a sign-in it waited for cannot see that session to delete it; the row
+  written makes the database refuse the change instead. camis's own transactions run at read
+  committed, and what a database refuses is answered 400, to try again, on both targets.
+- A write by a filter finds its accounts first and locks them by id. A call on one account changes
+  the one the engine's result names, which of several matches need not be the first found: only
+  that one's stamp moves, is forgotten, or has hooks run for it.
+- What a hook starts without waiting for it outlives the write's transaction, so the leave a change
+  has to write its own stamp holds only inside that transaction.
 
 The interleavings, S the sign-in with the old password and C the change:
 
@@ -5309,7 +5321,10 @@ renews the same stamps.
 `afterPasswordChange` runs once the password is written, on the built-in User only
 (`password_hook_not_user` otherwise), and gives the hook the fields it names, never the password or
 its hash (`hook_field_secret`). It runs in the write's transaction, so one that throws undoes the
-change. The record triggers now run on User too, on both targets: Strapi subscribes to the
+change; a mail belongs after the commit. camis's own listeners after a write run before the hooks,
+and those before it after them, so a hook that throws leaves no session unended. The codes a target
+keeps beside the password are fields of its own users, not the IR's: the adapter refuses a hook one
+that is private there (`accountHookSecret`). The record triggers now run on User too, on both targets: Strapi subscribes to the
 plugin's type, and Laravel observes the host's model. A hook on the User may name `id`, which it
 needs to call `endSessions`. Express runs no hooks (its `hook` gap).
 
@@ -5319,7 +5334,8 @@ knex and Laravel both write a failed statement with its values into the error's 
 logged and, on Strapi, answered to the client by users-permissions' own controllers. Both targets
 now keep the statement with its placeholders and the driver's code, and drop the driver's text,
 which quotes values on PostgreSQL and MySQL. A statement that may hold a value of its own (raw SQL
-with a string, a comment) is withheld but for its first word. The error itself is changed, before
+with a string, a comment) is withheld but for its first word, and a number written into one shows as
+`?`. The error itself is changed, before
 its first reader: on Strapi by a listener of knex's `query-error`, which runs before the caller is
 given it; on Laravel by a reportable registered as the exception handler resolves, ahead of every
 other. A job's exception in `failed_jobs` is Laravel's own and keeps them (DEPLOY.md).
@@ -5333,7 +5349,9 @@ ASCII is checked before lowercasing, since `K` (U+212A) lowercases to `k`. An ac
 has another address keeps it and signs in, and an update that sends it back unchanged passes.
 
 Strapi checks it around users-permissions' controllers (register, the API's and the Content
-Manager's create and update) and its providers registry; Laravel in its validation, the panel's form
+Manager's create and update), its providers registry, and in a document service middleware, which
+the admin's MCP server and a project's own `strapi.documents` pass; `strapi.db.query` is the
+project's own to check, since users-permissions itself writes accounts by it. Laravel in its validation, the panel's form
 and `StrapiProviders`. A provider's sign-in looks its account up by address, in lower case and as
 the database's collation compares, so an address that only looks like an account's would sign in as
 it: both targets compare the address found with the provider's themselves.
@@ -5351,9 +5369,22 @@ They count beside the limits per caller address, by the same variables on both t
   already (3 unless set); Strapi reads it where it is set.
 
 An unknown name or address is counted as a known one is, so a refusal does not tell them apart.
-Names are folded (case, width, accents) before they are counted. A mail over the bound is skipped
-and answered as one sent. Strapi counts in its process's memory, as users-permissions' own limit
-does, at most 100,000 names a limit; Laravel in its cache.
+Names are folded (case, width, accents) before they are counted. No folding is a database's
+collation: MySQL finds `ada` by `a` + U+200B + `da`, which would be fresh turns at one account. So
+where the limit is set, a name that finds an account whose own names fold to another finds none, and
+is answered as an unknown one is. Counting by the account found instead would tell which names have
+one. A mail over the bound is skipped and answered as one sent. Strapi counts in its process's
+memory, as users-permissions' own limit does: by a digest of the name under a key of the process,
+at most 100,000 a limit. Past that a hundredth goes, those asked least and longest ago first, so an
+account at its limit is pushed out only by 100,000 names asked as often. Laravel counts in its cache.
+
+### A protected copy of the extension
+
+What the extension registers (`hideQueryValues`, `guardAccounts` with the hooks, `guardAddresses`,
+`limitAccounts`) are functions of the Strapi instance, each run once per instance, so the safeguards
+module of phase 116 registers them too where a project's protected copy replaces the extension. The
+files under `src/accounts/` and `src/database/failed-queries.ts` themselves enforce: a protected copy
+of one is an error unless the project says it keeps it.
 
 ### Left: the generated change of address
 
@@ -5371,7 +5402,8 @@ engine, on SQLite, PostgreSQL and MySQL at read committed and repeatable read),
 `scripts/accounts-smoke.ts`, which boots the generated project with either kind of token and sends
 the races, the hooks, a refused insert, the addresses and the limit over HTTP; in
 `adapter-filament/scripts/php`, `AccountSessionsTest`, `FailedQueryReportsTest` and
-`AccountAddressesTest` on the three databases, `AccountHooksTest`, `AccountLimitsTest`,
+`AccountAddressesTest` on the three databases, `AccountIsolationTest` (transactions of its own, some on
+two connections), `AccountHooksTest`, `AccountLimitsTest`,
 `StorageAccountStampsTest`, and `scripts/account-race.mjs` against an app of several workers.
 
 Exit: the unit tests and goldens; the runtime tests on all three databases; the accounts smoke in

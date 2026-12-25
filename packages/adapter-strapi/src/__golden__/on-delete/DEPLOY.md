@@ -5,10 +5,13 @@
 
 A change of an account's password or address ends every session it has, whoever makes it: the
 account's owner, a reset, an administrator in the Content Manager or the API, the project's own
-code. No sign-in or token refresh that began before the change outlives it, and the request that
-made the change answers with a new session. `src/accounts/sessions.ts`, which the users-permissions
-extension registers, does this; a protected copy of the extension must keep its
-`guardAccounts(strapi)`.
+code. No sign-in or token refresh that began before the change outlives it, whatever isolation
+level the database defaults to, and the request that made the change answers with a new session. A
+request whose session has ended meanwhile neither edits nor deletes its own account: it answers
+401. Two changes of one account at the same moment, or a sign-in beside one, may be answered 400
+"The account was changed at the same time: try again". `src/accounts/sessions.ts` does this,
+registered by the users-permissions extension, and by `src/api/camis-safeguards` where a protected
+copy of the project's replaces that.
 
 Code of the project's (a hook, a controller) ends an account's sessions with:
 
@@ -21,6 +24,9 @@ await endSessions(strapi, user.id);
   table `camis_account_stamps`, which its tokens carry. An account that has none takes tokens
   without one, so upgrading signs nobody out, and an emptied table refuses every token carrying one:
   do not empty it, and restore it with the users.
+- A password changed before the project had these files ended nothing, and still has not: a token
+  issued before that change is accepted until it expires or the account's next change. Where one
+  may have leaked, call `endSessions` for the account once after upgrading.
 - With `CAMIS_JWT_MANAGEMENT=refresh` an access token is refused as soon as its session has ended,
   rather than when it expires.
 - Code issuing a token itself (`strapi.plugin("users-permissions").service("jwt").issue({ id })`)
@@ -51,7 +57,9 @@ An account is given only an address that every mailer sends as it stands and eve
 compares alike, at registration, through `/api/users`, in the Content Manager and by a sign-in
 provider: printable ASCII, no quoted local part or address literal, and an international domain in
 its `xn--` form. An account that already has another keeps it and signs in.
-`src/accounts/addresses.ts` checks it, from the extension's `guardAddresses(strapi)`.
+`src/accounts/addresses.ts` checks it there and in every write through the document service (the
+admin's MCP server, the project's own `strapi.documents`). A project that writes an address with
+`strapi.db.query` checks it itself, with that file's `storedAddress()`.
 
 users-permissions limits what one caller address asks. A caller with many has as many turns at one
 account, so these variables bound them per account, over an hour, whoever asks. Each is off unless
@@ -60,13 +68,18 @@ set, and a refusal answers 429 with `Retry-After`:
 - `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR`: sign-ins to one name (an account's address and its
   username are two), counted alike whether an account has it. Whoever knows a name can use its
   turns up, which keeps the account's owner from signing in with it meanwhile: set it well above
-  what a person needs (30, say).
+  what a person needs (30, say). Case, width, accents and spaces around a name make no other name
+  of it; one a database still takes for the account's (MySQL ignores control characters) finds no
+  account.
 - `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR`: changes of password and account deletions together, so a
   copied token cannot be used to guess the password.
 - `CAMIS_ACCOUNT_MAIL_PER_HOUR`: mails of one kind (a reset, a confirmation) to one address. One
   over the bound is skipped, and answered as one sent.
 
-`src/accounts/limits.ts` counts in the server's memory, so each instance has counts of its own.
+`src/accounts/limits.ts` counts in the server's memory, so each instance has counts of its own,
+and a restart begins them afresh. It keeps a digest of each name, of at most 100,000 names a limit;
+past that those asked least go first, so pushing one account's count out takes about 100,000
+requests for every turn it had taken.
 
 ## Failed queries in the log
 
@@ -74,7 +87,9 @@ knex writes a failed query's values into its error, and PostgreSQL and MySQL quo
 refused: an address or a password's hash in Strapi's log. `src/database/failed-queries.ts`, which
 the users-permissions extension registers, takes them out of the error itself, so no log, error
 tracker or answer has them: what is left is the statement with its placeholders (or its first word,
-where it may hold a value of its own) and the driver's code. To see the values, repeat the query in
+where it may hold a value of its own; a number written into it shows as `?`) and the driver's code.
+The error of a query read as a stream (knex's `.stream()`, which Strapi does not use) keeps what
+the driver wrote: do not log one as it is. To see the values, repeat the query in
 development with knex's `debug`.
 
 ## Admin roles
