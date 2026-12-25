@@ -48,15 +48,41 @@ interface Registry {
   extend<Current>(uid: string, wrap: (current: Current) => object): unknown;
 }
 
+/** Strapi's query builder, which runs in the transaction under way. */
+interface RowQuery {
+  select(columns: string[]): RowQuery;
+  where(where: Values): RowQuery;
+  forUpdate(): RowQuery;
+  execute(): Promise<Values[]>;
+}
+
 /** The parts of Strapi the guard uses. */
 export interface ReadOnlyStrapi {
   get(name: "services" | "controllers"): Registry;
-  contentTypes: Record<string, { kind?: string; attributes: Record<string, Attribute> }>;
+  contentTypes: Record<
+    string,
+    {
+      kind?: string;
+      options?: { draftAndPublish?: boolean };
+      attributes: Record<string, Attribute>;
+    }
+  >;
+  db: {
+    dialect: { client: string };
+    inTransaction(): boolean;
+    transaction<T>(
+      work: (scope: { trx: { raw(sql: string): Promise<unknown> } }) => Promise<T>,
+    ): Promise<T>;
+    queryBuilder(uid: string): RowQuery;
+  };
   documents(uid: string): {
     findOne(params: object): Promise<Values | null | undefined>;
     findMany(params: object): Promise<Values[]>;
   };
   requestContext: { get(): { state?: { userAbility?: unknown } } | undefined };
+  plugin(name: "i18n"): {
+    service(name: "locales"): { getDefaultLocale(): Promise<string> };
+  };
   plugin(name: "content-manager"): {
     service(name: "permission-checker"): {
       create(of: { userAbility: unknown; model: string }): {
@@ -143,15 +169,67 @@ const isLocalized = (attribute: Attribute | undefined): boolean =>
   attribute?.type === "uid" || attribute?.pluginOptions?.i18n?.localized === true;
 
 /**
+ * What a lookup finds among the drafts, else among the published versions: Strapi keeps a draft
+ * beside each, but rows written past it may lack one.
+ */
+const draftElsePublished = async (
+  strapi: ReadOnlyStrapi,
+  uid: string,
+  find: (status: "draft" | "published") => Promise<Values | null | undefined>,
+): Promise<Values | undefined> =>
+  (await find("draft")) ??
+  (strapi.contentTypes[uid]?.options?.draftAndPublish === true
+    ? await find("published")
+    : undefined) ??
+  undefined;
+
+/**
  * A version of an entry in whichever locale, or of a type's any entry. `locale: "*"` is every
  * locale to Strapi's findMany, while findFirst and findOne look for a locale of that name.
  */
-const anyVersion = async (
+const anyVersion = (
   strapi: ReadOnlyStrapi,
   uid: string,
   params: object,
 ): Promise<Values | undefined> =>
-  (await strapi.documents(uid).findMany({ ...params, locale: "*", limit: 1 }))[0];
+  draftElsePublished(
+    strapi,
+    uid,
+    async (status) =>
+      (await strapi.documents(uid).findMany({ ...params, status, locale: "*", limit: 1 }))[0],
+  );
+
+/**
+ * Runs a write that gives an entry its first version in a locale, or throws `taken` where another
+ * request gave it one meanwhile: its value given on create would otherwise be overwritten. The
+ * entry's rows are locked for the write, so that of two at a time the second waits for the first,
+ * and read again under the lock, as the read that waited does not see the first's new row. On
+ * PostgreSQL its own transaction is at read committed, whatever the server's default, to see it.
+ * SQLite runs one write at a time, and has no such lock.
+ */
+const asFirstVersion = <T>(
+  strapi: ReadOnlyStrapi,
+  uid: string,
+  documentId: unknown,
+  locale: unknown,
+  taken: () => Error,
+  write: () => Promise<T>,
+): Promise<T> => {
+  const { client } = strapi.db.dialect;
+  const own = !strapi.db.inTransaction();
+  const lockedRows = (): Promise<Values[]> => {
+    const rows = strapi.db.queryBuilder(uid).select(["id", "locale"]).where({ documentId });
+    return (client === "sqlite" ? rows : rows.forUpdate()).execute();
+  };
+  return strapi.db.transaction(async ({ trx }) => {
+    if (own && client === "postgres")
+      await trx.raw("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    const asked = locale || (await strapi.plugin("i18n").service("locales").getDefaultLocale());
+    await lockedRows();
+    if ((await lockedRows()).some((row) => row.locale === asked)) throw taken();
+    return write();
+  });
+};
 
 const rulesOf = (rules: ReadOnlyRules, uid: string): ReadOnlyFields | undefined =>
   Object.prototype.hasOwnProperty.call(rules, uid) ? rules[uid] : undefined;
@@ -212,25 +290,37 @@ export const guardedDocumentManager = <S extends DocumentManager>(
       SERVER_MESSAGE,
     );
 
+  /**
+   * The data an update may write, and, where it gives the entry its first version in a locale, an
+   * attribute given with it.
+   */
   const updated = async (
     uid: string,
     documentId: string,
     options: WriteOptions,
     fields: ReadOnlyFields,
-  ): Promise<Values> => {
+  ): Promise<{ data: Values; first?: string | undefined }> => {
     const data = options.data ?? {};
     const all = [...fields.server, ...fields.creation];
     const sent = all.filter((key) => Object.prototype.hasOwnProperty.call(data, key));
-    if (sent.length === 0) return data;
-    const params = { fields: sent, status: "draft" };
+    if (sent.length === 0) return { data };
+    const params = { fields: sent };
     const hidden = unreadable(uid, fields);
-    const stored = await strapi
-      .documents(uid)
-      .findOne({ ...params, documentId, ...(options.locale ? { locale: options.locale } : {}) });
+    let drafted = true;
+    const stored = await draftElsePublished(strapi, uid, (status) => {
+      drafted = status === "draft";
+      const { locale } = options;
+      return strapi
+        .documents(uid)
+        .findOne({ ...params, status, documentId, ...(locale ? { locale } : {}) });
+    });
     if (stored) {
       const read = (key: string): unknown => stored[key];
       const rest = checked(uid, data, fields.server, read, SERVER_MESSAGE, hidden);
-      return checked(uid, rest, fields.creation, read, CREATION_MESSAGE, hidden);
+      const kept = checked(uid, rest, fields.creation, read, CREATION_MESSAGE, hidden);
+      // Strapi makes the draft a published version lacks, copying what the locales share alone.
+      const own = drafted ? [] : sent.filter((key) => isLocalized(attributeOf(uid, key)));
+      return { data: { ...kept, ...Object.fromEntries(own.map((key) => [key, data[key]])) } };
     }
     // The entry's first version in this locale: a value each locale keeps is given now, and one
     // they share is the entry's already.
@@ -239,11 +329,18 @@ export const guardedDocumentManager = <S extends DocumentManager>(
       other !== undefined && !isLocalized(attributeOf(uid, key));
     const read = (key: string): unknown => other?.[key];
     const rest = checked(uid, data, fields.server.filter(shared), read, SERVER_MESSAGE, hidden);
-    return created(
-      uid,
-      checked(uid, rest, fields.creation.filter(shared), read, CREATION_MESSAGE, hidden),
-      fields.server.filter((key) => !shared(key)),
-    );
+    return {
+      data: created(
+        uid,
+        checked(uid, rest, fields.creation.filter(shared), read, CREATION_MESSAGE, hidden),
+        fields.server.filter((key) => !shared(key)),
+      ),
+      // The one a second first version of the locale is refused at.
+      first:
+        other === undefined
+          ? undefined
+          : fields.creation.find((key) => sent.includes(key) && !shared(key)),
+    };
   };
 
   return {
@@ -259,13 +356,19 @@ export const guardedDocumentManager = <S extends DocumentManager>(
     },
     async update(id: string, uid: string, options: WriteOptions = {}) {
       const fields = rulesOf(rules, uid);
-      return service.update(
-        id,
-        uid,
-        fields === undefined
-          ? options
-          : { ...options, data: await updated(uid, id, options, fields) },
-      );
+      if (fields === undefined) return service.update(id, uid, options);
+      const { data, first } = await updated(uid, id, options, fields);
+      const write = () => service.update(id, uid, { ...options, data });
+      return first === undefined
+        ? write()
+        : asFirstVersion(
+            strapi,
+            uid,
+            id,
+            options.locale,
+            () => refusal(first, CREATION_MESSAGE),
+            write,
+          );
     },
     // A clone is a new entry: one given on create may be given again, and the server's own come
     // from the entry cloned, as Strapi copies them.
@@ -275,12 +378,14 @@ export const guardedDocumentManager = <S extends DocumentManager>(
         id,
         fields === undefined || body === undefined
           ? body
-          : await updated(
-              uid,
-              id,
-              { data: body, locale: body.locale },
-              { ...fields, creation: [] },
-            ),
+          : (
+              await updated(
+                uid,
+                id,
+                { data: body, locale: body.locale },
+                { ...fields, creation: [] },
+              )
+            ).data,
         uid,
       );
     },
@@ -346,10 +451,15 @@ export const creationOnlyController = (
     typeof locale === "string" &&
     locale !== "*" &&
     // No locale is the default one.
-    !(await strapi.documents(uid).findOne({ documentId, locale, fields: ["documentId"] }));
+    (await draftElsePublished(strapi, uid, (status) =>
+      strapi.documents(uid).findOne({ documentId, locale, status, fields: ["documentId"] }),
+    )) === undefined;
 
-  /** The attributes of the body this update may not give. */
-  const refused = async (ctx: UpdateContext, sent: readonly string[]): Promise<string[]> => {
+  /** The attributes of the body this update may not give, and the entry it starts a locale of. */
+  const judged = async (
+    ctx: UpdateContext,
+    sent: readonly string[],
+  ): Promise<{ refused: readonly string[]; starts?: unknown }> => {
     const type = strapi.contentTypes[uid];
     const id = type?.kind === "singleType" ? undefined : String(ctx.params?.id ?? "");
     const existing = await anyVersion(strapi, uid, {
@@ -357,24 +467,33 @@ export const creationOnlyController = (
       ...(id === undefined ? {} : { filters: { documentId: id } }),
     });
     // Strapi makes a single type's entry, and answers 404 to an update of any other missing one.
-    if (existing === undefined) return id === undefined ? [] : [...sent];
+    if (existing === undefined) return { refused: id === undefined ? [] : sent };
     return (await startsLocale(existing.documentId, ctx.query?.locale))
-      ? sent.filter((key) => !isLocalized(type?.attributes[key]))
-      : [...sent];
+      ? {
+          refused: sent.filter((key) => !isLocalized(type?.attributes[key])),
+          starts: existing.documentId,
+        }
+      : { refused: sent };
   };
+
+  const invalidKey = (key: string): Error =>
+    new errors.ValidationError(`Invalid key ${key}`, { key, path: key, source: "body" });
 
   // Strapi's core actions are on the controller's prototype, so it is extended, not copied.
   return Object.assign(Object.create(controller) as object, {
     async update(ctx: UpdateContext, next?: unknown) {
       const data = ctx.request?.body?.data;
-      const sent =
+      const [first, ...others] =
         typeof data === "object" && data !== null
           ? attributes.filter((name) => Object.prototype.hasOwnProperty.call(data, name))
           : [];
-      const key = sent.length === 0 ? undefined : (await refused(ctx, sent))[0];
-      if (key !== undefined)
-        throw new errors.ValidationError(`Invalid key ${key}`, { key, path: key, source: "body" });
-      return update.call(controller, ctx, next);
+      const write = async () => update.call(controller, ctx, next);
+      if (first === undefined) return write();
+      const { refused, starts } = await judged(ctx, [first, ...others]);
+      if (refused[0] !== undefined) throw invalidKey(refused[0]);
+      return starts === undefined
+        ? write()
+        : asFirstVersion(strapi, uid, starts, ctx.query?.locale, () => invalidKey(first), write);
     },
   });
 };

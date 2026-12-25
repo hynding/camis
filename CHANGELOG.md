@@ -149,9 +149,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   the field, and the form shows a server-owned one as not editable; the content API's update
   refuses a create-only one with 400 `Invalid key`, as the Strapi API style does. In a localized
   type the first version of an entry in a locale is a create for what each locale keeps, and holds
-  to the entry's value of what they share. The builtin user's fields are not held to it: a
-  `writable` stated there is a `builtinUserRule` gap. The project's own
-  code writes both as before. `serverOwnedField` and `createOnlyField` stay downgrades there for
+  to the entry's value of what they share; of two sent at a time the second is refused as an
+  update is. The builtin user's fields are not held to it: a `writable` stated there is a
+  `builtinUserRule` gap. The project's own code writes both as before. `serverOwnedField` and `createOnlyField` stay downgrades there for
   what goes round it (restoring a version from content history, a data transfer).
 - The Strapi and Filament targets read a pattern alike (#160). The Filament admin form ran it
   without PHP's `u` flag, byte by byte, so `^[äöü]+$` refused or let through the wrong text; the form and the API now
@@ -174,9 +174,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   start on it, and the classes and variables named by it are no PHP or TypeScript, so that neither
   the Filament app nor the Express one ran; state another in `names.plural`. Two types whose
   plurals are written as one (`Data points` and `data_points`, or `café items` and `cafe items`)
-  would overwrite each other's files
-  and are the IR error `duplicate_plural_name`, as is a plural another type is named by, on which
-  Strapi refused to start.
+  would overwrite each other's files and are the IR error `duplicate_plural_name`, as is a plural
+  another type is named by, on which Strapi refused to start.
 - A field the IR puts on the builtin user that a target's own users do not hold is a
   `builtinUserField` gap naming it (an error for a relation another type's side names, which kept
   Strapi from starting), and a rule stated there that the target does not apply a `builtinUserRule`
