@@ -7,6 +7,8 @@
 //     CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE=100000 CAMIS_REFRESH_THROTTLE_PER_MINUTE=100000 \
 //     CAMIS_JWT_MANAGEMENT=refresh php artisan serve --no-reload
 //   node account-race.mjs http://127.0.0.1:8765/api refresh
+import { setTimeout as wait } from "node:timers/promises";
+
 const [base, mode = "legacy-support", rounds = "12"] = process.argv.slice(2);
 if (!base) throw new Error("usage: account-race.mjs <base-url> [legacy-support|refresh] [rounds]");
 
@@ -77,7 +79,7 @@ for (let round = 0; round < Number(rounds); round += 1) {
   };
   const callers = [signingIn(), signingIn(), signingIn()];
   if (mode === "refresh") callers.push(refreshing());
-  await new Promise((done) => setTimeout(done, 40 * (round % 6)));
+  await wait(40 * (round % 6));
   const answer = await change(jwt, NEW);
   changed = true;
   await Promise.all(callers);

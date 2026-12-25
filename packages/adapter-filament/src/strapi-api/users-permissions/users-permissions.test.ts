@@ -279,18 +279,20 @@ describe("users-permissions routes", () => {
       expect(auth).toContain(rules);
     const users = content("app/Http/Controllers/Api/UserController.php");
     expect(users).toContain(
-      "['email' => ['string', 'required', 'email', 'max:255'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required'], 'role' => ['required', 'id']]",
+      "['email' => ['string', 'required', 'address'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required'], 'role' => ['required', 'id']]",
     );
     // Strapi's update takes a missing, null or empty password (then refused as password.notNull)
     // and refuses any other value that is not a string.
+    expect(users).toContain("? ['string', 'nonEmpty'] : ['string', 'address', 'nonEmpty'];");
     expect(users).toContain(
-      "['email' => ['string', 'email', 'nonEmpty', 'max:255'], 'username' => ['string', 'nonEmpty', 'max:255'], 'password' => ['updatePassword'], 'role' => ['id']]",
+      "['email' => $address, 'username' => ['string', 'nonEmpty', 'max:255'], 'password' => ['updatePassword'], 'role' => ['id']]",
     );
   });
-  // Login refuses a name longer than the name columns: no account may be made with one.
+  // Login refuses a name longer than the name columns: no account may be made with one (an
+  // address has at most 254 characters).
   it("refuses a username or email longer than login takes on registration", () => {
     expect(content("app/Http/Controllers/Api/AuthController.php")).toContain(
-      "['email' => ['string', 'required', 'email', 'max:255'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required', 'maxPassword']]",
+      "['email' => ['string', 'required', 'address'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required', 'maxPassword']]",
     );
     expect(content("app/Support/StrapiUsers.php")).toContain(
       "str_starts_with($check, 'max:') => \"{$field} must be at most \".substr($check, 4).' characters',",

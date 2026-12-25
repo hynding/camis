@@ -54,7 +54,9 @@ Sessions are the JWT Strapi's users-permissions plugin issues, so \`JWT_SECRET\`
 same HS256 secret as the Strapi instance — a session minted by either app is then accepted by
 both. As on Strapi, a change of an account's password or address ends its sessions: the token carries
 the account's stamp from the Strapi project's \`camis_account_stamps\` table, a change made through
-this app's \`User\` model renews it, and a token of another stamp is refused. The secret must be
+this app's \`User\` model renews it, and a token of another stamp is refused. An account is
+registered only with an address that every mailer sends as it stands and every database compares
+alike, as on Strapi: printable ASCII, no quoted local part or address literal. The secret must be
 **at least 32 bytes**: firebase/php-jwt rejects a shorter HMAC key, and because
 that failure looks exactly like a bad token, every authenticated request would answer 401 with no
 other clue. Strapi imposes no such minimum, so a secret that works there can still be too short
@@ -202,6 +204,11 @@ The \`User\` model's events say when: \`saveQuietly()\`, \`User::query()->update
 none, so end the sessions beside them. \`CamisAuthServiceProvider\` listens for them, so
 \`bootstrap/providers.php\` must list it; the API's and the panel's own changes do not depend on
 that. Every token of the account goes, one the project made with \`createToken()\` too.
+
+An account is given only an address that every mailer sends as it stands and every database
+compares alike, at registration, through \`/api/users\`, in the admin panel and by a sign-in
+provider: printable ASCII, no quoted local part or address literal, and an international domain in
+its \`xn--\` form. An account that already has another keeps it and signs in.
 
 Every route that checks a password or a refresh token is throttled, each group of routes in a
 bucket of its own so a flood of one never locks out another. A sign-in, recovery mail or

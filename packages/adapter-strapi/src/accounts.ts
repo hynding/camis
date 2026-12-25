@@ -2,27 +2,28 @@ import { readFileSync } from "node:fs";
 import { withMarker, type GeneratedFile } from "@camis/adapter-kernel";
 
 export const ACCOUNT_SESSIONS_PATH = "src/accounts/sessions.ts";
+export const ACCOUNT_ADDRESSES_PATH = "src/accounts/addresses.ts";
+
+const runtimeFile = (path: string, source: string): GeneratedFile => ({
+  path,
+  content: withMarker(readFileSync(new URL(`./runtime/${source}`, import.meta.url), "utf8")),
+});
 
 /**
- * The runtime that ends an account's sessions with a change of its credentials (#159). Every
- * project has it: users-permissions, which gives every project its accounts, does not.
+ * The runtimes that end an account's sessions with a change of its credentials, and check the
+ * address it is given (#159). Every project has them: users-permissions, which gives every
+ * project its accounts, does neither.
  */
 export const accountFiles = (): GeneratedFile[] => [
-  {
-    path: ACCOUNT_SESSIONS_PATH,
-    content: withMarker(readFileSync(new URL("./runtime/accounts.ts", import.meta.url), "utf8")),
-  },
+  runtimeFile(ACCOUNT_SESSIONS_PATH, "accounts.ts"),
+  runtimeFile(ACCOUNT_ADDRESSES_PATH, "addresses.ts"),
 ];
 
 export const FAILED_QUERIES_PATH = "src/database/failed-queries.ts";
 
 /** The runtime that keeps a failed query's values out of its error, in every project too. */
-export const failedQueriesFile = (): GeneratedFile => ({
-  path: FAILED_QUERIES_PATH,
-  content: withMarker(
-    readFileSync(new URL("./runtime/failed-queries.ts", import.meta.url), "utf8"),
-  ),
-});
+export const failedQueriesFile = (): GeneratedFile =>
+  runtimeFile(FAILED_QUERIES_PATH, "failed-queries.ts");
 
 /** DEPLOY.md's section on what a failed query leaves in the log. */
 export const FAILED_QUERIES_DEPLOY = `## Failed queries in the log
@@ -81,4 +82,10 @@ The session settings are the variables the Laravel app reads; unset, each is Str
 
 The Laravel app's cookie is stricter where these are unset (Secure, SameSite=Strict, \`/api/auth\`);
 Strapi's is \`lax\` on \`/\`, and Secure in production.
+
+An account is given only an address that every mailer sends as it stands and every database
+compares alike, at registration, through \`/api/users\`, in the Content Manager and by a sign-in
+provider: printable ASCII, no quoted local part or address literal, and an international domain in
+its \`xn--\` form. An account that already has another keeps it and signs in.
+\`src/accounts/addresses.ts\` checks it, from the extension's \`guardAddresses(plugin)\`.
 `;

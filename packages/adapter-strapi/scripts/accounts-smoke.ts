@@ -1,8 +1,8 @@
 // Generates a Strapi project, boots it once with the default tokens and once with refresh tokens,
 // and checks over HTTP what phase 116 (#159) says of accounts: every credential change ends every
 // session, no sign-in or refresh racing one outlives it, the project's settings reach
-// users-permissions, its hooks on accounts run, and a failed query's values reach neither its log nor
-// its answers. The unit tests (src/runtime/accounts.test.ts) hold each interleaving still;
+// users-permissions, its hooks on accounts run, a failed query's values reach neither its log nor
+// its answers, and no account is given an address that reads as another. The unit tests (src/runtime/accounts.test.ts) hold each interleaving still;
 // this runs many at once, against Strapi's own controllers and session manager.
 //
 // CI installs the project with npm, on SQLite. Offline, CAMIS_STRAPI_NODE_MODULES names an
@@ -303,6 +303,29 @@ const keepsValuesOut = async (dir: string, db: Knex): Promise<void> => {
   );
 };
 
+/** Addresses users-permissions takes, and a mailer or a database reads as another's or as none. */
+const refusesLooseAddresses = async (admin: string): Promise<void> => {
+  const { jwt, user } = await register("plain");
+  const path = `/content-manager/collection-types/plugin::users-permissions.user/${user.documentId}`;
+  for (const email of [`"${user.username}"@example.test`, `\u212a${user.username}@example.test`]) {
+    const answers = [
+      await call("POST", "/api/auth/local/register", { username: "loose", email, password: OLD }),
+      await call("PUT", `/api/users/${user.id}`, { email }, jwt),
+      await call("PUT", path, { email }, admin),
+    ];
+    check(
+      `no account is given the address ${JSON.stringify(email.replace(/\d+/, ""))}`,
+      answers.every(
+        ({ status, body }) =>
+          status === 400 &&
+          (body as { error?: { message?: string } }).error?.message ===
+            "email must be a valid email",
+      ),
+      answers,
+    );
+  }
+};
+
 const grantUserUpdate = async (db: Knex): Promise<void> => {
   const now = POSTGRES === undefined ? 0 : new Date(0);
   await db.raw(
@@ -483,6 +506,7 @@ try {
         await endsSessions(db, admin);
         await runsHooks(dir, admin);
         await keepsValuesOut(dir, db);
+        await refusesLooseAddresses(admin);
         await race(db, admin, 15);
         await raceChanges(db);
       });

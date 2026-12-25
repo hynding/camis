@@ -157,7 +157,7 @@ final class StrapiUsers
 
     /**
      * Strapi's yup validation of a request body, with its messages: each rule is a field's list of
-     * checks (required, email, nonEmpty, maxPassword, or same:<field>).
+     * checks (required, email, address, nonEmpty, maxPassword, or same:<field>).
      *
      * @param array<string, list<string>> $rules
      */
@@ -239,6 +239,8 @@ final class StrapiUsers
                 str_starts_with($check, 'max:') => is_string($value) && mb_strlen($value) > (int) substr($check, 4),
                 $check === 'required' => ! $present,
                 $check === 'email' => $present && filter_var($value, FILTER_VALIDATE_EMAIL) === false,
+                // One to give an account: stricter than 'email', which an account's own may be.
+                $check === 'address' => $present && CamisAccountAddresses::stored($value) === null,
                 $check === 'nonEmpty' => array_key_exists($field, $body) && (! is_scalar($value) || (string) $value === ''),
                 $check === 'maxPassword' => is_string($value) && strlen($value) > 72,
                 str_starts_with($check, 'same:') => $present && $value !== ($body[substr($check, 5)] ?? null),
@@ -251,7 +253,7 @@ final class StrapiUsers
                     $check === 'updatePassword' => 'Password must be at least 1 character',
                     str_starts_with($check, 'max:') => "{$field} must be at most ".substr($check, 4).' characters',
                     $check === 'required' => "{$field} is a required field",
-                    $check === 'email' => "{$field} must be a valid email",
+                    $check === 'email', $check === 'address' => "{$field} must be a valid email",
                     $check === 'nonEmpty' => "{$field} must be at least 1 characters",
                     $check === 'maxPassword' => 'Password must be less than 73 bytes',
                     default => 'Passwords do not match',

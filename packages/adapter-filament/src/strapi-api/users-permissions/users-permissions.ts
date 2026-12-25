@@ -284,6 +284,7 @@ namespace App\\Http\\Controllers\\Api;
 use App\\Http\\Controllers\\Controller;
 use App\\Http\\Serializers\\UserSerializer;
 use App\\Models\\User;${guests ? "\nuse App\\Support\\PublicRole;" : ""}
+use App\\Support\\CamisAccountAddresses;
 use App\\Support\\StrapiAccountCredentials;
 use App\\Support\\StrapiAccounts;${secured ? "\nuse App\\Support\\StrapiApiTokens;" : ""}
 use App\\Support\\StrapiError;
@@ -368,7 +369,7 @@ final class UserController extends Controller
     public function create(Request $request): JsonResponse
     {${allow("user.create")}
         $body = $request->json()->all();
-        StrapiUsers::validate($body, ['email' => ['string', 'required', 'email', 'max:255'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required']${roleRule}]);
+        StrapiUsers::validate($body, ['email' => ['string', 'required', 'address'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required']${roleRule}]);
         if ((bool) (StrapiUsers::advanced()['unique_email'] ?? false) && User::query()->where('email', mb_strtolower((string) $body['email']))->exists()) {
             throw StrapiUsers::application('Email already taken');
         }
@@ -385,7 +386,8 @@ ${assignRole}        $user = StrapiUsers::add([...$body, 'password' => Hash::mak
     {${allow("user.update")}
         $user = User::query()->find($id) ?? throw new StrapiError(404, 'NotFoundError', 'User not found');
         $body = $request->json()->all();
-        StrapiUsers::validate($body, ['email' => ['string', 'email', 'nonEmpty', 'max:255'], 'username' => ['string', 'nonEmpty', 'max:255'], 'password' => ['updatePassword']${secured ? ", 'role' => ['id']" : ""}]);
+        $address = CamisAccountAddresses::accepts($body['email'] ?? null, $user->email) ? ['string', 'nonEmpty'] : ['string', 'address', 'nonEmpty'];
+        StrapiUsers::validate($body, ['email' => $address, 'username' => ['string', 'nonEmpty', 'max:255'], 'password' => ['updatePassword']${secured ? ", 'role' => ['id']" : ""}]);
         if (($user->provider ?? 'local') === 'local' && array_key_exists('password', $body) && in_array($body['password'], [null, ''], true)) {
             throw StrapiError::validation('password.notNull');
         }

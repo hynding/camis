@@ -37,7 +37,7 @@ describe("the addresses an account may be given (#159)", () => {
       strapiApiBundle,
       { apiStyle: "strapi" as const },
       [
-        "app/Http/Controllers/Auth/AuthController.php",
+        "app/Http/Controllers/Api/AuthController.php",
         "app/Filament/Resources/Users/UserResource.php",
       ],
     ],
@@ -45,7 +45,7 @@ describe("the addresses an account may be given (#159)", () => {
       "the Strapi storage layout",
       storageBundle,
       { apiStyle: "strapi" as const, storageLayout: "strapi" as const },
-      ["app/Http/Controllers/Auth/AuthController.php"],
+      ["app/Http/Controllers/Api/AuthController.php"],
     ],
   ])("are what %s registers", (_, bundle, options, checked) => {
     const { files } = filamentAdapter.generate(bundle, { projectName: "app", ...options });

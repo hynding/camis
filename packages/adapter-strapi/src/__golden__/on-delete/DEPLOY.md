@@ -47,6 +47,12 @@ The session settings are the variables the Laravel app reads; unset, each is Str
 The Laravel app's cookie is stricter where these are unset (Secure, SameSite=Strict, `/api/auth`);
 Strapi's is `lax` on `/`, and Secure in production.
 
+An account is given only an address that every mailer sends as it stands and every database
+compares alike, at registration, through `/api/users`, in the Content Manager and by a sign-in
+provider: printable ASCII, no quoted local part or address literal, and an international domain in
+its `xn--` form. An account that already has another keeps it and signs in.
+`src/accounts/addresses.ts` checks it, from the extension's `guardAddresses(plugin)`.
+
 ## Failed queries in the log
 
 knex writes a failed query's values into its error, and PostgreSQL and MySQL quote the one they

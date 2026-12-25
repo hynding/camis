@@ -29,6 +29,7 @@ namespace App\\Http\\Controllers\\Api;
 use App\\Http\\Controllers\\Controller;
 use App\\Models\\UpRole;
 use App\\Models\\User;
+use App\\Support\\CamisAccountAddresses;
 use App\\Support\\StrapiAccountStamps;
 use App\\Support\\StrapiRows;
 use Firebase\\JWT\\JWT;
@@ -52,7 +53,11 @@ class AuthController extends Controller
     {
         $data = $request->validate([
             'username' => ['required', 'string', 'min:3'],
-            'email' => ['required', 'email'],
+            'email' => ['required', function (string $attribute, mixed $value, \\Closure $fail): void {
+                if (CamisAccountAddresses::stored($value) === null) {
+                    $fail(CamisAccountAddresses::MESSAGE);
+                }
+            }],
             'password' => ['required', 'string', 'min:6'],
         ]);
         $username = $data['username'];

@@ -28,7 +28,7 @@ class AccountAddressesTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const QUOTED = '"a b"@[127.0.0.1]';
+    private const QUOTED = '"a.b"@[127.0.0.1]';
 
     private const KELVIN = "\u{212A}ate@example.test";
 

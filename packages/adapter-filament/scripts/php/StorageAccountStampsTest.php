@@ -89,6 +89,15 @@ class StorageAccountStampsTest extends TestCase
         return (string) $this->postJson('/api/auth/local', ['identifier' => 'ada', 'password' => self::PASSWORD])->assertOk()->json('jwt');
     }
 
+    public function test_registration_refuses_an_address_strapi_would(): void
+    {
+        foreach (['"ada"@[127.0.0.1]', 'root@localhost', "\u{212A}ate@example.test"] as $address) {
+            $answer = $this->postJson('/api/auth/local/register', ['username' => 'mallory', 'email' => $address, 'password' => 'secret1']);
+            self::assertStringContainsString('email must be a valid email', (string) $answer->getContent());
+        }
+        self::assertSame(1, User::query()->count());
+    }
+
     public function test_a_strapi_without_the_stamps_table_is_served_as_before(): void
     {
         self::assertSame(200, $this->answered($this->signIn()));
