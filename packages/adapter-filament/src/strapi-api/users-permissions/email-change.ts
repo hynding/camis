@@ -120,7 +120,10 @@ export const accountCredentials = (emailChange: boolean): string =>
             StrapiSessions::end($user);
 `,
         ],
-        [WATCHED, `${WATCHED}        CamisEmailChanges::guard();\n`],
+        [
+          WATCHED,
+          `${WATCHED}        \\App\\Models\\EmailChange::saving(static fn () => CamisEmailChanges::refuseWrite());\n`,
+        ],
       ])
     : emitStrapiAccountCredentials();
 

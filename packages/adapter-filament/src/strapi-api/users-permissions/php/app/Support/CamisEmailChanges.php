@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Support;
 
-use App\Models\EmailChange;
 use App\Models\User;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Query\Builder;
@@ -36,7 +35,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
  * account's row, as that change does.
  *
  * The rows are written here alone, past the EmailChange model: one that named another account its
- * owner would change that account's address, so the model writes none (guard()), whoever asks. The
+ * owner would change that account's address, so the model writes none (refuseWrite()), whoever asks. The
  * account's own deletion takes them by their key.
  */
 final class CamisEmailChanges
@@ -57,12 +56,10 @@ final class CamisEmailChanges
     /** The rows one ask clears away. */
     private const SWEPT = 100;
 
-    /** Refuses every write of the model's: an API token's, an administrator's, a hook's. */
-    public static function guard(): void
+    /** Refuses a write by the model: an API token's, an administrator's, a hook's. */
+    public static function refuseWrite(): never
     {
-        EmailChange::saving(static function (): never {
-            throw new StrapiError(403, 'ForbiddenError', 'A change of address is written by the server alone');
-        });
+        throw new StrapiError(403, 'ForbiddenError', 'A change of address is written by the server alone');
     }
 
     /** Deletes the account's waiting change, in the caller's transaction. */
