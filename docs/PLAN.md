@@ -5031,7 +5031,7 @@ test; what is not fixed is reported as a gap or left to its own issue.
   middleware could not be verified against a booted Strapi here. Phase 115 applies them.
 - **Create-only fields (100.4).** `writable: "create"`: the Strapi API style and Express refuse it
   in an update (`Invalid key`), the Laravel API style takes it on create alone, the admin form
-  disables it on edit; Strapi and the Filament MCP update tool report `createOnlyField`. Field
+  disables it on edit; Strapi (until Phase 116) and the Filament MCP update tool report `createOnlyField`. Field
   rules on Filament stay the `fieldRule` gap: a create-only field does not cover role-dependent
   access. Express now refuses a server-owned key as well.
 - **Per-target protected folders (100.5).** `targets[].protected` replaces the project's folder for
@@ -5181,6 +5181,44 @@ that Filament applies the relations in the same order.
 
 Exit: unit tests and goldens in `adapter-strapi`; the runtime tests on all three databases; the
 on-delete smoke in the `strapi-enforcement-boot` workflow; `OnDeleteTest` on all three databases.
+
+---
+
+## Phase 116 — modelling gaps and protected files (#156, #160) (`ir-schema`, `ir-core`, `strapi-schema`, `adapter-kernel`, `adapter-strapi`, `adapter-filament`, `adapter-express`, `cli`)
+
+Gaps found while building an app on camis: what the IR states that a target let through without a
+gap, and what a project's protected file dropped without a word.
+
+- **Protected files on Strapi (#156).** `GenerateOptions.protectedPaths` (the CLI lists the folder)
+  tells the adapter which files a project replaces. What camis registers in a replaced file is
+  registered by `src/api/camis-safeguards/index.ts`: Strapi's register of an API module runs
+  whatever `src/index.ts`, `config/` and the plugins' extensions hold, after the plugins and before
+  the database, the routes and the global middlewares are set up. The runtime
+  (`adapter-strapi/src/runtime/registrations.ts`) leaves alone what the copy already does. Where a
+  file enforces by what it is (a controller, a rules file, a middleware), nothing can stand in for
+  it: `protectedRegistration`, an error located at the file, unless the target's
+  `keptRegistrations` names it.
+- **Read-only fields on Strapi (#160).** `runtime/read-only.ts` extends the Content Manager's
+  document-manager service, which its forms, single types, clones and MCP tools write through: the
+  form sends every attribute, so a value equal to the stored one is left out and another refused.
+  Its content-types service answers with `editable: false` for a server-owned field. The document
+  service is not guarded, a project's own code being what writes such a field.
+- **Trimmed text (#160).** `trim: true` is a property of a text field, not a Ring 1 expression.
+  `TRIM_VECTORS` and `trimmedText` (`adapter-kernel`) define it; the generated TypeScript projects
+  run that source and the Laravel app `app/Casts/TrimmedText.php`, compared over every code point.
+  On Strapi a document service middleware trims before the validator, the controllers trim the body
+  first so that a grant's condition reads what will be stored, and the admin form's model leaves out
+  the checks that must not run on the text as typed.
+- **Patterns (#160).** The IR's pattern is JavaScript's, read with the `u` flag where it names a
+  character beyond U+FFFF or a Unicode property (`patternOf`).
+  `strapi-schema/src/patterns.ts` writes one naming astral characters or properties without the
+  flag (regexpu-core); `adapter-filament/src/patterns.ts` writes its shorthands for PCRE.
+- **Plurals and the builtin user (#160).** `routablePlural` gives each target the same path;
+  `adapter-kernel/src/builtin-user.ts` reports each field and rule a target's own users lack.
+
+Exit: unit tests per package; the trimming and pattern vectors in JavaScript and PHP; the
+safeguards smoke in the `strapi-enforcement-boot` workflow (a booted project protecting a copy of
+each file camis registers something in).
 
 ---
 

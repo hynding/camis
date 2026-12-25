@@ -12,14 +12,14 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - IR `writable: false` on a content type's own scalar field: the server alone writes it. Strapi
   gets a non-writable attribute; the Strapi API style refuses it in a body with 400
   `Invalid key <field>`; the Laravel API style leaves it out of the input; the admin form shows it
-  disabled; Express refuses it in any write with 400 `Invalid key <column>` (#100). Strapi's
-  Content Manager reports `serverOwnedField`.
+  disabled; Express refuses it in any write with 400 `Invalid key <column>` (#100). On Strapi
+  the Content Manager is held to it too (#160, under Changed).
 - IR `writable: "create"` on a content type's own scalar field: a client gives it when the entry is
   created and never changes it (#100). The Strapi API style and Express refuse it in an update with
   400 `Invalid key`; the Laravel API style takes it on create alone; the admin form takes it on
-  create (required there when the field is) and shows it disabled on edit. A field keying an upsert cannot be create-only. Strapi (its
-  update and Content Manager take a new value) and the Filament MCP server's update tool report
-  `createOnlyField`.
+  create (required there when the field is) and shows it disabled on edit. A field keying an upsert cannot be create-only. The
+  Filament MCP server's update tool reports `createOnlyField`; Strapi is held to it (#160, under
+  Changed).
 - IR `onDelete` on a content type's own manyToOne or oneToOne relation: `restrict` refuses deleting
   the linked entry while a row links to it (409, nothing deleted), `cascade` deletes the linking
   rows with it, `setNull` empties their link (an optional relation only); unset keeps each target's
@@ -116,8 +116,56 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - The Strapi and Filament targets report `unreadableRelationWrite` for each relation a role writes
   to a type it cannot read, whatever the type: Strapi's sanitizer drops such a relation from the
   write (#100).
+- IR `trim: true` on a `string`, `text`, `email` or `uid` field, a component's included: white
+  space and the characters that show as nothing (no-break, zero-width and other Unicode spaces,
+  soft hyphens, byte order marks: the 65 code points Laravel's `Str::trim` takes off) come off the
+  value's ends before it is checked and stored, and a value holding nothing else is no value (null,
+  refused where the field is required) (#160). Strapi trims every write through its document
+  service (the content API, the Content Manager, the project's own code), Filament in the admin
+  form, the API's validator and the model's cast (`app/Casts/TrimmedText.php`), Express in the
+  body. Strapi's admin form no longer checks such a text's pattern and maximum length in the
+  browser, on the text as typed, and shows the server's answer instead; it still checks an e-mail
+  address there (`trimForm`, a downgrade). One set of vectors (`TRIM_VECTORS`) holds the targets to
+  the same characters. The builtin user's fields cannot be trimmed so (`builtinUserRule`).
+- `keptRegistrations` on a Strapi target in `camis.config.json`: the protected files that do
+  themselves what the generated file they replace does (#156, under Changed).
 
 ### Changed
+
+- **What a protected file replaced is no longer dropped on the Strapi target (#156).** A protected
+  copy of `src/index.ts`, `config/middlewares.ts`, `config/server.ts` or the users-permissions or
+  i18n extension replaced the generated file whole, and with it the roles' seeding, the endpoints'
+  guards, the scheduled tasks, relations' inverses on the user, `DELETE /api/users/me` and
+  `onDelete`, without a word. camis now registers what the copy may have dropped in
+  `src/api/camis-safeguards/index.ts`, an API module Strapi always runs; a copy that kept the
+  generated lines has each run once. A protected copy of a file that itself enforces (under
+  `src/permissions/`, `src/on-delete/` or `src/safeguards/`, an enforced controller, the endpoint
+  guards' middlewares, the upload extension) cannot be made up for: it fails the build with a
+  `protectedRegistration` error naming the file. **Upgrading:** remove such a copy, or, where it
+  does all the generated file does, name it in the target's `keptRegistrations`. A project that
+  protects none of these files is generated as before.
+- **Strapi's Content Manager is held to a field stated as `writable: false` or `"create"`**
+  (#160): a create, update or clone that would change it is refused with 400 `ValidationError` at
+  the field, and the form shows a server-owned one as not editable; the content API's update
+  refuses a create-only one with 400 `Invalid key`, as the Strapi API style does. The project's own
+  code writes both as before. `serverOwnedField` and `createOnlyField` stay downgrades there for
+  what goes round it (restoring a version from content history, a data transfer).
+- A pattern matches the same text on every target (#160). The Filament admin form ran it without
+  PHP's `u` flag, byte by byte, so `^[äöü]+$` refused or let through the wrong text; the form and the API now
+  run one PCRE reading what JavaScript reads (`\d`, `\w`, `\s`, `\b` and `.` as JavaScript's, so
+  `\d` no longer matches an Arabic digit). Strapi compiles a pattern without JavaScript's `u` flag,
+  so one naming a character beyond U+FFFF, or a Unicode property (`\p{L}`), answered 500 or matched
+  the wrong text: it is written out for Strapi. A pattern naming half of a surrogate pair, which
+  PCRE cannot, is a `patternSurrogate` error on Filament.
+- A content type's plural that no path can hold as stated (a space, an accent, punctuation) is
+  written in kebab-case, the same on every target (`Field Devices` is served at
+  `/api/field-devices`) (#160); Strapi refused to start on it. One nothing can be derived from is
+  the IR error `invalid_plural_name`, naming the content type.
+- A field the IR puts on the builtin user that a target's own users do not hold is a
+  `builtinUserField` gap naming it (an error for a relation another type's side names, which kept
+  Strapi from starting), and a rule stated there that the target does not apply a `builtinUserRule`
+  one; both were dropped without a word (#160). The Filament app's Content-Type Builder no longer
+  lists such a field.
 
 - The Strapi target applies a relation's `restrict` and `cascade` instead of reporting an error
   gap, so a project stating them builds for Strapi and both targets answer alike (#155). The
