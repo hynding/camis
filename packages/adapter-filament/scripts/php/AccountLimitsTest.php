@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\CamisAccountLimits;
 use App\Support\StrapiUsers;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -62,6 +63,26 @@ class AccountLimitsTest extends TestCase
         $this->signIn('ada@example.test', 'secret1')->assertOk();
         $this->travel(61)->minutes();
         $this->signIn('ada', 'secret1')->assertOk();
+    }
+
+    /** Names MySQL's collation takes for "strasse", or "strasse@example.test", and folding does not. */
+    private const COUNTED_APART = ["str\u{200b}asse", "str\u{ad}asse", "str\u{1}asse", "stra\u{df}e", "strasse\u{200b}@example.test"];
+
+    public function test_a_name_counted_apart_from_the_account_it_finds_finds_none(): void
+    {
+        $user = StrapiUsers::add(['username' => 'strasse', 'email' => 'strasse@example.test', 'password' => Hash::make('secret1'), 'confirmed' => true]);
+        foreach (self::COUNTED_APART as $name) {
+            self::assertSame($user, CamisAccountLimits::reached($user, $name), 'no limit, no difference');
+        }
+        config(['camis.sign_in_per_account_per_hour' => 3]);
+        foreach (self::COUNTED_APART as $name) {
+            self::assertNull(CamisAccountLimits::reached($user, $name));
+            $this->signIn($name, 'secret1')->assertStatus(400)->assertJsonPath('error.message', 'Invalid identifier or password');
+        }
+        foreach (['Strasse', 'STRASSE@example.test', "\u{ff53}trasse", 'strasse  ', "strasse\0"] as $name) {
+            self::assertSame($user, CamisAccountLimits::reached($user, $name));
+        }
+        self::assertNull(CamisAccountLimits::reached(null, 'strasse'));
     }
 
     public function test_a_turn_the_limit_a_minute_refused_is_none_of_the_hours(): void

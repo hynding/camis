@@ -109,6 +109,51 @@ class StorageAccountStampsTest extends TestCase
         $from(4, 'ada@example.test')->assertOk();
     }
 
+    public function test_a_name_counted_apart_from_the_account_it_finds_finds_none(): void
+    {
+        config(['camis.sign_in_per_account_per_hour' => 2]);
+        // As MySQL's collation finds "ada" by it: the name stored is another than the one given.
+        User::retrieved(function (User $user): void {
+            $user->setRawAttributes(['username' => "ad\u{200b}a"] + $user->getAttributes(), true);
+        });
+        $this->postJson('/api/auth/local', ['identifier' => 'ada', 'password' => self::PASSWORD])->assertStatus(400);
+        config(['camis.sign_in_per_account_per_hour' => 0]);
+        $this->postJson('/api/auth/local', ['identifier' => 'ada', 'password' => self::PASSWORD])->assertOk();
+    }
+
+    /** @return list<string> */
+    private static function queries(\Closure $work): array
+    {
+        $queries = [];
+        DB::listen(function ($query) use (&$queries): void {
+            $queries[] = $query->sql;
+        });
+        $work();
+
+        return $queries;
+    }
+
+    public function test_a_request_asks_for_the_stamp_and_not_for_the_schema(): void
+    {
+        self::stamps('current');
+        $token = self::token(['stamp' => 'current']);
+        $queries = self::queries(fn () => self::assertSame(200, $this->answered($token)));
+        self::assertCount(1, preg_grep('/camis_account_stamps/', $queries));
+        self::assertSame([], array_values(preg_grep('/sqlite_master|information_schema|pg_class|pg_catalog/', $queries)));
+    }
+
+    /** A transaction that began before sees that the account's row was written, and fails, on PostgreSQL. */
+    public function test_a_sign_in_writes_the_accounts_row_as_it_holds_it(): void
+    {
+        self::stamps('current');
+        $queries = self::queries(fn () => $this->signIn());
+        $written = preg_grep('/^update .up_users. set .id. = /', $queries);
+        self::assertCount(in_array(DB::connection()->getDriverName(), ['sqlite', 'pgsql'], true) ? 1 : 0, $written);
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            self::assertCount(1, preg_grep('/^SET TRANSACTION ISOLATION LEVEL READ COMMITTED$/', $queries));
+        }
+    }
+
     public function test_a_strapi_without_the_stamps_table_is_served_as_before(): void
     {
         self::assertSame(200, $this->answered($this->signIn()));

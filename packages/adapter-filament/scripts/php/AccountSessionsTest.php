@@ -340,6 +340,161 @@ class AccountSessionsTest extends TestCase
         $this->signIn()->assertOk();
     }
 
+    /** Runs $work once, as the $nth account of what follows is read. */
+    private static function asAccountIsRead(int $nth, \Closure $work): void
+    {
+        User::retrieved(function () use (&$nth, $work): void {
+            if (--$nth === 0) {
+                $work();
+            }
+        });
+    }
+
+    /**
+     * What a session asks for its own account, each once the session has been taken: the change of
+     * the password that ends it commits before the write.
+     *
+     * @return array<string, array{\Closure(self, User): TestResponse, int}>
+     */
+    public static function writesOfOnesOwn(): array
+    {
+        $edit = fn (array $body): \Closure => fn (self $test, User $user) => $test->putJson("/api/users/{$user->id}", $body);
+
+        return [
+            'an edit of the password' => [$edit(['password' => 'the intruders']), 2],
+            'an edit of the address' => [$edit(['email' => 'intruder@example.test']), 2],
+            'an edit of neither' => [$edit(['username' => 'intruder', 'blocked' => true]), 2],
+            'its deletion by id' => [fn (self $test, User $user) => $test->deleteJson("/api/users/{$user->id}"), 2],
+            'its deletion' => [fn (self $test) => $test->deleteJson('/api/users/me'), 1],
+        ];
+    }
+
+    #[DataProvider('writesOfOnesOwn')]
+    public function test_a_request_whose_session_ended_writes_nothing_of_its_account(\Closure $write, int $reads): void
+    {
+        config(['camis.users_permissions.account_deletion.require_password' => false]);
+        $user = $this->register();
+        foreach (['user.read', 'user.update', 'user.delete'] as $permission) {
+            \Spatie\Permission\Models\Permission::findOrCreate($permission);
+            $user->givePermissionTo($permission);
+        }
+        $jwt = (string) $this->signIn()->json('jwt');
+        $this->freshRequest();
+        $this->withToken($jwt);
+        self::asAccountIsRead($reads, fn () => self::changedElsewhere());
+
+        $write($this, $user)->assertStatus(401);
+
+        self::assertSame(['ada@example.test', false], [self::account()->email, (bool) self::account()->blocked]);
+        $this->signIn('ada', self::NEW)->assertOk();
+    }
+
+    public function test_a_session_goes_on_writing_its_own_account_until_it_ends(): void
+    {
+        $user = $this->administrator();
+        $jwt = (string) $this->signIn('root')->json('jwt');
+        $this->withToken($jwt)->putJson("/api/users/{$user->id}", ['username' => 'rooted'])->assertOk();
+        $this->freshRequest();
+        $this->withToken($jwt)->putJson("/api/users/{$user->id}", ['password' => self::NEW])->assertOk();
+        $this->freshRequest();
+        $this->withToken($jwt)->putJson("/api/users/{$user->id}", ['password' => 'again'])->assertStatus(401);
+    }
+
+    private function confirmOverGraphql(string $code): TestResponse
+    {
+        $this->freshRequest();
+
+        return $this->postJson('/graphql', ['query' => "mutation { emailConfirmation(confirmation: \"{$code}\") { jwt user { username } } }"]);
+    }
+
+    public function test_a_confirmation_over_graphql_signs_in_whoever_held_the_code_once(): void
+    {
+        $user = $this->register();
+        $user->forceFill(['confirmed' => false, 'confirmation_token' => 'a-code'])->save();
+        self::assertTrue($this->accepted((string) $this->confirmOverGraphql('a-code')->json('data.emailConfirmation.jwt')));
+        self::assertTrue((bool) self::account()->confirmed);
+        self::assertNull($this->confirmOverGraphql('a-code')->json('data.emailConfirmation.jwt'));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function confirmations(): iterable
+    {
+        yield 'as the code is read' => ['retrieved'];
+        yield 'once it is written' => ['committed'];
+    }
+
+    #[DataProvider('confirmations')]
+    public function test_a_confirmation_over_graphql_leaves_no_session_a_change_did_not_end(string $when): void
+    {
+        $user = $this->register();
+        $this->signIn();
+        $user->forceFill(['confirmed' => false, 'confirmation_token' => 'a-code'])->save();
+        $before = $user->tokens()->count();
+        $pending = true;
+        $change = function () use (&$pending): void {
+            if ($pending) {
+                $pending = false;
+                self::account()->forceFill(['email' => 'moved@example.test'])->save();
+            }
+        };
+        if ($when === 'retrieved') {
+            self::asAccountIsRead(1, $change);
+        } else {
+            // Another request finds the row free once the outermost transaction of the write is over.
+            $level = DB::transactionLevel();
+            \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionCommitted::class, function ($event) use ($level, $change, $user): void {
+                if ($event->connection->transactionLevel() <= $level && (bool) DB::table('users')->where('id', $user->id)->value('confirmed')) {
+                    $change();
+                }
+            });
+        }
+
+        $jwt = $this->confirmOverGraphql('a-code')->json('data.emailConfirmation.jwt');
+
+        self::assertFalse($pending);
+        self::assertGreaterThan(0, $before);
+        self::assertSame(0, self::account()->tokens()->count());
+        self::assertTrue($jwt === null || ! $this->accepted($jwt));
+    }
+
+    public function test_a_save_outside_a_transaction_ends_the_sessions_before_it_is_seen(): void
+    {
+        $user = $this->register();
+        $this->signIn()->assertOk();
+        $user->forceFill(['reset_password_token' => 'a-code'])->save();
+        $left = null;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$left, $user): void {
+            if ($left === null && preg_match('/^update .users. set .password. = /', $sql) === 1) {
+                $left = [];
+                $left = [$user->tokens()->count(), DB::table('users')->where('id', $user->id)->value('reset_password_token')];
+            }
+        });
+
+        self::changedElsewhere();
+
+        self::assertSame([0, null], $left);
+    }
+
+    public function test_a_save_outside_a_transaction_ends_what_was_issued_until_it_was_seen(): void
+    {
+        $user = $this->register();
+        $pending = true;
+        // After the listener of camis's own, and so between what it ends and the write.
+        User::updating(function (User $saved) use (&$pending, $user): void {
+            if ($pending && $saved->isDirty('password')) {
+                $pending = false;
+                $user->createToken('issued on the old password');
+                DB::table('users')->where('id', $user->id)->update(['reset_password_token' => 'a-code']);
+            }
+        });
+
+        self::changedElsewhere();
+
+        self::assertFalse($pending);
+        self::assertSame(0, $user->tokens()->count());
+        self::assertNull(self::account()->reset_password_token);
+    }
+
     public function test_a_deleted_account_leaves_no_token(): void
     {
         $user = $this->register();

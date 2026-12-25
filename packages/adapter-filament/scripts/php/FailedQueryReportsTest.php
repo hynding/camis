@@ -108,6 +108,13 @@ class FailedQueryReportsTest extends TestCase
         }
     }
 
+    public function test_a_number_written_into_a_statement_is_left_out_of_it(): void
+    {
+        report(self::failing(fn () => DB::select('select 4111111111111111, 1.5e3 from users u1 where u1.no_such_column = ? and u1.id in (77,-88)', [5])));
+        self::assertStringContainsString('select ?, ? from users u1 where u1.no_such_column = ? and u1.id in (?,-?)', $this->logged());
+        self::assertStringNotContainsString('4111', $this->logged());
+    }
+
     public function test_a_database_that_cannot_be_reached_is_still_named(): void
     {
         config(['database.connections.unreachable' => ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => 7499, 'database' => 'camis', 'username' => 'camis', 'password' => 'camis', 'options' => [\PDO::ATTR_TIMEOUT => 1]]]);
