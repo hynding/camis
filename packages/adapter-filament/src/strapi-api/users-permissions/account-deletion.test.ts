@@ -98,9 +98,9 @@ describe("StrapiAccounts", () => {
     const php = emitStrapiAccounts();
     const order = [
       "DB::transaction(",
+      "StrapiAccountCredentials::lock($user->getKey());",
       "StrapiOwnedRows::TYPES",
-      "DB::table('strapi_sessions')",
-      "$user->tokens()->delete();",
+      "StrapiSessions::end($user);",
       "$user->delete();",
     ].map((part) => php.indexOf(part));
     expect(order.every((at) => at !== -1)).toBe(true);

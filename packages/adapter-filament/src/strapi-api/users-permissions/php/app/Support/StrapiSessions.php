@@ -18,6 +18,9 @@ use Symfony\Component\HttpFoundation\Cookie;
  * A session's refresh token is its id and a secret, of which only a hash is kept. Rotating it
  * opens a successor and moves the access tokens the session issued onto it, so ending a session
  * revokes them at once rather than at their expiry, as Strapi's stateless tokens would be.
+ *
+ * A token is issued only while the account's row still holds the credentials it was read with
+ * (StrapiAccountCredentials), so no sign-in outlives a change of them that it raced.
  */
 final class StrapiSessions
 {
@@ -79,18 +82,29 @@ final class StrapiSessions
         return self::body(self::open($user, (string) Str::uuid(), self::metadata($request))) + $wire;
     }
 
-    /** After a password change or reset every session ends, and one starts on a new device. */
+    /** After a password change or reset, which ended every session: one starts on a new device. */
     public static function reissue(User $user): array
     {
         $wire = ['user' => StrapiUsers::wire($user)];
         if (! self::refreshMode()) {
-            $user->tokens()->where('name', self::LEGACY)->delete();
-
             return ['jwt' => self::lasting($user)] + $wire;
         }
-        self::invalidate($user);
 
         return self::body(self::open($user, (string) Str::uuid(), null)) + $wire;
+    }
+
+    /**
+     * Ends every session of the account and revokes every token it has, of either mode. A change of
+     * its password or address does so by itself; a hook calls this for any other reason to.
+     */
+    public static function end(User $user): void
+    {
+        DB::transaction(static function () use ($user): void {
+            StrapiAccountCredentials::lock($user->getKey());
+            DB::table(self::TABLE)->where('user_id', $user->getKey())->delete();
+            Sanctum::$personalAccessTokenModel::query()
+                ->where('tokenable_type', $user->getMorphClass())->where('tokenable_id', $user->getKey())->delete();
+        });
     }
 
     /** The refresh token a request presents: its cookie first, then its body. */
@@ -136,21 +150,21 @@ final class StrapiSessions
         }
         $sessionId = bin2hex(random_bytes(16));
         $secret = bin2hex(random_bytes(32));
-        $rotated = DB::transaction(function () use ($current, $sessionId, $secret): bool {
+
+        return DB::transaction(function () use ($current, $user, $sessionId, $secret): ?array {
+            // The account's row first, as whatever ends its sessions takes it: the successor is
+            // then either ended with them, or finds its parent gone.
+            StrapiAccountCredentials::lock($current->user_id);
             $claimed = DB::table(self::TABLE)->where('session_id', $current->session_id)->where('status', 'active')
                 ->update(['status' => 'rotated', 'child_id' => $sessionId]);
             if ($claimed !== 1) {
-                return false;
+                return null;
             }
             self::insert($current->user_id, $sessionId, $secret, $current->device_id, $current->metadata, $current->absolute_expires_at);
             self::tokens([$current->session_id])->update(['name' => self::PREFIX.$sessionId]);
 
-            return true;
+            return ['jwt' => self::accessToken($user, $sessionId), 'refreshToken' => $sessionId.'.'.$secret, 'expiresAt' => (string) $current->absolute_expires_at];
         });
-
-        return $rotated
-            ? ['jwt' => self::accessToken($user, $sessionId), 'refreshToken' => $sessionId.'.'.$secret, 'expiresAt' => (string) $current->absolute_expires_at]
-            : null;
     }
 
     /** The session a usable refresh token names. */
@@ -186,7 +200,7 @@ final class StrapiSessions
         if (! $session->exists()) {
             return false;
         }
-        self::end($session);
+        self::close($session);
 
         return true;
     }
@@ -203,7 +217,7 @@ final class StrapiSessions
     /** Ends every session of $user, or every one on a device. */
     public static function invalidate(User $user, ?string $deviceId = null): void
     {
-        self::end(DB::table(self::TABLE)->where('user_id', $user->getKey())
+        self::close(DB::table(self::TABLE)->where('user_id', $user->getKey())
             ->when($deviceId !== null, fn (Builder $q) => $q->where('device_id', $deviceId)));
     }
 
@@ -280,7 +294,15 @@ final class StrapiSessions
     {
         $lifespan = (int) config('camis.users_permissions.jwt_lifespan', 2592000);
 
-        return $user->createToken(self::LEGACY, ['*'], $lifespan > 0 ? now()->addSeconds($lifespan) : null)->plainTextToken;
+        return self::whileHeld($user, fn (): string => $user->createToken(self::LEGACY, ['*'], $lifespan > 0 ? now()->addSeconds($lifespan) : null)->plainTextToken);
+    }
+
+    /** What $issue issues, refused as a wrong password is once the account's credentials have changed. */
+    private static function whileHeld(User $user, \Closure $issue): mixed
+    {
+        $issued = StrapiAccountCredentials::whileHeld($user, $issue);
+
+        return $issued === false ? throw StrapiError::validation('Invalid identifier or password') : $issued;
     }
 
     /** @return array{jwt: string, refreshToken: string, expiresAt: string} */
@@ -290,9 +312,12 @@ final class StrapiSessions
         $sessionId = bin2hex(random_bytes(16));
         $secret = bin2hex(random_bytes(32));
         $absolute = self::stamp(CarbonImmutable::now()->addSeconds(self::lifespan('max_refresh_token_lifespan')));
-        self::insert($user->getKey(), $sessionId, $secret, $deviceId, $metadata === null ? null : json_encode($metadata), $absolute);
 
-        return ['jwt' => self::accessToken($user, $sessionId), 'refreshToken' => $sessionId.'.'.$secret, 'expiresAt' => $absolute];
+        return self::whileHeld($user, function () use ($user, $deviceId, $metadata, $sessionId, $secret, $absolute): array {
+            self::insert($user->getKey(), $sessionId, $secret, $deviceId, $metadata === null ? null : json_encode($metadata), $absolute);
+
+            return ['jwt' => self::accessToken($user, $sessionId), 'refreshToken' => $sessionId.'.'.$secret, 'expiresAt' => $absolute];
+        });
     }
 
     private static function insert(mixed $userId, string $sessionId, string $secret, ?string $deviceId, ?string $metadata, string $absolute): void
@@ -334,7 +359,7 @@ final class StrapiSessions
     }
 
     /** Ends sessions and the access tokens they issued. */
-    private static function end(Builder $sessions): void
+    private static function close(Builder $sessions): void
     {
         $ids = (clone $sessions)->pluck('session_id')->all();
         self::tokens($ids)->delete();

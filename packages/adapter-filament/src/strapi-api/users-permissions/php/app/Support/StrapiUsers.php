@@ -131,10 +131,21 @@ final class StrapiUsers
         ]);
     }
 
+    /**
+     * Stores a code to mail to the address $user was read with, unless the account has changed its
+     * address or password since: a code is good only for the account it was asked for.
+     */
+    public static function keepCode(User $user, string $column, string $code): bool
+    {
+        return StrapiAccountCredentials::whileHeld($user, fn (): bool => $user->forceFill([$column => $code])->save());
+    }
+
     public static function sendConfirmation(User $user): void
     {
         $token = bin2hex(random_bytes(20));
-        $user->forceFill(['confirmation_token' => $token])->save();
+        if (! self::keepCode($user, 'confirmation_token', $token)) {
+            return;
+        }
         self::send($user->email, self::emails()['email_confirmation'] ?? [], [
             'URL' => url('/api/auth/email-confirmation'),
             'SERVER_URL' => url('/'),

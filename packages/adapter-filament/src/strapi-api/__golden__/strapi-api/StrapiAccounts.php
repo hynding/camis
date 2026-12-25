@@ -21,11 +21,12 @@ final class StrapiAccounts
     public static function delete(User $user): void
     {
         DB::transaction(function () use ($user): void {
+            // Held first, so that a sign-in either finds no account or its token goes too.
+            StrapiAccountCredentials::lock($user->getKey());
             foreach (StrapiOwnedRows::TYPES as $model => $columns) {
                 self::deleteOwned($model, $columns, $user);
             }
-            DB::table('strapi_sessions')->where('user_id', $user->getKey())->delete();
-            $user->tokens()->delete();
+            StrapiSessions::end($user);
             $user->delete();
         });
     }

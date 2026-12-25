@@ -29,6 +29,9 @@ final class StrapiHashes
      * unverifiable hash is checked against a stand-in, so a wrong name takes as long as a wrong
      * password. A hash of another cost (a Strapi import's bcryptjs 10) takes another time to check,
      * which tells the account apart: once the password is known it is stored at the configured one.
+     *
+     * $owner is left with the hash the password was checked against, or the one that replaced it, so
+     * a caller can tell later whether the account still has it.
      */
     public static function matches(string $password, ?Model $owner, string $account): bool
     {
@@ -42,10 +45,38 @@ final class StrapiHashes
             return false;
         }
         if ($matches && Hash::needsRehash((string) self::fromBcryptjs($stored))) {
-            $owner->forceFill(['password' => Hash::make($password)])->save();
+            return self::store($owner, $stored, Hash::make($password)) || self::changed($owner, $password, $account);
         }
 
         return $matches;
+    }
+
+    /**
+     * Writes $hash over the one it was made from, and nothing over another: a password changed since
+     * is not brought back. By the query builder, since no password changes: no model event says so.
+     */
+    private static function store(Model $owner, string $stored, string $hash): bool
+    {
+        $written = $owner->getConnection()->table($owner->getTable())
+            ->where($owner->getKeyName(), $owner->getKey())->where('password', $stored)->update(['password' => $hash]);
+        if ($written === 1) {
+            $owner->forceFill(['password' => $hash])->syncOriginalAttribute('password');
+        }
+
+        return $written === 1;
+    }
+
+    /** The hash changed while it was checked: whether $password is still the account's, stored again by another request. */
+    private static function changed(Model $owner, string $password, string $account): bool
+    {
+        $now = $owner->getConnection()->table($owner->getTable())->where($owner->getKeyName(), $owner->getKey())->value('password');
+        if (! is_string($now) || self::verify($password, $now, $account, $owner->getKey()) !== true) {
+            return false;
+        }
+        $owner->setRawAttributes(['password' => $now] + $owner->getAttributes());
+        $owner->syncOriginalAttribute('password');
+
+        return true;
     }
 
     /** A hash of a random secret at the configured algorithm and cost, read on every check. */

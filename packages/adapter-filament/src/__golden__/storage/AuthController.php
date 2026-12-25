@@ -8,6 +8,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\UpRole;
 use App\Models\User;
+use App\Support\StrapiAccountStamps;
 use App\Support\StrapiRows;
 use Firebase\JWT\JWT;
 use Illuminate\Http\JsonResponse;
@@ -114,11 +115,14 @@ class AuthController extends Controller
         if (strlen($secret) < 32) {
             throw new \RuntimeException('camis.jwt_secret must be set (>= 32 bytes) — see DEPLOY.md');
         }
+        // Refused as a wrong password is, once the account no longer has the one just checked.
+        $claims = StrapiAccountStamps::claims($user)
+            ?? throw ValidationException::withMessages(['identifier' => 'Invalid identifier or password']);
         $now = time();
 
         return [
             'jwt' => JWT::encode(
-                ['id' => $user->id, 'iat' => $now, 'exp' => $now + 30 * 86400],
+                ['id' => $user->id, 'iat' => $now, 'exp' => $now + 30 * 86400] + $claims,
                 $secret,
                 'HS256',
             ),

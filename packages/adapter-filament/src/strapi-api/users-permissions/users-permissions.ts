@@ -229,6 +229,10 @@ ${
 }
 `;
 
+/** What ends an account's sessions with its password or address, and what a sign-in must still find. */
+export const emitStrapiAccountCredentials = (): string =>
+  runtimePhp(new URL("./php/app/Support/StrapiAccountCredentials.php", import.meta.url));
+
 /** users-permissions' strategy refuses a session whose user was blocked or is unconfirmed. */
 export const emitStrapiActiveUser = (): string =>
   runtimePhp(new URL("./php/app/Http/Middleware/StrapiActiveUser.php", import.meta.url));
@@ -280,6 +284,7 @@ namespace App\\Http\\Controllers\\Api;
 use App\\Http\\Controllers\\Controller;
 use App\\Http\\Serializers\\UserSerializer;
 use App\\Models\\User;${guests ? "\nuse App\\Support\\PublicRole;" : ""}
+use App\\Support\\StrapiAccountCredentials;
 use App\\Support\\StrapiAccounts;${secured ? "\nuse App\\Support\\StrapiApiTokens;" : ""}
 use App\\Support\\StrapiError;
 use App\\Support\\StrapiPopulate;
@@ -397,7 +402,7 @@ ${updateRole}        $changes = array_intersect_key($body, array_flip(['username
         if (isset($body['password'])) {
             $changes['password'] = Hash::make((string) $body['password']);
         }
-        $user->forceFill($changes)->save();${secured ? "\n        if ($role !== false) {\n            $user->syncRoles([$role]);\n        }" : ""}
+        StrapiAccountCredentials::save($user, $changes);${secured ? "\n        if ($role !== false) {\n            $user->syncRoles([$role]);\n        }" : ""}
 
         return response()->json(StrapiUsers::wire($user));
     }

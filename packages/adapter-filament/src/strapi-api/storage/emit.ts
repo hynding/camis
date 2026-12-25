@@ -20,6 +20,7 @@ import { componentMap } from "./component-map";
 import { emitStorageModel, emitStorageUpRoleModel, emitStorageUserModel } from "./model";
 import { ownerLinks } from "./names";
 import {
+  emitStrapiAccountStamps,
   emitStrapiComponentAttributes,
   emitStrapiComponents,
   emitStrapiDateTime,
@@ -157,6 +158,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
     path: "app/Support/StrapiComponentAttributes.php",
     content: emitStrapiComponentAttributes(),
   });
+  files.push({ path: "app/Support/StrapiAccountStamps.php", content: emitStrapiAccountStamps() });
   files.push({ path: "app/Http/Middleware/StrapiJwtGuard.php", content: emitStrapiJwtGuard() });
   files.push({ path: VALIDATOR_PATH, content: emitStrapiValidator() });
 

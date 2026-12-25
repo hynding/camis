@@ -8,6 +8,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Serializers\UserSerializer;
 use App\Models\User;
+use App\Support\StrapiAccountCredentials;
 use App\Support\StrapiAccounts;
 use App\Support\StrapiApiTokens;
 use App\Support\StrapiError;
@@ -142,7 +143,7 @@ final class UserController extends Controller
         if (isset($body['password'])) {
             $changes['password'] = Hash::make((string) $body['password']);
         }
-        $user->forceFill($changes)->save();
+        StrapiAccountCredentials::save($user, $changes);
         if ($role !== false) {
             $user->syncRoles([$role]);
         }

@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\StrapiAccountCredentials;
 use App\Support\StrapiError;
 use App\Support\StrapiProviders;
 use App\Support\StrapiRateLimits;
@@ -159,9 +160,17 @@ class AuthController extends Controller
         if ($body['currentPassword'] === $body['password']) {
             throw StrapiError::validation('Your new password must be different than your current password');
         }
-        $user->forceFill(['password' => Hash::make((string) $body['password'])])->save();
+        $password = Hash::make((string) $body['password']);
+        // Refused if the password was changed while it was checked: this caller proved the old one.
+        $session = StrapiAccountCredentials::whileHeld($user, function () use ($user, $password): array {
+            StrapiAccountCredentials::save($user, ['password' => $password]);
 
-        return response()->json(StrapiSessions::reissue($user));
+            return StrapiSessions::reissue($user);
+        });
+
+        return $session === false
+            ? throw StrapiError::validation('The provided current password is invalid')
+            : response()->json($session);
     }
 
     public function forgotPassword(Request $request): JsonResponse
@@ -180,8 +189,9 @@ class AuthController extends Controller
             }
             $token = bin2hex(random_bytes(64));
             // Saved before sending, so an administrator can still hand out the link if the mail fails.
-            $user->forceFill(['reset_password_token' => $token])->save();
-            StrapiUsers::sendResetPassword($user, $token);
+            if (StrapiUsers::keepCode($user, 'reset_password_token', $token)) {
+                StrapiUsers::sendResetPassword($user, $token);
+            }
         };
         StrapiUsers::hidesAccounts() ? StrapiUsers::later($reset) : $reset();
 
@@ -194,9 +204,17 @@ class AuthController extends Controller
         StrapiUsers::validate($body, ['password' => ['string', 'required', 'maxPassword'], 'passwordConfirmation' => ['string', 'required', 'same:password'], 'code' => ['string', 'required']]);
         $user = User::query()->where('reset_password_token', (string) $body['code'])->first()
             ?? throw StrapiError::validation('Incorrect code provided');
-        $user->forceFill(['reset_password_token' => null, 'password' => Hash::make((string) $body['password'])])->save();
+        $password = Hash::make((string) $body['password']);
+        // The code is taken back with every change of the credentials, so it is good once.
+        $session = StrapiAccountCredentials::whileHeld($user, function () use ($user, $password): array {
+            StrapiAccountCredentials::save($user, ['reset_password_token' => null, 'password' => $password]);
 
-        return response()->json(StrapiSessions::reissue($user));
+            return StrapiSessions::reissue($user);
+        });
+
+        return $session === false
+            ? throw StrapiError::validation('Incorrect code provided')
+            : response()->json($session);
     }
 
     public function emailConfirmation(Request $request): RedirectResponse
@@ -205,7 +223,9 @@ class AuthController extends Controller
         StrapiUsers::validate($query, ['confirmation' => ['string', 'required']]);
         $user = User::query()->where('confirmation_token', (string) $query['confirmation'])->first()
             ?? throw StrapiError::validation('Invalid token');
-        $user->forceFill(['confirmed' => true, 'confirmation_token' => null])->save();
+        if (StrapiAccountCredentials::whileHeld($user, fn (): bool => $user->forceFill(['confirmed' => true, 'confirmation_token' => null])->save()) === false) {
+            throw StrapiError::validation('Invalid token');
+        }
         $redirection = StrapiUsers::advanced()['email_confirmation_redirection'] ?? null;
 
         return redirect()->away(is_string($redirection) && $redirection !== '' ? $redirection : '/');

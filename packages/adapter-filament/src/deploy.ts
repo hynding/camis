@@ -52,7 +52,10 @@ envelope.
 
 Sessions are the JWT Strapi's users-permissions plugin issues, so \`JWT_SECRET\` must hold the
 same HS256 secret as the Strapi instance — a session minted by either app is then accepted by
-both. It must be **at least 32 bytes**: firebase/php-jwt rejects a shorter HMAC key, and because
+both. As on Strapi, a change of an account's password or address ends its sessions: the token carries
+the account's stamp from the Strapi project's \`camis_account_stamps\` table, a change made through
+this app's \`User\` model renews it, and a token of another stamp is refused. The secret must be
+**at least 32 bytes**: firebase/php-jwt rejects a shorter HMAC key, and because
 that failure looks exactly like a bad token, every authenticated request would answer 401 with no
 other clue. Strapi imposes no such minimum, so a secret that works there can still be too short
 here. \`CAMIS_EMAIL_CONFIRMATION\` mirrors Strapi's "Enable email confirmation" advanced
@@ -187,6 +190,18 @@ Re-run \`php artisan config:cache\` after changing them.`;
 const sessionsSection = `
 
 ## Sign-in sessions
+
+A change of an account's password or address (compared without case) ends every session and token
+it has, whoever makes it: the account's owner, a reset, an administrator in the panel or the API,
+the project's own code saving the \`User\` model. No sign-in, refresh or second change that began
+before the change outlives it, and the request that made the change answers with a new session. A
+code mailed before the change is taken back. A hook, or any code of the project's, ends an account's
+sessions for another reason with \`\\App\\Support\\StrapiSessions::end($user)\`.
+
+The \`User\` model's events say when: \`saveQuietly()\`, \`User::query()->update()\` and SQL raise
+none, so end the sessions beside them. \`CamisAuthServiceProvider\` listens for them, so
+\`bootstrap/providers.php\` must list it; the API's and the panel's own changes do not depend on
+that. Every token of the account goes, one the project made with \`createToken()\` too.
 
 Every route that checks a password or a refresh token is throttled, each group of routes in a
 bucket of its own so a flood of one never locks out another. A sign-in, recovery mail or

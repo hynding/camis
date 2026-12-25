@@ -165,7 +165,7 @@ ${
         if (isset($data['email'])) {
             $data['email'] = mb_strtolower((string) $data['email']);
         }
-        $record->forceFill(array_intersect_key($data, array_flip(${ACCOUNT_KEYS})))->save();
+        \\App\\Support\\StrapiAccountCredentials::save($record, array_intersect_key($data, array_flip(${ACCOUNT_KEYS})));
 
         return $record;
     }`,
