@@ -155,7 +155,10 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
 
   files.push({ path: "app/Casts/StrapiDateTime.php", content: emitStrapiDateTime() });
   files.push({ path: "app/Support/StrapiRows.php", content: emitStrapiRows() });
-  files.push({ path: "app/Support/StrapiComponents.php", content: emitStrapiComponents() });
+  files.push({
+    path: "app/Support/StrapiComponents.php",
+    content: emitStrapiComponents(needs.trim),
+  });
   files.push({
     path: "app/Support/StrapiComponentAttributes.php",
     content: emitStrapiComponentAttributes(),

@@ -27,6 +27,7 @@ const scalarLiteral = (s: MappedScalar, indent: number): string => {
     `${sp(indent)}[`,
     `${sp(kv)}'column' => ${phpSingleQuoted(s.column)},`,
     `${sp(kv)}'flatAttribute' => ${phpSingleQuoted(s.flatAttribute)},`,
+    ...(s.trim === true ? [`${sp(kv)}'trim' => true,`] : []),
     `${sp(kv)}'type' => ${phpSingleQuoted(s.type)},`,
     `${sp(indent)}],`,
   ].join("\n");
