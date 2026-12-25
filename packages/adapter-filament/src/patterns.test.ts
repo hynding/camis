@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
-import type { Field } from "@camis/ir-schema";
+import type { Field, IrDocument } from "@camis/ir-schema";
 import { describe, expect, it } from "vitest";
 import { emitField } from "./fields";
-import { pcrePattern } from "./patterns";
+import { patternGaps, pcrePattern } from "./patterns";
 
 const hasPhp = spawnSync("php", ["-v"]).status === 0;
 
@@ -52,6 +52,8 @@ const VALUES = [
   "p{L}",
   "a b",
   "é b",
+  "éb",
+  "bé",
   "a{2",
   "aa",
   "~",
@@ -59,6 +61,16 @@ const VALUES = [
   "-",
   "\u0000",
   "\uffff",
+  "\\c",
+  "c",
+  "\u0001",
+  "\u0011",
+  "\u0008",
+  "8",
+  "11",
+  "aba",
+  "b",
+  "ba",
 ];
 const ASTRAL = ["😀", "😀😀", "😏", "𐐷", "a😀"];
 
@@ -97,6 +109,28 @@ describe.runIf(hasPhp)("a pattern in PHP matches what it matches in JavaScript",
     "^(?<x>a)\\k<x>$",
     "^\\-$",
     "^\\cJ$",
+    // Not followed by a letter, \\c is a backslash and a c, but in a class a digit's control.
+    "^\\c$",
+    "^\\c?$",
+    "^[\\c]$",
+    "^[\\c1]$",
+    "\\bb",
+    "a\\b",
+    // A number no group has is a character's octal code, or the digit itself.
+    "^\\1$",
+    "^\\10$",
+    "^\\8$",
+    "^\\61\\61$",
+    "^[\\1\\8]$",
+    "^(a)(b)\\1$",
+    // A group that took no part matches nothing, wherever it stands.
+    "^(a)?b\\1$",
+    "^\\1(a)$",
+    "^(?<x>a)?b\\k<x>$",
+    "^\\k<x$|^8$",
+    "(?<=^|a)b",
+    "(?<!a{2}|b)c",
+    "(?<=(?:a|b)[^])b",
   ])("%s", (pattern) => {
     expect(phpMatches(pattern, VALUES)).toEqual(
       VALUES.map((value) => new RegExp(pattern).test(value)),
@@ -128,5 +162,46 @@ describe("a pattern as PCRE", () => {
   it("is undefined where it names half of a surrogate pair, which PCRE cannot", () => {
     expect(pcrePattern("^\\ud83d[\\ude00-\\ude4f]$")).toBeUndefined();
     expect(pcrePattern("^[\\ud83d\\ude00]$")).toBeUndefined();
+  });
+
+  const gapsOf = (pattern: string) =>
+    patternGaps({
+      version: 1,
+      contentTypes: [
+        { name: "Item", kind: "collection", fields: [{ type: "string", name: "code", pattern }] },
+      ],
+      components: [{ name: "Part", fields: [{ type: "string", name: "code", pattern }] }],
+    } as IrDocument);
+
+  // Every write of the field would fail on one PHP does not compile.
+  it.each([
+    ["(?<=a+)b", "looks behind for text of no one length"],
+    ["(?<!a|b?)c", "looks behind for text of no one length"],
+    ["(?<=(?:a|bc))d", "looks behind for text of no one length"],
+    ["(a)(?<=\\1)b", "looks behind for text of no one length"],
+    ["(?:x(?<=(a|bc)d))", "looks behind for text of no one length"],
+    ["^a{70000}$", "repeats a part more than 65535 times"],
+    ["^a{70000,}$", "repeats a part more than 65535 times"],
+    ["^(?<größe>a)$", 'names a group "größe"'],
+  ])("is an error naming the field where PCRE does not compile it: %s", (pattern, why) => {
+    expect(pcrePattern(pattern)).toBeUndefined();
+    const gaps = gapsOf(pattern);
+    expect(gaps.map(({ feature, severity, location }) => [feature, severity, location])).toEqual([
+      ["patternSyntax", "error", { contentType: "Item", field: "code" }],
+      ["patternSyntax", "error", { component: "Part", field: "code" }],
+    ]);
+    expect(gaps[0]!.message).toContain(why);
+  });
+
+  it("is no gap where PCRE compiles it, a branch at a time in a lookbehind", () => {
+    for (const pattern of ["(?<=a|bc)d", "(?<=[ab]{2}(?:c|d)$)", "^a{65535}$", "(?<!^(?=a+))b"])
+      expect(gapsOf(pattern)).toEqual([]);
+  });
+
+  it("keeps the error of half a pair, which can be written otherwise", () => {
+    expect(gapsOf("^[\\ud83d]$").map((g) => g.feature)).toEqual([
+      "patternSurrogate",
+      "patternSurrogate",
+    ]);
   });
 });
