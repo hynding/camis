@@ -15,6 +15,8 @@
 # Last, a project with either kind of token: a change of an account's password or address, by
 # whoever makes it, ends every session, and no sign-in, refresh or second change sent around it
 # outlives it (scripts/accounts-smoke.ts).
+# Apart, on each database: updates of one entry sent together with its deletion leave the server
+# answering (scripts/write-race-smoke.ts).
 name: strapi-enforcement-boot
 on:
   workflow_dispatch:
@@ -51,3 +53,46 @@ jobs:
         run: pnpm --filter @camis/adapter-strapi email-change-smoke
       - name: A credential change ends every session, whatever races it (issue #159)
         run: pnpm --filter @camis/adapter-strapi accounts-smoke
+  write-race:
+    # PostgreSQL is where the race ended the process before Strapi 5.59 (issue #165).
+    name: Updates beside a deletion (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mysql, pgsql]
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_DATABASE: camis
+          MYSQL_ROOT_PASSWORD: camis
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: camis
+          POSTGRES_PASSWORD: camis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Configure DB env (${{ matrix.db }})
+        run: |
+          case "${{ matrix.db }}" in
+            mysql) echo "CAMIS_SMOKE_MYSQL_URL=mysql://root:camis@127.0.0.1:3306/camis" >> "$GITHUB_ENV" ;;
+            pgsql) echo "CAMIS_SMOKE_POSTGRES_URL=postgres://postgres:camis@127.0.0.1:5432/camis" >> "$GITHUB_ENV" ;;
+          esac
+      - run: pnpm --filter @camis/adapter-strapi write-race-smoke

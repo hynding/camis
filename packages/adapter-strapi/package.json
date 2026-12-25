@@ -15,7 +15,8 @@
     "on-delete-smoke": "tsx scripts/on-delete-smoke.ts",
     "accounts-smoke": "tsx scripts/accounts-smoke.ts",
     "email-change-smoke": "tsx scripts/email-change-smoke.ts",
-    "safeguards-smoke": "tsx scripts/safeguards-smoke.ts"
+    "safeguards-smoke": "tsx scripts/safeguards-smoke.ts",
+    "write-race-smoke": "tsx scripts/write-race-smoke.ts"
   },
   "dependencies": {
     "@camis/adapter-kernel": "workspace:*",

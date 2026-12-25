@@ -38,6 +38,14 @@ describe("skeletonFiles", () => {
     expect(pkg.dependencies["@strapi/strapi"]).toMatch(/^5\.\d+\.\d+$/);
   });
 
+  // #165: an update beside a deletion of its entry ended the server's process before 5.59.
+  // scripts/write-race-smoke.ts sends them.
+  it("pins a Strapi that survives an update beside a deletion", () => {
+    const pkg = JSON.parse(skeletonFiles("blog").find((f) => f.path === "package.json")!.content);
+    const minor = Number(pkg.dependencies["@strapi/strapi"].split(".")[1]);
+    expect(minor).toBeGreaterThanOrEqual(59);
+  });
+
   it("depends on the color-picker plugin only when a field is a color", () => {
     const deps = (plugins: readonly string[] = []) =>
       JSON.parse(skeletonFiles("blog", { plugins }).find((f) => f.path === "package.json")!.content)
