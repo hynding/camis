@@ -19,17 +19,14 @@ export const skeletonFiles = (
     cron = false,
     plugins = [],
     endpointGuards = {},
-    utils = false,
   }: {
     cron?: boolean;
     plugins?: readonly string[];
     /** The endpoint guards' global middlewares, those the project has. */
     endpointGuards?: EndpointGuardMiddlewares;
-    /** Whether the project's own code imports @strapi/utils. */
-    utils?: boolean;
   } = {},
 ): GeneratedFile[] => [
-  { path: "package.json", content: packageJson(projectName, plugins, utils) },
+  { path: "package.json", content: packageJson(projectName, plugins) },
   { path: "tsconfig.json", content: TSCONFIG_JSON },
   { path: "config/server.ts", content: serverTs(cron) },
   { path: "config/admin.ts", content: ADMIN_TS },

@@ -26,6 +26,7 @@ import {
   endpointGuardMiddlewares,
 } from "./hooks/endpoint-guards";
 import { emitScheduleFiles } from "./hooks/schedules";
+import { ACCOUNTS_DEPLOY, accountFiles } from "./accounts";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
 import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique-index";
@@ -131,7 +132,6 @@ export const strapiAdapter: GenerateAdapter = {
         cron: (doc.schedules ?? []).length > 0,
         plugins: fieldPlugins(doc),
         endpointGuards: endpointGuardMiddlewares(doc),
-        utils: onDelete,
       }),
       ...doc.contentTypes
         .filter((ct) => ct.builtin === undefined)
@@ -145,15 +145,12 @@ export const strapiAdapter: GenerateAdapter = {
           ),
         ),
       ...doc.components.map((c) => componentFile(c, builtinUsers, uids)),
-      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined || onDelete
-        ? [
-            usersPermissionsExtensionFile(
-              userInverses,
-              accountDeletion.owned,
-              onDelete ? { guardsUser: guardsUserRemoval(doc) } : undefined,
-            ),
-          ]
-        : []),
+      usersPermissionsExtensionFile(
+        userInverses,
+        accountDeletion.owned,
+        onDelete ? { guardsUser: guardsUserRemoval(doc) } : undefined,
+      ),
+      ...accountFiles(),
       ...accountDeletion.files,
       ...onDeleteFiles(doc),
       ...(guardsLocaleDeletion(doc) ? [i18nExtensionFile()] : []),
@@ -204,6 +201,7 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitEndpointFiles(doc),
       ...emitEndpointGuardFiles(doc),
       ...emitDeploy([
+        ACCOUNTS_DEPLOY,
         endpointGuardsDeploy(doc),
         ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
         onDeleteDeploy(doc),
