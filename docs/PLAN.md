@@ -5249,11 +5249,13 @@ The interleavings, S the sign-in with the old password and C the change:
 
 **Laravel.** Sanctum tokens and `strapi_sessions` are rows. A sign-in creates its token in a
 transaction that locks the user's row and requires the stored password and address to be those it
-checked. The User model's `updated` event, registered by the generated provider, deletes every
-token and session, whichever code saved the model; the auth endpoints and the API's user update do
-both in one transaction. A sign-in's rehash of an unchanged password writes only over the hash it
-read and is no change. In the Strapi-storage layout the token is Strapi's own JWT, and the app reads
-and renews the same stamps.
+checked. The User model's `updating` and `updated` events, registered by the generated provider,
+delete every token and session, whichever code saved the model (both, since a save outside a
+transaction can be seen between them); the auth endpoints, the API and the panel do both in one
+transaction. SQLite, which has no row locks, takes the database's write lock with the transaction's
+first statement. A sign-in's rehash of an unchanged password writes only over the hash it read and
+is no change. In the Strapi-storage layout the token is Strapi's own JWT, and the app reads and
+renews the same stamps.
 
 **Hooks.** `endSessions(strapi, userId)` from `src/accounts/sessions` on Strapi, and
 `App\Support\StrapiSessions::end($user)` on Laravel, end every session without a change.
@@ -5262,7 +5264,8 @@ and renews the same stamps.
 
 `afterPasswordChange` runs once the password is written, on the built-in User only
 (`password_hook_not_user` otherwise), and gives the hook the fields it names, never the password or
-its hash. The record triggers now run on User too, on both targets: Strapi subscribes to the
+its hash (`hook_field_secret`). It runs in the write's transaction, so one that throws undoes the
+change. The record triggers now run on User too, on both targets: Strapi subscribes to the
 plugin's type, and Laravel observes the host's model. A hook on the User may name `id`, which it
 needs to call `endSessions`. Express runs no hooks (its `hook` gap).
 
@@ -5271,7 +5274,11 @@ needs to call `endSessions`. Express runs no hooks (its `hook` gap).
 knex and Laravel both write a failed statement with its values into the error's message, which is
 logged and, on Strapi, answered to the client by users-permissions' own controllers. Both targets
 now keep the statement with its placeholders and the driver's code, and drop the driver's text,
-which quotes values on PostgreSQL and MySQL.
+which quotes values on PostgreSQL and MySQL. A statement that may hold a value of its own (raw SQL
+with a string, a comment) is withheld but for its first word. The error itself is changed, before
+its first reader: on Strapi by a listener of knex's `query-error`, which runs before the caller is
+given it; on Laravel by a reportable registered as the exception handler resolves, ahead of every
+other. A job's exception in `failed_jobs` is Laravel's own and keeps them (DEPLOY.md).
 
 ### Addresses
 
@@ -5279,7 +5286,13 @@ which quotes values on PostgreSQL and MySQL.
 wherever a user's address is written through the API: printable ASCII, at most 254 characters, a
 dot-atom local part of at most 64, a domain of two or more LDH labels whose last is not a number.
 ASCII is checked before lowercasing, since `K` (U+212A) lowercases to `k`. An account that already
-has another address keeps it and signs in.
+has another address keeps it and signs in, and an update that sends it back unchanged passes.
+
+Strapi checks it around users-permissions' controllers (register, the API's and the Content
+Manager's create and update) and its providers registry; Laravel in its validation, the panel's form
+and `StrapiProviders`. A provider's sign-in looks its account up by address, in lower case and as
+the database's collation compares, so an address that only looks like an account's would sign in as
+it: both targets compare the address found with the provider's themselves.
 
 ### Limits per account
 
@@ -5294,7 +5307,33 @@ They count beside the limits per caller address, by the same variables on both t
   already (3 unless set); Strapi reads it where it is set.
 
 An unknown name or address is counted as a known one is, so a refusal does not tell them apart.
-Strapi counts in its process's memory, as users-permissions' own limit does; Laravel in its cache.
+Names are folded (case, width, accents) before they are counted. A mail over the bound is skipped
+and answered as one sent. Strapi counts in its process's memory, as users-permissions' own limit
+does, at most 100,000 names a limit; Laravel in its cache.
+
+### Left: the generated change of address
+
+An account changes its address through a request that names the current password, a one-time link
+mailed to the new address and a notice to the old. That is a surface of its own on each target (a
+table of pending changes, three routes with their grants, GraphQL and OpenAPI, mail templates and
+their settings, an IR option), and is not part of this phase. What it rests on is: `endSessions`, the
+strict address, the stamp a change must still match, and the limits per account. Until then a
+project writes it as hooks and endpoints.
+
+Tests: `email-address-vectors.ts` in `adapter-kernel`, held to by both targets; in
+`adapter-strapi`, `src/runtime/accounts.test.ts` (each interleaving held still on Strapi's own query
+engine, on SQLite, PostgreSQL and MySQL at read committed and repeatable read),
+`account-hooks.test.ts`, `failed-queries.test.ts`, `addresses.test.ts`, `limits.test.ts`, and
+`scripts/accounts-smoke.ts`, which boots the generated project with either kind of token and sends
+the races, the hooks, a refused insert, the addresses and the limit over HTTP; in
+`adapter-filament/scripts/php`, `AccountSessionsTest`, `FailedQueryReportsTest` and
+`AccountAddressesTest` on the three databases, `AccountHooksTest`, `AccountLimitsTest`,
+`StorageAccountStampsTest`, and `scripts/account-race.mjs` against an app of several workers.
+
+Exit: the unit tests and goldens; the runtime tests on all three databases; the accounts smoke in
+the `strapi-enforcement-boot` workflow; the PHP tests and the races in `adapter-filament-boot`.
+
+---
 
 ## Sequencing rationale (quick reference)
 
