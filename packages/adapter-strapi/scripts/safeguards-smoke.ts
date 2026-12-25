@@ -502,7 +502,7 @@ const localizedFields = async (dir: string, admin: string): Promise<void> => {
 /** An editor who may change a field and not read it learns nothing of it from the answers. */
 const unreadableField = async (dir: string, admin: string): Promise<void> => {
   const { jwt } = await register("prober");
-  const device = await created("field-devices", jwt, { title: "pump" });
+  const device = await created("field-devices", jwt, { title: "pump", serial: "S1" });
   sql(dir, "UPDATE devices SET api_key = 'k-1' WHERE document_id = ?", device.documentId);
   const role = await call("POST", "/admin/roles", admin, { name: "Prober", description: "" });
   const { id } = (role.body as { data: { id: number } }).data;
@@ -513,7 +513,10 @@ const unreadableField = async (dir: string, admin: string): Promise<void> => {
     conditions: [],
   });
   await call("PUT", `/admin/roles/${id}/permissions`, admin, {
-    permissions: [permission("read", ["title"]), permission("update", ["title", "api_key"])],
+    permissions: [
+      permission("read", ["title"]),
+      permission("update", ["title", "api_key", "serial"]),
+    ],
   });
   const invited = await call("POST", "/admin/users", admin, {
     firstname: "Eve",
@@ -530,18 +533,24 @@ const unreadableField = async (dir: string, admin: string): Promise<void> => {
   const path = `${DEVICES}/${device.documentId}`;
   const read = await call("GET", path, token);
   const guesses = [
-    await call("PUT", path, token, { api_key: "k-0" }),
-    await call("PUT", path, token, { api_key: "k-1" }),
+    await call("PUT", path, token, { serial: "S0" }),
+    await call("PUT", path, token, { serial: "S1" }),
   ];
   check(
-    "an editor who may not read the key gets one answer to a wrong guess and a right one (400)",
+    "an editor who may not read the serial gets one answer to a wrong guess and a right one (400)",
     read.status === 200 &&
-      !("api_key" in (entryOf(read) ?? {})) &&
-      guesses.every((r) => invalid(r, "api_key")),
+      !("serial" in (entryOf(read) ?? {})) &&
+      guesses.every((r) => invalid(r, "serial")),
     [read, guesses],
   );
-  const saved = await call("PUT", path, token, { title: "valve" });
-  check("and saves the rest of the form", entryOf(saved)?.title === "valve", saved);
+  // Strapi shows it a non-writable attribute all the same, and its form sends that back.
+  const shown = entryOf(read);
+  const saved = await call("PUT", path, token, { ...shown, title: "valve" });
+  check(
+    "and saves the form they are shown",
+    entryOf(saved)?.title === "valve" && shown?.api_key === "k-1",
+    saved,
+  );
 };
 
 const texts = async (admin: string): Promise<void> => {

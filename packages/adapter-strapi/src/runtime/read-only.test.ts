@@ -36,13 +36,13 @@ type Documents = Record<string, Record<string, Values>>;
  * version is in to findOne and findFirst, whose lookup is by equality.
  */
 const documentService = (documents: Documents) => {
-  const versions = ({ documentId, filters, locale = "en" }: Lookup) =>
+  const versions = ({ documentId, filters, locale }: Lookup) =>
     Object.entries(documents)
       .filter(([id]) => id === (documentId ?? filters?.documentId ?? id))
       .flatMap(([id, held]) =>
         Object.entries(held).map(([at, values]) => ({ documentId: id, locale: at, ...values })),
       )
-      .filter((version) => version.locale === locale);
+      .filter((version) => version.locale === (locale || "en"));
   return {
     findOne: async (lookup: Lookup) => versions(lookup)[0] ?? null,
     findFirst: async (lookup: Lookup) => versions(lookup)[0] ?? null,
@@ -154,7 +154,10 @@ const strapiWith = (
     plugin: () => ({
       service: () => ({
         create: ({ userAbility }: { userAbility: readonly string[] }) => ({
-          cannot: { read: (_entity: null, field: string) => userAbility.includes(field) },
+          cannot: {
+            read: (_entity: null, field?: string) =>
+              userAbility.includes("*") || (field !== undefined && userAbility.includes(field)),
+          },
         }),
       }),
     }),
@@ -254,21 +257,28 @@ describe("the Content Manager's writes of a field the server alone writes", () =
 
   it("answers a value alike, right or wrong, where the editor may not read the field", async () => {
     const { manager, written } = strapiWith(STORED, {}, ["apiKey", "serial"]);
-    for (const apiKey of ["k-1", "k-2", null])
-      await expect(manager.update("d1", DEVICE, { data: { apiKey } })).rejects.toMatchObject(
-        refused("apiKey", SERVER_MESSAGE),
-      );
-    for (const locale of ["en", "fr"])
+    for (const [serial, locale] of [
+      ["S1", "en"],
+      ["S1", "fr"],
+      ["S2", "en"],
+      [null, "en"],
+    ])
       await expect(
-        manager.update("d1", DEVICE, { data: { serial: "S1" }, locale }),
+        manager.update("d1", DEVICE, { data: { serial }, locale }),
       ).rejects.toMatchObject(refused("serial", CREATION_MESSAGE));
-    await expect(manager.clone("d1", { apiKey: "k-1" }, DEVICE)).rejects.toMatchObject(
-      refused("apiKey", SERVER_MESSAGE),
-    );
-    // One they may read is still sent back as it is, and a new entry has nothing to tell of.
-    await manager.update("d1", DEVICE, { data: { name: "a", state: "live" } });
+    // One they may read is sent back as it is, and a new entry has nothing to tell of. Strapi's
+    // form shows a non-writable attribute whatever fields the editor may read, and sends it back.
+    await manager.update("d1", DEVICE, { data: { name: "a", apiKey: "k-1", label: "one" } });
     await manager.create(DEVICE, { data: { serial: "S9", apiKey: null } });
     expect(written.map((w) => w.via)).toEqual(["update", "create"]);
+
+    // One who may read none of the type is shown none of it.
+    const blind = strapiWith(STORED, {}, ["*"]).manager;
+    for (const apiKey of ["k-1", "k-2"]) {
+      const answer = refused("apiKey", SERVER_MESSAGE);
+      await expect(blind.update("d1", DEVICE, { data: { apiKey } })).rejects.toMatchObject(answer);
+      await expect(blind.clone("d1", { apiKey }, DEVICE)).rejects.toMatchObject(answer);
+    }
   });
 
   it("holds the first version in a locale to what the entry's other versions share", async () => {
@@ -396,6 +406,9 @@ describe("a field given when the entry is created", () => {
     await expect(api(DEVICE).update(update({ label: "un", slug: "un" }, "fr"))).resolves.toBe(
       "updated",
     );
+    // No locale is the default one, which the entry may have no version in.
+    const french = strapiWith({ fr: STORED.en }).api(DEVICE);
+    await expect(french.update(update({ label: "un" }))).resolves.toBe("updated");
     await expect(
       api(DEVICE).update(update({ label: "un", serial: "S1" }, "fr")),
     ).rejects.toMatchObject(invalidKey("serial"));

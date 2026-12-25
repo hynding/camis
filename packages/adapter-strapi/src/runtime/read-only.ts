@@ -54,7 +54,15 @@ export interface ReadOnlyStrapi {
   contentTypes: Record<string, { kind?: string; attributes: Record<string, Attribute> }>;
   documents(uid: string): {
     findOne(params: object): Promise<Values | null | undefined>;
-    findFirst(params: object): Promise<Values | null | undefined>;
+    findMany(params: object): Promise<Values[]>;
+  };
+  requestContext: { get(): { state?: { userAbility?: unknown } } | undefined };
+  plugin(name: "content-manager"): {
+    service(name: "permission-checker"): {
+      create(of: { userAbility: unknown; model: string }): {
+        cannot: { read(entity: null, field?: string): boolean };
+      };
+    };
   };
 }
 
@@ -130,6 +138,21 @@ const same = (attribute: Attribute | undefined, a: unknown, b: unknown): boolean
 const without = (data: Values, attributes: readonly string[]): Values =>
   Object.fromEntries(Object.entries(data).filter(([key]) => !attributes.includes(key)));
 
+/** Whether each locale keeps its own of an attribute; Strapi's i18n always has it so for a uid. */
+const isLocalized = (attribute: Attribute | undefined): boolean =>
+  attribute?.type === "uid" || attribute?.pluginOptions?.i18n?.localized === true;
+
+/**
+ * A version of an entry in whichever locale, or of a type's any entry. `locale: "*"` is every
+ * locale to Strapi's findMany, while findFirst and findOne look for a locale of that name.
+ */
+const anyVersion = async (
+  strapi: ReadOnlyStrapi,
+  uid: string,
+  params: object,
+): Promise<Values | undefined> =>
+  (await strapi.documents(uid).findMany({ ...params, locale: "*", limit: 1 }))[0];
+
 const rulesOf = (rules: ReadOnlyRules, uid: string): ReadOnlyFields | undefined =>
   Object.prototype.hasOwnProperty.call(rules, uid) ? rules[uid] : undefined;
 
@@ -144,6 +167,25 @@ export const guardedDocumentManager = <S extends DocumentManager>(
 ): S => {
   const attributeOf = (uid: string, key: string) => strapi.contentTypes[uid]?.attributes[key];
 
+  /**
+   * Whether the editor may not read a field: a value equal to the stored one is then refused as
+   * any other, or the answer would tell which is right. Strapi shows a non-writable attribute to
+   * whoever may read any of the type, so only no such permission hides one the server writes.
+   *
+   * Two things still tell: a permission is asked for the type and not for the entry, so one that a
+   * condition gives on some entries counts for all; and the MCP tools' permissions are not on the
+   * request, so none is asked.
+   */
+  const unreadable = (uid: string, { creation }: ReadOnlyFields): ((key: string) => boolean) => {
+    const userAbility = strapi.requestContext.get()?.state?.userAbility;
+    if (userAbility === undefined) return () => false;
+    const { cannot } = strapi
+      .plugin("content-manager")
+      .service("permission-checker")
+      .create({ userAbility, model: uid });
+    return (key) => (creation.includes(key) ? cannot.read(null, key) : cannot.read(null));
+  };
+
   /** The data without the attributes `held` answers for, each refused if it answers another. */
   const checked = (
     uid: string,
@@ -151,10 +193,12 @@ export const guardedDocumentManager = <S extends DocumentManager>(
     attributes: readonly string[],
     held: (key: string) => unknown,
     why: string,
+    hidden: (key: string) => boolean = () => false,
   ): Values => {
     const sent = attributes.filter((key) => Object.prototype.hasOwnProperty.call(data, key));
     for (const key of sent)
-      if (!same(attributeOf(uid, key), data[key], held(key))) throw refusal(key, why);
+      if (hidden(key) || !same(attributeOf(uid, key), data[key], held(key)))
+        throw refusal(key, why);
     return without(data, sent);
   };
 
@@ -179,28 +223,25 @@ export const guardedDocumentManager = <S extends DocumentManager>(
     const sent = all.filter((key) => Object.prototype.hasOwnProperty.call(data, key));
     if (sent.length === 0) return data;
     const params = { fields: sent, status: "draft" };
+    const hidden = unreadable(uid, fields);
     const stored = await strapi
       .documents(uid)
       .findOne({ ...params, documentId, ...(options.locale ? { locale: options.locale } : {}) });
     if (stored) {
       const read = (key: string): unknown => stored[key];
-      const rest = checked(uid, data, fields.server, read, SERVER_MESSAGE);
-      return checked(uid, rest, fields.creation, read, CREATION_MESSAGE);
+      const rest = checked(uid, data, fields.server, read, SERVER_MESSAGE, hidden);
+      return checked(uid, rest, fields.creation, read, CREATION_MESSAGE, hidden);
     }
     // The entry's first version in this locale: a value each locale keeps is given now, and one
     // they share is the entry's already.
-    const other = await strapi
-      .documents(uid)
-      .findFirst({ ...params, filters: { documentId }, locale: "*" });
+    const other = await anyVersion(strapi, uid, { ...params, filters: { documentId } });
     const shared = (key: string): boolean =>
-      other !== null &&
-      other !== undefined &&
-      attributeOf(uid, key)?.pluginOptions?.i18n?.localized !== true;
+      other !== undefined && !isLocalized(attributeOf(uid, key));
     const read = (key: string): unknown => other?.[key];
-    const rest = checked(uid, data, fields.server.filter(shared), read, SERVER_MESSAGE);
+    const rest = checked(uid, data, fields.server.filter(shared), read, SERVER_MESSAGE, hidden);
     return created(
       uid,
-      checked(uid, rest, fields.creation.filter(shared), read, CREATION_MESSAGE),
+      checked(uid, rest, fields.creation.filter(shared), read, CREATION_MESSAGE, hidden),
       fields.server.filter((key) => !shared(key)),
     );
   };
@@ -281,12 +322,15 @@ export const readOnlyConfiguration = <S extends ConfigurationService>(
 type UpdateAction = (ctx: UpdateContext, next?: unknown) => unknown;
 
 interface UpdateContext {
+  params?: { id?: string };
+  query?: { locale?: unknown };
   request?: { body?: { data?: unknown } };
 }
 
 /**
  * A content API controller whose update refuses a body naming an attribute given only on create,
- * as Strapi refuses a non-writable one. A single type's update that makes its entry is a create.
+ * as Strapi refuses a non-writable one. An update that creates may give one: a single type's that
+ * makes its entry, and the first version of an entry in a locale, of what each locale keeps.
  */
 export const creationOnlyController = (
   strapi: ReadOnlyStrapi,
@@ -296,19 +340,39 @@ export const creationOnlyController = (
 ): object => {
   const { update } = controller;
   if (typeof update !== "function") return controller;
+
+  /** Whether the update gives an entry its first version in the locale asked for. */
+  const startsLocale = async (documentId: unknown, locale: unknown = ""): Promise<boolean> =>
+    typeof locale === "string" &&
+    locale !== "*" &&
+    // No locale is the default one.
+    !(await strapi.documents(uid).findOne({ documentId, locale, fields: ["documentId"] }));
+
+  /** The attributes of the body this update may not give. */
+  const refused = async (ctx: UpdateContext, sent: readonly string[]): Promise<string[]> => {
+    const type = strapi.contentTypes[uid];
+    const id = type?.kind === "singleType" ? undefined : String(ctx.params?.id ?? "");
+    const existing = await anyVersion(strapi, uid, {
+      fields: ["documentId"],
+      ...(id === undefined ? {} : { filters: { documentId: id } }),
+    });
+    // Strapi makes a single type's entry, and answers 404 to an update of any other missing one.
+    if (existing === undefined) return id === undefined ? [] : [...sent];
+    return (await startsLocale(existing.documentId, ctx.query?.locale))
+      ? sent.filter((key) => !isLocalized(type?.attributes[key]))
+      : [...sent];
+  };
+
   // Strapi's core actions are on the controller's prototype, so it is extended, not copied.
   return Object.assign(Object.create(controller) as object, {
     async update(ctx: UpdateContext, next?: unknown) {
       const data = ctx.request?.body?.data;
-      const key =
+      const sent =
         typeof data === "object" && data !== null
-          ? attributes.find((name) => Object.prototype.hasOwnProperty.call(data, name))
-          : undefined;
-      const creates =
-        key !== undefined &&
-        strapi.contentTypes[uid]?.kind === "singleType" &&
-        !(await strapi.documents(uid).findFirst({ fields: ["documentId"], locale: "*" }));
-      if (key !== undefined && !creates)
+          ? attributes.filter((name) => Object.prototype.hasOwnProperty.call(data, name))
+          : [];
+      const key = sent.length === 0 ? undefined : (await refused(ctx, sent))[0];
+      if (key !== undefined)
         throw new errors.ValidationError(`Invalid key ${key}`, { key, path: key, source: "body" });
       return update.call(controller, ctx, next);
     },
