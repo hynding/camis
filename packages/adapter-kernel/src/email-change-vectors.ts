@@ -21,8 +21,8 @@ export interface EmailChangeStep {
   keepCode?: string;
   /** Keeps the documentId of the first entry answered under a name. */
   keepId?: string;
-  /** Gives the caller the session answered. */
-  signsIn?: boolean;
+  /** The account the session answered becomes the last one of. */
+  signsIn?: EmailChangeCaller;
   /** Makes every pending change of the caller's expired before the request. */
   expiresFirst?: EmailChangeCaller;
 }
@@ -167,13 +167,12 @@ const lists = (as: string, ...emails: string[]): EmailChangeStep => ({
     ...Object.fromEntries(emails.map((email, i) => [`data.${i}.newEmail`, email])),
   },
 });
-const signIn = (as: string, identifier: string, status: 200 | 400): EmailChangeStep => ({
-  as,
+const signIn = (account: string, identifier: string, status: 200 | 400): EmailChangeStep => ({
   method: "POST",
   path: "/auth/local",
   body: { identifier, password: EMAIL_CHANGE_PASSWORD },
   status,
-  ...(status === 200 ? { signsIn: true } : {}),
+  ...(status === 200 ? { signsIn: account } : {}),
 });
 
 /**
@@ -397,7 +396,7 @@ export const EMAIL_CHANGE_VECTORS: readonly EmailChangeScenario[] = [
           passwordConfirmation: OTHER_PASSWORD,
         },
         status: 200,
-        signsIn: true,
+        signsIn: "pia",
       },
       lists("pia"),
       { as: "pia", method: "POST", path: RESEND, status: 404, answer: NOTHING_WAITS },

@@ -14,6 +14,7 @@
     "enforcement-smoke": "tsx scripts/enforcement-smoke.ts",
     "on-delete-smoke": "tsx scripts/on-delete-smoke.ts",
     "accounts-smoke": "tsx scripts/accounts-smoke.ts",
+    "email-change-smoke": "tsx scripts/email-change-smoke.ts",
     "safeguards-smoke": "tsx scripts/safeguards-smoke.ts"
   },
   "dependencies": {
