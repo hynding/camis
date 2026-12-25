@@ -107,6 +107,35 @@ describe("a hook on the built-in User", () => {
     ]);
   });
 
+  it("runs for the account written alone, where others match the write's filter", async () => {
+    await users().create({ data: { id: 2, email: "grace@example.test", password: "one" } });
+    ran = [];
+    const written = (await users().update({
+      where: { password: "one" },
+      data: { password: "two" },
+    })) as { id: number; email: string };
+    expect(ran).toEqual([
+      "beforeUpdate - undefined",
+      `afterUpdate ${written.id} ${written.email}`,
+      `afterPasswordChange ${written.id} ${written.email}`,
+    ]);
+    ran = [];
+    const removed = (await users().delete({ where: { id: { $gt: 0 } } })) as typeof written;
+    expect(ran).toEqual([
+      `beforeDelete ${removed.id} ${removed.email}`,
+      `afterDelete ${removed.id} ${removed.email}`,
+    ]);
+  });
+
+  it("runs after a bulk delete for the accounts it removed, whichever way it was filtered", async () => {
+    await users().create({ data: { id: 2, email: "grace@example.test" } });
+    ran = [];
+    await users().deleteMany({ filters: { email: "grace@example.test" } } as never);
+    expect(ran.filter((line) => line.startsWith("afterDelete"))).toEqual([
+      "afterDelete 2 grace@example.test",
+    ]);
+  });
+
   it("runs for every account a bulk delete removes", async () => {
     await users().create({ data: { id: 2, email: "grace@example.test" } });
     ran = [];

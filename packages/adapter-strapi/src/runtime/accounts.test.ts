@@ -17,6 +17,7 @@ import { openDatabase, SERVERS } from "./__fixtures__/servers";
 
 const USER = "plugin::users-permissions.user";
 const SESSION = "admin::session";
+const ROLE = "plugin::users-permissions.role";
 
 const models = [
   {
@@ -31,6 +32,17 @@ const models = [
       resetPasswordToken: { type: "string" },
       confirmationToken: { type: "string" },
       confirmed: { type: "boolean" },
+      role: { type: "relation", relation: "manyToOne", target: ROLE, inversedBy: "users" },
+    },
+  },
+  {
+    uid: ROLE,
+    singularName: "role",
+    tableName: "up_roles",
+    attributes: {
+      id: { type: "increments" },
+      name: { type: "string" },
+      users: { type: "relation", relation: "oneToMany", target: USER, mappedBy: "role" },
     },
   },
   {
@@ -58,6 +70,7 @@ interface Session {
 interface UserService {
   ensureHashedPasswords(values: Row): Promise<Row>;
   edit(id: unknown, params?: Row): Promise<unknown>;
+  remove(params: Row): Promise<unknown>;
   validatePassword(password: unknown, stored: unknown): Promise<boolean>;
 }
 interface JwtService {
@@ -148,6 +161,8 @@ class OriginSessionManager {
 }
 
 const requests = new AsyncLocalStorage<Row>();
+/** What a project's hook does once an account is written, when a test has one. */
+let afterWrite: (() => unknown) | undefined;
 const registered: { uid: string }[] = [];
 const warnings: string[] = [];
 
@@ -162,6 +177,10 @@ const plugin = {
         return db
           .query(USER)
           .update({ where: { id }, data: await this.ensureHashedPasswords(params) });
+      },
+      async remove(params) {
+        await strapi.sessionManager("users-permissions").invalidateRefreshToken(String(params.id));
+        return db.query(USER).delete({ where: params });
       },
       validatePassword: async (password, stored) =>
         String(stored).slice(String(stored).indexOf(":") + 1) === password,
@@ -221,6 +240,7 @@ const plugin = {
           .query(USER)
           .findMany({ where: { confirmationToken: confirmation } });
         if (!user) throw new errors.ValidationError("Invalid token");
+        await pause("confirmation read");
         await services.user.edit(user.id, { confirmed: true, confirmationToken: null });
         return this.answer(user.id);
       },
@@ -274,9 +294,10 @@ const settled = async (work: Promise<unknown>): Promise<unknown> =>
 const after = <T>(work: Promise<T>, ms = 400): Promise<T | "waiting"> =>
   Promise.race([work, new Promise<"waiting">((d) => setTimeout(() => d("waiting"), ms))]);
 
-const newUser = async (name = "ada"): Promise<{ id: number; email: string }> =>
+const newUser = async (name = "ada", more: Row = {}): Promise<{ id: number; email: string }> =>
   (await db.query(USER).create({
     data: {
+      ...more,
       username: name,
       email: `${name}@example.test`,
       password: salted("old password"),
@@ -295,6 +316,34 @@ const accepted = (token: string): Promise<boolean> =>
       () => false,
     ),
   );
+
+/** Runs work as a request the token was let in with, as the strategy reads its account. */
+const signedIn = <T>(token: string, work: () => Promise<T>): Promise<T> =>
+  request(async () => {
+    const { id } = await services.jwt.verify(token);
+    await db.query(USER).findOne({ where: { id } });
+    await pause("let in");
+    return work();
+  });
+
+/** What a request to one's own account may write, beside a change of password. */
+const ownWrites: [string, (id: number) => Promise<unknown>][] = [
+  [
+    "an edit",
+    (id) => services.user.edit(id, { email: "intruder@example.test", password: "intruder's" }),
+  ],
+  ["an edit of no credential", (id) => services.user.edit(id, { username: "intruder" })],
+  ["a removal", (id) => services.user.remove({ id })],
+  [
+    "a project's own write",
+    (id) =>
+      db.query(USER).update({ where: { id }, data: { password: salted("intruder's") } }) as never,
+  ],
+  [
+    "a project's own delete",
+    (id) => db.transaction(() => db.query(USER).delete({ where: { id } })) as Promise<unknown>,
+  ],
+];
 
 const changes: [string, (user: { id: number; email: string }) => Promise<unknown>][] = [
   [
@@ -366,7 +415,13 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     // A Strapi of its own for each server: one is guarded once, however often it is asked for.
     given = { ...strapi, db: strapi.db } as unknown as AccountsStrapi;
     db.lifecycles.subscribe({ models: [USER], afterFindOne: () => pause("user row read") });
-    guardAccounts(given);
+    // As a project's hook on its accounts is registered.
+    guardAccounts(given, () =>
+      db.lifecycles.subscribe({
+        models: [USER],
+        afterUpdate: async () => void (await afterWrite?.()),
+      }),
+    );
     guardAccounts(given);
     db.lifecycles.subscribe({ models: [USER], beforeUpdate: () => pause("row not yet written") });
     services = {
@@ -386,6 +441,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
 
   beforeEach(async () => {
     holds.clear();
+    afterWrite = undefined;
     warnings.length = 0;
     for (const m of models) await db.query(m.uid).deleteMany({});
   });
@@ -499,6 +555,134 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await accepted((await signIn(user, "new password")).jwt)).toBe(true);
     });
 
+    it.each(ownWrites)(
+      "refuses %s of its own account by a request whose session has ended since",
+      async (_, write) => {
+        const user = await newUser();
+        const { jwt } = await signIn(user);
+        const hold = holdAt("let in");
+        const late = settled(signedIn(jwt, () => write(user.id)));
+        await hold.reached;
+        await changes[0]![1](user);
+        hold.release();
+        expect(await late).toMatchObject({ failed: { name: "UnauthorizedError" } });
+        expect(await db.query(USER).findOne({ where: { id: user.id } })).toMatchObject({
+          username: "ada",
+          email: "ada@example.test",
+        });
+        expect(await accepted((await signIn(user, "new password")).jwt)).toBe(true);
+      },
+    );
+
+    it("takes them while the session lasts, a second one after the first ended it too", async () => {
+      const user = await newUser();
+      const { jwt } = await signIn(user);
+      await signedIn(jwt, async () => {
+        await services.user.edit(user.id, { password: "second" });
+        await services.user.edit(user.id, { password: "third" });
+      });
+      const { jwt: later } = await signIn(user, "third");
+      await signedIn(later, () => services.user.remove({ id: user.id }));
+      expect(await db.query(USER).count({})).toBe(0);
+    });
+
+    it("leaves an administrator's edit alone, the account's own sessions ended meanwhile", async () => {
+      const user = await newUser();
+      const { jwt } = await signIn(await newUser("grace"));
+      const hold = holdAt("let in");
+      const edit = signedIn(jwt, async () => {
+        await db.query(USER).findOne({ where: { id: user.id } });
+        return services.user.edit(user.id, { password: "given" });
+      });
+      await hold.reached;
+      await endSessions(STRAPI, user.id);
+      hold.release();
+      await edit;
+      expect(await accepted((await signIn(user, "given")).jwt)).toBe(true);
+    });
+
+    it("refuses a confirmation whose code went to several accounts, once one of them changed", async () => {
+      const users = [await newUser(), await newUser("grace")];
+      for (const { id } of users) await services.user.edit(id, { confirmationToken: "a-code" });
+      const hold = holdAt("confirmation read");
+      const late = settled(request(() => auth.emailConfirmation({ confirmation: "a-code" })));
+      await hold.reached;
+      await changes[2]![1](users[0]!);
+      hold.release();
+      expect(await late).toMatchObject({ failed: { message: "Invalid token" } });
+    });
+
+    it.each([
+      ["one account", (where: Row, data: Row) => db.query(USER).update({ where, data })],
+      ["many", (where: Row, data: Row) => db.query(USER).updateMany({ where, data })],
+    ])("takes back the codes mailed when code of its own writes %s", async (_, write) => {
+      const codes = { resetPasswordToken: "reset", confirmationToken: "confirm" };
+      const user = await newUser();
+      await db.query(USER).update({ where: { id: user.id }, data: { ...codes } });
+      await write({ id: user.id }, { password: salted("new") });
+      const read = () => db.query(USER).findOne({ where: { id: user.id } });
+      expect(await read()).toMatchObject({ ...codes, resetPasswordToken: null });
+      await db.query(USER).update({ where: { id: user.id }, data: { ...codes } });
+      await write({ id: user.id }, { email: "other@example.test" });
+      expect(await read()).toMatchObject({ resetPasswordToken: null, confirmationToken: null });
+    });
+
+    it("ends them when code in a transaction finds the account by a relation", async () => {
+      const role = (await db.query(ROLE).create({ data: { name: "member" } })) as { id: number };
+      const user = await newUser("ada", { role: role.id });
+      const { jwt } = await signIn(user);
+      await db.transaction(() =>
+        db.query(USER).update({
+          where: { role: { id: role.id } },
+          data: { password: salted("new password") },
+        }),
+      );
+      expect(await accepted(jwt)).toBe(false);
+      expect(await accepted((await signIn(user, "new password")).jwt)).toBe(true);
+    });
+
+    it("ends those of the account changed alone, where others match the write's filter", async () => {
+      const users = [await newUser(), await newUser("grace")];
+      const tokens = [(await signIn(users[0]!)).jwt, (await signIn(users[1]!)).jwt];
+      const written = (await db.query(USER).update({
+        where: { confirmed: true },
+        data: { password: salted("new password") },
+      })) as { id: number };
+      for (const [i, token] of tokens.entries())
+        expect(await accepted(token)).toBe(users[i]!.id !== written.id);
+    });
+
+    it("ends them for a change that work a change's hook began makes later", async () => {
+      const user = await newUser();
+      let release!: () => void;
+      const later = new Promise<void>((done) => (release = done));
+      let work: Promise<unknown> | undefined;
+      afterWrite = () => {
+        afterWrite = undefined;
+        work = later.then(() =>
+          db.query(USER).update({ where: { id: user.id }, data: { email: "later@example.test" } }),
+        );
+      };
+      await request(() => services.user.edit(user.id, { password: "new password" }));
+      const { jwt } = await signIn(user, "new password");
+      release();
+      await work;
+      expect(await accepted(jwt)).toBe(false);
+    });
+
+    it("gives no token to a sign-in during a write outside a transaction whose hook then fails", async () => {
+      const user = await newUser();
+      const hold = holdAt("row not yet written");
+      const change = settled(changes[4]![1](user));
+      await hold.reached;
+      const { jwt } = await signIn(user);
+      afterWrite = () => Promise.reject(new Error("refused by the hook"));
+      hold.release();
+      expect(await change).toMatchObject({ failed: { message: "refused by the hook" } });
+      expect(await accepted(jwt)).toBe(false);
+      expect(await db.query(SESSION).count({})).toBe(0);
+    });
+
     it("takes a reset code once, however many requests carry it at the same time", async () => {
       const user = await newUser();
       await request(() => auth.forgotPassword({ email: user.email, code: "a-code" }));
@@ -549,6 +733,27 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       await db.query(USER).delete({ where: { id: user.id } });
       expect(await db.query(STAMPS_MODEL.uid).count({})).toBe(0);
     });
+
+    it.each([
+      [
+        "a delete that finds more accounts than the one it removes",
+        () => db.query(USER).delete({ where: { confirmed: true } }),
+        1,
+      ],
+      [
+        "a delete of many by a filter beside its where",
+        () => db.query(USER).deleteMany({ filters: { username: "grace" } } as never),
+        1,
+      ],
+    ])("forgets no stamp of an account that is left by %s", async (_, remove, left) => {
+      const users = [await newUser(), await newUser("grace")];
+      const tokens = [(await signIn(users[0]!)).jwt, (await signIn(users[1]!)).jwt];
+      for (const { id } of users) await endSessions(STRAPI, id);
+      await remove();
+      expect(await db.query(USER).count({})).toBe(left);
+      for (const token of tokens) expect(await accepted(token)).toBe(false);
+      expect(await db.query(STAMPS_MODEL.uid).count({})).toBe(left);
+    });
   });
 
   describe("with refresh tokens", () => {
@@ -565,6 +770,53 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       ).toEqual({ error: "invalid_refresh_token" });
       expect(await accepted(jwt)).toBe(false);
       expect(await db.query(SESSION).count({})).toBe(0);
+    });
+
+    it.each(["abc", 99999999999, 1e30, -1, 1.5, null, { id: 1 }])(
+      "answers a forged refresh token of the account %j as any other",
+      async (userId) => {
+        const forged = encode({ userId, sessionId: "none", type: "refresh" });
+        expect(await strapi.sessionManager("users-permissions").rotateRefreshToken(forged)).toEqual(
+          { error: "invalid_refresh_token" },
+        );
+      },
+    );
+
+    // A deployment's transactions may read from a snapshot taken before the sign-in's session is
+    // there (PostgreSQL at repeatable read): the document service's do, whatever camis's own do.
+    it.skipIf(server.client === "sqlite").each([
+      ["a sign-in", (user: { email: string }) => signIn(user)],
+      [
+        "a refresh",
+        (_: unknown, refreshToken: string) =>
+          strapi.sessionManager("users-permissions").rotateRefreshToken(refreshToken),
+      ],
+    ])("leaves no session of %s that a change's snapshot does not show", async (_, begin) => {
+      const user = await newUser();
+      const { refreshToken } = await signIn(user);
+      const hold = holdAt("snapshot taken");
+      const change = settled(
+        db.transaction(async () => {
+          await db.query(USER).findOne({ where: { id: user.id } });
+          await pause("snapshot taken");
+          await db.query(USER).update({
+            where: { id: user.id },
+            data: { password: salted("new password") },
+          });
+        }) as Promise<unknown>,
+      );
+      await hold.reached;
+      await begin(user, refreshToken!);
+      hold.release();
+      const outcome = (await change) as { failed?: Error };
+      const sessions = await db.query(SESSION).count({});
+      if (outcome.failed === undefined) expect(sessions).toBe(0);
+      else {
+        // Refused so that it can be sent again, the account as it was.
+        expect(outcome.failed).toBeInstanceOf(errors.ApplicationError);
+        expect(sessions).toBeGreaterThan(0);
+        expect(await accepted((await signIn(user)).jwt)).toBe(true);
+      }
     });
 
     it("leaves another origin's sessions, an administrator's, alone", async () => {
