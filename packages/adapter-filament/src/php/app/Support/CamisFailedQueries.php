@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\QueryException;
-use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Exceptions\Handler;
 use PDOException;
 use Throwable;
@@ -32,7 +32,7 @@ final class CamisFailedQueries
     private const NOT_MIGRATED = '/^no such (?:table|column):/';
 
     /** As the handler resolves and so ahead of every reporter, those of bootstrap/app.php included. */
-    public static function register(Application $app): void
+    public static function register(Container $app): void
     {
         $app->resolving(ExceptionHandler::class, static function (object $handler): void {
             if ($handler instanceof Handler) {
