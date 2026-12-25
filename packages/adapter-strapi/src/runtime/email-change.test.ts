@@ -780,6 +780,66 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     expect(await db.query(CHANGE).count({})).toBe(1);
   });
 
+  /** Calls `seen` as a sweep looks for the changes that are over, in place of the look if it throws. */
+  const onSweep = (seen: () => void): void => {
+    const query = strapi.db.query;
+    strapi.db.query = (uid) => {
+      const found = query(uid);
+      const findMany = async (params: { where?: Row }) => {
+        if (params.where?.$or !== undefined) seen();
+        return found.findMany(params as never) as Promise<Row[]>;
+      };
+      return uid === CHANGE ? ({ ...found, findMany } as unknown as typeof found) : found;
+    };
+  };
+
+  it("answers an ask that is kept, though the sweep after it fails", async () => {
+    const ada = await newUser("ada");
+    onSweep(() => {
+      throw Object.assign(new TypeError("ada.new@camis.test"), { code: "40P01" });
+    });
+    expect(outcome(await ask(ada, "ada.new@camis.test"))).toBe("ok");
+    expect(await pendingOf(ada)).toHaveLength(1);
+    expect(logged).toEqual([
+      "camis: changes of address that are over were not deleted (TypeError)",
+    ]);
+    expect(outcome(await call("confirm", undefined, { token: codeMailed() }))).toBe("ok");
+  });
+
+  it("sweeps after a removal once the caller's transaction is committed, not within it", async () => {
+    const [ada, bob] = [await newUser("ada"), await newUser("bob")];
+    await db.query(CHANGE).create({ data: { newEmail: "nobody@camis.test" } });
+    const order: string[] = [];
+    onSweep(() => void order.push("swept"));
+    const undone = db.transaction(async () => {
+      await db.query(USER).delete({ where: { id: ada.id } });
+      throw new Error("undone");
+    });
+    await expect(undone).rejects.toThrow("undone");
+    await db.transaction(async () => {
+      await db.query(USER).delete({ where: { id: bob.id } });
+      order.push("written");
+    });
+    await vi.waitFor(async () => expect(await db.query(CHANGE).count({})).toBe(0));
+    expect(order).toEqual(["written", "swept"]);
+  });
+
+  it("asks to try again a removal of an account that the document service's own delete is refused", async () => {
+    const refused = Object.assign(new Error("deadlock detected"), { code: "40P01" });
+    const failed = new Error("another failure");
+    const remove = (uid: string, error: Error) =>
+      documentCall(uid, "delete", async () => {
+        throw error;
+      });
+    await expect(remove(USER, refused)).rejects.toMatchObject({
+      name: "ApplicationError",
+      message: "The account was changed at the same time: try again",
+      code: "40P01",
+    });
+    await expect(remove(USER, failed)).rejects.toBe(failed);
+    await expect(remove("api::note.note", refused)).rejects.toBe(refused);
+  });
+
   const removals: [string, (ids: number[]) => Promise<unknown>][] = [
     [
       "the document service",
