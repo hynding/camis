@@ -109,7 +109,8 @@ export interface LimitsStrapi {
 const limitedActions = new WeakSet<object>();
 
 const wrapped = (controller: Controller, wraps: Record<string, (action: Action) => Action>) => {
-  const result: Controller = { ...controller };
+  // Extended, not copied: an action another file added to it leaves the rest on its prototype.
+  const result = Object.create(controller) as Controller;
   for (const [name, wrap] of Object.entries(wraps)) {
     const action = result[name];
     if (typeof action !== "function" || limitedActions.has(action)) continue;

@@ -281,12 +281,15 @@ const guardedJwtService = <S extends JwtService>(strapi: AccountsStrapi, jwt: S)
 
 /** The controller, each action marked as acting on the credential it checks. */
 const guardedAuthController = (auth: object): object => {
-  const guarded: Row = { ...auth };
-  for (const [name, action] of Object.entries(auth))
+  const guarded = Object.create(auth) as Row;
+  // for...in, so an action on the prototype of a controller another file extended is one too.
+  for (const name in auth) {
+    const action = (auth as Row)[name];
     if (typeof action === "function")
       guarded[name] = function (this: unknown, ...args: unknown[]) {
-        return authenticating.run(true, () => action.apply(this, args));
+        return authenticating.run(true, () => action.apply(this, args) as unknown);
       };
+  }
   return guarded;
 };
 

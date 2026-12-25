@@ -92,7 +92,8 @@ const checkedController = (
   controller: Row,
   actions: (typeof ACTIONS)[string],
 ): Row => {
-  const result: Row = { ...controller };
+  // Extended, not copied: an action another file added to it leaves the rest on its prototype.
+  const result = Object.create(controller) as Row;
   for (const [name, key] of Object.entries(actions))
     if (typeof result[name] === "function")
       result[name] = checked(users, result[name] as Action, key);
