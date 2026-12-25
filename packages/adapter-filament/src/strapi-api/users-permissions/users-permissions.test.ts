@@ -163,7 +163,10 @@ describe("users-permissions routes", () => {
     // The address only by an HMAC under APP_KEY, never in the clear (#131).
     expect(limits).toContain("self::keyedAddress((string) $request->ip())");
     expect(limits).toContain("return 'ip:'.self::keyed($address);");
-    expect(limits).toContain("hash_hmac('sha256', $value, $secret)");
+    expect(limits).toContain("return CamisAccountLimits::keyed($value);");
+    expect(content("app/Support/CamisAccountLimits.php")).toContain(
+      "hash_hmac('sha256', $value, $secret)",
+    );
     expect(limits).not.toContain("'ip:'.$request->ip()");
     expect(content("app/Http/Middleware/StrapiThrottle.php")).toContain(
       "StrapiRateLimits::attempt($request, $group)",
@@ -189,7 +192,10 @@ describe("users-permissions routes", () => {
   });
   // Case, width and accents that a database collation may ignore buy no fresh bucket.
   it("folds case, width and accents out of a name before it is hashed", () => {
-    const limits = content("app/Support/StrapiRateLimits.php");
+    expect(content("app/Support/StrapiRateLimits.php")).toContain(
+      "return CamisAccountLimits::folded($identifier);",
+    );
+    const limits = content("app/Support/CamisAccountLimits.php");
     expect(limits).toContain("\\Normalizer::normalize(trim($identifier), \\Normalizer::FORM_KD)");
     expect(limits).toContain("MB_CASE_FOLD");
   });

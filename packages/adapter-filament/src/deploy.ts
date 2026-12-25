@@ -63,7 +63,8 @@ other clue. Strapi imposes no such minimum, so a secret that works there can sti
 here. \`CAMIS_EMAIL_CONFIRMATION\` mirrors Strapi's "Enable email confirmation" advanced
 setting, and \`CAMIS_AUTH_THROTTLE_PER_MINUTE\` (default 10, floored at 1) sets the request rate
 allowed on \`/auth/local\` and \`/auth/local/register\` — each route in a bucket of its own per
-client address. The throttle is read through the generated \`config/camis.php\`; after changing
+client address. \`CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR\` (off unless set) bounds the sign-ins to one
+name as well, from any address, counted apart from the Strapi instance's. The throttle is read through the generated \`config/camis.php\`; after changing
 it re-run \`php artisan config:cache\`, and \`php artisan route:cache\` too if routes are cached —
 the rate is baked into the cached route definition.
 
@@ -223,6 +224,14 @@ folding keeps), so the per-address ceiling is the bound:
 \`CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE\` (default 50, never below the credential rate) turns a
 minute across every name one address tries. A password change counts per account: a stolen access
 token gets no more guesses from more addresses. Every other group counts per client address.
+
+Two limits an hour bound what is asked of one account from however many addresses; each is off
+unless set. \`CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR\` counts the sign-ins to one name: whoever knows it
+can use its turns up, which keeps the account's owner from signing in with it meanwhile, so set it
+well above what a person needs (30, say). \`CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR\` counts the changes
+of password and the account deletions of one account together. A turn the throttle refused is not
+counted in them, and a refusal answers 429 with \`Retry-After\`, as the throttle's does.
+
 The cache holds no address, name or mail address in the clear: each is keyed by an HMAC of it
 under \`APP_KEY\`, so changing \`APP_KEY\` starts every count afresh, and with no \`APP_KEY\` a
 throttled route answers 500.

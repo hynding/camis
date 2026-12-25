@@ -8,7 +8,12 @@ import {
   ACCOUNT_DELETION_PATH,
   accountDeletionPlan,
 } from "./account-deletion";
-import { ACCOUNT_ADDRESSES_PATH, ACCOUNT_SESSIONS_PATH, FAILED_QUERIES_PATH } from "../accounts";
+import {
+  ACCOUNT_ADDRESSES_PATH,
+  ACCOUNT_LIMITS_PATH,
+  ACCOUNT_SESSIONS_PATH,
+  FAILED_QUERIES_PATH,
+} from "../accounts";
 
 const EXTENSION = "src/extensions/users-permissions/strapi-server.ts";
 const result = strapiAdapter.generate(ownershipBundle, { projectName: "notes" });
@@ -83,11 +88,12 @@ describe("DELETE /api/users/me on Strapi", () => {
         ACCOUNT_DELETION_PATH,
         ACCOUNT_SESSIONS_PATH,
         ACCOUNT_ADDRESSES_PATH,
+        ACCOUNT_LIMITS_PATH,
         FAILED_QUERIES_PATH,
       ].map((path) => [`/project/${path}`, file(path)] as const),
       [
         "/project/stubs.d.ts",
-        'declare module "@strapi/utils" { export const errors: { ValidationError: new (message: string, details?: unknown) => Error; ApplicationError: new (message: string) => Error }; }',
+        'declare module "@strapi/utils" { export const errors: { ValidationError: new (message: string, details?: unknown) => Error; ApplicationError: new (message: string) => Error; RateLimitError: new (message?: string) => Error }; }',
       ],
     ]);
     const options: ts.CompilerOptions = {

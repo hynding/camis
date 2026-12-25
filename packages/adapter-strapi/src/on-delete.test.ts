@@ -315,7 +315,7 @@ describe("a relation's onDelete, on Strapi", () => {
 });
 
 const STUBS = `declare module "@strapi/utils" {
-  export const errors: { HttpError: { prototype: Error }; ValidationError: new (message: string, details?: unknown) => Error; ApplicationError: new (message: string) => Error };
+  export const errors: { HttpError: { prototype: Error }; ValidationError: new (message: string, details?: unknown) => Error; ApplicationError: new (message: string) => Error; RateLimitError: new (message?: string) => Error };
 }
 declare const process: { env: Record<string, string | undefined> };
 declare function setTimeout(callback: () => void, ms: number): unknown;

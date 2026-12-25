@@ -53,6 +53,21 @@ provider: printable ASCII, no quoted local part or address literal, and an inter
 its `xn--` form. An account that already has another keeps it and signs in.
 `src/accounts/addresses.ts` checks it, from the extension's `guardAddresses(plugin)`.
 
+users-permissions limits what one caller address asks. A caller with many has as many turns at one
+account, so these variables bound them per account, over an hour, whoever asks. Each is off unless
+set, and a refusal answers 429 with `Retry-After`:
+
+- `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR`: sign-ins to one name (an account's address and its
+  username are two), counted alike whether an account has it. Whoever knows a name can use its
+  turns up, which keeps the account's owner from signing in with it meanwhile: set it well above
+  what a person needs (30, say).
+- `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR`: changes of password and account deletions together, so a
+  copied token cannot be used to guess the password.
+- `CAMIS_ACCOUNT_MAIL_PER_HOUR`: mails of one kind (a reset, a confirmation) to one address. One
+  over the bound is skipped, and answered as one sent.
+
+`src/accounts/limits.ts` counts in the server's memory, so each instance has counts of its own.
+
 ## Failed queries in the log
 
 knex writes a failed query's values into its error, and PostgreSQL and MySQL quote the one they

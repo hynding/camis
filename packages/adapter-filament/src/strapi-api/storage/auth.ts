@@ -30,6 +30,7 @@ use App\\Http\\Controllers\\Controller;
 use App\\Models\\UpRole;
 use App\\Models\\User;
 use App\\Support\\CamisAccountAddresses;
+use App\\Support\\CamisAccountLimits;
 use App\\Support\\StrapiAccountStamps;
 use App\\Support\\StrapiRows;
 use Firebase\\JWT\\JWT;
@@ -106,6 +107,7 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
         $identifier = $data['identifier'];
+        CamisAccountLimits::refuseSignIn($identifier);
         // password_verify runs only for a user that exists — the same timing oracle Strapi's own
         // callback/local controller has. Kept for parity rather than closed with a dummy hash.
         $user = User::query()->where('provider', 'local')->where('email', strtolower($identifier))->first()

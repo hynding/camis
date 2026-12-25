@@ -1756,8 +1756,8 @@ jobs:
       - name: Credential routes are throttled per group (a password change per account) with their Retry-After, the refresh cookie is refused cross-site and set narrowly, CORS credentials go to listed origins only
         run: |
           cd app
-          cp ../packages/adapter-filament/scripts/php/AuthSecurityTest.php tests/Feature/
-          php artisan test tests/Feature/AuthSecurityTest.php
+          cp ../packages/adapter-filament/scripts/php/AuthSecurityTest.php ../packages/adapter-filament/scripts/php/AccountLimitsTest.php tests/Feature/
+          php artisan test tests/Feature/AuthSecurityTest.php tests/Feature/AccountLimitsTest.php
       - name: API answers carry the security headers and admin pages not the JSON policy, CAMIS_FORCE_HTTPS redirects reads and refuses writes, the content API throttle counts per address or per token, camis:token makes and rotates a token (${{ matrix.db }})
         run: |
           cd app

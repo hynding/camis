@@ -3,6 +3,7 @@ import { withMarker, type GeneratedFile } from "@camis/adapter-kernel";
 
 export const ACCOUNT_SESSIONS_PATH = "src/accounts/sessions.ts";
 export const ACCOUNT_ADDRESSES_PATH = "src/accounts/addresses.ts";
+export const ACCOUNT_LIMITS_PATH = "src/accounts/limits.ts";
 
 const runtimeFile = (path: string, source: string): GeneratedFile => ({
   path,
@@ -10,13 +11,14 @@ const runtimeFile = (path: string, source: string): GeneratedFile => ({
 });
 
 /**
- * The runtimes that end an account's sessions with a change of its credentials, and check the
- * address it is given (#159). Every project has them: users-permissions, which gives every
- * project its accounts, does neither.
+ * The runtimes that end an account's sessions with a change of its credentials, check the address
+ * it is given and limit what is asked of it (#159). Every project has them: users-permissions,
+ * which gives every project its accounts, does none of it.
  */
 export const accountFiles = (): GeneratedFile[] => [
   runtimeFile(ACCOUNT_SESSIONS_PATH, "accounts.ts"),
   runtimeFile(ACCOUNT_ADDRESSES_PATH, "addresses.ts"),
+  runtimeFile(ACCOUNT_LIMITS_PATH, "limits.ts"),
 ];
 
 export const FAILED_QUERIES_PATH = "src/database/failed-queries.ts";
@@ -88,4 +90,19 @@ compares alike, at registration, through \`/api/users\`, in the Content Manager 
 provider: printable ASCII, no quoted local part or address literal, and an international domain in
 its \`xn--\` form. An account that already has another keeps it and signs in.
 \`src/accounts/addresses.ts\` checks it, from the extension's \`guardAddresses(plugin)\`.
+
+users-permissions limits what one caller address asks. A caller with many has as many turns at one
+account, so these variables bound them per account, over an hour, whoever asks. Each is off unless
+set, and a refusal answers 429 with \`Retry-After\`:
+
+- \`CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR\`: sign-ins to one name (an account's address and its
+  username are two), counted alike whether an account has it. Whoever knows a name can use its
+  turns up, which keeps the account's owner from signing in with it meanwhile: set it well above
+  what a person needs (30, say).
+- \`CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR\`: changes of password and account deletions together, so a
+  copied token cannot be used to guess the password.
+- \`CAMIS_ACCOUNT_MAIL_PER_HOUR\`: mails of one kind (a reset, a confirmation) to one address. One
+  over the bound is skipped, and answered as one sent.
+
+\`src/accounts/limits.ts\` counts in the server's memory, so each instance has counts of its own.
 `;

@@ -2,7 +2,8 @@
 // and checks over HTTP what phase 116 (#159) says of accounts: every credential change ends every
 // session, no sign-in or refresh racing one outlives it, the project's settings reach
 // users-permissions, its hooks on accounts run, a failed query's values reach neither its log nor
-// its answers, and no account is given an address that reads as another. The unit tests (src/runtime/accounts.test.ts) hold each interleaving still;
+// its answers, no account is given an address that reads as another, and sign-ins to one name are
+// limited. The unit tests (src/runtime/accounts.test.ts) hold each interleaving still;
 // this runs many at once, against Strapi's own controllers and session manager.
 //
 // CI installs the project with npm, on SQLite. Offline, CAMIS_STRAPI_NODE_MODULES names an
@@ -326,6 +327,24 @@ const refusesLooseAddresses = async (admin: string): Promise<void> => {
   }
 };
 
+/** Turns at one name in an hour: more than any account here takes, the raced ones included. */
+const SIGN_INS_AN_HOUR = 200;
+
+/** The limit per account, which the caller's address has no part in. */
+const limitsSignIns = async (name: string): Promise<void> => {
+  const statuses: number[] = [];
+  for (let i = 0; i <= SIGN_INS_AN_HOUR; i += 1) statuses.push((await signIn(name, OLD)).status);
+  const last = await signIn(name.toUpperCase(), OLD);
+  check(
+    "sign-ins to one name are refused once its turns of the hour are taken",
+    statuses.lastIndexOf(400) === SIGN_INS_AN_HOUR - 1 &&
+      statuses[SIGN_INS_AN_HOUR] === 429 &&
+      last.status === 429 &&
+      (await signIn("another", OLD)).status === 400,
+    { statuses: statuses.slice(-3), last },
+  );
+};
+
 const grantUserUpdate = async (db: Knex): Promise<void> => {
   const now = POSTGRES === undefined ? 0 : new Date(0);
   await db.raw(
@@ -497,19 +516,27 @@ try {
     if (POSTGRES !== undefined) await db.raw("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
     for (const mode of ["legacy-support", "refresh"]) {
       console.log(`== CAMIS_JWT_MANAGEMENT=${mode}`);
-      await booted(dir, { CAMIS_JWT_MANAGEMENT: mode }, async () => {
-        const first = mode === "legacy-support";
-        if (first) await grantUserUpdate(db);
-        const admin = await administrator(first);
-        const { refreshToken } = session(await signIn((await register("mode")).user.email, OLD));
-        check(`the project issues ${mode} tokens`, (refreshToken !== undefined) === !first);
-        await endsSessions(db, admin);
-        await runsHooks(dir, admin);
-        await keepsValuesOut(dir, db);
-        await refusesLooseAddresses(admin);
-        await race(db, admin, 15);
-        await raceChanges(db);
-      });
+      await booted(
+        dir,
+        {
+          CAMIS_JWT_MANAGEMENT: mode,
+          CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR: String(SIGN_INS_AN_HOUR),
+        },
+        async () => {
+          const first = mode === "legacy-support";
+          if (first) await grantUserUpdate(db);
+          const admin = await administrator(first);
+          const { refreshToken } = session(await signIn((await register("mode")).user.email, OLD));
+          check(`the project issues ${mode} tokens`, (refreshToken !== undefined) === !first);
+          await endsSessions(db, admin);
+          await runsHooks(dir, admin);
+          await keepsValuesOut(dir, db);
+          await refusesLooseAddresses(admin);
+          await race(db, admin, 15);
+          await raceChanges(db);
+          await limitsSignIns("nobody");
+        },
+      );
     }
   } finally {
     await db.destroy();
