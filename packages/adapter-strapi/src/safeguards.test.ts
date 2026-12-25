@@ -299,3 +299,51 @@ describe("a read-only field", () => {
     });
   });
 });
+
+describe("a text stated as trimmed", () => {
+  const trimDoc: IrDocument = {
+    version: 1,
+    contentTypes: [
+      {
+        name: "Note",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "shortTitle", trim: true, pattern: "^[a-z]+$" },
+          { type: "text", name: "body", trim: true },
+        ],
+      },
+      {
+        name: "Page",
+        kind: "collection",
+        fields: [{ type: "dynamicZone", name: "blocks", components: ["Card"] }],
+      },
+      { name: "Tag", kind: "collection", fields: [{ type: "string", name: "label" }] },
+    ],
+    components: [
+      {
+        name: "Card",
+        fields: [{ type: "component", name: "link", component: "Link", repeatable: false }],
+      },
+      { name: "Link", fields: [{ type: "email", name: "contact", trim: true }] },
+    ],
+  };
+
+  it("is trimmed on every type that holds one, in a component of a component too", () => {
+    const result = generate({ document: trimDoc, roles: [] });
+    expect(typeErrors(result.files)).toEqual([]);
+    const module = result.at(MODULE)!.replace(/\s+/g, " ");
+    expect(module).toContain('import { trimTexts } from "../../safeguards/trim";');
+    expect(module).toMatch(/"api::note\.note": \[ "shortTitle", "body" \]/);
+    expect(module).toMatch(/\.link": \[ "contact" \]/);
+    expect(module).toContain('["api::note.note","api::page.page"]');
+    expect(module).not.toContain("api::tag");
+    expect(result.at("src/safeguards/trimmed-text.ts")).toContain("export const trimmedText");
+  });
+
+  it("is reported where Strapi's form checks an address as typed", () => {
+    const { gaps } = generate({ document: trimDoc, roles: [] }).gaps;
+    expect(
+      gaps.filter((g) => g.feature === "trimForm").map((g) => [g.severity, g.location]),
+    ).toEqual([["downgrade", { component: "Link", field: "contact" }]]);
+  });
+});
