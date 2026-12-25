@@ -72,6 +72,25 @@ describe("accounts.emailChange", () => {
     ).toEqual(["email_change_name_taken"]);
   });
 
+  it.each(["EmailChangeSent", "EmailChangeConfirmed"])(
+    "refuses a type named %s, as its answers are on GraphQL",
+    (name) => {
+      expect(codes(document({}, { contentTypes: [user, { ...note, name }] }))).toEqual([
+        "email_change_name_taken",
+      ]);
+    },
+  );
+
+  it("refuses a type or a component kept in the table of the waiting changes", () => {
+    const names = { collection: "email_changes" };
+    expect(codes(document({}, { contentTypes: [user, { ...note, names }] }))).toEqual([
+      "email_change_name_taken",
+    ]);
+    expect(codes(document({}, { components: [{ ...note, kind: undefined, names }] }))).toEqual([
+      "email_change_name_taken",
+    ]);
+  });
+
   it("refuses an endpoint on a route of the flow, a parameter's included", () => {
     const at = (path: string, method = "POST") =>
       codes(document({}, { endpoints: [{ name: "Mine", contentType: "Note", method, path }] }));
