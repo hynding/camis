@@ -163,6 +163,52 @@ const endsSessions = async (db: Knex, admin: string): Promise<void> => {
   }
 };
 
+/**
+ * The session routes of refresh tokens (Strapi 5.51): an account lists and ends its own sessions
+ * and no other's, a session ended there is refused at once, and a logout ends the session it is
+ * sent with, or every one when asked.
+ */
+const listsOwnSessions = async (refreshes: boolean): Promise<void> => {
+  const account = await register("lister");
+  const list = async (jwt: string): Promise<{ status: number; ids: string[]; text: string }> => {
+    const answer = await call("GET", "/api/auth/sessions", undefined, jwt);
+    const data = (answer.body as { data?: { id: string }[] | null }).data ?? [];
+    return {
+      status: answer.status,
+      ids: data.map(({ id }) => id),
+      text: JSON.stringify(answer.body),
+    };
+  };
+  if (!refreshes) {
+    check("no session is listed for a default token", (await list(account.jwt)).status === 404);
+    return;
+  }
+  const again = async () => session(await signIn(account.user.email, OLD)) as Required<Session>;
+  const [first] = (await list(account.jwt)).ids;
+  const second = await again();
+  const other = await register("stranger");
+  const mine = await list(second.jwt);
+  check("an account lists its own sessions, and no other's", mine.ids.length === 2, mine);
+  check("the list holds no token", !/eyJ/.test(mine.text), mine);
+  const guessed = await call("DELETE", `/api/auth/sessions/${first}`, undefined, other.jwt);
+  check("another account cannot end one", guessed.status === 404, guessed);
+  check("nor does its try", await accepted(account.jwt));
+  const guest = await call("DELETE", `/api/auth/sessions/${first}`);
+  check("nor can a guest", guest.status === 403 || guest.status === 401, guest);
+  const ended = await call("DELETE", `/api/auth/sessions/${first}`, undefined, second.jwt);
+  check("an account ends one of its sessions", ended.status === 200, ended);
+  check("the session ended is refused at once", !(await accepted(account.jwt)));
+  check("the one that ended it lives", await accepted(second.jwt));
+
+  const third = await again();
+  await call("POST", "/api/auth/logout", {}, second.jwt);
+  check("a logout ends the session it is sent with", !(await accepted(second.jwt)));
+  check("and leaves the account's others", await accepted(third.jwt));
+  const fourth = await again();
+  await call("POST", "/api/auth/logout", { scope: "all" }, fourth.jwt);
+  check("a logout of all ends each", !(await accepted(third.jwt)) && !(await accepted(fourth.jwt)));
+};
+
 /** Sign-ins with the old password, and refreshes, sent all around the change. */
 const race = async (db: Knex, admin: string, rounds: number): Promise<void> => {
   const outcomes = { before: 0, refused: 0, refreshed: 0, outlived: [] as string[] };
@@ -553,6 +599,7 @@ try {
           const { refreshToken } = session(await signIn((await register("mode")).user.email, OLD));
           check(`the project issues ${mode} tokens`, (refreshToken !== undefined) === !first);
           await endsSessions(db, admin);
+          await listsOwnSessions(!first);
           await runsHooks(dir, admin);
           await keepsValuesOut(dir, db);
           await refusesLooseAddresses(admin);

@@ -46,6 +46,16 @@ describe("skeletonFiles", () => {
     expect(minor).toBeGreaterThanOrEqual(59);
   });
 
+  // Strapi's packages name these two as peers of any 5.x: left out, npm puts the newest release of
+  // them beside the pinned one, and the admin panel is made of two.
+  it("pins the packages Strapi's own only have as peers to the same release", () => {
+    const { dependencies } = JSON.parse(
+      skeletonFiles("blog").find((f) => f.path === "package.json")!.content,
+    );
+    for (const peer of ["@strapi/admin", "@strapi/data-transfer"])
+      expect(dependencies[peer], peer).toBe(dependencies["@strapi/strapi"]);
+  });
+
   it("runs on the Node.js releases that Strapi takes, compiled with their types", () => {
     const pkg = JSON.parse(skeletonFiles("blog").find((f) => f.path === "package.json")!.content);
     expect(pkg.engines.node).toBe(">=22.0.0 <=26.x.x");
