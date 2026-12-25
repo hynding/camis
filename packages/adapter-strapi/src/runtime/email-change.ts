@@ -9,8 +9,9 @@
 //
 // A waiting change goes with the credentials it was asked with. They have a stamp, renewed with each
 // change of either: a lifecycle on the stamps deletes the account's row in the same transaction. The
-// row holds the stamp too, by its hash, since Strapi runs no lifecycles while a data transfer is
-// open. What asks, resends or confirms holds the account's row, as a change of credentials does.
+// row holds the account and the stamp too, by their hash, since Strapi runs no lifecycles while a
+// data transfer is open, and accounts that never changed theirs have the same stamp, none: a row
+// made another account's changes nothing. The server alone writes a row. What asks, resends or confirms holds the account's row, as a change of credentials does.
 //
 // Strapi has no unique index on the address of its users. Confirmations of one address therefore
 // lock every change waiting for it, whichever process they are in, before each checks once more
@@ -60,7 +61,7 @@ export interface EmailChangeSettings {
 
 interface Query {
   findOne(params: { where: Row; populate?: Row }): Promise<Row | null>;
-  findMany(params: { where: Row }): Promise<Row[]>;
+  findMany(params: { where: Row; limit?: number }): Promise<Row[]>;
   create(params: { data: Row }): Promise<Row>;
   update(params: { where: Row; data: Row }): Promise<unknown>;
   deleteMany(params: { where: Row }): Promise<{ count: number }>;
@@ -71,7 +72,7 @@ interface Lookup {
   transacting(trx: unknown): Lookup;
   whereRaw(sql: string, bindings: unknown[]): Lookup;
   whereNot(column: string, value: unknown): Lookup;
-  first(column: string): PromiseLike<Row | undefined>;
+  count(columns: { found: string }): PromiseLike<{ found: unknown }[]>;
 }
 
 /** The parts of Strapi a change of address reaches, beside those the accounts' sessions do. */
@@ -79,11 +80,15 @@ export interface EmailChangeStrapi extends Omit<AccountsStrapi, "db" | "log"> {
   db: Omit<AccountsStrapi["db"], "query" | "transaction"> & {
     query(uid: string): Query & ReturnType<AccountsStrapi["db"]["query"]>;
     transaction<T>(
-      work: (scope: { trx: { raw(sql: string): PromiseLike<unknown> } }) => Promise<T>,
+      work: (scope: {
+        trx: { raw(sql: string): PromiseLike<unknown> };
+        onCommit(work: () => unknown): void;
+      }) => Promise<T>,
     ): Promise<T>;
     getConnection(tableName: string): Lookup;
     metadata: { get(uid: string): { tableName: string } };
   };
+  eventHub: { emit(event: string, ...rest: unknown[]): Promise<unknown> };
   plugin(name: "users-permissions"): {
     service(name: "user"): { validatePassword(password: string, hash: string): Promise<boolean> };
   };
@@ -134,6 +139,10 @@ const nameOf = (error: unknown): string =>
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
+/** The credentials a change was asked with: the account, and the stamp it had. */
+const askedWith = (account: unknown, stamp: string | null): string =>
+  sha256(`${String(account)}:${stamp ?? ""}`);
+
 const same = (left: unknown, right: string): boolean => {
   const [a, b] = [Buffer.from(String(left)), Buffer.from(right)];
   return a.length === b.length && timingSafeEqual(a, b);
@@ -162,6 +171,21 @@ const again = async <T>(work: () => Promise<T>): Promise<T> => {
       const pause = Math.random() * PAUSE * attempt;
       await new Promise((done) => setTimeout(done, pause));
     }
+};
+
+/** Work whose refusal over a lock says to try again, as ./accounts words it. */
+const orTryAgain = async <T>(work: () => Promise<T>): Promise<T> => {
+  try {
+    return await work();
+  } catch (error) {
+    const { code } = error as { code?: unknown };
+    if (!CONFLICTS.includes(code)) throw error;
+    // Its code stays, by which a delete that can begins again.
+    throw Object.assign(
+      new errors.ApplicationError("The account was changed at the same time: try again"),
+      { code },
+    );
+  }
 };
 
 /** The hosts a plain http link may name: this machine, where no one reads it on its way. */
@@ -201,6 +225,27 @@ const accountOf = (ctx: EmailChangeContext): unknown => {
 
 const bodyOf = (ctx: EmailChangeContext): Row => (ctx.request.body ?? {}) as Row;
 
+/** The rows a sweep takes at once. */
+const SWEPT = 100;
+
+/**
+ * Deletes the changes that have expired, and those of no account: an account removed as it asks may
+ * leave one. Outside any transaction, and one at a time, so that it waits for no two rows at once.
+ */
+const swept = async (strapi: EmailChangeStrapi): Promise<void> => {
+  const changes = strapi.db.query(CHANGE_UID);
+  try {
+    const dead = await changes.findMany({
+      where: { $or: [{ expiresAt: { $lt: new Date() } }, { owner: { id: { $null: true } } }] },
+      limit: SWEPT,
+    });
+    for (const { id } of dead) await changes.deleteMany({ where: { id } });
+  } catch (error) {
+    // The next one takes them.
+    strapi.log.warn(`camis: changes of address that are over were not deleted (${nameOf(error)})`);
+  }
+};
+
 type Handler = (ctx: EmailChangeContext) => Promise<Row>;
 
 const handlers = (strapi: EmailChangeStrapi, settings: EmailChangeSettings, turns: Turns) => {
@@ -228,16 +273,18 @@ const handlers = (strapi: EmailChangeStrapi, settings: EmailChangeSettings, turn
   /**
    * Whether another account signs in by the address, as its own or as its username. Compared in
    * SQL of its own: Strapi's $eqi is a LIKE, to which % and _, which an address may hold, are any.
+   * Counted, so that every account is read whatever is found: no index serves the comparison, and
+   * a query that ends at the first match would tell an address in use by its time.
    */
   const inUse = (address: string, account: unknown): Promise<boolean> =>
     strapi.db.transaction(async ({ trx }) => {
-      const found = await strapi.db
+      const [row] = await strapi.db
         .getConnection(strapi.db.metadata.get(USER_UID).tableName)
         .transacting(trx)
         .whereRaw("(lower(email) = ? or lower(username) = ?)", [address, address])
         .whereNot("id", account)
-        .first("id");
-      return found !== undefined;
+        .count({ found: "*" });
+      return Number(row!.found) > 0;
     });
 
   const send = async (
@@ -252,11 +299,31 @@ const handlers = (strapi: EmailChangeStrapi, settings: EmailChangeSettings, turn
       .send({ to, subject: filled(subject, values), text: filled(text, values) });
   };
 
-  /** Not expired, and asked for with the credentials the account still has. */
-  const waits = (change: Row | null, stamp: string | null): change is Row =>
+  /**
+   * Tells the account's old address, where it can be told: a mailbox that refuses the notice is one
+   * its owner reads no longer, and keeps no account to itself. Were the change refused, the
+   * account would stay with whoever is given that mailbox next. The notice proves nothing: the
+   * password, the session and the code do.
+   */
+  const tell = async (
+    old: string,
+    kind: "asked" | "changed",
+    values: () => Record<string, string>,
+  ): Promise<void> => {
+    try {
+      await send(old, kind, values());
+    } catch (error) {
+      strapi.log.error(
+        `camis: the notice of a change of address could not be sent (${nameOf(error)})`,
+      );
+    }
+  };
+
+  /** Not expired, and asked for by the account with the credentials it still has. */
+  const waits = (change: Row | null, account: unknown, stamp: string | null): change is Row =>
     change !== null &&
     new Date(change.expiresAt as string).getTime() > Date.now() &&
-    same(change.accountStamp, sha256(stamp ?? ""));
+    same(change.accountStamp, askedWith(account, stamp));
 
   /**
    * Keeps a change of the account's address in place of the one before, and mails its code; to
@@ -264,6 +331,12 @@ const handlers = (strapi: EmailChangeStrapi, settings: EmailChangeSettings, turn
    */
   const issue = async (account: unknown, wanted?: string): Promise<Row> => {
     const link = linkBase();
+    const email =
+      wanted ?? (await changes().findOne({ where: { owner: account } }))?.newEmail?.toString();
+    if (email === undefined) throw nothingWaits();
+    // Before the account's row is held, as it reads every account. One that takes the address
+    // after this is met as the code is confirmed.
+    const taken = await inUse(email, account);
     const code = randomBytes(32).toString("base64url");
     // One turn, however often the work below is begun.
     let mailed: boolean | undefined;
@@ -273,16 +346,11 @@ const handlers = (strapi: EmailChangeStrapi, settings: EmailChangeSettings, turn
         // The session that let the request in, and with it the password checked, may be over.
         refuseEnded(accounts, account, stamp);
         const waiting = await changes().findOne({ where: { owner: account } });
-        const before = waits(waiting, stamp) ? waiting : undefined;
-        if (wanted === undefined && before === undefined) throw nothingWaits();
-        const email = wanted ?? String(before!.newEmail);
+        const before = waits(waiting, account, stamp) ? waiting : undefined;
+        // Cancelled, confirmed or replaced since it was looked up.
+        if (wanted === undefined && before?.newEmail !== email) throw nothingWaits();
         mailed ??= mailable(email);
-        const found = {
-          email,
-          mailed,
-          old: String(user.email),
-          taken: await inUse(email, account),
-        };
+        const found = { mailed, old: String(user.email) };
         // No mail will hold another code, so the one mailed stays good.
         if (!mailed && before?.newEmail === email)
           return { ...found, id: undefined, expiresAt: new Date(before.expiresAt as string) };
@@ -294,7 +362,7 @@ const handlers = (strapi: EmailChangeStrapi, settings: EmailChangeSettings, turn
             owner: account,
             newEmail: email,
             tokenHash: sha256(code),
-            accountStamp: sha256(stamp ?? ""),
+            accountStamp: askedWith(account, stamp),
             expiresAt,
             // As Strapi's document service sets it on a type without drafts.
             publishedAt: new Date(),
@@ -311,20 +379,19 @@ const handlers = (strapi: EmailChangeStrapi, settings: EmailChangeSettings, turn
     try {
       // The code leaves this request in the link alone, and only to an address no account has.
       if (kept.mailed)
-        await (kept.taken
-          ? send(kept.email, "taken", { site: values.site })
-          : send(kept.email, "link", values));
-      if (wanted !== undefined)
-        await send(kept.old, "asked", {
-          site: values.site,
-          minutes: values.minutes,
-          newEmail: kept.email,
-        });
+        await (taken ? send(email, "taken", { site: values.site }) : send(email, "link", values));
     } catch (error) {
       if (kept.id !== undefined) await changes().deleteMany({ where: { id: kept.id } });
       throw new Unavailable(`the mail could not be sent (${nameOf(error)})`);
     }
-    return { email: kept.email, expiresAt: kept.expiresAt.toISOString() };
+    if (wanted !== undefined)
+      await tell(kept.old, "asked", () => ({
+        site: values.site,
+        minutes: values.minutes,
+        newEmail: email,
+      }));
+    await swept(strapi);
+    return { email, expiresAt: kept.expiresAt.toISOString() };
   };
 
   const request: Handler = async (ctx) => {
@@ -386,7 +453,7 @@ const handlers = (strapi: EmailChangeStrapi, settings: EmailChangeSettings, turn
           // The lookup was by the hash, which no caller chooses; compared as a secret all the same.
           if (held === undefined || user === null || !same(waiting?.tokenHash, hash))
             return undefined;
-          const good = waits(waiting, stamp) && user.blocked !== true;
+          const good = waits(waiting, account, stamp) && user.blocked !== true;
           const taken = good && (await inUse(email, account));
           // It works once, and a code refused here never will.
           await changes().deleteMany({ where: { id: mailed.id } });
@@ -409,14 +476,10 @@ const handlers = (strapi: EmailChangeStrapi, settings: EmailChangeSettings, turn
     const changed =
       typeof token === "string" && CODE.test(token) ? await change(sha256(token)) : undefined;
     if (changed === undefined) throw refusedCode();
-    try {
-      const { host } = linkBase();
-      await send(changed.old, "changed", { site: host, newEmail: changed.email });
-    } catch (error) {
-      strapi.log.error(
-        `camis: the notice of a change of address could not be sent (${nameOf(error)})`,
-      );
-    }
+    await tell(changed.old, "changed", () => ({
+      site: linkBase().host,
+      newEmail: changed.email,
+    }));
     return { email: changed.email };
   };
 
@@ -470,10 +533,58 @@ export const emailChanges = (strapi: EmailChangeStrapi, settings: EmailChangeSet
 /** The Strapi instances whose waiting changes are watched already. */
 const watched = new WeakSet<object>();
 
+/** What the document service writes an entry by: the Content Manager, its MCP tools, a hook. */
+const WRITES = ["create", "update", "clone", "publish", "unpublish", "discardDraft"];
+
+/**
+ * A waiting change is the server's to write, no administrator's: one that names another account its
+ * owner would change that account's address. The roles the admin seeds are not given the type, which
+ * lists people's new addresses, as Strapi does not give them its users.
+ */
+const guardWrites = (strapi: EmailChangeStrapi): void => {
+  strapi.documents.use(async ({ uid, action }, next) => {
+    if (uid === CHANGE_UID && WRITES.includes(action))
+      throw new errors.ForbiddenError("A change of address is written by the server alone");
+    return uid === USER_UID && action === "delete" ? orTryAgain(async () => next()) : next();
+  });
+  strapi.get("services").extend("admin::content-type", (service) => {
+    const permissions = service.getPermissionsWithNestedFields as (
+      actions: unknown,
+      options?: { restrictedSubjects?: string[] },
+    ) => unknown;
+    return {
+      ...service,
+      getPermissionsWithNestedFields: (...[actions, options]: Parameters<typeof permissions>) => {
+        const kept = options?.restrictedSubjects ?? [];
+        return permissions(
+          actions,
+          kept.includes(USER_UID)
+            ? { ...options, restrictedSubjects: [...kept, CHANGE_UID] }
+            : options,
+        );
+      },
+    };
+  });
+};
+
+/** What Strapi tells of a change, to webhooks and others, is without the address nobody has proved. */
+const guardEvents = ({ eventHub }: EmailChangeStrapi): void => {
+  const emit = eventHub.emit.bind(eventHub);
+  eventHub.emit = (event, ...rest) => {
+    const [info, ...others] = rest as [{ uid?: unknown; entry?: Row } | undefined];
+    if (info?.uid !== CHANGE_UID || info.entry === undefined) return emit(event, ...rest);
+    const entry = { ...info.entry };
+    delete entry.newEmail;
+    return emit(event, { ...info, entry }, ...others);
+  };
+};
+
 /** Ends, from a register, an account's waiting change with its credentials and with the account. */
 export const guardEmailChanges = (strapi: EmailChangeStrapi): void => {
   if (watched.has(strapi)) return;
   watched.add(strapi);
+  guardWrites(strapi);
+  guardEvents(strapi);
   const forget = async (owner: unknown): Promise<void> => {
     await strapi.db.query(CHANGE_UID).deleteMany({ where: { owner } });
   };
@@ -485,12 +596,29 @@ export const guardEmailChanges = (strapi: EmailChangeStrapi): void => {
       if (event.result.count > 0) await forget(event.params.where.account);
     },
   });
-  const removed = ({ params }: { params: { where?: Row } }) =>
-    // No filter is every account.
-    forget(params.where ?? { id: { $notNull: true } });
+  /** The accounts held before their changes, in the order a confirmation takes the two. */
+  const removing = ({ params }: { params: { where?: Row } }) =>
+    orTryAgain(async () => {
+      const accounts = () => strapi.db.queryBuilder(USER_UID).select(["id"]);
+      const ids = (await accounts().where(params.where).execute()).map(({ id }) => id);
+      if (ids.length === 0) return;
+      if (strapi.db.inTransaction() && strapi.db.dialect.client !== "sqlite")
+        await accounts()
+          .where({ id: { $in: ids } })
+          .forUpdate()
+          .execute();
+      await forget({ id: { $in: ids } });
+    });
+  /** What an account asked meanwhile is left without it, and is seen once the removal is committed. */
+  const removed = async (): Promise<void> => {
+    if (!strapi.db.inTransaction()) return swept(strapi);
+    await strapi.db.transaction(async ({ onCommit }) => onCommit(() => void swept(strapi)));
+  };
   strapi.db.lifecycles.subscribe({
     models: [USER_UID],
-    beforeDelete: removed,
-    beforeDeleteMany: removed,
+    beforeDelete: removing,
+    beforeDeleteMany: removing,
+    afterDelete: removed,
+    afterDeleteMany: removed,
   });
 };

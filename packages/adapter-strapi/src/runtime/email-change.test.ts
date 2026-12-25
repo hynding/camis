@@ -772,7 +772,18 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     ["a removal of many", (ids) => db.query(USER).deleteMany({ where: { id: { $in: ids } } })],
   ];
 
-  it.each(removals)("leaves no row of an account removed by %s as it asks", async (_, remove) => {
+  /**
+   * What refuses a removal beside another write asks to try again, in a request; the query engine's
+   * own delete, at repeatable read on PostgreSQL, is refused by the database itself.
+   */
+  const expectTryAgain = (reason: unknown, how: string): void => {
+    const own = ["the document service", "the user service"].includes(how);
+    if (own || server.isolation !== "REPEATABLE READ" || server.client !== "postgres")
+      expect(reason).toBeInstanceOf(errors.ApplicationError);
+    else expect(["40001", "40P01"]).toContain((reason as { code: unknown }).code);
+  };
+
+  it.each(removals)("leaves no row of an account removed by %s as it asks", async (how, remove) => {
     for (let round = 0; round < 6; round += 1) {
       const ada = await newUser(`ada${round}`);
       const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -780,16 +791,20 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
         ask(ada, `new${round}@camis.test`),
         pause(round * 2).then(() => remove([ada.id])),
       ]);
-      for (const { reason } of [asked, removed] as { reason?: unknown }[])
-        if (reason !== undefined) expect(reason).toBeInstanceOf(errors.ApplicationError);
+      expect(asked.status).toBe("fulfilled");
+      if (removed.status === "rejected") expectTryAgain(removed.reason, how);
       if ((await db.query(USER).findOne({ where: { id: ada.id } })) === null)
-        await vi.waitFor(async () => expect(await db.query(CHANGE).count({})).toBe(0));
+        await vi.waitFor(async () =>
+          expect(
+            await db.query(CHANGE).count({ where: { newEmail: `new${round}@camis.test` } }),
+          ).toBe(0),
+        );
     }
   });
 
   it.each(removals)(
     "removes an account by %s as it confirms, one of them first",
-    async (_, remove) => {
+    async (how, remove) => {
       for (let round = 0; round < 6; round += 1) {
         const users = [await newUser(`a${round}`), await newUser(`b${round}`)];
         const tokens: string[] = [];
@@ -802,8 +817,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
           remove(users.map(({ id }) => id)),
         ]);
         for (const { status, ...rest } of settled)
-          if (status === "rejected")
-            expect((rest as { reason: unknown }).reason).toBeInstanceOf(errors.ApplicationError);
+          if (status === "rejected") expectTryAgain((rest as { reason: unknown }).reason, how);
           else
             expect(["ok", REFUSED]).toContain(
               (rest as { value: Ctx | null }).value?.body === undefined
