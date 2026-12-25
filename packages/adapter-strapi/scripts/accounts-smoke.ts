@@ -1,7 +1,7 @@
 // Generates a Strapi project, boots it once with the default tokens and once with refresh tokens,
 // and checks over HTTP what phase 116 (#159) says of accounts: every credential change ends every
-// session, no sign-in or refresh racing one outlives it, and the project's settings reach
-// users-permissions. The unit tests (src/runtime/accounts.test.ts) hold each interleaving still;
+// session, no sign-in or refresh racing one outlives it, the project's settings reach
+// users-permissions, and its hooks on accounts run. The unit tests (src/runtime/accounts.test.ts) hold each interleaving still;
 // this runs many at once, against Strapi's own controllers and session manager.
 //
 // CI installs the project with npm, on SQLite. Offline, CAMIS_STRAPI_NODE_MODULES names an
@@ -9,12 +9,13 @@
 // default), and CAMIS_SMOKE_POSTGRES_URL a PostgreSQL database to run on (its tables are dropped;
 // node_modules must hold pg).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materialize } from "@camis/adapter-kernel";
+import type { Hook, HookTrigger } from "@camis/ir-schema";
 import { strapiAdapter } from "../src/generate";
 import { ownershipBundle } from "../src/__fixtures__/ownership";
 import { stopProcessGroup } from "./stop-process-group";
@@ -32,7 +33,7 @@ interface Answer {
 interface Session {
   jwt?: string;
   refreshToken?: string;
-  user?: { id: number; documentId: string; email: string };
+  user?: { id: number; documentId: string; email: string; username: string };
 }
 /** The part of knex the checks use: the project's own, over its database. */
 interface Knex {
@@ -239,6 +240,37 @@ const raceChanges = async (db: Knex): Promise<void> => {
   check("of two changes proving one password or code, one is made", held === 5, held);
 };
 
+/** The project's hooks on its accounts, each for a write by another part of Strapi. */
+const runsHooks = async (dir: string, admin: string): Promise<void> => {
+  const noted = (): string[] => {
+    const log = join(dir, "hooks.log");
+    return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+  };
+  const { user } = await register("hooked");
+  const document = `/content-manager/collection-types/plugin::users-permissions.user/${user.documentId}`;
+  const edit = (data: unknown) => call("PUT", document, data, admin);
+  await edit({ confirmed: true });
+  const mine = () => noted().filter((line) => line.endsWith(` ${user.username}`));
+  const before = mine();
+  await edit({ password: NEW });
+  await changePassword(session(await signIn(user.email, NEW)).jwt!, NEW, OLD);
+  check(
+    "a hook runs once for each new password, whoever sets it, and for no other write",
+    before.length === 0 && mine().join() === Array(2).fill(`note-password ${user.username}`).join(),
+    mine(),
+  );
+  const live = session(await signIn(user.email, OLD)).jwt!;
+  const kicked = `kicked-${user.username}`;
+  await edit({ username: kicked });
+  check("a hook ends an account's sessions with endSessions", !(await accepted(live)));
+  await call("DELETE", document, undefined, admin);
+  check(
+    "a hook runs when an account is deleted",
+    noted().at(-1) === `note-deletion ${kicked}`,
+    noted(),
+  );
+};
+
 const grantUserUpdate = async (db: Knex): Promise<void> => {
   const now = POSTGRES === undefined ? 0 : new Date(0);
   await db.raw(
@@ -337,11 +369,56 @@ const booted = async (
   }
 };
 
-const result = strapiAdapter.generate(ownershipBundle, { projectName: "accounts" });
+const onUser = (name: string, trigger: HookTrigger): Hook => ({
+  name,
+  trigger,
+  contentType: "User",
+  input: [
+    { name: "id", type: "integer" },
+    { name: "username", type: "string" },
+  ],
+  output: [],
+});
+const hooks = [
+  onUser("NotePassword", "afterPasswordChange"),
+  onUser("NoteDeletion", "afterDelete"),
+  onUser("EndKicked", "afterUpdate"),
+];
+/** The project's hand-written hooks, in place of the seeded stubs: what they were given, on file. */
+const writeHooks = (dir: string): void => {
+  const note = (name: string, line: string) =>
+    `import { appendFileSync } from "node:fs";
+import type { ${name}Hook } from "./contracts/${line}.contract";
+export const ${name.charAt(0).toLowerCase()}${name.slice(1)}: ${name}Hook = {
+  run(input) {
+    appendFileSync("hooks.log", \`${line} \${input.username}\\n\`);
+  },
+};
+`;
+  writeFileSync(join(dir, "src/hooks/note-password.ts"), note("NotePassword", "note-password"));
+  writeFileSync(join(dir, "src/hooks/note-deletion.ts"), note("NoteDeletion", "note-deletion"));
+  writeFileSync(
+    join(dir, "src/hooks/end-kicked.ts"),
+    `import { endSessions } from "../accounts/sessions";
+import type { EndKickedHook } from "./contracts/end-kicked.contract";
+export const endKicked: EndKickedHook = {
+  async run(input) {
+    if (input.username.startsWith("kicked")) await endSessions(strapi, input.id);
+  },
+};
+`,
+  );
+};
+
+const result = strapiAdapter.generate(
+  { ...ownershipBundle, document: { ...ownershipBundle.document, hooks } },
+  { projectName: "accounts" },
+);
 const dir = await mkdtemp(join(tmpdir(), "camis-accounts-"));
 try {
   await materialize(result, dir);
   environment(dir);
+  writeHooks(dir);
   const linked = process.env.CAMIS_STRAPI_NODE_MODULES;
   if (linked !== undefined) symlinkSync(linked, join(dir, "node_modules"));
   else {
@@ -370,6 +447,7 @@ try {
         const { refreshToken } = session(await signIn((await register("mode")).user.email, OLD));
         check(`the project issues ${mode} tokens`, (refreshToken !== undefined) === !first);
         await endsSessions(db, admin);
+        await runsHooks(dir, admin);
         await race(db, admin, 15);
         await raceChanges(db);
       });

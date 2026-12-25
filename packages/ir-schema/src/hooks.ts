@@ -16,7 +16,9 @@ export const LIFECYCLE_TRIGGERS = [
   "beforeDelete",
   "afterDelete",
 ] as const;
-export const HOOK_TRIGGERS = ["onPublish", ...LIFECYCLE_TRIGGERS] as const;
+/** Runs once an account's password is changed, by whoever changes it: only the built-in User has one. */
+export const PASSWORD_TRIGGER = "afterPasswordChange";
+export const HOOK_TRIGGERS = ["onPublish", ...LIFECYCLE_TRIGGERS, PASSWORD_TRIGGER] as const;
 export type HookTrigger = (typeof HOOK_TRIGGERS)[number];
 
 /** Triggers that run before the record is written, so a hook's output can still change it. */
@@ -24,6 +26,16 @@ export const WRITING_TRIGGERS: readonly HookTrigger[] = [
   "onPublish",
   "beforeCreate",
   "beforeUpdate",
+];
+
+/** What a hook on the built-in User may read beside the fields the project declares on it. */
+export const ACCOUNT_HOOK_FIELDS: readonly string[] = ["id", "username", "email"];
+
+/** What proves an account, which no hook is handed. */
+export const ACCOUNT_SECRETS: readonly string[] = [
+  "password",
+  "resetPasswordToken",
+  "confirmationToken",
 ];
 
 export const hook = z

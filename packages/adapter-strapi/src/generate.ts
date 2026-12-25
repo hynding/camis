@@ -16,6 +16,12 @@ import type { CapabilityGap, Component, ContentType, IrDocument } from "@camis/i
 import { aiFieldContentTypes, aiLifecycleFile, aiProviderFile, hasAiField } from "./ai";
 import { apiFactoryFiles } from "./api-files";
 import { i18nExtensionFile, usersPermissionsExtensionFile } from "./extensions";
+import {
+  accountHookFiles,
+  accountHookGaps,
+  accountHooks,
+  accountHooksDeploy,
+} from "./hooks/account-hooks";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles, routerConfig } from "./hooks/route-hooks";
 import { emitEndpointFiles } from "./hooks/endpoints";
@@ -149,8 +155,10 @@ export const strapiAdapter: GenerateAdapter = {
         userInverses,
         accountDeletion.owned,
         onDelete ? { guardsUser: guardsUserRemoval(doc) } : undefined,
+        accountHooks(doc).length > 0,
       ),
       ...accountFiles(),
+      ...accountHookFiles(doc),
       ...accountDeletion.files,
       ...onDeleteFiles(doc),
       ...(guardsLocaleDeletion(doc) ? [i18nExtensionFile()] : []),
@@ -202,6 +210,7 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitEndpointGuardFiles(doc),
       ...emitDeploy([
         ACCOUNTS_DEPLOY,
+        accountHooksDeploy(doc),
         endpointGuardsDeploy(doc),
         ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
         onDeleteDeploy(doc),
@@ -217,6 +226,7 @@ export const strapiAdapter: GenerateAdapter = {
         target: "strapi",
         gaps: [
           ...strapiReservedNameGaps(doc),
+          ...accountHookGaps(doc),
           ...strapiDecimalGaps(doc),
           ...strapiStringLengthGaps(doc),
           ...softDeleteGaps(doc),
