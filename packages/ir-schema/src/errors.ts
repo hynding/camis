@@ -12,6 +12,7 @@ export type IrErrorCode =
   | "reserved_field_name"
   | "invalid_default_type"
   | "invalid_plural_name"
+  | "duplicate_plural_name"
   | "unknown_uid_target"
   | "unknown_upsert_field"
   | "non_unique_upsert_field"
