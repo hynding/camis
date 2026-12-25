@@ -73,6 +73,9 @@ await endSessions(strapi, user.id);
   must have read the account in the same request, with \`strapi.db.query(...).findOne\` or
   \`strapi.documents(...)\`; otherwise the token carries no stamp, Strapi logs a warning, and it is
   refused if the account's credentials ever changed.
+- Where PostgreSQL's default isolation level is repeatable read, an update of a user by code of the
+  project's own through the query engine may be refused with 40001 beside a sign-in to the account:
+  nothing is written, and it may be sent again.
 - A write that Strapi's query engine does not see (SQL, \`strapi.db.connection\`) ends nothing, nor
   does one of the project's own through the query engine while a data transfer to or from this
   server is open, when Strapi runs no lifecycles for the whole process; the auth endpoints and

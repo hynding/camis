@@ -78,11 +78,6 @@ const fakeStrapi = (fake: Fake) => ({
       },
     }),
   }),
-  sessionManager: () => ({
-    invalidateRefreshToken: async (userId: string) => {
-      fake.log.push(`sessions ${userId}${fake.inTransaction ? " (tx)" : ""}`);
-    },
-  }),
   contentAPI: {
     sanitize: {
       output: async (data: Record<string, unknown>) =>

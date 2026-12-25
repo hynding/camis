@@ -73,13 +73,15 @@ export const usersPermissionsExtensionFile = (
 ): GeneratedFile => {
   const accounts = accountRegistration(hooked);
   const lines = [
-    ...accounts.register,
+    // Ahead of the accounts' own middleware, which opens the transaction of a user's delete:
+    // guardDeletes starts one that met a deadlock again only while the transaction is its own.
     ...(onDelete === undefined
       ? []
       : [
           "// A relation's restrict and cascade, applied to every delete through the document service.",
           "guardDeletes(strapi, onDeleteRules);",
         ]),
+    ...accounts.register,
     ...accounts.limits,
   ];
   return {

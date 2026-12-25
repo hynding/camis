@@ -11,8 +11,24 @@ interface Query {
   findMany(params: Record<string, unknown>): Promise<Record<string, unknown>[]>;
 }
 
+/** Strapi's query builder, which joins the transaction under way. */
+interface RowQuery {
+  select(columns: string[]): RowQuery;
+  where(where: Record<string, unknown>): RowQuery;
+  forUpdate(): RowQuery;
+  execute(): Promise<unknown>;
+}
+
 interface StrapiServices {
-  db: { query(uid: string): Query; transaction<T>(work: () => Promise<T>): Promise<T> };
+  db: {
+    query(uid: string): Query;
+    queryBuilder(uid: string): RowQuery;
+    transaction<T>(
+      work: (scope: { trx: { raw(sql: string): PromiseLike<unknown> } }) => Promise<T>,
+    ): Promise<T>;
+    inTransaction(): boolean;
+    dialect: { client: string };
+  };
   documents(uid: string): { delete(params: Record<string, unknown>): Promise<unknown> };
   plugin(name: string): {
     service(name: string): {
@@ -20,7 +36,6 @@ interface StrapiServices {
       remove?(params: { id: unknown }): Promise<Record<string, unknown>>;
     };
   };
-  sessionManager?(origin: string): { invalidateRefreshToken(userId: string): Promise<void> };
   contentAPI: {
     sanitize: { output(data: unknown, schema: unknown, options: unknown): Promise<unknown> };
   };
@@ -103,23 +118,39 @@ const ownedDocuments = async (
 };
 
 /**
+ * Holds the user's row until the transaction ends, before anything else in it is read or written:
+ * a sign-in, a refresh or a change of the account then waits, or was first and is seen.
+ */
+const holdAccount = async (strapi: StrapiServices, userId: unknown): Promise<void> => {
+  const account = strapi.db.queryBuilder(USER_UID).select(["id"]).where({ id: userId });
+  // SQLite runs one transaction at a time, and has no such lock.
+  await (strapi.db.dialect.client === "sqlite" ? account : account.forUpdate()).execute();
+};
+
+/**
  * Every row the user owns (each document's every version and locale, through the document
- * service, as the content API deletes one), then the user's sessions, then the user, in one
- * transaction: Strapi 5's queries join the transaction their callback runs in.
+ * service, as the content API deletes one), then the user, whose service's remove ends its
+ * sessions, in one transaction: Strapi 5's queries join the transaction their callback runs in.
+ * On PostgreSQL its own is at read committed, whatever the server's default: at repeatable read
+ * its snapshot is from before the wait for the row, and a session refreshed meanwhile fails it.
  */
 export const deleteAccount = async (
   strapi: StrapiServices,
   owned: OwnedRelations,
   userId: unknown,
-): Promise<Record<string, unknown>> =>
-  strapi.db.transaction(async () => {
+): Promise<Record<string, unknown>> => {
+  const own = !strapi.db.inTransaction();
+  return strapi.db.transaction(async ({ trx }) => {
+    if (own && strapi.db.dialect.client === "postgres")
+      await trx.raw("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    await holdAccount(strapi, userId);
     for (const [uid, fields] of Object.entries(owned)) {
       for (const documentId of await ownedDocuments(strapi, uid, fields, userId))
         await strapi.documents(uid).delete({ documentId, locale: "*" });
     }
-    await strapi.sessionManager?.("users-permissions").invalidateRefreshToken(String(userId));
     return strapi.plugin("users-permissions").service("user").remove!({ id: userId });
   });
+};
 
 /** users-permissions' user.destroyMe: the session's own account, with the rows it owns. */
 export const accountDeletion =

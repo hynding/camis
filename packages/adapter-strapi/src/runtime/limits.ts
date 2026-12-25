@@ -172,9 +172,6 @@ export interface LimitsStrapi {
   get(name: "controllers"): { extend(uid: string, wrap: (current: Controller) => object): unknown };
 }
 
-/** The actions already limited, so that a second call limits only what was not there before. */
-const limitedActions = new WeakSet<object>();
-
 /**
  * The controller, to put others in place of its actions. Each action is its own: at a boot
  * users-permissions deletes the permissions of those it finds on no controller, and it does not
@@ -186,27 +183,44 @@ const extended = (controller: Controller): Controller => {
   return result;
 };
 
-const wrapped = (controller: Controller, wraps: Record<string, (action: Action) => Action>) => {
+/** The controller, each action `wraps` names limited, but for those `names` says already are. */
+const wrapped = (
+  controller: Controller,
+  wraps: Record<string, (action: Action) => Action>,
+  names: Set<string>,
+) => {
   const result = extended(controller);
   for (const [name, wrap] of Object.entries(wraps)) {
     const action = result[name];
-    if (typeof action !== "function" || limitedActions.has(action)) continue;
-    const limit = wrap(action as Action);
-    limitedActions.add(limit);
-    result[name] = limit;
+    if (typeof action !== "function" || names.has(name)) continue;
+    names.add(name);
+    result[name] = wrap(action as Action);
   }
   return result;
 };
 
-/** The counts of each server: one of each kind, whichever file asked for the limits. */
-const countersOf = new WeakMap<object, { signIns: Counter; passwords: Counter }>();
+/** The counts of a server, one of each kind, and the actions it limits, whichever file asked. */
+interface Limits {
+  signIns: Counter;
+  passwords: Counter;
+  /**
+   * By name, so that a second call limits only what was not there before: another file may have
+   * put a function of its own around an action since the first.
+   */
+  limited: Set<string>;
+}
+const limitsOf = new WeakMap<object, Limits>();
 
 /** Wraps, from a register, what takes a password and what sends mail. */
 export const limitAccounts = (strapi: LimitsStrapi): void => {
-  const counters = countersOf.get(strapi) ?? { signIns: counter(), passwords: counter() };
-  countersOf.set(strapi, counters);
+  const limits: Limits = limitsOf.get(strapi) ?? {
+    signIns: counter(),
+    passwords: counter(),
+    limited: new Set(),
+  };
+  limitsOf.set(strapi, limits);
   const takesPassword = (action: Action): Action =>
-    limited(action, counters.passwords, "CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR", ({ state }) =>
+    limited(action, limits.passwords, "CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR", ({ state }) =>
       state.user?.id === undefined ? undefined : String(state.user.id),
     );
   // As users-permissions looks an account up, for a sign-in and for a mail.
@@ -217,31 +231,35 @@ export const limitAccounts = (strapi: LimitsStrapi): void => {
   const byEmail: Find = (email) => find({ email: email.toLowerCase() });
   const controllers = strapi.get("controllers");
   controllers.extend("plugin::users-permissions.auth", (auth) =>
-    wrapped(auth, {
-      callback: (action) =>
-        limited(
-          action,
-          counters.signIns,
-          "CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR",
-          (ctx) => {
-            // A provider's callback brings no password.
-            if ((ctx.params.provider || "local") !== "local") return undefined;
-            const identifier = field(ctx, "identifier");
-            return identifier === undefined ? undefined : keyOf(identifier);
-          },
-          async function (this: unknown, ctx, ...rest) {
-            const apart = await countedApart(byIdentifier, field(ctx, "identifier")!);
-            return (apart ? findingNone(action, "identifier") : action).call(this, ctx, ...rest);
-          },
-        ),
-      changePassword: takesPassword,
-      forgotPassword: (action) => mailing(action, byEmail, () => ({ ok: true })),
-      sendEmailConfirmation: (action) =>
-        mailing(action, byEmail, (email) => ({ email, sent: true })),
-    }),
+    wrapped(
+      auth,
+      {
+        callback: (action) =>
+          limited(
+            action,
+            limits.signIns,
+            "CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR",
+            (ctx) => {
+              // A provider's callback brings no password.
+              if ((ctx.params.provider || "local") !== "local") return undefined;
+              const identifier = field(ctx, "identifier");
+              return identifier === undefined ? undefined : keyOf(identifier);
+            },
+            async function (this: unknown, ctx, ...rest) {
+              const apart = await countedApart(byIdentifier, field(ctx, "identifier")!);
+              return (apart ? findingNone(action, "identifier") : action).call(this, ctx, ...rest);
+            },
+          ),
+        changePassword: takesPassword,
+        forgotPassword: (action) => mailing(action, byEmail, () => ({ ok: true })),
+        sendEmailConfirmation: (action) =>
+          mailing(action, byEmail, (email) => ({ email, sent: true })),
+      },
+      limits.limited,
+    ),
   );
   // Account deletion's, where the project has it.
   controllers.extend("plugin::users-permissions.user", (user) =>
-    wrapped(user, { destroyMe: takesPassword }),
+    wrapped(user, { destroyMe: takesPassword }, limits.limited),
   );
 };
