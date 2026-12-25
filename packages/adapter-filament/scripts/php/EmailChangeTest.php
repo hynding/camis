@@ -9,6 +9,7 @@ use App\Models\AdminUser;
 use App\Models\EmailChange;
 use App\Models\StrapiWebhook;
 use App\Models\User;
+use App\Support\ContentTypeBuilderSchema;
 use App\Support\StrapiAccounts;
 use App\Support\StrapiApiTokens;
 use App\Support\StrapiWebhooks;
@@ -649,5 +650,16 @@ class EmailChangeTest extends TestCase
         Livewire::test(ListEmailChanges::class)
             ->assertCanSeeTableRecords([$change])
             ->assertSee('ada.new@camis.test');
+    }
+
+    /** PHP reads the option's {} as an empty list, which is not the option when written back. */
+    public function test_an_edit_in_the_content_type_builder_keeps_the_option(): void
+    {
+        $written = '{"version":1,"accounts":{"emailChange":{}},"contentTypes":[]}';
+
+        $kept = json_decode(ContentTypeBuilderSchema::encode(json_decode($written, true)));
+
+        self::assertEquals(new \stdClass(), $kept->accounts->emailChange);
+        self::assertSame([], $kept->contentTypes);
     }
 }
