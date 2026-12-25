@@ -582,6 +582,8 @@ class EmailChangeTest extends TestCase
     {
         $this->register('grace');
         $jwt = $this->register('ada');
+        // The session's last use is written once a second.
+        $this->freezeSecond();
         $this->ask($jwt, 'first@camis.test')->assertOk();
         $seen = [];
         DB::listen(function ($query) use (&$seen): void {
