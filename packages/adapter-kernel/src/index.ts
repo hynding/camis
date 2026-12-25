@@ -84,3 +84,18 @@ export {
 export type { LocatedString, LocatedUniqueText, StringBound, StringColumn } from "./string-size";
 export { characterCountVectors } from "./character-count";
 export type { CharacterCountVector } from "./character-count";
+export {
+  EMAIL_CHANGE_PER_HOUR_ENV,
+  EMAIL_CHANGE_URL_ENV,
+  emailChangeGap,
+  emailChangeSettings,
+  emailChangeWithoutRolesGap,
+  withEmailChange,
+} from "./email-change";
+export type { EmailChangeSettings } from "./email-change";
+export {
+  EMAIL_CHANGE_PASSWORD,
+  EMAIL_CHANGE_VECTORS,
+  EMAIL_CHANGE_VECTORS_URL,
+} from "./email-change-vectors";
+export type { EmailChangeScenario, EmailChangeStep } from "./email-change-vectors";
