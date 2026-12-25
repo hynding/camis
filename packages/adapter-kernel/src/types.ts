@@ -44,6 +44,14 @@ export interface GenerateOptions {
    * at /documentation. Default false.
    */
   documentation?: boolean;
+  /**
+   * Strapi only: the files of the protected folder, which replace the generated ones of the same
+   * path once written. What camis registers in one it registers elsewhere instead, and a copy of a
+   * file whose work nothing else can do is an `error` gap.
+   */
+  protectedPaths?: readonly string[];
+  /** Strapi only: the protected files the project says do all the generated ones do. */
+  keptRegistrations?: readonly string[];
 }
 
 export interface GenerationResult {

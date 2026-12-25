@@ -10,6 +10,8 @@ export interface Io {
    * removes what an earlier mirror copied and is gone, names what replaces a generated file.
    */
   mirror(src: string, dest: string, generated: readonly ManifestEntry[]): Promise<MirrorReport>;
+  /** The files `mirror` copies from a protected folder; absent, a build knows of none beforehand. */
+  protectedFiles?(dir: string): Promise<string[]>;
   /** Create a directory and its parents; an existing directory is not an error. */
   makeDir(path: string): Promise<void>;
   /** Run a child process (stdio inherited); resolves with its exit code. */
