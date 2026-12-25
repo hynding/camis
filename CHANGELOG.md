@@ -9,6 +9,17 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Added
 
+- IR `accounts.emailChange`: an account changes its address by a link mailed to the new one (#162).
+  The Strapi target and the Strapi API style generate the same routes and answers:
+  `POST /api/account/email-change` (with the current password), `/resend` and `/confirm`, and the
+  type `EmailChange` a waiting change is looked up and cancelled as; the Laravel app adds three
+  GraphQL mutations and the OpenAPI paths. Whether an address is taken is in no answer, only the
+  code's hash is kept, a waiting change ends with the password or address it was asked with, and
+  confirming ends every session and tells the old address. `expiresInMinutes` and the `mails`' texts
+  are the IR's; `CAMIS_EMAIL_CHANGE_URL` (required) and `CAMIS_EMAIL_CHANGE_PER_HOUR` the
+  environment's. The Laravel API style and Express report `emailChange`; the Strapi storage layout
+  leaves the routes to the Strapi app (`endpoint`). A project that does not ask for it is
+  generated as before.
 - Ending an account's sessions from a project's own code, on both targets (#159):
   `endSessions(strapi, userId)` from `src/accounts/sessions`, and
   `\App\Support\StrapiSessions::end($user)`.

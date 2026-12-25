@@ -558,6 +558,9 @@ middleware trims every string of an API request, though not of the admin form.
   subtree rather than flattening per scalar, matching Strapi's own update semantics. `date` and
   `time` fields pass through as plain strings; their exact storage form against a live Strapi
   database is not yet verified (only `dateTime`/`timestamp` and `biginteger` wire forms are).
+- `"accounts": { "emailChange": {} }` in the IR lets an account change its address by a link
+  mailed to the new one, on the Strapi target and the Strapi API style alike
+  (`expiresInMinutes`, `mails`; set `CAMIS_EMAIL_CHANGE_URL`; each project's `DEPLOY.md` has the rest).
 - The roles file is either a bare `Role[]` or `{ "defaultRole": "<role>", "roles": [...] }`;
   `defaultRole` is assigned on `/auth/local/register`.
 - `camis import strapi <dir> --upsert-by recordId` sets `options.upsertBy` on every imported
