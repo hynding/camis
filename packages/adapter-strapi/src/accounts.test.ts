@@ -67,6 +67,11 @@ describe("an account's sessions, on Strapi", () => {
     expect(deploy).toContain("## Accounts and their sessions");
     expect(deploy).toContain("endSessions(strapi, user.id)");
     expect(deploy).toContain("CAMIS_JWT_MANAGEMENT");
+    // What Strapi 5.67 does of its own since the release projects had before.
+    expect(deploy).toContain("GET /api/auth/sessions");
+    expect(deploy).toContain('`{"scope": "all"}`');
+    expect(deploy).toMatch(/hook on the built-in User\s+awaits/);
+    expect(deploy).toMatch(/webhook on `entry\.create`/);
   });
 
   it("limits what is asked of one account, where the settings say so", () => {

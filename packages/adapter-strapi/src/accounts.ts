@@ -170,7 +170,15 @@ await endSessions(strapi, user.id);
   issued before that change is accepted until it expires or the account's next change. Where one
   may have leaked, call \`endSessions\` for the account once after upgrading.
 - With \`CAMIS_JWT_MANAGEMENT=refresh\` an access token is refused as soon as its session has ended,
-  rather than when it expires.
+  rather than when it expires. The owner lists its sessions with \`GET /api/auth/sessions\` and ends
+  one with \`DELETE /api/auth/sessions/:id\`; \`POST /api/auth/logout\` ends the session it is sent
+  with, or every one with the body \`{"scope": "all"}\`. A refresh token is good once: sent again
+  after it gave another, it is refused.
+- Strapi writes an account through its document service, so a webhook on \`entry.create\` or
+  \`entry.update\` is sent registrations and changes of accounts too, with their address and username
+  (no password, hash or code).
+- A hook on the built-in User awaits its database work: what it leaves for later still runs in the
+  change's transaction, which is over by then, and fails.
 - Code issuing a token itself (\`strapi.plugin("users-permissions").service("jwt").issue({ id })\`)
   must have read the account in the same request, with \`strapi.db.query(...).findOne\` or
   \`strapi.documents(...)\`; otherwise the token carries no stamp, Strapi logs a warning, and it is
