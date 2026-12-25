@@ -275,7 +275,8 @@ class AccountSessionsTest extends TestCase
         \Illuminate\Support\Facades\Mail::getSymfonyTransport()->flush();
         $this->register();
         $this->freshRequest();
-        // The mail goes once the answer has gone; the address changes in between.
+        // With accounts hidden the mail goes once the answer has gone; the address changes in between.
+        config(['camis.users_permissions.hide_account_existence' => true]);
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Foundation\Http\Events\RequestHandled::class, fn () => self::account()->forceFill(['email' => 'moved@example.test'])->save());
 
         $this->postJson('/api/auth/forgot-password', ['email' => 'ada@example.test'])->assertOk();
