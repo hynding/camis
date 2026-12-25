@@ -12,6 +12,7 @@ import {
 import { beyondPhpFloat } from "../../decimals";
 import { componentUid, kebab, routePath } from "../core/names";
 import { checkedLength } from "../core/validation";
+import { emailChangePaths } from "./openapi-email-change";
 import plugins from "./openapi-plugins.json";
 
 /**
@@ -86,6 +87,8 @@ export interface OpenApiInput {
   media: boolean;
   /** POST /email, served where roles guard it. */
   email: boolean;
+  /** An account's change of address by a mailed link. */
+  emailChange?: boolean;
   projectName: string;
 }
 
@@ -342,6 +345,7 @@ class DocumentBuilder {
       if (path === "/email" && !this.input.email) continue;
       paths[path] = item;
     }
+    if (this.input.emailChange === true) Object.assign(paths, emailChangePaths());
     return {
       openapi: "3.1.0",
       info: {

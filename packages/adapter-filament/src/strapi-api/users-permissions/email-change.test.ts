@@ -71,7 +71,7 @@ describe("a project that asks for it", () => {
   it("keeps the type private but for the address and the expiry, and no stamp", () => {
     const serializer = on.at("app/Http/Serializers/EmailChangeSerializer.php");
     expect(serializer).toContain("newEmail");
-    expect(serializer).not.toContain("'tokenHash' =>");
+    expect(serializer).toMatch(/'tokenHash' => \[[^\]]*'private' => true\]/);
     const migration = on.files.find((f) => f.path.endsWith("_create_email_changes_table.php"));
     expect(migration?.content).toContain("token_hash");
     expect(migration?.content).not.toContain("account_stamp");
@@ -137,7 +137,7 @@ describe("a project that asks for it", () => {
     );
     expect(sdl).toContain("resendEmailChange: EmailChangeSent!");
     expect(sdl).toContain("confirmEmailChange(token: String!): EmailChangeConfirmed!");
-    expect(sdl).not.toContain("tokenHash");
+    expect(/^type EmailChange \{[^}]*\}/m.exec(sdl)?.[0]).not.toContain("tokenHash");
     expect(on.at("app/GraphQL/StrapiGraphqlPlugins.php")).toContain(
       "'emailChange' => CamisEmailChangeMutations::answer($verb, $args, $request),",
     );
@@ -149,7 +149,7 @@ describe("a project that asks for it", () => {
     const guide = on.at("DEPLOY.md");
     expect(guide).toContain("CAMIS_EMAIL_CHANGE_URL");
     expect(guide).toContain("CAMIS_EMAIL_CHANGE_PER_HOUR");
-    expect(guide).toContain("CAMIS_REQUEST_EMAIL_CHANGE_THROTTLE_PER_MINUTE");
+    expect(guide).toContain("CAMIS_ENDPOINT_REQUEST_EMAIL_CHANGE_THROTTLE_PER_MINUTE");
   });
 
   it("leaves the Content-Type Builder the project's own document", () => {

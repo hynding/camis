@@ -170,7 +170,9 @@ const answered = (
       ([key, value, actual]) => `${key} is ${JSON.stringify(actual)}, not ${JSON.stringify(value)}`,
     );
   return [
-    ...(got.status === status ? [] : [`${got.status}, not ${status}: ${JSON.stringify(got.body)}`]),
+    ...([status].flat().includes(got.status)
+      ? []
+      : [`${got.status}, not ${String(status)}: ${JSON.stringify(got.body)}`]),
     ...wrong,
     ...absent.filter((key) => at(got.body, key) !== undefined).map((key) => `${key} is answered`),
     // Strapi itself refuses a guest, before the handler.

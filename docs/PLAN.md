@@ -5523,12 +5523,15 @@ holding the account's row, and only while the credentials are those it checked.
 - **Laravel API style, Express**: neither has these accounts. A gap (`emailChange`), and nothing
   is generated.
 
+One answer differs, as it does for any type: `DELETE /email-changes/:documentId` of a row the caller
+may not see is 404 on Strapi and 204 on Laravel. Neither deletes it.
+
 **The table.** Strapi makes it from the schema as it boots; Laravel by the type's migration. An
 existing project takes it as any new type.
 
 **The admin** sees the type as "Email change": the address, the owner and the expiry, to read or
-delete; nothing can be created or edited there. As with any private field, Strapi's Content Manager
-also shows the hashes, of the code and of the stamp: neither opens a link.
+delete; nothing can be created or edited there. As with any private field, each target's admin also
+shows the hash of the code (Strapi's that of the stamp too): neither opens a link.
 
 ### Texts
 

@@ -737,6 +737,8 @@ export interface DeployExtras {
   sessions?: boolean;
   /** The project has hooks on its accounts. */
   accountHooks?: boolean;
+  /** The section on changes of address, where the app serves them. */
+  emailChange?: string | undefined;
   /** The served endpoints, whose declared guards their routes check (config/camis-endpoints.php). */
   endpoints?: Endpoint[];
   /** A type's PUT creates its entry when none has the key (upsertBy): StrapiUpserts locks it. */
@@ -872,6 +874,7 @@ export const deployFile = (
     cors = false,
     sessions = false,
     accountHooks = false,
+    emailChange,
     endpoints = [],
     upserts = false,
     apiTokens = false,
@@ -919,7 +922,7 @@ changed later: \`camis build\` prints, for each such relation, the migration of 
 
 ${firstDeploy(layout)}
 
-${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${accountHooks ? accountHooksSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Failed queries in the log
+${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${accountHooks ? accountHooksSection.slice(2) + "\n\n" : ""}${emailChange === undefined ? "" : emailChange + "\n"}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Failed queries in the log
 
 Laravel writes a failed query's values into the exception it reports, and MySQL and PostgreSQL quote
 the one they refused: an address or a password's hash in the log. \`CamisFailedQueries\` takes them

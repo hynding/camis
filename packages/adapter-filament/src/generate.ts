@@ -11,6 +11,10 @@ import {
   jsonMaxBytesGaps,
   mediaMimeTypesGaps,
   privateFieldGaps,
+  emailChangeGap,
+  emailChangeSettings,
+  emailChangeWithoutRolesGap,
+  withEmailChange,
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
@@ -93,6 +97,7 @@ import {
 } from "./strapi-api/upload/media";
 import { mediaRelationMethod } from "./strapi-api/upload/media-runtime";
 import { contentManagerSorts, USER_DISPLAY_NAME } from "./strapi-api/admin/admin-navigation";
+import { emailChangeDeploy } from "./strapi-api/users-permissions/email-change";
 import { adminScopedTypes, emitStrapiApi } from "./strapi-api/emit";
 import { emitAdminPickable } from "./strapi-api/core/admin-pickable";
 import { emitMorphTableMigration, morphColumns, morphPlan } from "./strapi-api/core/morphs";
@@ -104,7 +109,7 @@ import { prohibitedCloningFields } from "./strapi-api/content-manager/content-ma
 
 export const filamentAdapter: GenerateAdapter = {
   target: "filament",
-  generate: (ir, options): GenerationResult => {
+  generate: (written, options): GenerationResult => {
     const apiStyle = options.apiStyle ?? "laravel";
     const requestedStorage = options.storageLayout ?? "laravel";
     // The Strapi storage layout is inseparable from the Strapi API style: its controllers,
@@ -113,6 +118,12 @@ export const filamentAdapter: GenerateAdapter = {
     // misconfigured build still produces a working app plus a report saying what was ignored.
     const storage =
       requestedStorage === "strapi" && apiStyle !== "strapi" ? "laravel" : requestedStorage;
+    // A Strapi API style app has Strapi's accounts; on Strapi's own tables the Strapi app serves the
+    // flow, and this one reads its rows, stamp and all.
+    const ir =
+      apiStyle === "strapi" ? withEmailChange(written, { stamp: storage === "strapi" }) : written;
+    const emailChange =
+      apiStyle === "strapi" && storage === "laravel" ? emailChangeSettings(written) : undefined;
     const normalized = normalize(ir.document);
     const draftPublish = draftPublishPlan(normalized, apiStyle, storage);
     const versioned = draftPublish.versioned;
@@ -162,6 +173,12 @@ export const filamentAdapter: GenerateAdapter = {
       ...guestGaps,
       ...publicActions.gaps,
       ...endpoints.gaps,
+      ...(apiStyle === "strapi"
+        ? emailChangeWithoutRolesGap(written)
+        : emailChangeGap(
+            written.document,
+            "the Laravel API style has no accounts that sign in over its API",
+          )),
       ...(storage === "strapi"
         ? fieldEditorGaps(doc, "the Filament admin")
         : fieldEditorGaps(doc, "the Filament admin", CUSTOM_FIELD_REGISTRATIONS_PATH)),
@@ -250,6 +267,8 @@ export const filamentAdapter: GenerateAdapter = {
       doc,
       contentManager,
       bundle: ir,
+      written: written.document,
+      emailChange,
       emitted,
       fkNames: rel.fkNames,
       fkColumns: storage === "strapi" ? undefined : rel.fkColumns,
@@ -681,6 +700,7 @@ export const filamentAdapter: GenerateAdapter = {
         cors: apiStyle === "strapi",
         sessions: apiStyle === "strapi" && storage !== "strapi",
         accountHooks: hasAccountHooks(doc, hooks.observedModels),
+        emailChange: emailChange === undefined ? undefined : emailChangeDeploy(emailChange.minutes),
         endpoints: endpoints.served,
         upserts:
           apiStyle === "strapi" &&

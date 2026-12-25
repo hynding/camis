@@ -12,9 +12,11 @@ describe("a change of address by a mailed link", () => {
     { projectName: "p" },
   );
 
-  it("is reported where a project asks for it, and changes no file", () => {
+  it("is reported where a project asks for it, and changes no file but the document's copy", () => {
     expect(asked.gaps.gaps.filter(({ feature }) => feature === "emailChange")).toHaveLength(1);
     expect(plain.gaps.gaps.filter(({ feature }) => feature === "emailChange")).toEqual([]);
-    expect(asked.files).toEqual(plain.files);
+    const generated = ({ files }: typeof asked) =>
+      files.filter(({ path }) => path !== "camis.schema.json");
+    expect(generated(asked)).toEqual(generated(plain));
   });
 });

@@ -104,6 +104,8 @@ export interface GraphqlSchemaInput {
   roles: readonly { name: string; description?: string | undefined }[];
   /** The polymorphic links served, which `doc` and `emitted` no longer carry. */
   morphs: Pick<MorphPlan, "owners" | "order">;
+  /** Whether an account changes its address by a mailed link here. */
+  emailChange?: boolean;
 }
 
 // ------------------------------------------------------------------------------------ naming
@@ -751,7 +753,10 @@ export const buildGraphqlSchema = (input: GraphqlSchemaInput): GraphqlSchema => 
       zones: [],
     });
   }
-  const plugins = definePluginApis(b, { media: input.media });
+  const plugins = definePluginApis(b, {
+    media: input.media,
+    emailChange: input.emailChange === true,
+  });
   queryFields.unshift(...plugins.queries);
   mutationFields.push(...plugins.mutations);
   if (input.media || types.some((t) => Object.keys(t.morphs).length > 0))

@@ -10,7 +10,8 @@ export interface EmailChangeStep {
   /** Under /api. {{name}} stands for a value an earlier step kept, here and in the body. */
   path: string;
   body?: unknown;
-  status: number;
+  /** The status answered, or each a target may answer where its types differ. */
+  status: number | readonly number[];
   /** The members the answer has: `error.message` for a refusal's; "*" for a string, whatever it is. */
   answer?: Readonly<Record<string, unknown>>;
   /** The members it has not. */
@@ -411,7 +412,9 @@ export const EMAIL_CHANGE_VECTORS: readonly EmailChangeScenario[] = [
       { ...lists("quin", "quin.new@camis.test"), keepId: "id" },
       lists("rosa"),
       { as: "rosa", method: "GET", path: "/email-changes/{{id}}", status: 404 },
-      { as: "rosa", method: "DELETE", path: "/email-changes/{{id}}", status: 404 },
+      // As each target answers for a row of any type that its caller may not see; it stays.
+      { as: "rosa", method: "DELETE", path: "/email-changes/{{id}}", status: [404, 204] },
+      lists("quin", "quin.new@camis.test"),
       { as: "quin", method: "DELETE", path: "/email-changes/{{id}}", status: 204 },
       lists("quin"),
       { as: "quin", method: "POST", path: RESEND, status: 404, answer: NOTHING_WAITS },

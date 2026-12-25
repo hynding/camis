@@ -3,6 +3,7 @@ import { expressStringLengthGaps } from "./string-length-gaps";
 import { expressTextDefaultGaps } from "./text-defaults";
 import { apiActionGaps, customCodeGaps, publicApiActionGaps } from "./custom-code";
 import {
+  emailChangeGap,
   buildManifest,
   expandComponents,
   mediaMimeTypesGaps,
@@ -93,6 +94,10 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     );
     const gaps: CapabilityGap[] = [
       ...expressReservedNameGaps(doc),
+      ...emailChangeGap(
+        ir.document,
+        "the Express target has no accounts that sign in over its API",
+      ),
       ...privateFieldGaps(doc, "the Express target"),
       ...customCodeGaps(doc),
       ...apiActionGaps(doc),
