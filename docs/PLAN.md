@@ -5595,6 +5595,50 @@ project's document, so no hook, policy or role names it. No webhook tells an add
 proved: the server's own writes send none, and those that do, an owner's cancel or an
 administrator's delete, are sent as any type's are but without `newEmail`.
 
+## Phase 119 — generated Strapi projects on a current Strapi (#165) (`adapter-strapi`, `cli`)
+
+Generated projects were on Strapi 5.48.0. On PostgreSQL an update that finds its entry deleted by a
+request beside it returns nothing; 5.48 then read the entry's `id` in a promise no one awaits, to tell
+webhooks, and Node.js ended the process. SQLite runs one transaction at a time, and MySQL's repeatable
+read answers the update from its snapshot, so neither shows it.
+
+**The release.** The fix is in 5.59.0 (`@strapi/core`'s `events.js` catches and logs it). The project
+is on 5.67.0, the newest a week old when chosen: long enough for a bad release to be withdrawn. The
+pins are in `skeleton/templates.ts`; `@strapi/database` and `@strapi/utils`, which the runtime tests
+run on, move with them (a test compares).
+
+**One release in a project.** Strapi's packages name `@strapi/admin`, and that one
+`@strapi/data-transfer`, only as peers of `^5.0.0`. npm fills a peer nothing else pins with the newest
+5.x, so a project pinned to 5.67.0 got an admin panel of two releases. Both are dependencies now, and the
+enforcement smoke reads the lockfile it made.
+
+**What the runtime rests on, compared between the two releases:**
+
+- *Relations.* The document service maps a row id to the version of its document in the written
+  entry's own status, where both types draft. `writePlan`'s refs and the holders of an exclusive link
+  are therefore decided on every version of the document (`withDocuments`), as a documentId's are.
+- *Accounts.* `user.add` and `user.edit` go through the document service, so the runtime's own
+  transaction holds a savepoint. Strapi keeps handing that savepoint to work a hook leaves behind,
+  which then fails: DEPLOY.md says a hook awaits. Registrations and changes reach webhooks.
+- *Sessions.* The methods wrapped (`generateRefreshToken`, `rotateRefreshToken`) and the rows ended are
+  as they were. `GET /api/auth/sessions` and `DELETE /api/auth/sessions/:id` reach the caller's own
+  only (`accounts-smoke.ts`), and a session ended there is refused at once.
+- *Uploads.* `GET /api/upload/files/page` populates as the list does, so it is guarded alike. No grant
+  gives it, nor the two folder routes. `folder` in an upload's body stays refused.
+- *Content Manager.* Every write, its MCP tools' too, still goes through the document-manager service
+  the read-only fields wrap, but for restoring a version from content history, a gap reported before.
+- *Unchanged:* the API tokens' strategies and types, the parameters the content API takes, the
+  options of a populate, the rate limit's key, the permissions sync.
+
+**Left as Strapi has them.** create-strapi now turns on `rest.strictParams`, `documents.strictParams`
+and `documents.strictRelations`, refresh tokens in cookies and lists of upload types in a new project;
+each would change what an existing project answers, so none is taken over. The MCP server gained
+tools for the media library, under the administrator's own upload permissions; it stays off unless
+`server.mcp.enabled` is set.
+
+**Tests.** `scripts/write-race-smoke.ts` sends the race, with a webhook listening, and runs in the
+`strapi-enforcement-boot` workflow on each database; it fails on 5.48.0 on PostgreSQL.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

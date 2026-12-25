@@ -163,6 +163,30 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Changed
 
+- **Generated Strapi projects run on Strapi 5.67.0, from 5.48.0 (#165).** On PostgreSQL, updates of
+  an entry sent together with its deletion ended the 5.48 server's process; the update now answers
+  404 and the server goes on. `package.json` also pins `@strapi/admin` and `@strapi/data-transfer`:
+  Strapi's packages take any 5.x of them, so npm put a newer release beside the pinned one. The
+  generated project's guards follow what Strapi changed: the new `GET /api/upload/files/page` is held
+  to the rules of the media library's list, and an entry a write links by its row id is checked in
+  every version, since Strapi now links the version in the written entry's own status.
+  **Upgrading** a project built before: back up its database, run `camis upgrade` (or `camis build`),
+  then `npm install` and `npm run build` in the project, on Node.js 22 or later; Strapi migrates its
+  database at the first start, and tokens issued before still hold. A project that protects its own
+  `package.json` moves its `@strapi/*` versions by hand. What Strapi itself does otherwise since:
+  - A webhook on `entry.create` or `entry.update` is sent registrations and changes of accounts,
+    with their address and username, as Strapi now writes them through its document service. Name
+    the events a webhook needs, or have its receiver leave out `plugin::users-permissions.user`.
+  - With `CAMIS_JWT_MANAGEMENT=refresh`: a logout ends the session it is sent with, and every one
+    only with the body `{"scope": "all"}`; a refresh token already used is refused, where it gave the
+    same new one again; and an account may list and end its own sessions (`/api/auth/sessions`):
+    Strapi gives the authenticated role that in a new database only, so an administrator turns it on
+    in an existing one (Users & Permissions, `getSessions` and `revokeSession`).
+  - A project's hook on the built-in User must await its database work: what it leaves for later
+    fails, as the change's transaction is over.
+  - Deleting only the draft of an entry, and values the database cannot read, answer 400 rather than
+    500; filters Strapi would have dropped (an object where a value goes) answer 400 rather than
+    every row. A sign-in provider's callback works only in the browser session that began it.
 - A change of an account's password, or of its address, ends every session and token the account
   has, whoever makes it (its owner, a reset, an administrator's edit, the project's code), on both
   targets, and no sign-in, refresh or second change that began before it outlives it (#159). The
