@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Casts\TrimmedText;
 use App\Filament\Resources\PumpStations\Pages\CreateStation;
 use App\Models\AdminUser;
+use App\Models\Sensor;
 use App\Models\Station;
 use App\Models\User;
 use App\Support\StrapiAdminTokens;
@@ -130,6 +131,23 @@ class TrimmedTextTest extends TestCase
         $this->api(['title' => 'b', 'code' => " A1\u{200B}"])
             ->assertStatus(400)
             ->assertJsonPath('error.details.errors.0.path', ['code']);
+    }
+
+    public function test_a_put_finds_the_entry_its_key_names_once_trimmed(): void
+    {
+        $this->withoutMiddleware(TrimStrings::class);
+        $put = fn (string $key, string $label): TestResponse => $this
+            ->withHeader('Authorization', 'Bearer '.$this->jwt)
+            ->putJson('/api/sensors/'.rawurlencode($key), ['data' => ['label' => $label]]);
+        foreach ([' K1', ' K1', 'K1', "K1\u{200B}"] as $at => $key) {
+            $put($key, "label {$at}")
+                ->assertStatus(200)
+                ->assertJsonPath('data.serial', 'K1')
+                ->assertJsonPath('data.label', "label {$at}");
+        }
+        $this->assertSame(['K1'], Sensor::query()->pluck('serial')->all());
+        $put(" \u{00A0}", 'none')->assertStatus(404);
+        $this->assertSame(1, Sensor::query()->count());
     }
 
     public function test_the_admin_form_trims_before_it_checks(): void

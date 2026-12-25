@@ -1,7 +1,7 @@
 import type { IrBundle } from "@camis/permissions";
 
 /**
- * Texts stated as trimmed, on the entry and in a component of each kind, and a pattern naming
+ * Texts stated as trimmed, on the entry, in a component of each kind and as an upsert's key, and a pattern naming
  * characters beyond U+FFFF (issue #160). CI's text-columns job overlays it (scripts/overlay.ts
  * --bundle trimmed-texts) and runs TrimmedTextTest, which writes them through the Strapi API style,
  * its MCP tools and the admin form.
@@ -26,6 +26,15 @@ export const trimmedTextsBundle: IrBundle = {
           { type: "component", name: "links", component: "Link", repeatable: true },
         ],
       },
+      {
+        name: "Sensor",
+        kind: "collection",
+        options: { upsertBy: "serial" },
+        fields: [
+          { type: "string", name: "serial", required: true, unique: true, trim: true },
+          { type: "string", name: "label" },
+        ],
+      },
     ],
     components: [
       { name: "Seo", fields: [{ type: "string", name: "heading", trim: true }] },
@@ -35,7 +44,10 @@ export const trimmedTextsBundle: IrBundle = {
   roles: [
     {
       name: "authenticated",
-      grants: [{ contentType: "Station", actions: ["create", "read", "update", "delete"] }],
+      grants: [
+        { contentType: "Station", actions: ["create", "read", "update", "delete"] },
+        { contentType: "Sensor", actions: ["create", "read", "update"] },
+      ],
     },
   ],
 };

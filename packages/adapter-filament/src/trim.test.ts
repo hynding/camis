@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TRIM_VECTORS, trimmedText } from "@camis/adapter-kernel";
 import type { IrDocument } from "@camis/ir-schema";
+import type { IrBundle } from "@camis/permissions";
 import { describe, expect, it } from "vitest";
+import { trimmedTextsBundle } from "./__fixtures__/trimmed-texts";
 import { filamentAdapter } from "./generate";
 
 const hasPhp = spawnSync("php", ["-v"]).status === 0;
@@ -114,6 +116,30 @@ describe("a trimmed text on Filament", () => {
     expect(at("app/Models/Note.php")!.match(/'trim' => true/g)).toHaveLength(2);
     expect(at("app/Support/StrapiComponents.php")).toContain("TrimmedText::of($value)");
   });
+
+  // Its stored key is trimmed, so one compared as it came would find no entry and make another.
+  it.each([
+    ["Laravel's layout", strapiStyle],
+    ["Strapi's tables", strapiStorage],
+  ])(
+    "is trimmed where a PUT names its entry by one, ahead of the key's lock (%s)",
+    (_, options) => {
+      const controllers = (bundle: IrBundle) =>
+        filamentAdapter
+          .generate(bundle, { projectName: "p", ...options })
+          .files.find(
+            (f) => f.path === "app/Http/Controllers/Api/Generated/SensorApiController.php",
+          )!.content;
+      const trims = "$key = (string) \\App\\Casts\\TrimmedText::of($key);";
+      const php = controllers(trimmedTextsBundle);
+      expect(php).toContain(trims);
+      expect(php.indexOf(trims)).toBeLessThan(php.indexOf("StrapiUpserts::serialize("));
+      const plain = structuredClone(trimmedTextsBundle);
+      for (const ct of plain.document.contentTypes)
+        if (ct.name === "Sensor") for (const f of ct.fields) delete (f as { trim?: boolean }).trim;
+      expect(controllers(plain)).not.toContain("TrimmedText");
+    },
+  );
 
   it("adds nothing to a project that states none", () => {
     for (const options of [{}, strapiStyle, strapiStorage]) {

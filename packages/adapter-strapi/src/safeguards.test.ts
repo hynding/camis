@@ -275,6 +275,18 @@ describe("a protected copy of a file nothing can stand in for", () => {
     );
   });
 
+  it("is an error however many other files the project says it keeps", () => {
+    const [stated, unstated] = [
+      "src/permissions/api-controller.ts",
+      "src/api/note/controllers/note.ts",
+    ];
+    const { errors } = generate(ownershipBundle, {
+      protectedPaths: [stated, unstated],
+      keptRegistrations: [stated],
+    });
+    expect(errors.map((e) => e.location)).toEqual([{ file: unstated }]);
+  });
+
   it("warns of a statement about a file that is not protected", () => {
     expect(
       generate(readOnly, { keptRegistrations: ["src/index.ts"] }).notices?.join("\n"),

@@ -163,7 +163,9 @@ describe("a trimmed text in Strapi's admin form", () => {
     const described = mapper.toDto(link) as typeof link & {
       attributes: { label: { regex: string } };
     };
-    expect(new RegExp(described.attributes.label.regex).test(" a\n")).toBe(true);
+    const { regex } = described.attributes.label;
+    expect(regex).toBeTypeOf("string");
+    expect(new RegExp(regex).test(" a\n")).toBe(true);
     const other = { uid: OTHER, attributes: { title: { type: "string", ...checks } } };
     expect(mapper.toDto(other)).toEqual(other);
     expect(mapper.other()).toBe("other");
