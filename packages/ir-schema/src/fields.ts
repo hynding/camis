@@ -97,6 +97,13 @@ const len = {
 };
 const bound = { min: z.number().optional(), max: z.number().optional() };
 
+/**
+ * The text is taken without the white space and invisible characters at its ends, before it is
+ * checked and stored, and as no value where it holds nothing else (adapter-kernel's TRIM_VECTORS
+ * say which). Not for rich text, whose Markdown gives leading and trailing spaces a meaning.
+ */
+const trim = { trim: z.boolean().optional() };
+
 const textLike = (type: "string" | "text" | "richText" | "email") =>
   fieldVariant({
     type: z.literal(type),
@@ -105,6 +112,7 @@ const textLike = (type: "string" | "text" | "richText" | "email") =>
     ...len,
     pattern,
     default: z.string().optional(),
+    ...(type === "richText" ? {} : trim),
     ...(type === "email" ? {} : { ai: ai.optional() }),
   });
 
@@ -133,6 +141,7 @@ const uidField = fieldVariant({
   ...common,
   unique: z.boolean().optional(),
   ...len,
+  ...trim,
   pattern,
   targetField: fieldName.optional(),
   default: z.string().optional(),
@@ -379,3 +388,6 @@ export const inverseApiName = (f: {
   inverse?: string | undefined;
   inverseNames?: { api: string } | undefined;
 }): string | undefined => f.inverseNames?.api ?? f.inverse;
+
+/** Whether the field's text is trimmed before it is checked and stored. */
+export const isTrimmed = (field: Field): boolean => "trim" in field && field.trim === true;

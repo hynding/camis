@@ -8,7 +8,7 @@ import {
   textTier,
   type StringColumn,
 } from "@camis/adapter-kernel";
-import type { Field } from "@camis/ir-schema";
+import { isTrimmed, type Field } from "@camis/ir-schema";
 import { beyondPhpFloat } from "./decimals";
 import { snakeColumn } from "./names";
 import { pcreRule } from "./patterns";
@@ -127,6 +127,9 @@ interface Base {
   cast?: string;
 }
 
+/** Filament's own trim, as Laravel's: before the input is validated as well as when it is saved. */
+const trimmedInput = (field: Field): string => (isTrimmed(field) ? "->trim()" : "");
+
 const base = (field: Field, c: string): Base => {
   const f = field as Field & Record<string, unknown>;
   switch (field.type) {
@@ -135,7 +138,7 @@ const base = (field: Field, c: string): Base => {
     case "email":
       return {
         migration: stringMigration(stringColumn(field), c),
-        formComponent: `TextInput::make('${c}')${field.type === "email" ? "->email()" : ""}`,
+        formComponent: `TextInput::make('${c}')${trimmedInput(field)}${field.type === "email" ? "->email()" : ""}`,
         tableColumn: `TextColumn::make('${c}')`,
         formImport: TEXT_INPUT,
         tableImport: TEXT_COLUMN,
@@ -147,7 +150,7 @@ const base = (field: Field, c: string): Base => {
           `$table->${TEXT_COLUMN_BY_TIER[textTier(field)]}('${c}')`,
           c,
         ),
-        formComponent: `Textarea::make('${c}')`,
+        formComponent: `Textarea::make('${c}')${trimmedInput(field)}`,
         tableColumn: `TextColumn::make('${c}')`,
         formImport: "Filament\\Forms\\Components\\Textarea",
         tableImport: TEXT_COLUMN,
@@ -326,6 +329,7 @@ export const emitField = (field: Field, columnOverride?: string): FieldEmit => {
   const f = field as Field & Record<string, unknown>;
   const column = columnOverride ?? snakeColumn(field.name);
   const b = base(field, column);
+  const cast = isTrimmed(field) ? "\\App\\Casts\\TrimmedText::class" : b.cast;
   const required = f.required === true;
   const unique = f.unique === true;
   const defaulted = f.default === undefined ? undefined : phpDefault(f.default);
@@ -370,7 +374,7 @@ export const emitField = (field: Field, columnOverride?: string): FieldEmit => {
     tableColumn: b.tableColumn,
     formImport: b.formImport,
     tableImport: b.tableImport,
-    ...(b.cast ? { cast: b.cast } : {}),
+    ...(cast ? { cast } : {}),
     ...digitsOf(field),
     ...(formUnique === undefined ? {} : { uniqueRule: formUnique }),
     ...(maxLength === undefined ? {} : { maxLength }),

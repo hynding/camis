@@ -18,6 +18,7 @@ const RULES = [
   "max",
   "pattern",
   "validate",
+  "trim",
   "default",
 ] as const;
 type Rule = (typeof RULES)[number];

@@ -1,13 +1,28 @@
 import { readFileSync } from "node:fs";
-import { stableJson, withMarker, type GeneratedFile } from "@camis/adapter-kernel";
-import { fieldApiName, type CapabilityGap, type IrDocument } from "@camis/ir-schema";
-import { strapiNames } from "@camis/strapi-schema";
+import {
+  stableJson,
+  trimmedTextSource,
+  withMarker,
+  type GeneratedFile,
+} from "@camis/adapter-kernel";
+import {
+  fieldApiName,
+  isTrimmed,
+  type CapabilityGap,
+  type Component,
+  type ContentType,
+  type Field,
+  type IrDocument,
+} from "@camis/ir-schema";
+import { componentUid, strapiNames } from "@camis/strapi-schema";
 import { I18N_EXTENSION_PATH, USERS_PERMISSIONS_EXTENSION_PATH } from "./extensions";
 import type { EndpointGuardMiddlewares } from "./hooks/endpoint-guards";
 
 /** An API module of no content type: Strapi runs its register whatever else a project replaces. */
 export const SAFEGUARDS_MODULE_PATH = "src/api/camis-safeguards/index.ts";
 const READ_ONLY_PATH = "src/safeguards/read-only.ts";
+const TRIM_PATH = "src/safeguards/trim.ts";
+const TRIMMED_TEXT_PATH = "src/safeguards/trimmed-text.ts";
 const REGISTRATIONS_PATH = "src/safeguards/registrations.ts";
 const BOOTSTRAP_PATH = "src/permissions/bootstrap.ts";
 
@@ -19,8 +34,7 @@ export const readOnlyRules = (
   doc: IrDocument,
 ): Record<string, { server: string[]; creation: string[] }> =>
   Object.fromEntries(
-    doc.contentTypes
-      .filter((ct) => ct.builtin === undefined)
+    ownTypes(doc)
       .map((ct) => {
         const keys = (writable: unknown): string[] =>
           ct.fields.filter((f) => f.writable === writable).map(fieldApiName);
@@ -28,6 +42,58 @@ export const readOnlyRules = (
       })
       .filter(([, { server, creation }]) => server.length + creation.length > 0),
   );
+
+const ownTypes = (doc: IrDocument): ContentType[] =>
+  doc.contentTypes.filter((ct) => ct.builtin === undefined);
+
+/** The components a holder's fields hold, by name. */
+const heldComponents = ({ fields }: ContentType | Component): string[] =>
+  fields.flatMap((f) =>
+    f.type === "component" ? [f.component] : f.type === "dynamicZone" ? f.components : [],
+  );
+
+/** The trimmed attributes by uid, and the uids of the types that hold one, however deep. */
+export const trimRules = (
+  doc: IrDocument,
+): { trimmed: Record<string, string[]>; types: string[] } => {
+  const components = new Map(doc.components.map((c) => [c.name, c]));
+  const keys = (holder: ContentType | Component): string[] =>
+    holder.fields.filter(isTrimmed).map(fieldApiName);
+  const holds = (holder: ContentType | Component): boolean =>
+    keys(holder).length > 0 ||
+    heldComponents(holder).some((name) => {
+      const component = components.get(name);
+      return component !== undefined && holds(component);
+    });
+  return {
+    trimmed: Object.fromEntries(
+      [
+        ...ownTypes(doc).map((ct) => [strapiNames(ct).uid, keys(ct)] as const),
+        ...doc.components.map((c) => [componentUid(c), keys(c)] as const),
+      ].filter(([, attributes]) => attributes.length > 0),
+    ),
+    types: ownTypes(doc)
+      .filter(holds)
+      .map((ct) => strapiNames(ct).uid),
+  };
+};
+
+/** One gap per trimmed e-mail address, whose format Strapi's admin form checks as typed. */
+export const trimGaps = (doc: IrDocument): CapabilityGap[] => {
+  const gaps = (location: CapabilityGap["location"], fields: readonly Field[]): CapabilityGap[] =>
+    fields
+      .filter((f) => f.type === "email" && isTrimmed(f))
+      .map((f) => ({
+        feature: "trimForm",
+        location: { ...location, field: f.name },
+        severity: "downgrade",
+        message: `"${f.name}" is trimmed by the server before it is checked and stored, but Strapi's admin form checks an e-mail address in the browser, which takes off ordinary spaces alone: a no-break or zero-width one at its ends must be taken off by hand there`,
+      }));
+  return [
+    ...ownTypes(doc).flatMap((ct) => gaps({ contentType: ct.name }, ct.fields)),
+    ...doc.components.flatMap((c) => gaps({ component: c.name }, c.fields as readonly Field[])),
+  ];
+};
 
 /** What the project's own files register, which a protected copy of one may drop. */
 export interface Registrations {
@@ -160,6 +226,8 @@ export const safeguardsPlan = (
   const drops = (path: string): boolean => dropped.has(stem(path));
   const rules = readOnlyRules(doc);
   const readOnly = Object.keys(rules).length > 0;
+  const { trimmed, types } = trimRules(doc);
+  const trims = types.length > 0;
   const roles = drops("src/index.ts") ? registrations.roles : undefined;
   const { cors, guards } = registrations.endpointGuards;
   const users = drops(USERS_PERMISSIONS_EXTENSION_PATH) && hasUsersPart(registrations.users);
@@ -178,6 +246,17 @@ export const safeguardsPlan = (
             register: [
               '// Fields stated as writable: false (server) or "create" (creation).',
               `guardReadOnlyFields(strapi, ${literal(rules)});`,
+            ],
+          },
+        ]
+      : []),
+    ...(trims
+      ? [
+          {
+            imports: [`import { trimTexts } from "../../safeguards/trim";`],
+            register: [
+              "// Texts stated as trim: true, and the types that hold one.",
+              `trimTexts(strapi, ${literal(trimmed)}, ${JSON.stringify(types)});`,
             ],
           },
         ]
@@ -241,6 +320,12 @@ export const safeguardsPlan = (
     files: [
       { path: SAFEGUARDS_MODULE_PATH, content: moduleSource(parts) },
       ...(readOnly ? [{ path: READ_ONLY_PATH, content: runtime("read-only.ts") }] : []),
+      ...(trims
+        ? [
+            { path: TRIM_PATH, content: runtime("trim.ts") },
+            { path: TRIMMED_TEXT_PATH, content: trimmedTextSource() },
+          ]
+        : []),
       ...(parts.some((part) => (part.keeps ?? []).length > 0)
         ? [{ path: REGISTRATIONS_PATH, content: runtime("registrations.ts") }]
         : []),

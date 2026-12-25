@@ -7,6 +7,8 @@ export interface ValidatorNeeds {
   uniqueDigits?: boolean;
   /** A pattern is written apart for PHP (a rule's `pcre`), JavaScript reading its `regex` otherwise. */
   pcre?: boolean;
+  /** A text is trimmed before it is checked (a rule's `trim`). */
+  trim?: boolean;
 }
 
 /**
@@ -18,7 +20,7 @@ export interface ValidatorNeeds {
  * Strapi's does.
  *
  * $rules is a controller's `RULES`: wire key → Strapi attribute (type, required, minLength,
- * maxLength, min, max, regex, pcre, enum, default), a component's `fields`, a dynamic zone's
+ * maxLength, min, max, regex, pcre, trim, enum, default), a component's `fields`, a dynamic zone's
  * `components`. A unique attribute names where its value is stored (`unique`: a column, and the
  * relation holding its items' rows), and $unique gives the other entries' rows to look in. A
  * required relation or file (`toOne` when one target replaces another) must keep one while
@@ -27,12 +29,14 @@ export interface ValidatorNeeds {
 export const emitStrapiValidator = ({
   uniqueDigits = false,
   pcre = false,
+  trim = false,
 }: ValidatorNeeds = {}): string => {
   const php = runtimePhp(new URL("./php/app/Support/StrapiValidator.php", import.meta.url));
-  return [...(uniqueDigits ? [withUniqueDigits] : []), ...(pcre ? [withPcre] : [])].reduce(
-    (patched, patch) => patch(patched),
-    php,
-  );
+  return [
+    ...(uniqueDigits ? [withUniqueDigits] : []),
+    ...(pcre ? [withPcre] : []),
+    ...(trim ? [withTrim] : []),
+  ].reduce((patched, patch) => patch(patched), php);
 };
 
 /** Each check replaced at its anchor, which must occur exactly once. */
@@ -55,6 +59,20 @@ const PCRE_CHECKS: [string, string][] = [
     "! self::matches($rule['pcre'] ?? $rule['regex'] ?? self::UID, $value)",
   ],
 ];
+/** A text checked as it is stored: as the cast of its column takes it. */
+const TRIM_CHECKS: [string, string][] = [
+  [
+    `            $value = array_key_exists($key, $data) ? $data[$key] : $rule['default'];
+`,
+    `            $value = array_key_exists($key, $data) ? $data[$key] : $rule['default'];
+            if ($rule['trim'] ?? false) {
+                $value = \\App\\Casts\\TrimmedText::of($value);
+            }
+`,
+  ],
+];
+export const withTrim = (php: string): string => patched(php, TRIM_CHECKS);
+
 export const withPcre = (php: string): string => patched(php, PCRE_CHECKS);
 
 // A unique decimal stating its digits (its `unique` carrying `digits`) is looked up by the value as

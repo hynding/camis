@@ -38,6 +38,7 @@ import {
   keptRegistrationNotices,
   protectedEnforcementGaps,
   safeguardsPlan,
+  trimGaps,
 } from "./safeguards";
 import { skeletonFiles } from "./skeleton";
 import {
@@ -248,6 +249,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...builtinUserGaps(doc, "Strapi", STRAPI_USER_FIELDS),
           ...endpointGuardGaps(doc),
           ...uniqueIndexGaps(doc),
+          ...trimGaps(doc),
           ...strapiOnDeleteGaps(doc),
           ...jsonMaxBytesGaps(doc, "Strapi's API and Content Manager take a longer value"),
           ...mediaMimeTypesGaps(

@@ -1,5 +1,6 @@
 import { stableJson, type GeneratedFile } from "@camis/adapter-kernel";
 import type { IrDocument } from "@camis/ir-schema";
+import { hasTrimmedText } from "../trimmed-text";
 import { PHP_MARKER } from "../hooks/names";
 import { CONTENT_TYPE_BUILDER_PATH, emitContentTypeBuilderRuntime } from "./builder-runtime";
 import { CONTENT_TYPE_BUILDER_PAGE_PATH, emitContentTypeBuilderPage } from "./page";
@@ -50,7 +51,10 @@ export const emitContentTypeBuilder = (document: IrDocument, secured: boolean): 
   { path: CONTENT_TYPE_BUILDER_CONFIG_PATH, content: CONFIG },
   { path: CONTENT_TYPE_BUILDER_PAGE_PATH, content: emitContentTypeBuilderPage(secured) },
   { path: CONTENT_TYPE_BUILDER_PATH, content: emitContentTypeBuilderRuntime() },
-  { path: CONTENT_TYPE_BUILDER_SCHEMA_PATH, content: emitContentTypeBuilderSchema() },
+  {
+    path: CONTENT_TYPE_BUILDER_SCHEMA_PATH,
+    content: emitContentTypeBuilderSchema(hasTrimmedText(document)),
+  },
   { path: SCHEMA_SYNC_PATH, content: emitSchemaSync() },
   { path: COLUMN_CONVERSION_PATH, content: emitColumnConversion() },
   { path: SCHEMA_SYNC_COMMAND_PATH, content: emitSchemaSyncCommand() },

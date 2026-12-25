@@ -9,6 +9,7 @@ import {
 import { decimalDigits } from "@camis/ir-core";
 import {
   fieldApiName,
+  isTrimmed,
   type CapabilityGap,
   type Component,
   type ContentType,
@@ -72,6 +73,8 @@ interface RuleContext {
   uniqueDigits: boolean;
   /** Set once a pattern is written apart for PHP. */
   pcre: boolean;
+  /** Set once a text is trimmed before it is checked. */
+  trim: boolean;
 }
 
 const sameKey = (a: readonly string[], b: readonly string[]): boolean =>
@@ -155,6 +158,10 @@ const constraints = (field: Field, locate: Locate, ctx: RuleContext, path: strin
     "maxBytes",
   ] as const)
     if (f[key] !== undefined) rule[key] = f[key];
+  if (isTrimmed(field)) {
+    rule.trim = true;
+    ctx.trim = true;
+  }
   const checked = checkedLength(field, ctx.layout);
   if (checked !== undefined) rule.maxLength = checked;
   if (typeof f.pattern === "string") {
@@ -290,6 +297,8 @@ export interface EntityRules {
   uniqueDigits: boolean;
   /** Whether a pattern is written apart for PHP (see `emitStrapiValidator`). */
   pcre: boolean;
+  /** Whether a text is trimmed before it is checked (see `emitStrapiValidator`). */
+  trim: boolean;
   gaps: CapabilityGap[];
 }
 
@@ -311,6 +320,7 @@ export const entityRules = (
     assigned: new Set(assigned),
     uniqueDigits: false,
     pcre: false,
+    trim: false,
   };
   const built = rules(ct.fields, ctx, pathAt(ctx, []), []);
   return {
@@ -318,6 +328,7 @@ export const entityRules = (
     unique: ctx.unique,
     uniqueDigits: ctx.uniqueDigits,
     pcre: ctx.pcre,
+    trim: ctx.trim,
     gaps: ctx.gaps,
   };
 };

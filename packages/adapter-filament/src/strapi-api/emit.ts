@@ -391,6 +391,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     const entity = entityRules(ct, doc, shape, "laravel", perm.assigns.get(ct.name) ?? []);
     needs.uniqueDigits ||= entity.uniqueDigits;
     needs.pcre ||= entity.pcre;
+    needs.trim ||= entity.trim;
     gaps.push(...entity.gaps);
     files.push({
       path: `app/Http/Serializers/${names.model}Serializer.php`,

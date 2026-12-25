@@ -11,7 +11,7 @@ import { emitCorsConfig } from "../core/cors";
 import { httpSecurityFiles } from "../core/http-security";
 import { emitScopeMethod } from "../core/scope";
 import { emitSerializer } from "../core/serializer";
-import { emitStrapiValidator } from "../core/validation-runtime";
+import { emitStrapiValidator, type ValidatorNeeds } from "../core/validation-runtime";
 import { emitStrapiUpserts, upserts, UPSERTS_PATH } from "../core/upserts-runtime";
 import { entityRules, VALIDATOR_PATH } from "../core/validation";
 import { wireShape } from "../core/wire-shape";
@@ -86,7 +86,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   const files: GeneratedFile[] = [];
   const gaps: CapabilityGap[] = [];
   const scopeMethods = new Map<string, string>();
-  let pcre = false;
+  const needs: ValidatorNeeds = {};
 
   for (const ct of emitted) {
     const names = filamentNames(ct);
@@ -95,7 +95,8 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
     const shape = wireShape(doc, ct, [], new Set(), new Set(), undefined, false);
     const entity = entityRules(ct, doc, shape, "strapi", perm.assigns.get(ct.name) ?? []);
     gaps.push(...entity.gaps);
-    pcre ||= entity.pcre;
+    needs.pcre ||= entity.pcre;
+    needs.trim ||= entity.trim;
     files.push({
       path: `app/Http/Serializers/${names.model}Serializer.php`,
       content: emitSerializer(shape, "strapi"),
@@ -162,7 +163,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   files.push({ path: "app/Http/Middleware/StrapiJwtGuard.php", content: emitStrapiJwtGuard() });
   files.push({
     path: VALIDATOR_PATH,
-    content: emitStrapiValidator({ pcre }),
+    content: emitStrapiValidator(needs),
   });
 
   files.push({

@@ -7,6 +7,7 @@ export {
   field,
   fieldApiName,
   inverseApiName,
+  isTrimmed,
 } from "./fields";
 export type { ComponentFieldT, Field, FieldType, OnDelete, RelationKind } from "./fields";
 export { patternOf } from "./pattern";
