@@ -21,7 +21,7 @@ import {
 } from "@camis/adapter-kernel";
 import { normalize } from "@camis/ir-core";
 import { strapiNames } from "@camis/strapi-schema";
-import type { CapabilityGap } from "@camis/ir-schema";
+import { EMAIL_CHANGE_TYPE, type CapabilityGap } from "@camis/ir-schema";
 import { CUSTOM_FIELD_REGISTRATIONS_PATH, emitCustomFields } from "./custom-fields";
 import { emitInverseLinks } from "./inverse-links";
 import { aiFieldContentTypes, aiProviderFile, emitAiObserver, hasAiField } from "./ai";
@@ -97,7 +97,7 @@ import {
 } from "./strapi-api/upload/media";
 import { mediaRelationMethod } from "./strapi-api/upload/media-runtime";
 import { contentManagerSorts, USER_DISPLAY_NAME } from "./strapi-api/admin/admin-navigation";
-import { emailChangeDeploy } from "./strapi-api/users-permissions/email-change";
+import { emailChangeDeploy, goingWithAccount } from "./strapi-api/users-permissions/email-change";
 import { adminScopedTypes, emitStrapiApi } from "./strapi-api/emit";
 import { emitAdminPickable } from "./strapi-api/core/admin-pickable";
 import { emitMorphTableMigration, morphColumns, morphPlan } from "./strapi-api/core/morphs";
@@ -154,6 +154,11 @@ export const filamentAdapter: GenerateAdapter = {
       apiStyle === "strapi" && storage !== "strapi",
       adminScoped,
     );
+    if (emailChange !== undefined)
+      rel.fkColumns.set(
+        EMAIL_CHANGE_TYPE,
+        goingWithAccount(rel.fkColumns.get(EMAIL_CHANGE_TYPE) ?? []),
+      );
     const hooks = emitHookFiles(doc);
     const routeHooks = emitRouteHookFiles(doc, apiStyle === "strapi");
     const files: GeneratedFile[] =

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Models\EmailChange;
 use App\Models\User;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Query\Builder;
@@ -32,8 +33,11 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
  *
  * A waiting change goes with the credentials it was asked with: StrapiAccountCredentials deletes it
  * (forget()) in the transaction that changes either. What asks, resends or confirms holds the
- * account's row, as that change does. The rows are written past the EmailChange model, so no
- * webhook names an address nobody has proved.
+ * account's row, as that change does.
+ *
+ * The rows are written here alone, past the EmailChange model: one that named another account its
+ * owner would change that account's address, so the model writes none (guard()), whoever asks. The
+ * account's own deletion takes them by their key.
  */
 final class CamisEmailChanges
 {
@@ -49,6 +53,17 @@ final class CamisEmailChanges
 
     /** The hosts a plain http link may name: this machine, where no one reads it on its way. */
     private const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
+
+    /** The rows one ask clears away. */
+    private const SWEPT = 100;
+
+    /** Refuses every write of the model's: an API token's, an administrator's, a hook's. */
+    public static function guard(): void
+    {
+        EmailChange::saving(static function (): never {
+            throw new StrapiError(403, 'ForbiddenError', 'A change of address is written by the server alone');
+        });
+    }
 
     /** Deletes the account's waiting change, in the caller's transaction. */
     public static function forget(int|string $account): void
@@ -117,13 +132,7 @@ final class CamisEmailChanges
             throw StrapiError::validation('This link is not valid, or has expired');
         }
         [$old, $email] = $changed;
-        try {
-            self::send($old, 'changed', ['site' => self::link()[1], 'newEmail' => $email]);
-        } catch (StrapiError) {
-            // No link's address, which is logged: the change stands.
-        } catch (\Throwable $error) {
-            Log::error('camis: the notice of a change of address could not be sent ('.self::nameOf($error).')');
-        }
+        self::tell($old, 'changed', static fn (): array => ['site' => self::link()[1], 'newEmail' => $email]);
 
         return ['email' => $email];
     }
@@ -142,6 +151,9 @@ final class CamisEmailChanges
         if ($email === null) {
             throw self::nothingWaits();
         }
+        // Before the account's row is held, as it reads every account. One that takes the address
+        // after this is met as the code is confirmed.
+        $taken = self::inUse($email, $account);
         // Before the transaction, whose end by an error would give the turn back.
         $mailed = StrapiRateLimits::mailable('email-change', $email);
         $code = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
@@ -154,7 +166,7 @@ final class CamisEmailChanges
                 throw self::nothingWaits();
             }
             $account = User::query()->findOrFail($account);
-            $found = ['old' => (string) $account->email, 'taken' => self::inUse($email, $account->getKey())];
+            $found = ['old' => (string) $account->email];
             // No mail will hold another code, so the one mailed stays good.
             if (! $mailed && $before?->new_email === $email) {
                 return [...$found, 'id' => null, 'expires' => Carbon::parse($before->expires_at)];
@@ -180,10 +192,7 @@ final class CamisEmailChanges
         try {
             // The code leaves this request in the link alone, and only to an address no account has.
             if ($mailed) {
-                $kept['taken'] ? self::send($email, 'taken', ['site' => $site]) : self::send($email, 'link', $values);
-            }
-            if ($wanted !== null) {
-                self::send($kept['old'], 'asked', ['site' => $site, 'minutes' => $values['minutes'], 'newEmail' => $email]);
+                $taken ? self::send($email, 'taken', ['site' => $site]) : self::send($email, 'link', $values);
             }
         } catch (\Throwable $error) {
             if ($kept['id'] !== null) {
@@ -191,6 +200,10 @@ final class CamisEmailChanges
             }
             throw self::unavailable('the mail could not be sent ('.self::nameOf($error).')');
         }
+        if ($wanted !== null) {
+            self::tell($kept['old'], 'asked', static fn (): array => ['site' => $site, 'minutes' => $values['minutes'], 'newEmail' => $email]);
+        }
+        self::sweep();
 
         return ['email' => $email, 'expiresAt' => $kept['expires']->toIso8601ZuluString('millisecond')];
     }
@@ -249,13 +262,17 @@ final class CamisEmailChanges
         return DB::table(self::TABLE);
     }
 
-    /** Whether another account signs in by the address, as its own or as its username. */
+    /**
+     * Whether another account signs in by the address, as its own or as its username. Counted, so
+     * that every account is read whatever is found: no index serves the comparison, and a query that
+     * ends at the first match would tell an address in use by its time.
+     */
     private static function inUse(string $address, int|string $account): bool
     {
         return DB::table((new User())->getTable())
             ->whereRaw('(lower(email) = ? or lower(username) = ?)', [$address, $address])
             ->where('id', '!=', $account)
-            ->exists();
+            ->count() > 0;
     }
 
     /** The account asking: never an API token, which is no account's. */
@@ -317,6 +334,40 @@ final class CamisEmailChanges
         Mail::raw($filled((string) $mail['text']), static function (Message $message) use ($to, $mail, $filled): void {
             $message->to($to)->subject($filled((string) $mail['subject']));
         });
+    }
+
+    /**
+     * Tells the account's old address, where it can be told: a mailbox that refuses the notice is
+     * one its owner reads no longer, and keeps no account to itself. Were the change refused, the
+     * account would stay with whoever is given that mailbox next. The notice proves nothing: the
+     * password, the session and the code do.
+     *
+     * @param \Closure(): array<string, string> $values
+     */
+    private static function tell(string $old, string $kind, \Closure $values): void
+    {
+        try {
+            self::send($old, $kind, $values());
+        } catch (StrapiError) {
+            // No link's address, which is logged.
+        } catch (\Throwable $error) {
+            Log::error('camis: the notice of a change of address could not be sent ('.self::nameOf($error).')');
+        }
+    }
+
+    /**
+     * Deletes the changes that have expired, one at a time, so that it waits for no two rows at
+     * once. One that fails is the next ask's to delete.
+     */
+    private static function sweep(): void
+    {
+        try {
+            foreach (self::changes()->where('expires_at', '<', Carbon::now())->limit(self::SWEPT)->pluck('id') as $id) {
+                self::changes()->where('id', $id)->delete();
+            }
+        } catch (\Throwable $error) {
+            Log::warning('camis: changes of address that are over were not deleted ('.self::nameOf($error).')');
+        }
     }
 
     private static function onEmail(string $message): StrapiError

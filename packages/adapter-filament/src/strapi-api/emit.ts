@@ -141,7 +141,6 @@ import {
 import { componentUid, kebab } from "./core/names";
 import {
   emitEmitsStrapiEvents,
-  emitStrapiWebhooks,
   emitWebhookModel,
   emitWebhookResourceFiles,
   emitWebhooksMigration,
@@ -268,6 +267,7 @@ import {
   EMAIL_CHANGE_HANDLERS,
   emailChangeFiles,
   graphqlPlugins,
+  webhooks,
 } from "./users-permissions/email-change";
 import { emitStrapiServices, STRAPI_SERVICES_PATH } from "./users-permissions/services";
 import { emitStrapiRestThrottle, REST_THROTTLE_PATH } from "./users-permissions/rest-throttle";
@@ -566,6 +566,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       })),
       fileModel,
       secured,
+      input.emailChange !== undefined,
     ),
   );
   files.push({
@@ -825,12 +826,13 @@ const webhookFiles = (
   contentTypes: WebhookContentType[],
   fileModel: string | undefined,
   secured: boolean,
+  emailChange: boolean,
 ): GeneratedFile[] => [
   { path: WEBHOOKS_MIGRATION_PATH, content: emitWebhooksMigration() },
   { path: "app/Models/StrapiWebhook.php", content: emitWebhookModel() },
   {
     path: "app/Support/StrapiWebhooks.php",
-    content: emitStrapiWebhooks({ contentTypes, fileModel }),
+    content: webhooks({ contentTypes, fileModel }, emailChange),
   },
   { path: "app/Models/Concerns/EmitsStrapiEvents.php", content: emitEmitsStrapiEvents() },
   ...emitWebhookResourceFiles(secured),

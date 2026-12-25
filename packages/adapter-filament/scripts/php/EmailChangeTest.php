@@ -874,7 +874,7 @@ class EmailChangeTest extends TestCase
         $this->asked('ada', 'ada.new@camis.test');
         $change = EmailChange::query()->sole();
         $editor = AdminUser::forceCreate(['firstname' => 'Editor', 'email' => 'editor@example.test', 'is_active' => true]);
-        $editor->assignRole(app(PermissionRegistrar::class)->getRoleClass()::firstOrCreate(['name' => 'Editor']));
+        $editor->assignRole(app(PermissionRegistrar::class)->getRoleClass()::firstOrCreate(['name' => 'Editor', 'guard_name' => 'web']));
 
         foreach (['viewAny', 'create', 'deleteAny'] as $ability) {
             self::assertFalse($editor->can($ability, EmailChange::class), $ability);

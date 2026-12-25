@@ -7,7 +7,9 @@ import {
 import { EMAIL_CHANGE_ENDPOINTS } from "@camis/ir-schema";
 import { PHP_MARKER } from "../../hooks/names";
 import { phpSingleQuoted } from "../../php-literal";
+import type { ForeignKeyColumn } from "../../relations";
 import { runtimePhp } from "../../runtime-php";
+import { emitStrapiWebhooks, type WebhooksInput } from "../core/webhooks";
 import { emitStrapiGraphqlPlugins } from "../graphql/graphql-plugins-runtime";
 import { emitStrapiAccountCredentials } from "./users-permissions";
 
@@ -81,10 +83,33 @@ const patched = (php: string, patches: readonly [anchor: string, replacement: st
 const SESSIONS_END = `            }
             StrapiSessions::end($user);
 `;
-const ACCOUNT_GOES =
-  "        User::deleted(static fn (User $user) => StrapiSessions::end($user));\n";
+const WATCHED = "        User::deleted(static fn (User $user) => StrapiSessions::end($user));\n";
 
-/** A waiting change goes with the credentials it was asked with, and with the account. */
+/** The key by which a waiting change goes with its account, with the option or without it again. */
+export const goingWithAccount = (keys: readonly ForeignKeyColumn[]): ForeignKeyColumn[] =>
+  keys.map((key) =>
+    key.column === "owner_id" ? { ...key, onDelete: "->cascadeOnDelete()" } : key,
+  );
+
+const WEBHOOK_INFO = "        return ['model' => $modelName, 'uid' => $uid, 'entry' => $entry];\n";
+
+/** The project's webhooks, sent no address that nobody has proved. */
+export const webhooks = (input: WebhooksInput, emailChange: boolean): string =>
+  emailChange
+    ? patched(emitStrapiWebhooks(input), [
+        [
+          WEBHOOK_INFO,
+          `        if ($class === \\App\\Models\\EmailChange::class) {
+            // The address nobody has proved is its account's to see.
+            unset($entry['newEmail']);
+        }
+
+${WEBHOOK_INFO}`,
+        ],
+      ])
+    : emitStrapiWebhooks(input);
+
+/** A waiting change goes with the credentials it was asked with, and is written by no other. */
 export const accountCredentials = (emailChange: boolean): string =>
   emailChange
     ? patched(emitStrapiAccountCredentials(), [
@@ -95,10 +120,7 @@ export const accountCredentials = (emailChange: boolean): string =>
             StrapiSessions::end($user);
 `,
         ],
-        [
-          ACCOUNT_GOES,
-          `${ACCOUNT_GOES}        User::deleting(static fn (User $user) => CamisEmailChanges::forget($user->getKey()));\n`,
-        ],
+        [WATCHED, `${WATCHED}        CamisEmailChanges::guard();\n`],
       ])
     : emitStrapiAccountCredentials();
 
@@ -136,5 +158,11 @@ After changing either variable, \`php artisan config:cache\`. The mails go throu
 Laravel's default, the link is in the log and nowhere else, so set a mailer that sends. A link is good
 for ${minutes} minutes, once, until the account asks again or its password or address changes. An address
 another account has is answered as any other, and mailed a notice. An account made by a sign-in
-provider has no password, so it cannot ask.
+provider has no password, so it cannot ask. The old address is told where it can be: one whose
+mailbox refuses the notice keeps no account to itself, so the change goes on and the log says so.
+
+The server alone writes a waiting change: an API token, whatever it may do, is answered 403. Those
+that expired are deleted by the next ask. Without \`accounts.emailChange\` again, the table is left as
+it is and goes on losing the rows of accounts deleted; the addresses in it were never proved, so drop
+it by a migration of your own: \`Schema::dropIfExists('email_changes')\`.
 `;
