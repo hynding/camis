@@ -46,6 +46,18 @@ describe("skeletonFiles", () => {
     expect(minor).toBeGreaterThanOrEqual(59);
   });
 
+  it("runs on the Node.js releases that Strapi takes, compiled with their types", () => {
+    const pkg = JSON.parse(skeletonFiles("blog").find((f) => f.path === "package.json")!.content);
+    expect(pkg.engines.node).toBe(">=22.0.0 <=26.x.x");
+    expect(pkg.devDependencies["@types/node"]).toBe("^22");
+  });
+
+  // Strapi writes types and the admin's client there, which the server's build is not to compile.
+  it("leaves .strapi/ out of the build", () => {
+    const tsconfig = skeletonFiles("blog").find((f) => f.path === "tsconfig.json")!;
+    expect(JSON.parse(tsconfig.content).exclude).toContain(".strapi/");
+  });
+
   it("depends on the color-picker plugin only when a field is a color", () => {
     const deps = (plugins: readonly string[] = []) =>
       JSON.parse(skeletonFiles("blog", { plugins }).find((f) => f.path === "package.json")!.content)

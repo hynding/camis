@@ -1,8 +1,8 @@
 // Strapi v5 project skeleton templates.
-// Captured from a real Strapi 5.48.0 project on 2026-06-16.
+// Compared with the project create-strapi 5.67.0 makes.
 // config/database.ts defaults to sqlite; all other configs match Strapi v5 defaults.
 
-const STRAPI_VERSION = "5.48.0";
+const STRAPI_VERSION = "5.67.0";
 
 /** `plugins` names the Strapi plugins the project's fields need beyond users-permissions. */
 export const packageJson = (projectName: string, plugins: readonly string[] = []): string =>
@@ -27,15 +27,15 @@ export const packageJson = (projectName: string, plugins: readonly string[] = []
         "better-sqlite3": "^12.10.0",
         react: "^18.0.0",
         "react-dom": "^18.0.0",
-        "react-router-dom": "^6.0.0",
+        "react-router-dom": "^6.30.3",
         "styled-components": "^6.0.0",
       },
       devDependencies: {
-        "@types/node": "^20",
+        "@types/node": "^22",
         typescript: "^5",
       },
       engines: {
-        node: ">=18.0.0 <=22.x.x",
+        node: ">=22.0.0 <=26.x.x",
       },
     },
     null,
@@ -60,7 +60,7 @@ export const TSCONFIG_JSON = `{
     "rootDir": "."
   },
   "include": ["./", "./**/*.ts", "./**/*.js", "src/**/*.json"],
-  "exclude": ["node_modules/", "build/", "dist/", ".cache/", ".tmp/", "src/admin/", "**/*.test.*", "src/plugins/**"]
+  "exclude": ["node_modules/", "build/", "dist/", ".cache/", ".tmp/", ".strapi/", "src/admin/", "**/*.test.*", "src/plugins/**"]
 }`;
 
 /** With `cron`, Strapi runs config/cron-tasks.ts (the IR's schedules); CRON_ENABLED=false stops it. */
