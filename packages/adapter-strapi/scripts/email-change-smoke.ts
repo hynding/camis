@@ -58,6 +58,9 @@ interface Knex {
   destroy(): Promise<void>;
 }
 
+const UID = "api::email-change.email-change";
+const TYPE = `/content-manager/collection-types/${UID}`;
+
 const failures: string[] = [];
 const check = (what: string, ok: boolean, detail?: unknown): void => {
   if (ok) return void console.log(`ok   ${what}`);
@@ -206,10 +209,16 @@ const mailed = ({ mails = [] }: EmailChangeStep, sent: Mail[]): string[] => {
   ];
 };
 
+/** The code in the last link mailed to an address. */
+const codeMailed = (dir: string, to: string): string =>
+  /\?code=(\S+)/.exec(
+    mailsOf(dir).findLast((m) => m.to === to && m.text.includes("?code="))?.text ?? "",
+  )?.[1] ?? "none";
+
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** Eight confirmations of one code at once, and the reads and removals of an administrator. */
-const alone = async (dir: string): Promise<void> => {
+const alone = async (dir: string, db: Knex): Promise<void> => {
   const jwt = await register("racer");
   await call(
     "POST",
@@ -217,9 +226,7 @@ const alone = async (dir: string): Promise<void> => {
     { email: "racer.new@camis.test", password: EMAIL_CHANGE_PASSWORD },
     jwt,
   );
-  const token = /\?code=(\S+)/.exec(
-    mailsOf(dir).findLast((m) => m.to === "racer.new@camis.test")!.text,
-  )![1];
+  const token = codeMailed(dir, "racer.new@camis.test");
   const statuses = await Promise.all(
     Array.from({ length: 8 }, () => call("POST", "/api/account/email-change/confirm", { token })),
   );
@@ -250,7 +257,6 @@ const alone = async (dir: string): Promise<void> => {
     { email: "watched.new@camis.test", password: EMAIL_CHANGE_PASSWORD },
     user,
   );
-  const TYPE = "/content-manager/collection-types/api::email-change.email-change";
   const listed = await call("GET", `${TYPE}?sort=id:DESC`, undefined, admin);
   const [row] = at(listed.body, "results") as Record<string, unknown>[];
   check(
@@ -267,6 +273,99 @@ const alone = async (dir: string): Promise<void> => {
   check("an administrator writes no address into it", edited.status === 400, edited);
   const removed = await call("DELETE", `${TYPE}/${String(row?.documentId)}`, undefined, admin);
   check("an administrator deletes it", removed.status === 200, removed);
+  await takeover(dir, db, admin);
+};
+
+/** An administrator of a role: Strapi gives the one who invites a token, which sets the password. */
+const administrator = async (admin: string, role: unknown): Promise<string> => {
+  const who = { firstname: "Some", lastname: "One" };
+  const invited = await call(
+    "POST",
+    "/admin/users",
+    { ...who, email: `admin${String(role)}@camis.test`, roles: [role] },
+    admin,
+  );
+  const registered = await call("POST", "/admin/register", {
+    registrationToken: at(invited.body, "data.registrationToken"),
+    userInfo: { ...who, password: "Adm1n!camis" },
+  });
+  return String(at(registered.body, "data.token"));
+};
+
+/**
+ * What the review of #162 took an account over by: an administrator of the type, and of no users,
+ * makes the change of their own account another's. Neither account has a stamp.
+ */
+const takeover = async (dir: string, db: Knex, admin: string): Promise<void> => {
+  const roles = at((await call("GET", "/admin/roles", undefined, admin)).body, "data") as {
+    id: number;
+    code: string;
+  }[];
+  for (const code of ["strapi-editor", "strapi-author"]) {
+    const seeded = await administrator(admin, roles.find((role) => role.code === code)!.id);
+    const read = await call("GET", TYPE, undefined, seeded);
+    check(`${code} sees no change unless granted it`, read.status === 403, read);
+  }
+  const role = at(
+    (await call("POST", "/admin/roles", { name: "Clerk", description: "" }, admin)).body,
+    "data.id",
+  );
+  const granted = await call(
+    "PUT",
+    `/admin/roles/${String(role)}/permissions`,
+    {
+      permissions: ["create", "read", "update", "delete", "publish"].map((action) => ({
+        action: `plugin::content-manager.explorer.${action}`,
+        subject: UID,
+        properties: ["delete", "publish"].includes(action)
+          ? {}
+          : { fields: ["owner", "newEmail", "expiresAt"] },
+        conditions: [],
+      })),
+    },
+    admin,
+  );
+  check("a role may be granted the type", granted.status === 200, granted);
+  const clerk = await administrator(admin, role);
+
+  const mallory = await register("mallory");
+  await register("victim");
+  const ask = { email: "mine@camis.test", password: EMAIL_CHANGE_PASSWORD };
+  await call("POST", "/api/account/email-change", ask, mallory);
+  const listed = await call("GET", `${TYPE}?sort=id:DESC`, undefined, clerk);
+  const id = String(at(listed.body, "results.0.documentId"));
+  const users = await rows(db, "SELECT id FROM up_users WHERE username = 'victim'");
+  const owner = { connect: [{ id: users[0]!.id }] };
+  for (const [what, method, path, body] of [
+    ["edit", "PUT", `${TYPE}/${id}`, { owner }],
+    ["creation", "POST", TYPE, { owner }],
+    ["clone", "POST", `${TYPE}/clone/${id}`, { owner }],
+    ["clone in one step", "POST", `${TYPE}/auto-clone/${id}`, {}],
+  ] as const) {
+    const answer = await call(method, path, body, clerk);
+    check(
+      `a change's ${what} in the Content Manager is refused`,
+      [400, 403].includes(answer.status),
+      answer,
+    );
+  }
+  check(
+    "none was written",
+    (await rows(db, "SELECT id FROM email_changes WHERE new_email IS NULL")).length === 0,
+  );
+  // Past the server, as a data transfer writes.
+  await db.raw(
+    `UPDATE email_changes_owner_lnk SET user_id = ${users[0]!.id} WHERE email_change_id = (SELECT id FROM email_changes WHERE new_email = '${ask.email}')`,
+  );
+  const confirmed = await call("POST", "/api/account/email-change/confirm", {
+    token: codeMailed(dir, ask.email),
+  });
+  const taken = await rows(db, `SELECT id FROM up_users WHERE email = '${ask.email}'`);
+  check(
+    "a change made another's changes no account",
+    confirmed.status === 400 && taken.length === 0,
+    confirmed,
+  );
 };
 
 const throttles = async (): Promise<void> => {
@@ -330,6 +429,11 @@ module.exports = {
       join(dir, "config", "database.ts"),
       `export default { connection: { client: "postgres", connection: { connectionString: ${JSON.stringify(POSTGRES)} }, pool: { min: 0, max: 10 } } };\n`,
     );
+};
+
+const rows = async (db: Knex, sql: string): Promise<{ id: number }[]> => {
+  const found = await db.raw(sql);
+  return (Array.isArray(found) ? found : (found as { rows: unknown }).rows) as { id: number }[];
 };
 
 const connect = (dir: string): Knex => {
@@ -428,7 +532,7 @@ try {
       }
       await booted(dir, { ...unthrottled, CAMIS_JWT_MANAGEMENT: mode }, async () => {
         await runVectors(dir, db);
-        if (mode === "legacy-support") await alone(dir);
+        if (mode === "legacy-support") await alone(dir, db);
       });
     }
     console.log("== the endpoints' own limits");

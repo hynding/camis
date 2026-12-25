@@ -74,6 +74,23 @@ let db: Database;
 let mails: Mail[] = [];
 let logged: string[] = [];
 let failMail: ((mail: Mail) => boolean) | undefined;
+let emitted: [event: string, info: Row][] = [];
+type DocumentMiddleware = (
+  call: { uid: string; action: string },
+  next: () => Promise<unknown>,
+) => unknown;
+let middlewares: DocumentMiddleware[] = [];
+
+/** A call of the document service: its middlewares, then `write` in a transaction of its own. */
+const documentCall = (
+  uid: string,
+  action: string,
+  write: () => Promise<unknown>,
+): Promise<unknown> =>
+  middlewares.reduceRight<() => Promise<unknown>>(
+    (next, middleware) => async () => middleware({ uid, action }, next),
+    () => db.transaction(write as never) as Promise<unknown>,
+  )();
 /** What runs once the runtime has checked a password, or sends a mail. */
 let onPassword: (() => Promise<unknown>) | undefined;
 let afterUserWrite: (() => unknown) | undefined;
@@ -93,7 +110,21 @@ const settings = emailChangeSettings({
   roles: [{ name: "member", grants: [] }],
 })!;
 
+/** Core's roles of the admin: what those it seeds may do, on every type but those named. */
+const contentTypeService = {
+  getPermissionsWithNestedFields: (
+    actions: { actionId: string; subjects: string[] }[],
+    { restrictedSubjects = [] }: { restrictedSubjects?: string[] } = {},
+  ) =>
+    actions.flatMap(({ actionId, subjects }) =>
+      subjects
+        .filter((subject) => !restrictedSubjects.includes(subject))
+        .map((subject) => `${actionId} ${subject}`),
+    ),
+};
+
 const services = {
+  "admin::content-type": contentTypeService,
   "plugin::users-permissions.user": {
     edit: (id: unknown, data: Row) =>
       db.query(USER).update({
@@ -140,7 +171,8 @@ const makeStrapi = () => ({
   },
   get: (name: "models" | "services" | "controllers") =>
     name === "models" ? { add: () => undefined } : registries[name],
-  documents: { use: () => undefined },
+  documents: { use: (middleware: DocumentMiddleware) => void middlewares.push(middleware) },
+  eventHub: { emit: async (event: string, info: Row) => void emitted.push([event, info]) },
   config: { get: () => "legacy-support" },
   requestContext: { get: () => requests.getStore() },
   sessionManager: Object.assign(
@@ -224,6 +256,15 @@ const addressOf = async (user: { id: number }): Promise<unknown> =>
   (await db.query(USER).findOne({ where: { id: user.id } }))?.email;
 const outcome = (ctx: Ctx): unknown =>
   ctx.status === 200 ? "ok" : `${ctx.status} ${String(ctx.body.error?.message)}`;
+const UNAVAILABLE = {
+  data: null,
+  error: {
+    status: 503,
+    name: "ServiceUnavailableError",
+    message: "Service Unavailable",
+    details: {},
+  },
+};
 const REFUSED = "400 This link is not valid, or has expired";
 
 describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", (server) => {
@@ -237,6 +278,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     await db.query(CHANGE).deleteMany({});
     await db.query(USER).deleteMany({});
     db.lifecycles.clear();
+    middlewares = [];
     registries = {
       services: registry(services as never, () => strapi),
       controllers: registry({ "plugin::users-permissions.auth": {} }, () => strapi),
@@ -249,6 +291,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     guardEmailChanges(strapi as unknown as EmailChangeStrapi);
     mails = [];
     logged = [];
+    emitted = [];
     failMail = undefined;
     onPassword = undefined;
     afterUserWrite = undefined;
@@ -447,22 +490,30 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
 
   it("answers 503 and keeps nothing where a mail fails, and logs neither address nor code", async () => {
     const ada = await newUser("ada");
-    for (const failing of ["ada.new@camis.test", "ada@camis.test"]) {
-      failMail = ({ to }) => to === failing;
-      const asked = await ask(ada, "ada.new@camis.test");
-      expect(asked.body).toEqual({
-        data: null,
-        error: {
-          status: 503,
-          name: "ServiceUnavailableError",
-          message: "Service Unavailable",
-          details: {},
-        },
-      });
-      expect(await pendingOf(ada)).toEqual([]);
-    }
-    expect(logged).toHaveLength(2);
+    failMail = ({ to }) => to === "ada.new@camis.test";
+    const asked = await ask(ada, "ada.new@camis.test");
+    expect(asked.body).toEqual(UNAVAILABLE);
+    expect(await pendingOf(ada)).toEqual([]);
+    expect(mails).toEqual([]);
+    expect(logged).toHaveLength(1);
     expect(logged.join()).not.toMatch(/@|code=/);
+  });
+
+  it("changes an address whose mailbox refuses the notice, which is logged by its reason", async () => {
+    const ada = await newUser("ada");
+    failMail = ({ to }) => to === "ada@camis.test";
+    expect(outcome(await ask(ada, "ada.new@camis.test"))).toBe("ok");
+    expect(logged).toHaveLength(1);
+    expect(logged.join()).not.toMatch(/@|code=/);
+    expect(outcome(await call("confirm", undefined, { token: codeMailed() }))).toBe("ok");
+    expect(await addressOf(ada)).toBe("ada.new@camis.test");
+  });
+
+  it("logs an error of another's making by its name alone", async () => {
+    const ada = await newUser("ada");
+    onPassword = () => Promise.reject(new TypeError("ada.new@camis.test ?code=x"));
+    expect((await ask(ada, "ada.new@camis.test")).body).toEqual(UNAVAILABLE);
+    expect(logged).toEqual(["camis: a change of address was answered 503: it failed (TypeError)"]);
   });
 
   it("lets a change stand whose last notice fails", async () => {
@@ -531,6 +582,239 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     expect(mails.slice(count).map((m) => m.to)).toEqual(["bob@camis.test"]);
     expect(outcome(await call("confirm", undefined, { token }))).toBe("ok");
   });
+
+  it("asks nothing for a request that is no account's: a guest's, an API token's", async () => {
+    // The first account of all, which a token must not be taken for.
+    const first = await newUser("first");
+    await db.query(USER).update({ where: { id: first.id }, data: { username: "first" } });
+    for (const user of [undefined, null, {}, { id: undefined }, { id: null }])
+      for (const action of ["request", "resend"] as const) {
+        const ctx = {
+          state: { user },
+          request: { body: { email: "n@camis.test", password: PASSWORD } },
+          status: 200,
+          body: {},
+          set: () => undefined,
+        };
+        await flow()[action](ctx as never);
+        expect(outcome(ctx as never)).toBe("403 Forbidden");
+      }
+    expect(await db.query(CHANGE).count({})).toBe(0);
+    expect(mails).toEqual([]);
+  });
+
+  it("confirms an account that was not, by the code its new address was sent", async () => {
+    const ada = await newUser("ada", { confirmed: false });
+    await ask(ada, "ada.new@camis.test");
+    expect(outcome(await call("confirm", undefined, { token: codeMailed() }))).toBe("ok");
+    expect(await db.query(USER).findOne({ where: { id: ada.id } })).toMatchObject({
+      confirmed: true,
+    });
+  });
+
+  it("moves a username that was the old address, which would go on signing in", async () => {
+    const ada = await newUser("ada", { username: "Ada@camis.test" });
+    await ask(ada, "ada.new@camis.test");
+    await call("confirm", undefined, { token: codeMailed() });
+    expect(await db.query(USER).findOne({ where: { id: ada.id } })).toMatchObject({
+      username: "ada.new@camis.test",
+    });
+  });
+
+  it("takes an address that is only another account's username for one in use", async () => {
+    const ada = await newUser("ada");
+    await newUser("bob", { username: "Wanted@camis.test" });
+    expect(outcome(await ask(ada, "wanted@camis.test"))).toBe("ok");
+    expect(mails.map((m) => [m.to, m.text.includes("code=")])).toEqual([
+      ["wanted@camis.test", false],
+      ["ada@camis.test", false],
+    ]);
+  });
+
+  it("refuses an address that became another account's username since", async () => {
+    const [ada, bob] = [await newUser("ada"), await newUser("bob")];
+    await ask(ada, "wanted@camis.test");
+    await db.query(USER).update({ where: { id: bob.id }, data: { username: "Wanted@camis.test" } });
+    expect(outcome(await call("confirm", undefined, { token: codeMailed() }))).toBe(REFUSED);
+    expect(await addressOf(ada)).toBe("ada@camis.test");
+  });
+
+  it("refuses a code whose half hour is over, and the account's own address", async () => {
+    const ada = await newUser("ada");
+    expect(outcome(await ask(ada, "Ada@camis.test"))).toBe(
+      "400 email is the account's address already",
+    );
+    await ask(ada, "ada.new@camis.test");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 30 * 60_000 + 1000 });
+    expect(outcome(await call("confirm", undefined, { token: codeMailed() }))).toBe(REFUSED);
+    expect(outcome(await call("resend", ada))).toBe("404 No change of address is waiting");
+  });
+
+  it("ends with a second change of credentials, as with the first", async () => {
+    const ada = await newUser("ada");
+    for (const password of ["one", "two"]) {
+      await ask(ada, "ada.new@camis.test");
+      await db.query(USER).update({ where: { id: ada.id }, data: { password: salted(password) } });
+      expect(await db.query(CHANGE).count({})).toBe(0);
+      await db.query(USER).update({ where: { id: ada.id }, data: { password: salted(PASSWORD) } });
+    }
+  });
+
+  // The takeover of #162's review: neither account ever changed its credentials, so their stamps
+  // are the same, none.
+  it("changes no account but the one that asked, whose ever its row is made", async () => {
+    const [mallory, victim] = [await newUser("mallory"), await newUser("victim")];
+    await ask(mallory, "mine@camis.test");
+    const [row] = await pendingOf(mallory);
+    await db.query(CHANGE).update({ where: { id: row!.id }, data: { owner: victim.id } });
+    expect(await pendingOf(victim)).toHaveLength(1);
+    expect(outcome(await call("resend", victim))).toBe("404 No change of address is waiting");
+    expect(outcome(await call("confirm", undefined, { token: codeMailed() }))).toBe(REFUSED);
+    expect(await addressOf(victim)).toBe("victim@camis.test");
+    expect(await addressOf(mallory)).toBe("mallory@camis.test");
+  });
+
+  it.each(["create", "update", "clone", "publish", "unpublish", "discardDraft"])(
+    "refuses the document service's %s of a change, whoever asks",
+    async (action) => {
+      const write = vi.fn(async () => "written");
+      await expect(documentCall(CHANGE, action, write)).rejects.toThrow(errors.ForbiddenError);
+      expect(write).not.toHaveBeenCalled();
+      expect(await documentCall("api::note.note", action, write)).toBe("written");
+    },
+  );
+
+  it("leaves its reads and its removal to the document service", async () => {
+    for (const action of ["findOne", "findFirst", "findMany", "count", "delete"])
+      expect(await documentCall(CHANGE, action, async () => action)).toBe(action);
+  });
+
+  it("keeps the type from the roles the admin seeds, as Strapi does its users", () => {
+    const service = registries.services.get(
+      "admin::content-type",
+    ) as unknown as typeof contentTypeService;
+    const actions = [{ actionId: "read", subjects: ["api::note.note", CHANGE, USER] }];
+    expect(service.getPermissionsWithNestedFields(actions, { restrictedSubjects: [USER] })).toEqual(
+      ["read api::note.note"],
+    );
+    // The super administrator's.
+    expect(service.getPermissionsWithNestedFields(actions)).toHaveLength(3);
+  });
+
+  it("leaves the address out of what a webhook is sent", async () => {
+    const entry = { documentId: "d", newEmail: "n@camis.test" };
+    await strapi.eventHub.emit("entry.delete", { uid: CHANGE, model: "email-change", entry });
+    await strapi.eventHub.emit("entry.delete", { uid: "api::note.note", entry });
+    await strapi.eventHub.emit("trigger-test", undefined as never);
+    expect(emitted).toEqual([
+      ["entry.delete", { uid: CHANGE, model: "email-change", entry: { documentId: "d" } }],
+      ["entry.delete", { uid: "api::note.note", entry }],
+      ["trigger-test", undefined],
+    ]);
+    expect(entry.newEmail).toBe("n@camis.test");
+  });
+
+  it("asks the database the same of an address in use as of a free one", async () => {
+    const [ada, bob] = [await newUser("ada"), await newUser("bob")];
+    const statements = async (email: string): Promise<string[]> => {
+      const seen: string[] = [];
+      const see = ({ sql }: { sql: string }) => void seen.push(sql);
+      db.connection.on("query", see);
+      try {
+        await ask(ada, email);
+      } finally {
+        db.connection.off("query", see);
+      }
+      return seen;
+    };
+    await statements("first@camis.test");
+    const free = await statements("free@camis.test");
+    expect(await statements(bob.email)).toEqual(free);
+    const looked = free.findIndex((sql) => sql.includes("lower("));
+    // Every account is read: a query for one that has it stops at the first.
+    expect(free[looked]).toMatch(/count\(/);
+    expect(free[looked]).not.toMatch(/limit/);
+    // It takes a while on a large table, which no other write of the account waits for.
+    if (server.client !== "sqlite")
+      expect(free.findIndex((sql) => sql.includes("for update"))).toBeGreaterThan(looked);
+  });
+
+  it("deletes the changes that expired, whoever's, as another is asked for", async () => {
+    const [ada, bob] = [await newUser("ada"), await newUser("bob")];
+    await ask(ada, "ada.new@camis.test");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_600_001 });
+    await ask(bob, "bob.new@camis.test");
+    expect(await pendingOf(ada)).toEqual([]);
+    expect(await pendingOf(bob)).toHaveLength(1);
+    expect(await db.query(CHANGE).count({})).toBe(1);
+  });
+
+  const removals: [string, (ids: number[]) => Promise<unknown>][] = [
+    [
+      "the document service",
+      ([id]) => documentCall(USER, "delete", () => db.query(USER).delete({ where: { id } })),
+    ],
+    [
+      "the user service",
+      ([id]) =>
+        (
+          registries.services.get(
+            "plugin::users-permissions.user",
+          ) as never as (typeof services)["plugin::users-permissions.user"]
+        ).remove({ id }),
+    ],
+    ["the query engine", ([id]) => db.query(USER).delete({ where: { id } })],
+    [
+      "a transaction of the caller's",
+      (ids) =>
+        db.transaction(() => db.query(USER).deleteMany({ where: { id: { $in: ids } } }) as never),
+    ],
+    ["a removal of many", (ids) => db.query(USER).deleteMany({ where: { id: { $in: ids } } })],
+  ];
+
+  it.each(removals)("leaves no row of an account removed by %s as it asks", async (_, remove) => {
+    for (let round = 0; round < 6; round += 1) {
+      const ada = await newUser(`ada${round}`);
+      const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+      const [asked, removed] = await Promise.allSettled([
+        ask(ada, `new${round}@camis.test`),
+        pause(round * 2).then(() => remove([ada.id])),
+      ]);
+      for (const { reason } of [asked, removed] as { reason?: unknown }[])
+        if (reason !== undefined) expect(reason).toBeInstanceOf(errors.ApplicationError);
+      if ((await db.query(USER).findOne({ where: { id: ada.id } })) === null)
+        await vi.waitFor(async () => expect(await db.query(CHANGE).count({})).toBe(0));
+    }
+  });
+
+  it.each(removals)(
+    "removes an account by %s as it confirms, one of them first",
+    async (_, remove) => {
+      for (let round = 0; round < 6; round += 1) {
+        const users = [await newUser(`a${round}`), await newUser(`b${round}`)];
+        const tokens: string[] = [];
+        for (const [i, user] of users.entries()) {
+          await ask(user, `new${i}-${round}@camis.test`);
+          tokens.push(codeMailed());
+        }
+        const settled = await Promise.allSettled([
+          ...tokens.map((token) => call("confirm", undefined, { token })),
+          remove(users.map(({ id }) => id)),
+        ]);
+        for (const { status, ...rest } of settled)
+          if (status === "rejected")
+            expect((rest as { reason: unknown }).reason).toBeInstanceOf(errors.ApplicationError);
+          else
+            expect(["ok", REFUSED]).toContain(
+              (rest as { value: Ctx | null }).value?.body === undefined
+                ? "ok"
+                : outcome((rest as { value: Ctx }).value),
+            );
+        await db.query(USER).deleteMany({ where: { id: { $in: users.map(({ id }) => id) } } });
+        await vi.waitFor(async () => expect(await db.query(CHANGE).count({})).toBe(0));
+      }
+    },
+  );
 
   it("refuses a wrong password of any kind by a turn, and an account that has none", async () => {
     vi.stubEnv("CAMIS_EMAIL_CHANGE_PER_HOUR", "100");
