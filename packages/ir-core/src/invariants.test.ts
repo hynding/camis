@@ -142,6 +142,19 @@ describe("two types with one plural", () => {
     validateInvariants(doc).filter((e) => e.code === "duplicate_plural_name");
 
   it.each([
+    // Strapi parts a digit from a letter as it compares them, and a class name does not.
+    [
+      ["Point", "point-2s"],
+      ["Dot", "point2s"],
+    ],
+    [
+      ["Point", "level1-points"],
+      ["Dot", "level1points"],
+    ],
+    [
+      ["Point", "level-1-2s"],
+      ["Dot", "level-12s"],
+    ],
     [
       ["Point", "Data points"],
       ["Dot", "data_points"],
@@ -190,6 +203,27 @@ describe("two types with one plural", () => {
           ["Document", "files"],
           ["File", undefined, { builtin: "file" }],
         ),
+      ),
+    ).toEqual([]);
+  });
+
+  // Strapi compares every type's singular and plural names with every other's.
+  it("refuses a plural another type is named by, whichever comes first", () => {
+    const named: [string, string] = ["DataPoint", "samples"];
+    const stated: [string, string] = ["Dot", "data point"];
+    for (const doc of [withTypes(named, stated), withTypes(stated, named)]) {
+      const errors = collisions(doc);
+      expect(errors.map((e) => e.location)).toEqual([{ contentType: "Dot" }]);
+      expect(errors[0]!.message).toBe(
+        'the plural "data point" of content type "Dot" becomes "data-point", which "DataPoint" is named by; Strapi does not start on two such names, so state another in names.plural',
+      );
+    }
+  });
+
+  it("takes a type's own name as its plural, and a builtin type's as another's", () => {
+    expect(
+      collisions(
+        withTypes(["News", "news"], ["Account", "user"], ["User", undefined, { builtin: "user" }]),
       ),
     ).toEqual([]);
   });

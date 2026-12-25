@@ -134,6 +134,12 @@ describe("a trimmed text on Filament", () => {
       const php = controllers(trimmedTextsBundle);
       expect(php).toContain(trims);
       expect(php.indexOf(trims)).toBeLessThan(php.indexOf("StrapiUpserts::serialize("));
+      // A blank key is none, and would make an entry without one.
+      const lines = php.split("\n").map((line) => line.trim());
+      expect(lines.slice(lines.indexOf(trims) + 1).slice(0, 2)).toEqual([
+        "if ($key === '') {",
+        "abort(404);",
+      ]);
       const plain = structuredClone(trimmedTextsBundle);
       for (const ct of plain.document.contentTypes)
         if (ct.name === "Sensor") for (const f of ct.fields) delete (f as { trim?: boolean }).trim;
