@@ -28,3 +28,7 @@ export const registry = (registered: Registered, strapi: () => unknown): Registr
     extend: (uid, wrap) => void instances.set(uid, wrap(get(uid)) as Registered),
   };
 };
+
+/** A controller with one more action, as camis adds account deletion: the rest is on its prototype. */
+export const withAction = (controller: Registered, added: Registered): Registered =>
+  Object.assign(Object.create(controller) as object, added) as Registered;

@@ -1,7 +1,7 @@
 import { EMAIL_ADDRESS_VECTORS } from "@camis/adapter-kernel";
 import { beforeEach, describe, expect, it } from "vitest";
 import { guardAddresses, storedAddress } from "./addresses";
-import { registry } from "./__fixtures__/registry";
+import { registry, withAction } from "./__fixtures__/registry";
 
 // The addresses an account may be given (issue #159), on users-permissions' controllers and
 // providers as they call them.
@@ -52,6 +52,9 @@ const guarded = () => {
     db,
     get: (name: "controllers" | "services") => (name === "controllers" ? controllers : services),
   };
+  controllers.extend("plugin::users-permissions.user", (user) =>
+    withAction(user, { destroyMe: action("destroyMe") }),
+  );
   guardAddresses(strapi);
   guardAddresses(strapi);
   return strapi;
@@ -94,6 +97,12 @@ describe("an account's address", () => {
     expect(ran).toEqual([]);
     await controller(name)[method]!(context({ email: "New@example.com" }, params));
     expect(ran).toEqual([runs]);
+  });
+
+  it("is all that is wrapped: another action runs as it did", async () => {
+    await controller("user").destroyMe!(context({}));
+    await controller("auth").callback!(context({ email: QUOTED }));
+    expect(ran).toEqual(["destroyMe", "callback"]);
   });
 
   it("is left to Strapi's own validation where it is missing, empty or no string", async () => {

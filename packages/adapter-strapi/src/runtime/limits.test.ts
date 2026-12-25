@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { limitAccounts } from "./limits";
-import { registry } from "./__fixtures__/registry";
+import { registry, withAction } from "./__fixtures__/registry";
 
 // The limits per account (issue #159), around users-permissions' controllers as Strapi calls them.
 
@@ -35,15 +35,13 @@ const server = (): ((name: string, sent?: Partial<Context>) => Promise<Context>)
   limitAccounts(strapi);
   // Account deletion registered since, as camis does for a protected copy of the extension that
   // lacks it: the second call limits it, and counts nothing else twice.
-  controllers.extend("plugin::users-permissions.user", (user) => ({
-    ...user,
-    destroyMe: action("destroyMe"),
-  }));
+  controllers.extend("plugin::users-permissions.user", (user) =>
+    withAction(user, { destroyMe: action("destroyMe") }),
+  );
   limitAccounts(strapi);
-  const actions = {
-    ...controllers.get("plugin::users-permissions.auth"),
-    ...controllers.get("plugin::users-permissions.user"),
-  } as Record<string, (ctx: Context) => Promise<void>>;
+  const actionOf = (name: string) =>
+    (controllers.get("plugin::users-permissions.auth")[name] ??
+      controllers.get("plugin::users-permissions.user")[name]) as (ctx: Context) => Promise<void>;
   return async (name, sent = {}) => {
     const ctx: Context = {
       request: { body: {} },
@@ -54,7 +52,7 @@ const server = (): ((name: string, sent?: Partial<Context>) => Promise<Context>)
       send: (body) => void (ctx.sent = body),
       ...sent,
     };
-    await actions[name]!(ctx).catch((error: Error) => {
+    await actionOf(name)(ctx).catch((error: Error) => {
       ctx.sent = error;
     });
     return ctx;
@@ -117,6 +115,13 @@ describe("the limits per account on Strapi", () => {
     // A request with no session is Strapi's to refuse.
     await call("changePassword");
     expect(ran).toEqual(["changePassword", "destroyMe", "changePassword", "changePassword"]);
+  });
+
+  it("leave a controller its other actions, on its prototype or not", async () => {
+    const call = server();
+    await call("find");
+    await call("destroyMe");
+    expect(ran).toEqual(["find", "destroyMe"]);
   });
 
   it("skip a mail over its recipient's bound and answer as if it was sent", async () => {
