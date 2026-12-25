@@ -5547,7 +5547,8 @@ it should. They are in the IR since both targets send them.
 No new trigger. The confirmed change runs a hook on User (`beforeUpdate`, `afterUpdate`) in its
 transaction, so one that throws keeps the old address and the link. `EmailChange` is not in the
 project's document, so no hook, policy or role names it, and its writes send no webhook: they
-would tell the receiver an address nobody has proved.
+would tell the receiver an address nobody has proved. Its owner's cancel and an administrator's
+delete are those of any type, webhook included.
 
 ## Sequencing rationale (quick reference)
 
