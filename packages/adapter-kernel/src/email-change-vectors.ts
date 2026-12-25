@@ -1,4 +1,5 @@
 import type { EmailChangeMailKind } from "@camis/ir-schema";
+import type { IrBundle } from "@camis/permissions";
 
 /** Who sends a step's request: a guest, or an account of the scenario with its last session. */
 export type EmailChangeCaller = string;
@@ -34,6 +35,41 @@ export interface EmailChangeScenario {
 }
 
 export const EMAIL_CHANGE_PASSWORD = "Passw0rd!camis";
+
+/** The project the scenarios run on: accounts, a type of theirs, and an admin role over both. */
+export const EMAIL_CHANGE_VECTORS_BUNDLE: IrBundle = {
+  document: {
+    version: 1,
+    contentTypes: [
+      {
+        name: "User",
+        kind: "collection",
+        builtin: "user",
+        fields: [
+          { type: "string", name: "username" },
+          { type: "email", name: "email" },
+        ],
+      },
+      { name: "Note", kind: "collection", fields: [{ type: "string", name: "title" }] },
+    ],
+    components: [],
+    accounts: { emailChange: {} },
+  },
+  roles: [
+    { name: "public", grants: [{ contentType: "Note", actions: ["read"] }] },
+    { name: "authenticated", grants: [{ contentType: "Note", actions: ["create", "read"] }] },
+    {
+      name: "manager",
+      admin: true,
+      grants: [
+        { contentType: "User", actions: ["create", "read", "update", "delete"] },
+        { contentType: "Note", actions: ["create", "read", "update", "delete"] },
+      ],
+    },
+  ],
+  defaultRole: "authenticated",
+};
+
 const OTHER_PASSWORD = "An0ther!camis";
 
 /** The page the scenarios' links open, as CAMIS_EMAIL_CHANGE_URL. */

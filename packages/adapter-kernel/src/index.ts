@@ -96,6 +96,7 @@ export type { EmailChangeSettings } from "./email-change";
 export {
   EMAIL_CHANGE_PASSWORD,
   EMAIL_CHANGE_VECTORS,
+  EMAIL_CHANGE_VECTORS_BUNDLE,
   EMAIL_CHANGE_VECTORS_URL,
 } from "./email-change-vectors";
 export type { EmailChangeScenario, EmailChangeStep } from "./email-change-vectors";
