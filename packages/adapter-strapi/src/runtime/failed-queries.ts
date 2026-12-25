@@ -4,6 +4,9 @@
 // password's hash in Strapi's log, and in the answer of the users-permissions controllers that send
 // an error's message on. What is left says what failed: the statement with its placeholders, and
 // the driver's code.
+//
+// A query read as a stream (`.stream()`) fails past knex's event, so its error keeps what the
+// driver wrote: Strapi sends none, and a project that does must not log that error as it is.
 
 interface FailedQuery {
   sql?: string;
@@ -19,14 +22,18 @@ interface DriverError extends Error {
 /** Where pg and mysql2 repeat the row, the value or the whole statement. */
 const QUOTING = ["detail", "where", "internalQuery", "hint", "sql", "sqlMessage"] as const;
 
+/** A number that is no part of a name or a placeholder. */
+const NUMBER = /(?<![\w$])\d[\w.]*/g;
+
 /**
- * The statement as the query builder writes it, its values bound to placeholders. One that may hold
- * a literal is withheld but for its first word: no masking reads every dialect's strings.
+ * The statement as the query builder writes it, its values bound to placeholders: a number written
+ * into it shows as one too. One that may hold another literal is withheld but for its first word:
+ * no masking reads every dialect's strings.
  */
 const statement = (sql: string, client: string): string => {
   // To PostgreSQL and SQLite a name may stand in double quotes; to MySQL what does is a string.
   const names = client === "mysql" ? /\$\d+/g : /\$\d+|"[A-Za-z_][A-Za-z0-9_]*"/g;
-  if (!/['"$#]|--|\/\*/.test(sql.replace(names, ""))) return sql;
+  if (!/['"$#]|--|\/\*/.test(sql.replace(names, ""))) return sql.replace(NUMBER, "?");
   const verb = /^\s*([A-Za-z]+)/.exec(sql)?.[1]?.toLowerCase();
   return `${verb === undefined ? "" : `${verb} `}[statement withheld: it may hold a value]`;
 };

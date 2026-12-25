@@ -4,6 +4,10 @@
 // dot-atom local part and a domain name: no quoted local part, address literal or comment, and no
 // letter outside ASCII, which a mailer or a collation may read as another (an international domain
 // is written in its xn-- form). An account that already has another address keeps it.
+//
+// Checked where Strapi gives one: users-permissions' controllers and sign-in providers, and every
+// write through the document service (the admin's MCP server, a project's own code). A write with
+// strapi.db.query is the project's to check, with storedAddress().
 
 import { errors } from "@strapi/utils";
 
@@ -45,9 +49,18 @@ interface Accounts {
 /** The parts of Strapi the check reaches. */
 export interface AddressesStrapi {
   db: { query(uid: string): Accounts };
+  documents: {
+    use(middleware: (write: DocumentWrite, next: () => unknown) => Promise<unknown>): unknown;
+  };
   get(name: "controllers" | "services"): {
     extend(uid: string, wrap: (current: Row) => object): unknown;
   };
+}
+
+/** A call of the document service: an address is only in the data of one that writes. */
+interface DocumentWrite {
+  uid: string;
+  params?: { documentId?: unknown; data?: unknown };
 }
 
 type Action = (this: unknown, ctx: Context, ...rest: unknown[]) => Promise<unknown>;
@@ -78,6 +91,19 @@ const checked = (users: Accounts, action: Action, key?: "id" | "documentId"): Ac
     }
     return action.call(this, ctx, ...rest);
   };
+
+/** The document service's own writes, whoever makes them. */
+const checkDocument = async (users: Accounts, { uid, params }: DocumentWrite): Promise<void> => {
+  const email = (params?.data as { email?: unknown } | null | undefined)?.email;
+  if (uid !== USER_UID || typeof email !== "string" || email === "") return;
+  if (storedAddress(email) !== undefined) return;
+  const { documentId } = params!;
+  const accounts =
+    documentId === undefined
+      ? []
+      : await users.findMany({ select: ["id", "email"], where: { documentId } });
+  if (!accounts.some((account) => unchanged(email, account.email))) throw refusal(email);
+};
 
 /** The actions that give an account an address: how each names an account that already has one. */
 const ACTIONS: Record<string, Record<string, "id" | "documentId" | undefined>> = {
@@ -150,6 +176,10 @@ export const guardAddresses = (strapi: AddressesStrapi): void => {
       .extend(`plugin::users-permissions.${name}`, (controller) =>
         checkedController(users, controller, actions),
       );
+  strapi.documents.use(async (write, next) => {
+    await checkDocument(users, write);
+    return next();
+  });
   strapi
     .get("services")
     .extend("plugin::users-permissions.providers-registry", (registry) =>

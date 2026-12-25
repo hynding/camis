@@ -93,7 +93,7 @@ describe("DELETE /api/users/me on Strapi", () => {
       ].map((path) => [`/project/${path}`, file(path)] as const),
       [
         "/project/stubs.d.ts",
-        'declare module "@strapi/utils" { export const errors: { ValidationError: new (message: string, details?: unknown) => Error; ApplicationError: new (message: string) => Error; RateLimitError: new (message?: string) => Error }; }',
+        'declare module "@strapi/utils" { export const errors: { ValidationError: new (message: string, details?: unknown) => Error; ApplicationError: new (message: string) => Error; RateLimitError: new (message?: string) => Error; UnauthorizedError: new (message: string) => Error }; }',
       ],
     ]);
     const options: ts.CompilerOptions = {
