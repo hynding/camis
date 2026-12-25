@@ -1,0 +1,387 @@
+// Generates a Strapi project, boots it once with the default tokens and once with refresh tokens,
+// and checks over HTTP what phase 116 (#159) says of accounts: every credential change ends every
+// session, no sign-in or refresh racing one outlives it, and the project's settings reach
+// users-permissions. The unit tests (src/runtime/accounts.test.ts) hold each interleaving still;
+// this runs many at once, against Strapi's own controllers and session manager.
+//
+// CI installs the project with npm, on SQLite. Offline, CAMIS_STRAPI_NODE_MODULES names an
+// installed node_modules to link instead; CAMIS_SMOKE_PORT is the port to serve on (1337 by
+// default), and CAMIS_SMOKE_POSTGRES_URL a PostgreSQL database to run on (its tables are dropped;
+// node_modules must hold pg).
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { materialize } from "@camis/adapter-kernel";
+import { strapiAdapter } from "../src/generate";
+import { ownershipBundle } from "../src/__fixtures__/ownership";
+import { stopProcessGroup } from "./stop-process-group";
+
+const PORT = process.env.CAMIS_SMOKE_PORT ?? "1337";
+const BASE = `http://127.0.0.1:${PORT}`;
+const POSTGRES = process.env.CAMIS_SMOKE_POSTGRES_URL;
+const OLD = "Passw0rd!camis";
+const NEW = "An0ther!camis";
+
+interface Answer {
+  status: number;
+  body: unknown;
+}
+interface Session {
+  jwt?: string;
+  refreshToken?: string;
+  user?: { id: number; documentId: string; email: string };
+}
+/** The part of knex the checks use: the project's own, over its database. */
+interface Knex {
+  raw(sql: string, bindings?: unknown[]): Promise<unknown>;
+  destroy(): Promise<void>;
+}
+
+const failures: string[] = [];
+const check = (what: string, ok: boolean, detail?: unknown): void => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+  if (!ok) failures.push(`${what}: ${JSON.stringify(detail)}`);
+};
+
+const call = async (
+  method: string,
+  path: string,
+  data?: unknown,
+  token?: string,
+): Promise<Answer> => {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: {
+      "content-type": "application/json",
+      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    },
+    ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text === "" ? null : (JSON.parse(text) as unknown) };
+};
+
+const session = (answer: Answer): Session => (answer.body ?? {}) as Session;
+const accepted = async (jwt: string): Promise<boolean> =>
+  (await call("GET", "/api/users/me", undefined, jwt)).status === 200;
+const signIn = (identifier: string, password: string): Promise<Answer> =>
+  call("POST", "/api/auth/local", { identifier, password });
+const changePassword = (jwt: string, currentPassword: string, password: string): Promise<Answer> =>
+  call(
+    "POST",
+    "/api/auth/change-password",
+    { currentPassword, password, passwordConfirmation: password },
+    jwt,
+  );
+
+let seq = 0;
+const register = async (name: string): Promise<Required<Pick<Session, "jwt" | "user">>> => {
+  const username = `${name}${++seq}`;
+  const answer = await call("POST", "/api/auth/local/register", {
+    username,
+    email: `${username}@example.test`,
+    password: OLD,
+  });
+  const { jwt, user } = session(answer);
+  if (jwt === undefined || user === undefined)
+    throw new Error(`register ${username}: ${JSON.stringify(answer)}`);
+  return { jwt, user };
+};
+
+/** Every way an account's credentials change, and the password it then has. */
+const changes = (
+  db: Knex,
+  admin: string,
+): [string, (account: Required<Pick<Session, "jwt" | "user">>) => Promise<Answer>][] => [
+  ["the owner's change of password", ({ jwt }) => changePassword(jwt, OLD, NEW)],
+  [
+    "a reset by code",
+    async ({ user }) => {
+      const code = `code-${user.id}`;
+      await db.raw("UPDATE up_users SET reset_password_token = ? WHERE id = ?", [code, user.id]);
+      return call("POST", "/api/auth/reset-password", {
+        code,
+        password: NEW,
+        passwordConfirmation: NEW,
+      });
+    },
+  ],
+  [
+    "PUT /api/users/:id with a password",
+    ({ jwt, user }) => call("PUT", `/api/users/${user.id}`, { password: NEW }, jwt),
+  ],
+  [
+    "PUT /api/users/:id with another address",
+    ({ jwt, user }) => call("PUT", `/api/users/${user.id}`, { email: `moved.${user.email}` }, jwt),
+  ],
+  [
+    "the Content Manager's edit",
+    ({ user }) =>
+      call(
+        "PUT",
+        `/content-manager/collection-types/plugin::users-permissions.user/${user.documentId}`,
+        { password: NEW },
+        admin,
+      ),
+  ],
+];
+
+const endsSessions = async (db: Knex, admin: string): Promise<void> => {
+  for (const [what, change] of changes(db, admin)) {
+    const account = await register("ada");
+    const other = await register("grace");
+    const second = session(await signIn(account.user.email, OLD));
+    const live = (await accepted(account.jwt)) && (await accepted(second.jwt!));
+    const changed = await change(account);
+    check(`${what} answers 200`, changed.status === 200, changed);
+    const left = [await accepted(account.jwt), await accepted(second.jwt!)];
+    check(`${what} ends every session`, live && !left.includes(true), { live, left });
+    check(`${what} leaves another account's`, await accepted(other.jwt));
+    const own = session(changed).jwt;
+    if (own !== undefined) check(`${what} answers with a session that holds`, await accepted(own));
+    if (second.refreshToken !== undefined) {
+      const refreshed = await call("POST", "/api/auth/refresh", {
+        refreshToken: second.refreshToken,
+      });
+      check(`${what} ends the refresh tokens`, refreshed.status === 401, refreshed);
+    }
+  }
+};
+
+/** Sign-ins with the old password, and refreshes, sent all around the change. */
+const race = async (db: Knex, admin: string, rounds: number): Promise<void> => {
+  const outcomes = { before: 0, refused: 0, refreshed: 0, outlived: [] as string[] };
+  const all = changes(db, admin);
+  for (let round = 0; round < rounds; round += 1) {
+    const [what, change] = all[round % all.length]!;
+    // The change of address keeps the password: a later sign-in with it is no race.
+    if (what.includes("address")) continue;
+    const account = await register("racer");
+    const { refreshToken } = session(await signIn(account.user.email, OLD));
+    const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    const racing: { answer: Answer; refresh: boolean }[] = [];
+    let changing = true;
+    // Six callers, each sending its next request once answered, until a little after the change.
+    const callers = Array.from({ length: 6 }, async (_, caller) => {
+      const refresh = refreshToken !== undefined && caller % 3 === 0;
+      await wait(caller * 15);
+      for (let last = false; !last; ) {
+        last = !changing;
+        const answer = refresh
+          ? await call("POST", "/api/auth/refresh", { refreshToken })
+          : await signIn(account.user.email, OLD);
+        racing.push({ answer, refresh });
+      }
+    });
+    await wait(60);
+    const changed = await change(account);
+    changing = false;
+    await Promise.all(callers);
+    if (changed.status !== 200)
+      check(`the change racing sign-ins answers 200 (${what})`, false, changed);
+    for (const { answer, refresh } of racing) {
+      const { jwt, refreshToken: next } = session(answer);
+      if (answer.status !== 200) {
+        outcomes.refused += 1;
+        continue;
+      }
+      if (refresh) outcomes.refreshed += 1;
+      else outcomes.before += 1;
+      if (await accepted(jwt!)) outcomes.outlived.push(`${what}: an access token`);
+      if (
+        next !== undefined &&
+        (await call("POST", "/api/auth/refresh", { refreshToken: next })).status === 200
+      )
+        outcomes.outlived.push(`${what}: a refresh token`);
+    }
+  }
+  console.log(
+    `     ${outcomes.before} racing sign-ins and ${outcomes.refreshed} refreshes answered 200, ${outcomes.refused} were refused`,
+  );
+  check(
+    "no racing sign-in or refresh outlives the change",
+    outcomes.outlived.length === 0,
+    outcomes,
+  );
+  check(
+    "the race met both sides of the change",
+    outcomes.before > 0 && outcomes.refused > 0,
+    outcomes,
+  );
+};
+
+/** Two changes proving the same password, or carrying the same code: one of them holds. */
+const raceChanges = async (db: Knex): Promise<void> => {
+  let held = 0;
+  for (let round = 0; round < 5; round += 1) {
+    const { jwt, user } = await register("twice");
+    const answers = await Promise.all(
+      ["First!pass1", "Second!pass2"].map((password) => changePassword(jwt, OLD, password)),
+    );
+    const code = `twice-${user.id}`;
+    await db.raw("UPDATE up_users SET reset_password_token = ? WHERE id = ?", [code, user.id]);
+    const resets = await Promise.all(
+      ["Third!pass3", "Fourth!pass4"].map((password) =>
+        call("POST", "/api/auth/reset-password", {
+          code,
+          password,
+          passwordConfirmation: password,
+        }),
+      ),
+    );
+    if ([answers, resets].every((pair) => pair.filter((a) => a.status === 200).length === 1))
+      held += 1;
+    else console.log(JSON.stringify([answers.map((a) => a.status), resets.map((a) => a.status)]));
+  }
+  check("of two changes proving one password or code, one is made", held === 5, held);
+};
+
+const grantUserUpdate = async (db: Knex): Promise<void> => {
+  const now = POSTGRES === undefined ? 0 : new Date(0);
+  await db.raw(
+    "INSERT INTO up_permissions (document_id, action, created_at, updated_at, published_at) VALUES ('camis-update', 'plugin::users-permissions.user.update', ?, ?, ?)",
+    [now, now, now],
+  );
+  await db.raw(
+    "INSERT INTO up_permissions_role_lnk (permission_id, role_id) SELECT p.id, r.id FROM up_permissions p, up_roles r WHERE p.document_id = 'camis-update' AND r.type = 'authenticated'",
+  );
+};
+
+const administrator = async (first: boolean): Promise<string> => {
+  const email = "admin@example.test";
+  const answer = first
+    ? await call("POST", "/admin/register-admin", {
+        firstname: "Ada",
+        lastname: "Admin",
+        email,
+        password: OLD,
+      })
+    : await call("POST", "/admin/login", { email, password: OLD });
+  const token = (answer.body as { data?: { token?: string } } | null)?.data?.token;
+  if (token === undefined) throw new Error(`administrator: ${JSON.stringify(answer)}`);
+  return token;
+};
+
+const pollUntilUp = async (timeoutMs: number): Promise<boolean> => {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      if ((await fetch(`${BASE}/_health`)).status === 204) return true;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return false;
+};
+
+/** The project's own settings for this run, in Strapi's per-environment configuration. */
+const environment = (dir: string): void => {
+  const env = join(dir, "config", "env", "production");
+  mkdirSync(env, { recursive: true });
+  // users-permissions' limit per caller address would refuse this script's own sign-ins.
+  writeFileSync(
+    join(env, "plugins.ts"),
+    `export default { "users-permissions": { config: { ratelimit: { enabled: false } } } };\n`,
+  );
+  if (POSTGRES !== undefined)
+    writeFileSync(
+      join(dir, "config", "database.ts"),
+      `export default { connection: { client: "postgres", connection: { connectionString: ${JSON.stringify(POSTGRES)} }, pool: { min: 0, max: 10 } } };\n`,
+    );
+};
+
+const connect = (dir: string): Knex => {
+  const project = createRequire(join(dir, "package.json"));
+  const knex = createRequire(project.resolve("@strapi/database"))("knex") as (
+    config: unknown,
+  ) => Knex;
+  return knex(
+    POSTGRES === undefined
+      ? {
+          client: "better-sqlite3",
+          connection: { filename: join(dir, ".tmp", "data.db") },
+          useNullAsDefault: true,
+        }
+      : { client: "pg", connection: POSTGRES },
+  );
+};
+
+const booted = async (
+  dir: string,
+  env: Record<string, string>,
+  work: () => Promise<void>,
+): Promise<void> => {
+  const proc: ChildProcess = spawn(join(dir, "node_modules", ".bin", "strapi"), ["start"], {
+    cwd: dir,
+    stdio: ["ignore", "ignore", "inherit"],
+    detached: true,
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      PORT,
+      STRAPI_TELEMETRY_DISABLED: "true",
+      ...env,
+    },
+  });
+  try {
+    if (await pollUntilUp(180_000)) await work();
+    else failures.push("Strapi did not answer GET /_health");
+  } catch (error) {
+    failures.push(String(error));
+  } finally {
+    await stopProcessGroup(proc);
+  }
+};
+
+const result = strapiAdapter.generate(ownershipBundle, { projectName: "accounts" });
+const dir = await mkdtemp(join(tmpdir(), "camis-accounts-"));
+try {
+  await materialize(result, dir);
+  environment(dir);
+  const linked = process.env.CAMIS_STRAPI_NODE_MODULES;
+  if (linked !== undefined) symlinkSync(linked, join(dir, "node_modules"));
+  else {
+    const install = spawnSync("npm", ["install", "--no-audit", "--no-fund"], {
+      cwd: dir,
+      stdio: "inherit",
+    });
+    if (install.status !== 0)
+      throw new Error(`npm install failed with exit code ${install.status}`);
+  }
+  // The server's TypeScript alone, without the admin panel's build: the API is what is checked.
+  const compiled = spawnSync(join(dir, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.json"], {
+    cwd: dir,
+    stdio: "inherit",
+  });
+  if (compiled.status !== 0) throw new Error(`tsc failed with exit code ${compiled.status}`);
+  const db = connect(dir);
+  try {
+    if (POSTGRES !== undefined) await db.raw("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+    for (const mode of ["legacy-support", "refresh"]) {
+      console.log(`== CAMIS_JWT_MANAGEMENT=${mode}`);
+      await booted(dir, { CAMIS_JWT_MANAGEMENT: mode }, async () => {
+        const first = mode === "legacy-support";
+        if (first) await grantUserUpdate(db);
+        const admin = await administrator(first);
+        const { refreshToken } = session(await signIn((await register("mode")).user.email, OLD));
+        check(`the project issues ${mode} tokens`, (refreshToken !== undefined) === !first);
+        await endsSessions(db, admin);
+        await race(db, admin, 15);
+        await raceChanges(db);
+      });
+    }
+  } finally {
+    await db.destroy();
+  }
+} finally {
+  await rm(dir, { recursive: true, force: true });
+}
+if (failures.length > 0) {
+  console.error(`ACCOUNTS SMOKE FAIL:\n${failures.join("\n")}`);
+  process.exit(1);
+}
+console.log("ACCOUNTS SMOKE PASS");
