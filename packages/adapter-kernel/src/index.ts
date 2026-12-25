@@ -31,6 +31,8 @@ export { jsonMaxBytesGaps } from "./json-max-bytes";
 export { JSON_BYTES_VECTORS } from "./json-bytes-vectors";
 export { JSON_STORED_VECTORS } from "./json-stored-vectors";
 export { mediaMimeTypesGaps } from "./media-mime-types";
+export { builtinUserGaps, withKeptUserFields } from "./builtin-user";
+export type { NativeUserField, NativeUserFields } from "./builtin-user";
 export { privateFieldGaps } from "./private-fields";
 export { createOnlyFieldGaps, serverOwnedFieldGaps } from "./server-owned-fields";
 export { stableJson } from "./stable-json";

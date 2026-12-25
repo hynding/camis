@@ -1,4 +1,9 @@
-import { endpointOnlyMiddlewares, type GeneratedFile } from "@camis/adapter-kernel";
+import {
+  endpointOnlyMiddlewares,
+  withKeptUserFields,
+  type GeneratedFile,
+} from "@camis/adapter-kernel";
+import { userFieldsOf } from "../builtin-user";
 import type { CapabilityGap, ContentType, Endpoint, IrDocument } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
 import { strapiAdminFiles } from "./admin/admin-api";
@@ -487,7 +492,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     }),
     { path: STRAPI_NAVIGATION_PATH, content: emitStrapiNavigation() },
 
-    ...emitContentTypeBuilder(bundle.document, secured),
+    ...emitContentTypeBuilder(withKeptUserFields(bundle.document, userFieldsOf("strapi")), secured),
   );
   if (secured) {
     files.push(

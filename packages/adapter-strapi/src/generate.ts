@@ -1,7 +1,9 @@
 import { emitDeploy } from "./deploy";
+import { STRAPI_USER_FIELDS } from "./builtin-user";
 import { ADMIN_ROLES_DEPLOY } from "./permissions/admin-roles-deploy";
 import {
   buildManifest,
+  builtinUserGaps,
   createOnlyFieldGaps,
   jsonMaxBytesGaps,
   mediaMimeTypesGaps,
@@ -222,6 +224,7 @@ export const strapiAdapter: GenerateAdapter = {
           ...strapiDecimalGaps(doc),
           ...strapiStringLengthGaps(doc),
           ...softDeleteGaps(doc),
+          ...builtinUserGaps(doc, "Strapi", STRAPI_USER_FIELDS),
           ...endpointGuardGaps(doc),
           ...uniqueIndexGaps(doc),
           ...strapiOnDeleteGaps(doc),

@@ -3,6 +3,7 @@ import { filamentStringLengthGaps } from "./string-columns";
 import { filamentTextDefaultGaps } from "./text-defaults";
 import {
   buildManifest,
+  builtinUserGaps,
   columnField,
   expandComponents,
   createOnlyFieldGaps,
@@ -53,6 +54,7 @@ import { emitField, isSupportedField, type FieldEmit } from "./fields";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
+import { userFieldsOf } from "./builtin-user";
 import { patternGaps } from "./patterns";
 import { emitPermissions } from "./permissions/emit";
 import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
@@ -177,6 +179,7 @@ export const filamentAdapter: GenerateAdapter = {
           ? "the Filament admin's form takes a longer value"
           : "the Laravel API style and the Filament admin's form take a longer value",
       ),
+      ...builtinUserGaps(normalized, "the Filament target", userFieldsOf(apiStyle)),
       ...patternGaps(doc),
       ...filamentDecimalGaps(doc, apiStyle, storage),
       ...filamentTextLengthGaps(doc, storage),
