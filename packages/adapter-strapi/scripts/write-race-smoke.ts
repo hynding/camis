@@ -98,6 +98,25 @@ const pollUntilUp = async (proc: ChildProcess, timeoutMs: number): Promise<void>
   throw new Error("Strapi did not answer GET /_health");
 };
 
+/** Strapi reads an updated entry for its event only when something listens: a webhook does. */
+const listen = async (): Promise<void> => {
+  const admin = await call("POST", "/admin/register-admin", undefined, {
+    firstname: "Ada",
+    lastname: "Admin",
+    email: "admin@example.test",
+    password: "Passw0rd!camis",
+  });
+  const { token } = (admin.body as { data: { token: string } }).data;
+  const { status, body } = await call("POST", "/admin/webhooks", token, {
+    name: "updates",
+    // Nobody answers there: a delivery fails, which Strapi logs.
+    url: "https://webhook.example.test/",
+    headers: {},
+    events: ["entry.update"],
+  });
+  if (status !== 201) throw new Error(`webhook: ${status} ${JSON.stringify(body)}`);
+};
+
 const race = async (): Promise<void> => {
   const registered = await call("POST", "/api/auth/local/register", undefined, {
     username: "racer",
@@ -160,6 +179,7 @@ try {
   });
   try {
     await pollUntilUp(proc, 180_000);
+    await listen();
     await race();
   } catch (error) {
     const ended = proc.exitCode === null ? "" : ` (Strapi ended with code ${proc.exitCode})`;
