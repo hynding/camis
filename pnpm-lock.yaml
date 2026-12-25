@@ -96,6 +96,9 @@ importers:
       '@camis/strapi-schema':
         specifier: workspace:*
         version: link:../strapi-schema
+      regjsparser:
+        specifier: 1.0.2
+        version: 1.0.2
       zod:
         specifier: ^3.25.76
         version: 3.25.76
