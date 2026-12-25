@@ -384,6 +384,8 @@ describe("generateCommand on a Filament app whose bootstrap/providers.php lost c
     expect(output).toContain(
       "⚠ filament: /p/out/admin/bootstrap/providers.php does not list CamisAuthServiceProvider",
     );
+    expect(output).toContain("hooks on the built-in User do not run");
+    expect(output).toContain("ends no session");
     expect(output).toContain(ENTRY);
   });
   it("is quiet when the file lists the provider, guarded or not", async () => {

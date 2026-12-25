@@ -352,8 +352,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 - **A Strapi restart no longer deletes permissions of users-permissions' roles (#159).** This
   concerns projects built from master since #161 (`16e0fa16`) only; 0.2.0 and master before it are
-  not affected. There each start of Strapi deleted, for every role, the permissions of actions it
-  no longer found on a controller camis extends:
+  not affected. There each start of Strapi deleted one role's permission, so in time every role's, of
+  each action it no longer found on a controller camis extends:
   - of a type with a trimmed text, `find`, `findOne` and `delete`; of one with a create-only field
     and no trimmed text, `create` too;
   - of users-permissions' `user`, where a protected copy of its extension left account deletion to

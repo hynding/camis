@@ -102,7 +102,7 @@ const AUTH_SERVICE_PROVIDER_PATH = "app/Providers/CamisAuthServiceProvider.php";
  * Warn when a build emits camis's auth service provider but the app's bootstrap/providers.php no
  * longer lists it: Laravel's make:provider and Filament's make:filament-panel rewrite that file from
  * its evaluated array, dropping the scaffold's guarded entry before a first build, and the panel then
- * quietly signs in through Laravel's own provider. Quiet before the app is scaffolded.
+ * quietly signs in through Laravel's own provider, and nothing watches the accounts. Quiet before the app is scaffolded.
  */
 export const warnUnlistedAuthProvider = async (
   io: Io,
@@ -114,7 +114,7 @@ export const warnUnlistedAuthProvider = async (
   const providers = await io.readFile(providersPath).catch(() => undefined);
   if (providers === undefined || providers.includes("CamisAuthServiceProvider")) return;
   io.out(
-    `⚠ filament: ${providersPath} does not list CamisAuthServiceProvider, so the admin panel signs in through Laravel's own user provider (one hash check per sign-in is lost). Add this line to its array, after the admin panel's provider:\n    ${AUTH_PROVIDER_ENTRY}`,
+    `⚠ filament: ${providersPath} does not list CamisAuthServiceProvider, so the admin panel signs in through Laravel's own user provider (one hash check per sign-in is lost), hooks on the built-in User do not run, and a change of password or address saved by the project's own code ends no session. Add this line to its array, after the admin panel's provider:\n    ${AUTH_PROVIDER_ENTRY}`,
   );
 };
 
