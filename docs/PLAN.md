@@ -3,7 +3,7 @@
 Sequenced, TDD-first build plan for the separate Claude Code session. Read
 [`ARCHITECTURE.md`](./ARCHITECTURE.md) and the root [`CLAUDE.md`](../CLAUDE.md) first.
 
-**Guiding rule:** ship one _thin, end-to-end vertical slice_ before any breadth. Prove the
+**Guiding rule:** ship one *thin, end-to-end vertical slice* before any breadth. Prove the
 IR design against the most mature reference (Strapi v5) first, so "is my IR right?" is never
 confused with "is my transpiler right?". The hard PHP path comes second, once the IR is
 trustworthy.
@@ -358,20 +358,20 @@ behavioural oracle for the wire format.
   runtime helpers are plain classes, not service-provider boot work.
 - SQLite is the default database; MySQL and Postgres by env var only.
 
-| Phase | Strapi feature (strapi-php package)                                                                                                                                                             | Notes                                                                       |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| 19    | REST query core: `documentId`, `filters`, `sort`, `pagination`, `fields`, `meta`, error envelope (`strapi/utils`, `core-api`)                                                                   | below                                                                       |
-| 20    | Relations on the wire and `populate` (components, relations, media unpopulated by default, as in Strapi 5); `connect`/`disconnect`/`set` writes                                                 | changes today's always-nested components                                    |
-| 21    | Draft & Publish: Strapi 5's two-row document model, `status=draft\|published`, publish/unpublish/discard in Filament (`core` document service)                                                  | below                                                                       |
-| 22    | Internationalization: IR `localized` content types and fields, `locale` param, locales settings, Filament locale switcher (`strapi/i18n`)                                                       | IR change                                                                   |
-| 23    | Media library and Upload API: Strapi's `files` shape, `/api/upload`, formats via GD, local disk default, S3 and Cloudinary through Laravel filesystems (`strapi/upload`)                        |                                                                             |
-| 24    | Users & Permissions completion: forgot/reset/change password, email confirmation, refresh sessions, OAuth providers, blocked users, roles × actions matrix editor (`plugin-users-permissions`)  |                                                                             |
-| 25    | API tokens (read-only, full-access, custom; salted hashes; expiry; `lastUsedAt`) (`strapi/admin`)                                                                                               | transfer tokens move to 29                                                  |
-| 26    | Webhooks and lifecycle events (`entry.*`, `media.*`), sent after the response (`strapi/admin`, `core`)                                                                                          | no worker                                                                   |
-| 27    | Dynamic zones on relational targets, plus the importer gaps that block strapi-php projects (snake_case attribute names, morph relations)                                                        | see `docs/` import limits                                                   |
-| 28    | GraphQL (opt-in, `webonyx/graphql-php` like strapi-php; same schema naming as Strapi's plugin) (`plugin-graphql`)                                                                               |                                                                             |
-| 29    | OpenAPI document + Swagger UI, data export/import archives compatible with Strapi's, and the transfer tokens that guard them (`strapi/openapi`, `plugin-documentation`, `strapi/data-transfer`) |                                                                             |
-| 30    | Strapi-like admin in Filament: Content Manager navigation, Settings area, Strapi wording                                                                                                        | Filament stays the admin (owner's call, 2026-10-16); no Strapi React bundle |
+| Phase | Strapi feature (strapi-php package) | Notes |
+| --- | --- | --- |
+| 19 | REST query core: `documentId`, `filters`, `sort`, `pagination`, `fields`, `meta`, error envelope (`strapi/utils`, `core-api`) | below |
+| 20 | Relations on the wire and `populate` (components, relations, media unpopulated by default, as in Strapi 5); `connect`/`disconnect`/`set` writes | changes today's always-nested components |
+| 21 | Draft & Publish: Strapi 5's two-row document model, `status=draft\|published`, publish/unpublish/discard in Filament (`core` document service) | below |
+| 22 | Internationalization: IR `localized` content types and fields, `locale` param, locales settings, Filament locale switcher (`strapi/i18n`) | IR change |
+| 23 | Media library and Upload API: Strapi's `files` shape, `/api/upload`, formats via GD, local disk default, S3 and Cloudinary through Laravel filesystems (`strapi/upload`) | |
+| 24 | Users & Permissions completion: forgot/reset/change password, email confirmation, refresh sessions, OAuth providers, blocked users, roles × actions matrix editor (`plugin-users-permissions`) | |
+| 25 | API tokens (read-only, full-access, custom; salted hashes; expiry; `lastUsedAt`) (`strapi/admin`) | transfer tokens move to 29 |
+| 26 | Webhooks and lifecycle events (`entry.*`, `media.*`), sent after the response (`strapi/admin`, `core`) | no worker |
+| 27 | Dynamic zones on relational targets, plus the importer gaps that block strapi-php projects (snake_case attribute names, morph relations) | see `docs/` import limits |
+| 28 | GraphQL (opt-in, `webonyx/graphql-php` like strapi-php; same schema naming as Strapi's plugin) (`plugin-graphql`) | |
+| 29 | OpenAPI document + Swagger UI, data export/import archives compatible with Strapi's, and the transfer tokens that guard them (`strapi/openapi`, `plugin-documentation`, `strapi/data-transfer`) | |
+| 30 | Strapi-like admin in Filament: Content Manager navigation, Settings area, Strapi wording | Filament stays the admin (owner's call, 2026-10-16); no Strapi React bundle |
 
 Not planned: content-releases, review-workflows, content history, audit logs, preview (Enterprise,
 strapi-php does not port them either; Steve confirmed Content Releases stays out on 2026-11-09). The Content-Type Builder stays the camis CLI and AI
@@ -708,6 +708,7 @@ Known gaps: providers registered in code (Strapi's `providers-registry.add`) hav
 and the stand-in provider covers the three providers whose host is a setting; the rest are
 checked against recorded answers, not a live provider.
 
+
 ## Phase 25 — API tokens (`adapter-filament`)
 
 **Goal:** Strapi 5's content API tokens work as on Strapi, on the laravel storage layout with the
@@ -1022,11 +1023,11 @@ downloads an export through its signed link only, and imports that export again.
 **Part 6 — what an archive's import left behind.** Three kinds of data a Strapi project moved in
 without (owner's call, 2026-10-29), each against a strapi-php recording:
 
-- _Repeatables inside a component._ A repeatable component in an embedded one is a child table of
+- *Repeatables inside a component.* A repeatable component in an embedded one is a child table of
   the owning type (Phase 27), and `StrapiTransferMap` now names it under its component, so
   `strapi:import` writes its rows and `strapi:export` nests them back. A repeatable inside a
   repeatable stays the storage gap it is (`nestedRepeatable`).
-- _Role permissions._ Roles are the IR's and view-only in the admin, so an import does not write
+- *Role permissions.* Roles are the IR's and view-only in the admin, so an import does not write
   them. `camis import strapi <project> --roles-from <archive> [--key …] [--roles-out roles.json]`
   (and `camis new --from-strapi … --roles-from …`) reads an export's users-permissions roles into
   the roles file, the inverse of the actions the Strapi target writes: a grant only where the role
@@ -1034,8 +1035,8 @@ without (owner's call, 2026-10-29), each against a strapi-php recording:
   written is published too, the builtin user and file types added when granted, and Strapi's
   default role kept. `strapi:import` names each archived role this project lacks, or whose
   permissions differ from its own, as `Not imported:`.
-- _API and transfer tokens._ `strapi export` leaves them out, so `php artisan strapi:import-tokens
---database=<Strapi's database> [--encryption-key=…]` reads Strapi's token tables (SQLite path or
+- *API and transfer tokens.* `strapi export` leaves them out, so `php artisan strapi:import-tokens
+  --database=<Strapi's database> [--encryption-key=…]` reads Strapi's token tables (SQLite path or
   database URL) and keeps each token's HMAC, type, actions, lifespan and dates; with Strapi's
   salts its clients' keys keep working, and with its `ENCRYPTION_KEY` the admin can show an API
   token's key again. Admin tokens (`kind: admin`) are reported, not made Content API ones.
@@ -1710,7 +1711,7 @@ by hand. A Strapi project's admin roles live in its database, not in `strapi exp
 read from there (a SQLite file; `node:sqlite`; Phase 60 adds MySQL and PostgreSQL).
 
 - **`camis import strapi … --admin-roles-from <data.db>`** and **`camis new --from-strapi …
---admin-roles-from <data.db>`** add Strapi's admin roles to `roles.json`, flagged `admin`, after
+  --admin-roles-from <data.db>`** add Strapi's admin roles to `roles.json`, flagged `admin`, after
   the users' roles and the super-admin (Strapi's Super Admin, which may do everything, is not read).
   A role is named after Strapi's name in kebab case (Content Writer → `content-writer`), or
   `admin-<name>` when a users' role has the name.
@@ -1947,7 +1948,7 @@ The Roles page showed a grant's condition as a Ring 1 expression (`record.create
 
 - Strapi's own condition reads as its admin names it: `record.createdBy = user.id` is **Is
   creator**. Any other is a sentence over the record's fields and the user's values: `Owner id is
-the user's id`, `Visibility is "public" or is creator`, `Published at is not empty`; arithmetic
+  the user's id`, `Visibility is "public" or is creator`, `Published at is not empty`; arithmetic
   keeps its operators, and a call other than `isNull` its compact form.
 - The homepage's Entries widget stays as it is: Strapi counts every document of the types a user
   may read, an Author's included, without the is-creator condition (strapi-php's
@@ -1991,6 +1992,7 @@ Exit: the import tests (the strapi-php fixture's Author holds its files under is
 `media-creator.test.ts`, and AuthorRoleTest's media library case (the author-role fixture gains
 the media library).
 
+
 ## Phase 64 — polymorphic relations (`ir-schema`, `ir-core`, `adapter-strapi`, `strapi-schema`, `adapter-filament`)
 
 Strapi's `morphToMany`/`morphToOne` link a document to documents of any type, and `morphMany`/
@@ -1998,7 +2000,7 @@ Strapi's `morphToMany`/`morphToOne` link a document to documents of any type, an
 `tag.taggable` do). camis skipped them.
 
 - **IR.** `polymorphicRelation { many }` (the owner, any target) and `polymorphicInverse
-{ target, via, viaNames?, many }`, whose `via` must name a polymorphic relation of its target
+  { target, via, viaNames?, many }`, whose `via` must name a polymorphic relation of its target
   (`invalid_polymorphic_inverse`). Components cannot hold either: the import reports a gap.
 - **Strapi.** Imported from and written back to `morphTo*`/`morph{One,Many}` with `morphBy`.
   Express reports a capability gap; GraphQL leaves them out with a `polymorphicGraphql` gap
@@ -2031,7 +2033,7 @@ kept color and skipped the rest.
 
 - **IR.** Any field may carry `editor { name, options? }`: the input the source project chose.
 - **Import.** `camis import strapi` and `camis new --from-strapi` take `--custom-field
-<uid>=<strapi type>`, repeatable; a named custom field imports as that type with its editor
+  <uid>=<strapi type>`, repeatable; a named custom field imports as that type with its editor
   (and its `options`), in content types and components. An unnamed one stays a `customField`
   gap whose message says which flag to pass.
 - **Export.** A field with an editor writes back as `type: customField` with its uid and options;
@@ -2825,8 +2827,8 @@ relation write, and a database seeded once kept it.
   - **The write body's shape (a fix to this phase, carried by Phase 95's PR).** As first merged, a
     relation item was checked by the entry it named and then passed to Strapi whole, and the
     database layer spreads an item's `__pivot` into the join row after the ids (`{ note_id, tag_id,
-...on, ...item.__pivot }` in `attachRelations`/`updateRelations`), so `{ connect: [{ id: 2,
-__pivot: { note_id: 9 } }] }` linked entry 9, never checked: the `__pivot` hole was in code
+    ...on, ...item.__pivot }` in `attachRelations`/`updateRelations`), so `{ connect: [{ id: 2,
+    __pivot: { note_id: 9 } }] }` linked entry 9, never checked: the `__pivot` hole was in code
     already on master. Now a restricted caller's create or update body is first checked against the
     type's attributes at every depth (the generated `SHAPES` table, `projectShapes` in
     `api-shapes.ts`; `writeShape` in `api-conditions.ts`), and anything else is 400 before any
@@ -2849,7 +2851,7 @@ __pivot: { note_id: 9 } }] }` linked entry 9, never checked: the `__pivot` hole 
     repeatable component or a zone, as in Strapi.
   - **One reading of a relation value.** `relationChange` (`api-conditions.ts`) turns every value
     the body check accepts into the change Strapi makes, `{ mode: replace | change, connect,
-disconnect, anchors }`, and the body check, the reach check, the write plan and the media
+    disconnect, anchors }`, and the body check, the reach check, the write plan and the media
     checks all take it: a shorthand (an id, a documentId, an item, a list, `null`) or any `set`
     that is not `null` (a list, an item, one id or documentId) replaces the relation; otherwise
     `connect` adds and `disconnect` removes, a to-one `connect` replacing the link it holds. A
@@ -2901,7 +2903,7 @@ disconnect, anchors }`, and the body check, the reach check, the write plan and 
     not rest on Strapi's sanitiser for it.
   - **The common root cause.** Strapi's sanitizer (`@strapi/utils` remove-restricted-relations,
     `handleMorphRelation`) puts a polymorphic list back only when some entry of it is readable (`if
-(newMorphValue.length) set(key, newMorphValue)`), so a list none of whose entries the caller may
+    (newMorphValue.length) set(key, newMorphValue)`), so a list none of whose entries the caller may
     read reaches the response untouched; every leak of the fourth and fifth review rounds was this
     one. The rule: no polymorphic populate reaches Strapi unchecked for anyone but an admin role, a
     full-access or a read-only API token (see **API tokens**). So a polymorphic relation or inverse
@@ -2911,7 +2913,7 @@ disconnect, anchors }`, and the body check, the reach check, the write plan and 
     exist; a populate of a file's `related` is refused under every media field (the entry
     controllers, `checkedSingle`) and on the upload API's `find` and `findOne` (Phase 95; seen on
     5.48: a role holding only File read got another user's note through `GET
-/api/upload/files/2?populate=related`); and an IR with no roles but an `auth: false` route is
+    /api/upload/files/2?populate=related`); and an IR with no roles but an `auth: false` route is
     still enforced: the enforcement files and controllers are emitted, the bootstrap stays the
     skeleton's, as there is no role to grant (seen on 5.48 before the fix: with no roles, an
     anonymous `?populate[pic][populate]=related` and `?populate=subj` returned a private entry).
@@ -2958,8 +2960,10 @@ disconnect, anchors }`, and the body check, the reach check, the write plan and 
     - `GET /api/posts?populate[writer][filters][role][name][$eq]=viewer` and
       `[writer][sort]=role.name` are 400 for a role, and the same through an open route's `[owner]`
       is 400 for an anonymous caller.
-    - `[writer][filters][username][$notNull]=true` and `[writer][filters][albums][name][$eq]=…` are 200.
-    - `populate[writer][populate][albums][populate]=art`, through the first user type's inverse, is 200.
+    - `[writer][filters][username][$notNull]=true` and `[writer][filters][albums][name][$eq]=…` are
+      200.
+    - `populate[writer][populate][albums][populate]=art`, through the first user type's inverse, is
+      200.
   - **API tokens.** Strapi 5.48 authenticates a content API token with the strategy
     `content-api-token` (`@strapi/admin` `strategies/content-api-token.js`) and leaves
     `ctx.state.auth` as `{ strategy, credentials, ability }`, `credentials` the stored token, its
@@ -2975,7 +2979,7 @@ disconnect, anchors }`, and the body check, the reach check, the write plan and 
     checks each polymorphic entry against the token's ability and keeps the list whole when none
     passes, at any depth of any type: a populate check on served types alone was shown not to hold
     (seventh review round: a custom token reached a Secret through the built-in user, `GET
-/api/boards?populate[author][populate][boards][populate]=subjects`, the same through an album's
+    /api/boards?populate[author][populate][boards][populate]=subjects`, the same through an album's
     curator, the single type's pin and a PUT's response). So every route camis serves refuses a
     custom token with 403 "A custom API token is not supported on this route: use a full-access or
     read-only token" before anything else: every action of `enforcedController`, `checkedSingle`'s
@@ -2983,7 +2987,7 @@ disconnect, anchors }`, and the body check, the reach check, the write plan and 
     (fail-closed, as before the sixth round, now deliberate). camis leaves these routes to Strapi,
     each for a reason. `/api/users*`: a custom token is subject to Strapi's polymorphic sanitizer
     behaviour there (live: a custom token holding `user.find` got the Secret through `GET
-/api/users?populate[boards][populate]=subjects`), tracked in issue #111. The content API of a
+    /api/users?populate[boards][populate]=subjects`), tracked in issue #111. The content API of a
     type camis does not serve where the rules do restrict someone (a plain type with no link, media
     or polymorphic reach): safe, since nothing polymorphic can be populated from it (a type leading
     to a polymorphic relation, a media field or a conditioned type is served). `/api/i18n/locales`
@@ -2996,26 +3000,24 @@ disconnect, anchors }`, and the body check, the reach check, the write plan and 
     whether a polymorphic or relation populate reaches Strapi unchecked there (live probes on 5.48,
     sqlite, with a role holding File and User read beside the ownership fixture's roles):
 
-    | Route                                                                                    | Populate reaching Strapi unchecked                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Live probe                                                                                                                                                                                                       |
-    | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-    | Content API of a served collection type (`find`, `findOne`, `create`, `update`)          | none: `scopeQuery` scopes every relation into a conditioned type and refuses a file's `related`                                                                                                                                                                                                                                                                                                                                                                                                                    | 400 for `related` under media, nested and `*` forms                                                                                                                                                              |
-    | Content API of an unserved type                                                          | none: no media field, no polymorphic relation, no reach into a conditioned type (else it is served or the build fails); Strapi strips an ordinary relation the role may not read                                                                                                                                                                                                                                                                                                                                   | ordinary relation stripped                                                                                                                                                                                       |
-    | Single type (`find`, `update`)                                                           | none when served (`checkedSingle`); a single type reaching a conditioned type fails the build                                                                                                                                                                                                                                                                                                                                                                                                                      | 400 for `related`                                                                                                                                                                                                |
-    | Upload `find`, `findOne`                                                                 | none: `related` refused in every form (`populatesRelated`); `folder` is Strapi's "Invalid key" for a role that cannot read folders                                                                                                                                                                                                                                                                                                                                                                                 | was 200 with another user's note; now 400                                                                                                                                                                        |
-    | Upload `upload`, `?id=`, `destroy`                                                       | none: the plugin answers with the stored file, populating nothing from the query (`findOne(id)` with no populate)                                                                                                                                                                                                                                                                                                                                                                                                  | not populated                                                                                                                                                                                                    |
-    | `GET /api/users`, `/api/users/:id`, `/api/users/count`                                   | for a role, none: an inverse onto the user that reaches a conditioned type fails the build (`apiRelationReach`), a role reading a polymorphic type fails it too, and otherwise Strapi strips a relation the role may not read (user fields of the IR's own are not emitted, so a user holds no media); camis does not wrap these routes, so for a custom API token a polymorphic populate through an inverse reaches Strapi (issue #111)                                                                           | role: `?populate=*`, `=role`, `[secrets][populate]=keeper` and `/api/users/:id?populate[boards][populate]=subjects` returned no relation; custom token: `?populate[boards][populate]=subjects` returned a Secret |
-    | `GET /api/users/me`                                                                      | the same (Strapi's default for the authenticated role; camis grants it only when a role lists it)                                                                                                                                                                                                                                                                                                                                                                                                                  | `?populate=secrets`, `=*`, `=role`, `[role][populate]=permissions` returned no relation, `role` included                                                                                                         |
-    | `/api/auth/*`                                                                            | none: they answer with the sanitized user, populating nothing from the query                                                                                                                                                                                                                                                                                                                                                                                                                                       | `POST /api/auth/local?populate=*` populates nothing                                                                                                                                                              |
-    | i18n `GET /api/i18n/locales`                                                             | none: locales hold no relation; 403 unless a role is granted it                                                                                                                                                                                                                                                                                                                                                                                                                                                    | 403                                                                                                                                                                                                              |
-    | Other allowlisted plugin routes                                                          | none: `scripts/content-api-allowlist.json` names only the content API and the users-permissions and upload routes above                                                                                                                                                                                                                                                                                                                                                                                            | —                                                                                                                                                                                                                |
-    | Any served route and the upload API, with a content API token (sixth and seventh rounds) | full-access and read-only: passed unchanged, every type readable to them; custom: refused (403) on every route camis serves; on a route camis does not serve (`/api/users*`; an unserved type, which leads to no polymorphic relation, media field or conditioned type where the rules restrict anyone; `/api/i18n/locales` and the auth routes, which populate nothing polymorphic; and every route where the rules restrict no one): Strapi's sanitizer, issue #111 where something polymorphic can be populated | full-access 200 with `related`; read-only 200 on reads, 403 on a create; custom 403 "A custom API token is not supported…" on a served list, the single type, a PUT and the upload list                          |
-
+    | Route | Populate reaching Strapi unchecked | Live probe |
+    | --- | --- | --- |
+    | Content API of a served collection type (`find`, `findOne`, `create`, `update`) | none: `scopeQuery` scopes every relation into a conditioned type and refuses a file's `related` | 400 for `related` under media, nested and `*` forms |
+    | Content API of an unserved type | none: no media field, no polymorphic relation, no reach into a conditioned type (else it is served or the build fails); Strapi strips an ordinary relation the role may not read | ordinary relation stripped |
+    | Single type (`find`, `update`) | none when served (`checkedSingle`); a single type reaching a conditioned type fails the build | 400 for `related` |
+    | Upload `find`, `findOne` | none: `related` refused in every form (`populatesRelated`); `folder` is Strapi's "Invalid key" for a role that cannot read folders | was 200 with another user's note; now 400 |
+    | Upload `upload`, `?id=`, `destroy` | none: the plugin answers with the stored file, populating nothing from the query (`findOne(id)` with no populate) | not populated |
+    | `GET /api/users`, `/api/users/:id`, `/api/users/count` | for a role, none: an inverse onto the user that reaches a conditioned type fails the build (`apiRelationReach`), a role reading a polymorphic type fails it too, and otherwise Strapi strips a relation the role may not read (user fields of the IR's own are not emitted, so a user holds no media); camis does not wrap these routes, so for a custom API token a polymorphic populate through an inverse reaches Strapi (issue #111) | role: `?populate=*`, `=role`, `[secrets][populate]=keeper` and `/api/users/:id?populate[boards][populate]=subjects` returned no relation; custom token: `?populate[boards][populate]=subjects` returned a Secret |
+    | `GET /api/users/me` | the same (Strapi's default for the authenticated role; camis grants it only when a role lists it) | `?populate=secrets`, `=*`, `=role`, `[role][populate]=permissions` returned no relation, `role` included |
+    | `/api/auth/*` | none: they answer with the sanitized user, populating nothing from the query | `POST /api/auth/local?populate=*` populates nothing |
+    | i18n `GET /api/i18n/locales` | none: locales hold no relation; 403 unless a role is granted it | 403 |
+    | Other allowlisted plugin routes | none: `scripts/content-api-allowlist.json` names only the content API and the users-permissions and upload routes above | — |
+    | Any served route and the upload API, with a content API token (sixth and seventh rounds) | full-access and read-only: passed unchanged, every type readable to them; custom: refused (403) on every route camis serves; on a route camis does not serve (`/api/users*`; an unserved type, which leads to no polymorphic relation, media field or conditioned type where the rules restrict anyone; `/api/i18n/locales` and the auth routes, which populate nothing polymorphic; and every route where the rules restrict no one): Strapi's sanitizer, issue #111 where something polymorphic can be populated | full-access 200 with `related`; read-only 200 on reads, 403 on a create; custom 403 "A custom API token is not supported…" on a served list, the single type, a PUT and the upload list |
   - Not narrowed, as on Strapi and the Filament target: admin roles and full-access and read-only
     API tokens (Phase 25; a custom token is refused, above). An
     `auth: false` action (Phase 57) serves its own type's rows to anyone, and its reach is decided
     as the public role's, so a reach-only type's open route still answers. A session whose role is
     not loaded, a role the IR does not grant the type, and an unknown strategy are refused.
-
 - **Gaps.** What the content API cannot enforce fails the build (`error`), located by type and role.
   `apiGrantCondition`: a read condition outside the filter subset, an update/delete condition
   reading a variable an entry lacks, a create condition reading a relation the client writes, any
@@ -3090,7 +3092,6 @@ disconnect, anchors }`, and the body check, the reach check, the write plan and 
   created the entry, since Strapi's response helpers return nothing.
 
 Known limits:
-
 - MySQL compares strings under the column's collation, and its default collations ignore case (most
   also accents), where Ring 1 compares code points: a list, populate or relation filter on a string
   condition may let through rows Ring 1 would deny there (`user.email == "A@x"` matches `a@x`);
@@ -3201,7 +3202,7 @@ Built from the plugin's source (`controllers/content-api.js`, `services/upload.j
   a file the caller neither uploaded nor finds on an entry it may update. A media item is a row id
   (a number or plain digits) or `{ id }` and nothing else: the database layer writes media links
   straight into `files_related_mph` as `{ file_id, related_id, related_type, field, order,
-...item.__pivot }`, so a `__pivot` (or any other key, `position` included) would override the
+  ...item.__pivot }`, so a `__pivot` (or any other key, `position` included) would override the
   file, entry or type linked; it is 400, as is a value outside a row id, a list of them, or a
   `connect`/`set`/`disconnect` object (`options` carrying `strict` alone). Every collection type
   with a media field (its own or an embedded component's) that a restricted role creates or
@@ -3350,7 +3351,8 @@ header working unchanged.
   (GHSA-7mqx-wwh4-f9fw, so a varied `email` cannot split its key); the ceiling is what bounds a guesser varying the identifier here.
   Refresh is counted in `SessionController` and only when it fails, and once full refuses only
   failures: a foreign page firing cookie refreshes from a visitor's browser never stops a valid
-  refresh, though the visitor's own failing refresh may then answer 429 rather than 401. A refresh token is a random 128-bit id and 256-bit secret, so it is its length,
+  refresh, though the visitor's own failing refresh may then answer 429 rather than
+  401. A refresh token is a random 128-bit id and 256-bit secret, so it is its length,
   not the throttle, that bounds guessing; the throttle bounds the work failures cost. The decision is the count `RateLimiter::hit()` returns, so parallel requests
   cannot all pass one check. A password change counts per account: `StrapiThrottle` is not
   Laravel's `ThrottleRequests`, which the priority sort runs before every unprioritised route
@@ -3488,7 +3490,7 @@ A generated Strapi project with roles did not boot on a fresh database (issue #1
 
 - An admin permission with no condition has no `conditions` key, and Strapi 5's query engine
   binds that json column unserialised, which sqlite refuses (`SQLite3 can only bind numbers,
-strings, bigints, buffers, and null`). The bootstrap now creates each admin permission with
+  strings, bigints, buffers, and null`). The bootstrap now creates each admin permission with
   `conditions: []` beneath its own.
 - `src/index.ts` imported `./permissions/conditions` even when no grant carried a condition and
   the module was not emitted. The bootstrap now imports and registers the conditions module only
@@ -3697,7 +3699,7 @@ decimal(10, 2), and a double on SQLite.
   `DecimalDigits::where`, exactly and never rounding the filter's value: every value the column
   holds is a multiple of 10^-scale below 10^(precision - scale) in magnitude, so a value with more
   digits after the point than the scale is compared through the nearest such multiple (`$gt
-1.00005` on a (9, 4) column is `>= 1.0001`, `$lte 1.00005` is `<= 1.0000`), `$eq` and `$in` find
+  1.00005` on a (9, 4) column is `>= 1.0001`, `$lte 1.00005` is `<= 1.0000`), `$eq` and `$in` find
   nothing by it and `$ne` and `$notIn` every row with a value, and a value beyond every one the
   column holds decides the comparison alone; what is bound therefore always fits the column. A
   comparison decided without its value is still one SQL compares (`x = x` for every value, `x <> x`
@@ -3707,12 +3709,12 @@ decimal(10, 2), and a double on SQLite.
   its bounds. It is bound as a parameter, typed: `CAST(? AS DECIMAL(p, s))` on MySQL, which
   compares a DECIMAL with a string as two doubles (the column's own digits rather than DECIMAL(65,
   30), which keeps only 35 digits before the point where a column may keep 65), `CAST(? AS
-NUMERIC)` on PostgreSQL, and as text on SQLite, which compares it with the text column's
+  NUMERIC)` on PostgreSQL, and as text on SQLite, which compares it with the text column's
   canonical digits or gives it a numeric column's affinity. A value that is not a decimal (`abc`,
   or one past the length or exponent bound) is bound as it came, as every other number field's
   filter value is. On SQLite an equality finds nothing by it, while an ordering or negated
   comparison compares it as SQLite compares text with the column, as for every number field (`$lt
-abc` finds every row with a value). PostgreSQL refuses only a value it cannot read as NUMERIC
+  abc` finds every row with a value). PostgreSQL refuses only a value it cannot read as NUMERIC
   (`abc`), which the Strapi API style answers with its 400 `ValidationError`, and compares one it
   can (`1e1000`). The admin list's search on such a column compares the same way.
 - **The wire.** A JSON number of 17 significant digits is rounded by every JavaScript client, and
@@ -3918,12 +3920,12 @@ succeed), a column narrowed by hand widened again, each with a value past 64 KiB
 
 Issue #126, found reviewing Phase 100. Before it:
 
-|                            | no bound                      | `string` bound ≤ 255  | `string` bound > 255                                                                                                                                                               | unique `string` bound > 673                                                                                                  | `maxLength` enforced                                                                                |
-| -------------------------- | ----------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Filament (Laravel storage) | `string(c)`, VARCHAR(255)     | VARCHAR(n)            | VARCHAR(n): MySQL refuses the migration past 16,383 utf8mb4 characters, and a row past 65,535 bytes in all (one VARCHAR(16,383) with an id already is); PostgreSQL past 10,485,760 | the unique index refuses the migration on MySQL (3,072 bytes); PostgreSQL refuses a value past its btree entry (2,704 bytes) | Strapi API style only (StrapiValidator, `mb_strlen`); not the Laravel API style, not the admin form |
-| Filament (Strapi storage)  | Strapi's varchar(255)         | Strapi's varchar(255) | Strapi's varchar(255): MySQL and PostgreSQL refuse past 255                                                                                                                        | as before                                                                                                                    | StrapiValidator                                                                                     |
-| Express                    | `text` (SQLite), varchar(255) | varchar(255)          | varchar(255) whatever the bound on MySQL and PostgreSQL                                                                                                                            | varchar(255)                                                                                                                 | nowhere                                                                                             |
-| Strapi                     | varchar(255)                  | varchar(255)          | varchar(255) whatever the bound                                                                                                                                                    | varchar(255)                                                                                                                 | Strapi's validator (yup, UTF-16 code units)                                                         |
+| | no bound | `string` bound ≤ 255 | `string` bound > 255 | unique `string` bound > 673 | `maxLength` enforced |
+|---|---|---|---|---|---|
+| Filament (Laravel storage) | `string(c)`, VARCHAR(255) | VARCHAR(n) | VARCHAR(n): MySQL refuses the migration past 16,383 utf8mb4 characters, and a row past 65,535 bytes in all (one VARCHAR(16,383) with an id already is); PostgreSQL past 10,485,760 | the unique index refuses the migration on MySQL (3,072 bytes); PostgreSQL refuses a value past its btree entry (2,704 bytes) | Strapi API style only (StrapiValidator, `mb_strlen`); not the Laravel API style, not the admin form |
+| Filament (Strapi storage) | Strapi's varchar(255) | Strapi's varchar(255) | Strapi's varchar(255): MySQL and PostgreSQL refuse past 255 | as before | StrapiValidator |
+| Express | `text` (SQLite), varchar(255) | varchar(255) | varchar(255) whatever the bound on MySQL and PostgreSQL | varchar(255) | nowhere |
+| Strapi | varchar(255) | varchar(255) | varchar(255) whatever the bound | varchar(255) | Strapi's validator (yup, UTF-16 code units) |
 
 A `text` field was sized by Phase 100 everywhere camis makes the column; Strapi's text is always a
 longtext.
@@ -4042,6 +4044,7 @@ GitHub and its last scheduled runs on master failed on every leg, so it does not
 requests until it is enabled. SQLite and PostgreSQL ran locally for the Filament tests and the
 Express length smoke; MySQL runs only in CI.
 
+
 ## Phase 103 — the Express API on every database (`adapter-express`)
 
 Issue #128, item 1. The generated routers and `src/morphs.ts` called drizzle's better-sqlite3 API
@@ -4098,7 +4101,7 @@ postgres-js or a mysql2 pool), and the connection comes from the environment.
   awaits only better-sqlite3 queries, which settle before any other request's callback runs, so no
   other statement falls inside; and BEGIN IMMEDIATE holds the whole database for writing. What is
   atomic, per write:
-  - _A secured update_ reads its row (`lockRow`: `SELECT … FOR UPDATE` on PostgreSQL and MySQL,
+  - *A secured update* reads its row (`lockRow`: `SELECT … FOR UPDATE` on PostgreSQL and MySQL,
     which waits for any other write holding the row and then reads its committed version), checks
     the record condition, the field rules, the links' targets and the bounds on that row
     (`permittedUpdate`), writes it and its to-many links, and commits, in one transaction: a write
@@ -4107,11 +4110,11 @@ postgres-js or a mysql2 pool), and the connection comes from the environment.
     transaction) from the row as read then; inside the transaction the row is read locked and
     checked again, and if what the caller may write has changed the update answers 409 and writes
     nothing.
-  - _A secured delete_ reads its row locked, checks the record condition, deletes its to-many links
+  - *A secured delete* reads its row locked, checks the record condition, deletes its to-many links
     and the row, and commits, in one transaction.
-  - _A create_ (secured or not) is one statement, or the row and its to-many links in one
+  - *A create* (secured or not) is one statement, or the row and its to-many links in one
     transaction; its record condition is on the body, which no other write changes.
-  - _An unsecured update or delete_ has no condition to keep. Without to-many links it is one
+  - *An unsecured update or delete* has no condition to keep. Without to-many links it is one
     statement: a concurrent delete leaves an update no row to write, and its read back answers
     404, not 500. That holds of the race only: a value the database refuses on a foreign key
     still answers 500 (unchanged by this phase), so an update setting a manyToOne column to an id
@@ -4625,6 +4628,7 @@ Not done (the same loss, on paths this phase does not change):
   reads the stored text and saves objects as objects), and an admin save now goes through
   JsonCast's comparison as well.
 
+
 ## Phase 106 — an account still to be confirmed signs in as a wrong password while accounts are hidden (`adapter-filament`, `adapter-strapi`)
 
 Issue #140. With `CAMIS_AUTH_HIDE_ACCOUNT_EXISTENCE` on and email confirmation on, strapi-php told
@@ -4654,7 +4658,7 @@ and an existing account keeps its password; signing in as X with that password t
   registered address registered again in another case is the registered one (stored lowercased)
   and answers as a new address does, keeping its password, and one with spaces around it is
   refused as an invalid email whether or not it is known. `change-password` and `GET`/`DELETE
-/api/users/me` need a session that `StrapiActiveUser` refuses for an account still to be
+  /api/users/me` need a session that `StrapiActiveUser` refuses for an account still to be
   confirmed (one is issued by `reset-password` only to whoever holds the mailbox). None needed a
   change.
 - **Blocked.** A blocked account still answers "Your account has been blocked by an administrator"
@@ -4717,7 +4721,7 @@ and its DEPLOY.md did not say how to run in production or where the document roo
   `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and a `Permissions-Policy` denying
   sensors, camera, microphone, geolocation, payment and usb; a JSON answer (`application/json` or
   `application/*+json`) also gets `Content-Security-Policy: default-src 'none'; frame-ancestors
-'none'`; over https with `CAMIS_HSTS_MAX_AGE` above 0, `Strict-Transport-Security`
+  'none'`; over https with `CAMIS_HSTS_MAX_AGE` above 0, `Strict-Transport-Security`
   (`CAMIS_HSTS_INCLUDE_SUBDOMAINS`, `CAMIS_HSTS_PRELOAD` opt in). Each header has its variable
   (`CAMIS_X_CONTENT_TYPE_OPTIONS`, `CAMIS_REFERRER_POLICY`, `CAMIS_X_FRAME_OPTIONS`,
   `CAMIS_PERMISSIONS_POLICY`, `CAMIS_CONTENT_SECURITY_POLICY`), an empty one sending none, and a
@@ -4747,7 +4751,7 @@ and its DEPLOY.md did not say how to run in production or where the document roo
   `StrapiThrottle` of its own (password change, account deletion) takes no turn. 429
   `RateLimitError` with `Retry-After` (already exposed through CORS) and `X-RateLimit-*`.
 - **`php artisan camis:token {name} --type= --permissions=<JSON file> --lifespan=7|30|90|unlimited
---description= [--regenerate]`** (`CamisToken.php`, with API tokens). It goes through
+  --description= [--regenerate]`** (`CamisToken.php`, with API tokens). It goes through
   `StrapiApiTokens::create`/`regenerate`, as the admin's page and `/admin/api-tokens` do (the same
   row, salted hash and encrypted copy). Read-only and unlimited by default; a custom token's actions
   are checked against `StrapiApiTokens::actions()`, the list the admin page offers (the admin API
@@ -4814,7 +4818,7 @@ it start at major 0; the one exception is strapi-plugin-camis, whose major is St
   tag must name its manifest's version), `changelogSection` (a version's `## [X.Y.Z]` notes),
   `setManifestVersion` (rewrites the top-level version only, by text).
 - **`pnpm release check [--tag <tag>]`, `notes <tag>`, `version <camis|strapi-plugin-camis>
-<version>`** (the last also updates the plugin's package-lock). CI's build job runs `check`.
+  <version>`** (the last also updates the plugin's package-lock). CI's build job runs `check`.
 - **`.github/workflows/release.yml`** on those tags: check, tests, notes from `CHANGELOG.md` (or the
   plugin's), a GitHub release (pre-release when the version has a `-`), the plugin's `npm pack`
   attached; `npm publish` only when the repository has an `NPM_TOKEN` secret (`next` for
@@ -5115,7 +5119,7 @@ Strapi unlinks and leaves orphans.
   dependent) and refuses with 409 before anything is deleted. The refusal is an `HttpError`
   (`@strapi/utils`, given its prototype as http-errors does, the class being abstract), so Strapi's
   errors middleware answers `{ data: null, error: { status: 409, name: "HttpError", message,
-details: {} } }`, the Filament target's Strapi API style body for its `ConflictHttpException`.
+  details: {} } }`, the Filament target's Strapi API style body for its `ConflictHttpException`.
   `cascade` reads the links by id, 100 at a time, and deletes each linking document
   (`locale: "*"`, every version) through the document service, so its own rules apply; an
   `AsyncLocalStorage` set of the documents one delete has reached ends cycles; everything runs in
@@ -5238,22 +5242,22 @@ session settings and limits are `CAMIS_*` variables that both targets read by th
 says what is the project's own: a hook on the built-in User (`afterPasswordChange`, and the record
 triggers, which reached no User before).
 
-| Part           | IR                                                       | Settings                                                                                                   | Ring 2        |
-| -------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------- |
-| Sessions       | –                                                        | `CAMIS_JWT_MANAGEMENT`, `CAMIS_JWT_LIFESPAN`, `CAMIS_ACCESS_TOKEN_LIFESPAN`, `CAMIS_SESSIONS_*`            | `endSessions` |
-| Hooks          | `hooks[].trigger: afterPasswordChange`; triggers on User | –                                                                                                          | the hook      |
-| Failed queries | –                                                        | –                                                                                                          | –             |
-| Addresses      | –                                                        | –                                                                                                          | –             |
-| Limits         | –                                                        | `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR`, `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR`, `CAMIS_ACCOUNT_MAIL_PER_HOUR` | –             |
+| Part | IR | Settings | Ring 2 |
+|---|---|---|---|
+| Sessions | – | `CAMIS_JWT_MANAGEMENT`, `CAMIS_JWT_LIFESPAN`, `CAMIS_ACCESS_TOKEN_LIFESPAN`, `CAMIS_SESSIONS_*` | `endSessions` |
+| Hooks | `hooks[].trigger: afterPasswordChange`; triggers on User | – | the hook |
+| Failed queries | – | – | – |
+| Addresses | – | – | – |
+| Limits | – | `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR`, `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR`, `CAMIS_ACCOUNT_MAIL_PER_HOUR` | – |
 
 ### Ending every session
 
-A _credential change_ is a write that changes an account's password or its address (compared
+A *credential change* is a write that changes an account's password or its address (compared
 without case), whoever makes it: the owner, a reset, an administrator, the project's own code. It
 ends every session the account has, and no sign-in may race it.
 
 **Strapi.** users-permissions' default token is stateless, so there is nothing to delete. Each
-account whose credentials have changed has a random _stamp_ in a table of its own
+account whose credentials have changed has a random *stamp* in a table of its own
 (`camis_account_stamps`, registered as a model, as Strapi's own core store is; no content type, so
 `strapi transfer`'s schema comparison does not see it, and no attribute on the user, which it would
 refuse). A token carries the stamp current when it was issued, and is accepted only while it still
@@ -5291,14 +5295,14 @@ them, and an access token is accepted only while its session's row exists.
 
 The interleavings, S the sign-in with the old password and C the change:
 
-| Order                                         | Result                                                                       |
-| --------------------------------------------- | ---------------------------------------------------------------------------- |
-| S reads stamp and row, C commits, S issues    | the token carries the old stamp: refused; with sessions, refused at the lock |
-| S reads the row, C commits, S reads the stamp | the row read again differs: a stamp no account has                           |
-| S creates its session row, C commits          | C waited for the row's lock, then deletes the session                        |
-| C holds the lock, S creates its session       | S waits, sees the new stamp, refuses                                         |
-| a refresh token rotates while C commits       | either C deletes the child, or the rotation finds no parent                  |
-| C commits, S reads                            | the old password does not match                                              |
+| Order | Result |
+|---|---|
+| S reads stamp and row, C commits, S issues | the token carries the old stamp: refused; with sessions, refused at the lock |
+| S reads the row, C commits, S reads the stamp | the row read again differs: a stamp no account has |
+| S creates its session row, C commits | C waited for the row's lock, then deletes the session |
+| C holds the lock, S creates its session | S waits, sees the new stamp, refuses |
+| a refresh token rotates while C commits | either C deletes the child, or the rotation finds no parent |
+| C commits, S reads | the old password does not match |
 
 **Laravel.** Sanctum tokens and `strapi_sessions` are rows. A sign-in creates its token in a
 transaction that locks the user's row and requires the stored password and address to be those it
@@ -5422,12 +5426,12 @@ It adds routes, a content type, a table and grants, on every target alike, which
 says of a project; a target's config would let two targets of one project disagree. What differs
 between environments is a variable both targets read by one name:
 
-| Where                                      | What                                  | Unset              |
-| ------------------------------------------ | ------------------------------------- | ------------------ |
-| IR `accounts.emailChange.expiresInMinutes` | how long a link is good, 5 to 1440    | 30                 |
-| IR `accounts.emailChange.mails`            | the texts, below                      | English ones       |
-| `CAMIS_EMAIL_CHANGE_URL`                   | the site's page a link opens          | asking answers 503 |
-| `CAMIS_EMAIL_CHANGE_PER_HOUR`              | asks and resends an hour, per account | 5                  |
+| Where | What | Unset |
+|---|---|---|
+| IR `accounts.emailChange.expiresInMinutes` | how long a link is good, 5 to 1440 | 30 |
+| IR `accounts.emailChange.mails` | the texts, below | English ones |
+| `CAMIS_EMAIL_CHANGE_URL` | the site's page a link opens | asking answers 503 |
+| `CAMIS_EMAIL_CHANGE_PER_HOUR` | asks and resends an hour, per account | 5 |
 
 The document must have the built-in User (`email_change_without_user`), and may not itself use the
 names the flow takes (`email_change_name_taken`): the type `EmailChange`, the endpoints below and
@@ -5445,12 +5449,12 @@ seeded: a project changes the texts and the settings, not the order of the check
   list, read and delete, which look a pending change up and cancel it.
 - The endpoints, each with its declared guards (their `CAMIS_*_THROTTLE_PER_MINUTE` as any's):
 
-| Endpoint             | Route under `/api`                                        | Body                | 200                          |
-| -------------------- | --------------------------------------------------------- | ------------------- | ---------------------------- |
-| `RequestEmailChange` | `POST /account/email-change`                              | `{email, password}` | `{data: {email, expiresAt}}` |
-| `ResendEmailChange`  | `POST /account/email-change/resend`                       | –                   | `{data: {email, expiresAt}}` |
-| `ConfirmEmailChange` | `POST /account/email-change/confirm`, public              | `{token}`           | `{data: {email}}`            |
-| –                    | `GET /email-changes`, `DELETE /email-changes/:documentId` | –                   | the type's own               |
+| Endpoint | Route under `/api` | Body | 200 |
+|---|---|---|---|
+| `RequestEmailChange` | `POST /account/email-change` | `{email, password}` | `{data: {email, expiresAt}}` |
+| `ResendEmailChange` | `POST /account/email-change/resend` | – | `{data: {email, expiresAt}}` |
+| `ConfirmEmailChange` | `POST /account/email-change/confirm`, public | `{token}` | `{data: {email}}` |
+| – | `GET /email-changes`, `DELETE /email-changes/:documentId` | – | the type's own |
 
 - Grants, on the roles the IR declares: each but `public` calls the first two, and reads and
   deletes the rows it owns (`record.ownerId == user.id`), as each may delete its account. An admin
@@ -5463,16 +5467,16 @@ seeded: a project changes the texts and the settings, not the order of the check
 `EMAIL_CHANGE_VECTORS` in `adapter-kernel` are a script of requests, answers and mails that both
 targets' jobs run over HTTP.
 
-| Case                                                                                 | Answer                                                  |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| no session, or an API token                                                          | 403 `Forbidden`                                         |
-| an address not to give an account (`EMAIL_ADDRESS_VECTORS`)                          | 400, on `email`; not counted                            |
-| over the account's hour, asks and resends together                                   | 429 with `Retry-After`                                  |
-| a wrong, missing or empty password, or one over 4096 bytes                           | 400 `The provided current password is invalid`; counted |
-| the account's own address                                                            | 400, on `email`                                         |
-| nothing pending to resend                                                            | 404 `No change of address is waiting`                   |
-| a code used, replaced, expired, guessed, malformed, or whose address was taken since | 400 `This link is not valid, or has expired`            |
-| no link URL, or a failed mail or query                                               | 503, nothing kept, logged by its reason alone           |
+| Case | Answer |
+|---|---|
+| no session, or an API token | 403 `Forbidden` |
+| an address not to give an account (`EMAIL_ADDRESS_VECTORS`) | 400, on `email`; not counted |
+| over the account's hour, asks and resends together | 429 with `Retry-After` |
+| a wrong, missing or empty password, or one over 4096 bytes | 400 `The provided current password is invalid`; counted |
+| the account's own address | 400, on `email` |
+| nothing pending to resend | 404 `No change of address is waiting` |
+| a code used, replaced, expired, guessed, malformed, or whose address was taken since | 400 `This link is not valid, or has expired` |
+| no link URL, or a failed mail or query | 503, nothing kept, logged by its reason alone |
 
 An address another account has, as its address or its username, is answered as a free one and a row
 kept for it; it is sent a notice in place of the link, so no code exists that would confirm it. All
