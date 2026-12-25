@@ -25,10 +25,11 @@ interface Lookup {
   documentId?: string;
   filters?: { documentId?: string };
   locale?: string;
+  status?: string;
   limit?: number;
 }
 
-/** Entries by document, each one's versions by locale. */
+/** Entries by document, each one's versions by locale: a draft, unless its `status` says published. */
 type Documents = Record<string, Record<string, Values>>;
 
 /**
@@ -36,13 +37,14 @@ type Documents = Record<string, Record<string, Values>>;
  * version is in to findOne and findFirst, whose lookup is by equality.
  */
 const documentService = (documents: Documents) => {
-  const versions = ({ documentId, filters, locale }: Lookup) =>
+  const versions = ({ documentId, filters, locale, status = "draft" }: Lookup) =>
     Object.entries(documents)
       .filter(([id]) => id === (documentId ?? filters?.documentId ?? id))
       .flatMap(([id, held]) =>
         Object.entries(held).map(([at, values]) => ({ documentId: id, locale: at, ...values })),
       )
-      .filter((version) => version.locale === (locale || "en"));
+      .filter((version) => version.locale === (locale || "en"))
+      .filter((version) => ((version as Values).status ?? "draft") === status);
   return {
     findOne: async (lookup: Lookup) => versions(lookup)[0] ?? null,
     findFirst: async (lookup: Lookup) => versions(lookup)[0] ?? null,
@@ -61,6 +63,7 @@ const strapiWith = (
   stored: Record<string, Values>,
   sites: Record<string, Values> = {},
   hidden?: readonly string[],
+  meanwhile?: () => void,
 ) => {
   const written: { via: string; args: unknown[] }[] = [];
   const record =
@@ -107,7 +110,33 @@ const strapiWith = (
     [DEVICE]: Object.create(core) as object,
     [SITE]: Object.create(core) as object,
   };
+  /** The entry's rows as a locking read finds them, `meanwhile` committing once it has its lock. */
+  const rows = (uid: string) => {
+    const query = {
+      select: () => query,
+      where: () => query,
+      forUpdate: () => {
+        written.push({ via: "lock", args: [uid] });
+        return query;
+      },
+      execute: async () => {
+        const found = Object.keys(uid === SITE ? sites : stored).map((locale) => ({ locale }));
+        meanwhile?.();
+        return found;
+      },
+    };
+    return query;
+  };
   const strapi = {
+    db: {
+      dialect: { client: "postgres" },
+      inTransaction: () => false,
+      transaction: async (work: (scope: object) => Promise<unknown>) => {
+        const raw = async (sql: string) => written.push({ via: sql, args: [] });
+        return work({ trx: { raw } });
+      },
+      queryBuilder: rows,
+    },
     get: (name: "services" | "controllers") => ({
       extend: (uid: string, wrap: (current: never) => object) => {
         const held = name === "services" ? services : controllers;
@@ -117,6 +146,7 @@ const strapiWith = (
     contentTypes: {
       [DEVICE]: {
         kind: "collectionType",
+        options: { draftAndPublish: true },
         attributes: {
           name: { type: "string" },
           apiKey: { type: "string" },
@@ -153,6 +183,7 @@ const strapiWith = (
     },
     plugin: () => ({
       service: () => ({
+        getDefaultLocale: async () => "en",
         create: ({ userAbility }: { userAbility: readonly string[] }) => ({
           cannot: {
             read: (_entity: null, field?: string) =>
@@ -368,7 +399,10 @@ describe("a field given when the entry is created", () => {
       data: { label: "un", slug: "un", serial: "S1" },
       locale: "fr",
     });
-    expect((written[0]!.args[2] as { data: Values }).data).toEqual({ label: "un", slug: "un" });
+    expect((written.at(-1)!.args[2] as { data: Values }).data).toEqual({
+      label: "un",
+      slug: "un",
+    });
     // The locales share the serial, so another is a change.
     await expect(
       manager.update("d1", DEVICE, { data: { serial: "S2" }, locale: "fr" }),
@@ -437,5 +471,68 @@ describe("a field given when the entry is created", () => {
     ] as const)
       await expect(api(SITE).update(given(data, locale))).rejects.toMatchObject(invalidKey(key));
     await expect(api(SITE).update(given({ motto: "b" }, "fr"))).resolves.toBe("updated");
+  });
+
+  const LOCKED = ["SET TRANSACTION ISOLATION LEVEL READ COMMITTED", "lock", "lock"];
+
+  it("is given once by two first versions of a locale at a time, the entry's rows held", async () => {
+    const alone = strapiWith(STORED);
+    await alone.manager.update("d1", DEVICE, { data: { label: "un" }, locale: "fr" });
+    await alone.api(DEVICE).update(update({ label: "un" }, "fr"));
+    expect(alone.written.map((w) => w.via)).toEqual([...LOCKED, "update", ...LOCKED, "api update"]);
+
+    // Another request's version is committed while this one waits for the lock.
+    const raced = (locale: string) => {
+      const stored: Record<string, Values> = locale === "fr" ? { ...STORED } : { de: STORED.en };
+      return strapiWith(stored, {}, undefined, () => {
+        stored[locale] = { ...STORED.en, label: "first" };
+      });
+    };
+    for (const locale of ["fr", undefined]) {
+      const manager = raced(locale ?? "en");
+      await expect(
+        manager.manager.update("d1", DEVICE, { data: { label: "un" }, locale }),
+      ).rejects.toMatchObject(refused("label", CREATION_MESSAGE));
+      const api = raced(locale ?? "en");
+      await expect(api.api(DEVICE).update(update({ label: "un" }, locale))).rejects.toMatchObject(
+        invalidKey("label"),
+      );
+      for (const { written } of [manager, api]) expect(written.map((w) => w.via)).toEqual(LOCKED);
+    }
+  });
+
+  it("takes no lock for any other update", async () => {
+    const { api, manager, written } = strapiWith(STORED);
+    await manager.update("d1", DEVICE, { data: { name: "a", label: "one" } });
+    await manager.update("d1", DEVICE, { data: { name: "a", serial: "S1" }, locale: "fr" });
+    await api(DEVICE).update(update({ name: "a" }, "fr"));
+    await strapiWith({})
+      .api(SITE)
+      .update({ params: {}, request: { body: { data: { domain: "a" } } } });
+    expect(written.map((w) => w.via)).toEqual(["update", "update", "api update"]);
+  });
+
+  it("is held to by a published version left without its draft", async () => {
+    const published = { ...STORED.en, status: "published" };
+    const { api, manager, written } = strapiWith({ en: published });
+    for (const [data, why] of [
+      [{ label: "two" }, CREATION_MESSAGE],
+      [{ serial: "S2" }, CREATION_MESSAGE],
+      [{ apiKey: "k-2" }, SERVER_MESSAGE],
+    ] as const) {
+      const key = Object.keys(data)[0]!;
+      for (const locale of key === "label" ? ["en"] : ["en", "fr"])
+        await expect(
+          manager.update("d1", DEVICE, { data: { ...data }, locale }),
+        ).rejects.toMatchObject(refused(key, why));
+    }
+    await expect(api(DEVICE).update(update({ label: "two" }))).rejects.toMatchObject(
+      invalidKey("label"),
+    );
+    // Its new draft takes from the form what Strapi does not copy from another version.
+    await manager.update("d1", DEVICE, { data: { name: "a", label: "one", serial: "S1" } });
+    expect(written.map(({ args }) => (args[2] as { data: Values }).data)).toEqual([
+      { name: "a", label: "one" },
+    ]);
   });
 });

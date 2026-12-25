@@ -457,6 +457,30 @@ const localizedFields = async (dir: string, admin: string): Promise<void> => {
     echoed,
   );
 
+  // Both asked for before either is written: one gives the value, the other is refused.
+  const raced = await created("pages", jwt, { name: "c", reference: "R-en" });
+  const answers = await Promise.all(
+    ["R-1", "R-2", "R-3", "R-4"].map((reference, at) =>
+      at % 2 === 0
+        ? call("PUT", `/api/pages/${raced.documentId}?locale=fr`, jwt, { data: { reference } })
+        : call("PUT", `${PAGES}/${raced.documentId}?locale=fr`, admin, { locale: "fr", reference }),
+    ),
+  );
+  const taken = answers.filter((r) => r.status === 200).map((r) => entryOf(r)?.reference);
+  const held = sql(
+    dir,
+    "SELECT reference FROM pages WHERE document_id = ? AND locale = 'fr'",
+    raced.documentId,
+  );
+  check(
+    "of four first versions of one locale at a time, one is taken and the rest refused (400)",
+    taken.length === 1 &&
+      answers.every((r) => r.status === 200 || r.status === 400) &&
+      held.length > 0 &&
+      held.every((row) => row.reference === taken[0]),
+    [answers, held],
+  );
+
   const banner = () =>
     sql(
       dir,
