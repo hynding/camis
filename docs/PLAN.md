@@ -5636,6 +5636,12 @@ each would change what an existing project answers, so none is taken over. The M
 tools for the media library, under the administrator's own upload permissions; it stays off unless
 `server.mcp.enabled` is set.
 
+**The Strapi API style** keeps its recorded answers. Its vectors, sent to a Strapi 5.67.0 and a 5.48.0
+project, differ between the two mostly in sessions, sign-in providers, populates and MCP; there the
+recordings, from strapi-php, already answer as 5.67.0 does. Where 5.67.0 and strapi-php still differ
+(the order of errors, a few messages, an unknown block's 500, MCP's metadata), strapi-php stays the
+reference: the daily replay compares with it.
+
 **Tests.** `scripts/write-race-smoke.ts` sends the race, with a webhook listening, and runs in the
 `strapi-enforcement-boot` workflow on each database; it fails on 5.48.0 on PostgreSQL.
 

@@ -187,6 +187,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   - Deleting only the draft of an entry, and values the database cannot read, answer 400 rather than
     500; filters Strapi would have dropped (an object where a value goes) answer 400 rather than
     every row. A sign-in provider's callback works only in the browser session that began it.
+  - Several files that are none read `[]`, not `null`; `populate=genres,price` is taken as a list,
+    and `populate=true` is refused with 400.
+  - A `string` over 255 characters is refused with 400 on SQLite too, which stored it.
 - A change of an account's password, or of its address, ends every session and token the account
   has, whoever makes it (its owner, a reset, an administrator's edit, the project's code), on both
   targets, and no sign-in, refresh or second change that began before it outlives it (#159). The
