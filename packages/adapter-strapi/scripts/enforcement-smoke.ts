@@ -795,7 +795,7 @@ const uploads = async (dir: string, alice: Account, bob: Account): Promise<void>
  * why it is safe: a route a new Strapi version, plugin or grant adds fails here until reviewed.
  */
 /**
- * A content API token, stored as Strapi 5.48's admin stores one (the access key hashed with the
+ * A content API token, stored as Strapi 5.67's admin stores one (the access key hashed with the
  * project's API_TOKEN_SALT, a custom token's actions as its permissions); its key.
  */
 const token = (dir: string, type: string, actions: string[] = []): string => {

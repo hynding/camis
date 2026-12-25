@@ -39,8 +39,10 @@ export interface StoredFile {
 }
 
 /**
- * The body fields Strapi 5.48's upload documents. It keeps every other field as a meta of the
- * stored file (`path` among them), so anything else is refused until reviewed.
+ * The body fields a restricted caller's upload may carry, of those Strapi 5.67 documents. It also
+ * takes a `folder`, which would put the file in any folder of the media library and tell which
+ * exist, and keeps every other field as a meta of the stored file (`path` among them): anything
+ * not named here is refused until reviewed.
  */
 const BODY_FIELDS = ["fileInfo", "ref", "refId", "field"];
 const QUERY_PARAMETERS = ["id"];

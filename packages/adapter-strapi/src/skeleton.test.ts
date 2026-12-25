@@ -91,7 +91,7 @@ describe("skeletonFiles", () => {
 
   // #100: the Strapi target set no upload security, so Strapi let any MIME type through while the
   // Filament target refused what CAMIS_UPLOAD_ALLOWED_TYPES and CAMIS_UPLOAD_DENIED_TYPES did not
-  // allow. Strapi reads them from plugin::upload's security (mime-validation, @strapi/upload 5.48).
+  // allow. Strapi reads them from plugin::upload's security (mime-validation, @strapi/upload 5.67).
   it("sets the upload plugin's security from the CAMIS_UPLOAD_* variables the Filament target reads", async () => {
     const plugins = skeletonFiles("blog").find((f) => f.path === "config/plugins.ts")!;
     const dir = await mkdtemp(join(tmpdir(), "camis-plugins-"));

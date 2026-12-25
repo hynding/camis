@@ -141,7 +141,7 @@ const uploadController = () => ({
     ctx.body = created;
     ctx.status = 201;
   },
-  // Strapi's own dispatch, through `this`, as in Strapi 5.48.
+  // Strapi's own dispatch, through `this`, as in Strapi 5.67.
   async upload(this: Record<string, (ctx: Context) => Promise<void>>, ctx: Context) {
     const files = ctx.request.files?.files;
     if (files === undefined) {

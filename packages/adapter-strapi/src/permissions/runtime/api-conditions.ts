@@ -239,7 +239,7 @@ const strategyOf = (state: unknown): unknown =>
   field(field(field(state, "auth"), "strategy"), "name");
 
 /**
- * The content API token strategy of Strapi 5.48 (@strapi/admin strategies/content-api-token),
+ * The content API token strategy of Strapi 5.67 (@strapi/admin strategies/content-api-token),
  * whose ctx.state.auth.credentials is the stored token, its `type` one of TOKEN_TYPES.
  */
 export const TOKEN_STRATEGY = "content-api-token";
@@ -845,7 +845,7 @@ const scopeEntry = (
 };
 
 /**
- * The query parameters Strapi 5.48's content API accepts (ALLOWED_QUERY_PARAM_KEYS) that a
+ * The query parameters Strapi 5.67's content API accepts (ALLOWED_QUERY_PARAM_KEYS) that a
  * restricted caller may send: all but `publicationFilter` and `hasPublishedVersion`, whose cohorts
  * compile to an EXISTS over the document's other version, one the caller may not read. Anything
  * else, a parameter a later Strapi adds included, is refused until reviewed.
@@ -866,7 +866,7 @@ const QUERY_PARAMETERS = [
   "count",
   "ordering",
 ];
-/** A populate's options Strapi 5.48 reads (convertNestedPopulate, and a zone's `on`). */
+/** A populate's options Strapi 5.67 reads (convertNestedPopulate, and a zone's `on`). */
 const POPULATE_PARAMETERS = [
   "sort",
   "filters",
@@ -971,7 +971,8 @@ export const rowId = (value: unknown): number | null => {
 /**
  * One entry named as Strapi's document service reads a shorthand: a number or plain digits as a
  * row id, any other string as a documentId. A string parseInt reads a number from ("5abc", " 5",
- * "-5") is refused: Strapi takes it for a row id, which MySQL compares as its leading number.
+ * "-5") is refused: no documentId Strapi makes starts like one, and MySQL compares such a string
+ * with a row id as its leading number.
  */
 const shorthand = (value: unknown, into: Linked): boolean => {
   const id = rowId(value);
@@ -986,7 +987,7 @@ const shorthand = (value: unknown, into: Linked): boolean => {
 };
 
 /**
- * The keys of a relation item Strapi 5.48 reads to pick the entry and its place: the document
+ * The keys of a relation item Strapi 5.67 reads to pick the entry and its place: the document
  * service maps `documentId` (with `locale` and `status`) to row ids and `position` to anchors; the
  * database layer reads `id`, `position`, and also spreads `__pivot` into the join row after the
  * ids, so a `__pivot` would name another entry than the one checked. Only these pass; a media
@@ -1074,7 +1075,7 @@ const itemsOf = (value: unknown, form: ItemForm, entries: Linked, anchors: Linke
 };
 
 /**
- * A relation or media value as the change Strapi 5.48 makes to the attribute: on "replace" it
+ * A relation or media value as the change Strapi 5.67 makes to the attribute: on "replace" it
  * holds exactly `connect` afterwards, on "change" `connect` is added to what it holds and
  * `disconnect` taken from it. The only reading of a value camis has: the body check and the
  * write plan both take it, so neither can read a value otherwise than Strapi applies it.
@@ -1269,6 +1270,24 @@ export const writeShape = (
   return problem === undefined ? { ok: true, value: true } : refuse(problem);
 };
 
+/** What to load of the rows a write names by row id: the document each is a version of. */
+export const documentsQuery = (ids: readonly number[]): Record<string, unknown> => ({
+  where: { id: { $in: ids } },
+  select: ["id", "documentId"],
+});
+
+/**
+ * The entries a write names, each row id with its document (`rows` as `documentsQuery` loads
+ * them). Where both types draft, Strapi links a row id to the version of its document in the
+ * written entry's own status, so the row linked can be another than the one named.
+ */
+export const withDocuments = <T extends Linked>(entries: T, rows: readonly unknown[]): T => {
+  const documents = rows
+    .map((row) => field(row, "documentId"))
+    .filter((d) => typeof d === "string");
+  return { ...entries, documentIds: [...new Set([...entries.documentIds, ...documents])] };
+};
+
 /** What to load of the rows a write links, to decide on them. */
 export const refsQuery = (tables: Tables, ref: RelationRef): Record<string, unknown> => {
   const query = recordQuery(own(tables.rules, ref.target)!, "");
@@ -1282,7 +1301,7 @@ export const refsQuery = (tables: Tables, ref: RelationRef): Record<string, unkn
 /**
  * Whether the caller may link every entry `ref` names: each must exist and be one the caller may
  * read, or update where the link shows on it. A document id is decided on every row `refsQuery`
- * loads of it (each version and locale); a row id on that one row, the row the link is made to.
+ * loads of it (each version and locale), and so is a row id, whose document `withDocuments` adds.
  * One it cannot find is refused the same way, so the answer tells nothing of what exists.
  */
 export const refsVerdict = (

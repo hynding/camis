@@ -6,7 +6,7 @@
 // document service; this runs it in Strapi.
 //
 // CI installs the project with npm. Offline, CAMIS_STRAPI_NODE_MODULES names an installed
-// node_modules (Strapi 5.48 with users-permissions and better-sqlite3) to link instead, and
+// node_modules (Strapi 5.67 with users-permissions and better-sqlite3) to link instead, and
 // CAMIS_SMOKE_PORT the port to serve on (1337 by default).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { symlinkSync } from "node:fs";

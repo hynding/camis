@@ -13,7 +13,7 @@ import { openDatabase, SERVERS } from "./__fixtures__/servers";
 
 // The runtime on Strapi's own query engine (its lifecycles, transactions and row locks), over the
 // databases on-delete.test.ts uses. users-permissions and core's session manager are not installed
-// here: stand-ins make the same calls in the same order as Strapi 5.48's auth controller, user and
+// here: stand-ins make the same calls in the same order as Strapi 5.67's auth controller, user and
 // jwt services and session manager do. scripts/accounts-smoke.ts runs it in a booted Strapi.
 
 const USER = "plugin::users-permissions.user";

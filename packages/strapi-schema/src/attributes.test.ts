@@ -41,7 +41,7 @@ describe("toAttribute — decimal digits", () => {
   it("leaves a decimal stating no digits to Strapi's decimal(10, 2)", () => {
     expect(toAttribute({ type: "decimal", name: "fee" } as Field)).toEqual({ type: "decimal" });
   });
-  // Strapi 5.48's database layer builds a scalar's column from its type, then lays the
+  // Strapi 5.67's database layer builds a scalar's column from its type, then lays the
   // attribute's `column` over it: its type and args are the column's.
   it("gives a decimal's column its digits through Strapi's column settings", () => {
     expect(
