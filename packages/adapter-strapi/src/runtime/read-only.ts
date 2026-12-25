@@ -479,8 +479,11 @@ export const creationOnlyController = (
   const invalidKey = (key: string): Error =>
     new errors.ValidationError(`Invalid key ${key}`, { key, path: key, source: "body" });
 
-  // Strapi's core actions are on the controller's prototype, so it is extended, not copied.
-  return Object.assign(Object.create(controller) as object, {
+  // Strapi's core actions may be on the controller's prototype, so it is extended; but each is the
+  // result's own too, or users-permissions deletes its permissions at the next boot.
+  const extended = Object.create(controller) as Record<string, unknown>;
+  for (const name in controller) extended[name] = (controller as Record<string, unknown>)[name];
+  return Object.assign(extended, {
     async update(ctx: UpdateContext, next?: unknown) {
       const data = ctx.request?.body?.data;
       const [first, ...others] =

@@ -113,13 +113,23 @@ const ACTIONS: Record<string, Record<string, "id" | "documentId" | undefined>> =
   contentmanageruser: { create: undefined, update: "documentId" },
 };
 
+/**
+ * The controller, to put others in place of its actions. Each action is its own: at a boot
+ * users-permissions deletes the permissions of those it finds on no controller, and it does not
+ * look at the prototype, where an action another file added leaves the rest.
+ */
+const extended = (controller: Row): Row => {
+  const result = Object.create(controller) as Row;
+  for (const name in controller) result[name] = controller[name];
+  return result;
+};
+
 const checkedController = (
   users: Accounts,
   controller: Row,
   actions: (typeof ACTIONS)[string],
 ): Row => {
-  // Extended, not copied: an action another file added to it leaves the rest on its prototype.
-  const result = Object.create(controller) as Row;
+  const result = extended(controller);
   for (const [name, key] of Object.entries(actions))
     if (typeof result[name] === "function")
       result[name] = checked(users, result[name] as Action, key);

@@ -175,9 +175,19 @@ export interface LimitsStrapi {
 /** The actions already limited, so that a second call limits only what was not there before. */
 const limitedActions = new WeakSet<object>();
 
-const wrapped = (controller: Controller, wraps: Record<string, (action: Action) => Action>) => {
-  // Extended, not copied: an action another file added to it leaves the rest on its prototype.
+/**
+ * The controller, to put others in place of its actions. Each action is its own: at a boot
+ * users-permissions deletes the permissions of those it finds on no controller, and it does not
+ * look at the prototype, where an action another file added leaves the rest.
+ */
+const extended = (controller: Controller): Controller => {
   const result = Object.create(controller) as Controller;
+  for (const name in controller) result[name] = controller[name];
+  return result;
+};
+
+const wrapped = (controller: Controller, wraps: Record<string, (action: Action) => Action>) => {
+  const result = extended(controller);
   for (const [name, wrap] of Object.entries(wraps)) {
     const action = result[name];
     if (typeof action !== "function" || limitedActions.has(action)) continue;
