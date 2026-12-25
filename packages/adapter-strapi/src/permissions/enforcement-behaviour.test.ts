@@ -864,6 +864,17 @@ describe("tags reach notes: a populate, a filter or a link carries the note's co
     await tags().create(ok);
     expect(ok.status).toBe(201);
   });
+  // Where both types draft, Strapi (5.67) links a row id to the version of its document in the
+  // written entry's own status, so another row than the one named: each must pass.
+  it("refuses a row id whose document has a version the caller may not read", async () => {
+    rowsOf(NOTE).push({ id: 9, documentId: "mine", title: "mine", owner: owner(11) });
+    for (const note of [1, "1", { id: 1 }, { connect: [1] }, { connect: [{ id: 1 }] }]) {
+      const ctx = context(member(), { request: { body: { data: { label: "x", note } } } });
+      await tags().create(ctx);
+      expect(ctx.status, JSON.stringify(note)).toBe(403);
+    }
+    expect(rowsOf(TAG)).toHaveLength(3);
+  });
   it("leaves a tag list alone for a caller no condition narrows", async () => {
     const body = await list(asToken, { populate: "note" });
     expect(field(body, "t1", "note")).toMatchObject({ documentId: "theirs" });

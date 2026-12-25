@@ -4,10 +4,12 @@ import {
   createVerdict,
   currentLinksQuery,
   droppedLinks,
+  documentsQuery,
   holdersQuery,
   holdersVerdict,
   reachState,
   refsVerdict,
+  withDocuments,
   relationChange,
   writePlan,
   writeShape,
@@ -382,6 +384,25 @@ describe("relationRefs and refsVerdict: a write may only link entries the caller
       "forbidden",
     );
     expect(refsVerdict(tables, member, ref, [mine[0]])).toBe("forbidden");
+  });
+});
+
+describe("documentsQuery and withDocuments: a row id stands for every version of its document", () => {
+  it("adds the document of each row id, once, and leaves an id it cannot find", () => {
+    expect(documentsQuery([5, 6])).toEqual({
+      where: { id: { $in: [5, 6] } },
+      select: ["id", "documentId"],
+    });
+    const named = { target: NOTE, documentIds: ["d1"], ids: [1, 5, 6] };
+    const rows = [
+      { id: 1, documentId: "d1" },
+      { id: 5, documentId: "d5" },
+    ];
+    expect(withDocuments(named, rows)).toEqual({
+      target: NOTE,
+      documentIds: ["d1", "d5"],
+      ids: [1, 5, 6],
+    });
   });
 });
 
