@@ -85,8 +85,9 @@ final class CamisFailedQueries
     }
 
     /**
-     * The statement as the query builder writes it, its values bound to placeholders. One that may
-     * hold a literal is withheld but for its first word: no masking reads every dialect's strings.
+     * The statement as the query builder writes it, its values bound to placeholders: a number
+     * written into it shows as one too. One that may hold another literal is withheld but for its
+     * first word: no masking reads every dialect's strings.
      */
     private static function statement(QueryException $error): string
     {
@@ -95,7 +96,7 @@ final class CamisFailedQueries
         // To PostgreSQL and SQLite a name may stand in double quotes; to MySQL what does is a string.
         $rest = in_array($driver, ['mysql', 'mariadb'], true) ? $sql : (string) preg_replace('/"[A-Za-z_][A-Za-z0-9_]*"/', '', $sql);
         if (preg_match('/[\'"$#]|--|\/\*/', $rest) !== 1) {
-            return $sql;
+            return (string) preg_replace('/(?<![\w$])\d[\w.]*/', '?', $sql);
         }
         $verb = preg_match('/^\s*([A-Za-z]+)/', $sql, $word) === 1 ? strtolower($word[1]).' ' : '';
 

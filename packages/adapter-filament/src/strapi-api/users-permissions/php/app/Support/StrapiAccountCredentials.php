@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Models\User;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\Sanctum;
 
 /**
  * An account's credentials are its password and its address. A write that changes either ends every
@@ -49,19 +52,19 @@ final class StrapiAccountCredentials
     {
         // An app scaffolded before the provider that watches does not register it.
         self::watch();
-        DB::transaction(static fn () => $user->forceFill($values)->save());
+        CamisAccountRow::transaction(static fn () => $user->forceFill($values)->save());
     }
 
     /** Locks the account's row until the transaction ends. False when there is none. */
     public static function lock(int|string $id): bool
     {
-        return self::row($id) !== null;
+        return CamisAccountRow::lock($id) !== null;
     }
 
     /** Locks the account's row, and tells whether it still holds the password and address $user was read with. */
     public static function held(User $user): bool
     {
-        $row = self::row($user->getKey());
+        $row = CamisAccountRow::lock($user->getKey());
 
         return $row !== null
             && $row->password === $user->getRawOriginal('password')
@@ -74,19 +77,38 @@ final class StrapiAccountCredentials
      */
     public static function whileHeld(User $user, \Closure $work): mixed
     {
-        return DB::transaction(static fn (): mixed => self::held($user) ? $work() : false);
+        return CamisAccountRow::transaction(static fn (): mixed => self::held($user) ? $work() : false);
     }
 
-    private static function row(int|string $id): ?object
+    /**
+     * Runs $work, a write of $account that $request asks for, holding its row. Refused as a request
+     * with no session when $account is the caller's own and the session the request came with has
+     * ended: whoever ended it (a change of the password) keeps the account.
+     */
+    public static function writing(Request $request, User $account, \Closure $work): mixed
     {
-        $row = DB::table((new User())->getTable())->where('id', $id);
-        // SQLite has no row locks: a transaction that has only read cannot go on to write once
-        // another wrote, so this one takes the database's write lock with its first statement.
-        if (DB::connection()->getDriverName() === 'sqlite') {
-            (clone $row)->update(['id' => $id]);
+        return CamisAccountRow::transaction(static function () use ($request, $account, $work): mixed {
+            self::lock($account->getKey());
+            $caller = $request->user();
+            if ($caller instanceof User && $caller->is($account) && self::ended($caller)) {
+                throw new AuthenticationException();
+            }
+
+            return $work();
+        });
+    }
+
+    /** Whether the session $caller was read with is over, its row held. */
+    private static function ended(User $caller): bool
+    {
+        $token = $caller->currentAccessToken();
+        if (! is_a($token, Sanctum::$personalAccessTokenModel)) {
+            // A session of the web guard: over once the credentials are others.
+            return ! self::held($caller);
         }
 
-        return $row->lockForUpdate()->first(['password', 'email']);
+        // Locked, so MySQL reads the latest rows rather than the transaction's snapshot.
+        return ! $token->newQuery()->whereKey($token->getKey())->lockForUpdate()->exists();
     }
 
     private static function changing(User $user): bool
@@ -104,7 +126,7 @@ final class StrapiAccountCredentials
     /** Ends the account's sessions and takes back its codes, but for one this same save sets. */
     private static function withdraw(User $user): void
     {
-        DB::transaction(static function () use ($user): void {
+        CamisAccountRow::transaction(static function () use ($user): void {
             self::lock($user->getKey());
             $codes = ['reset_password_token'];
             if (self::address($user->getAttribute('email')) !== self::address($user->getRawOriginal('email'))) {

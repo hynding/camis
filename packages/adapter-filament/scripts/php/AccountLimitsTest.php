@@ -66,7 +66,7 @@ class AccountLimitsTest extends TestCase
     }
 
     /** Names MySQL's collation takes for "strasse", or "strasse@example.test", and folding does not. */
-    private const COUNTED_APART = ["str\u{200b}asse", "str\u{ad}asse", "str\u{1}asse", "stra\u{df}e", "strasse\u{200b}@example.test"];
+    private const COUNTED_APART = ["str\u{200b}asse", "str\u{ad}asse", "str\u{1}asse", "strasse\u{200b}@example.test"];
 
     public function test_a_name_counted_apart_from_the_account_it_finds_finds_none(): void
     {
@@ -79,7 +79,7 @@ class AccountLimitsTest extends TestCase
             self::assertNull(CamisAccountLimits::reached($user, $name));
             $this->signIn($name, 'secret1')->assertStatus(400)->assertJsonPath('error.message', 'Invalid identifier or password');
         }
-        foreach (['Strasse', 'STRASSE@example.test', "\u{ff53}trasse", 'strasse  ', "strasse\0"] as $name) {
+        foreach (['Strasse', "stra\u{df}e", 'STRASSE@example.test', "\u{ff53}trasse", 'strasse  ', "strasse\0"] as $name) {
             self::assertSame($user, CamisAccountLimits::reached($user, $name));
         }
         self::assertNull(CamisAccountLimits::reached(null, 'strasse'));

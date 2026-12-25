@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -26,7 +27,15 @@ final class StrapiAccountStamps
     /** The account's stamp, or null for one that has none, whose tokens carry none. */
     public static function current(int $id): ?string
     {
-        $stamp = Schema::hasTable(self::TABLE) ? DB::table(self::TABLE)->where('account', $id)->value('stamp') : null;
+        try {
+            // Every request asks. In a transaction a failed query would end it on PostgreSQL.
+            $stamp = DB::transactionLevel() > 0 && ! Schema::hasTable(self::TABLE) ? null : DB::table(self::TABLE)->where('account', $id)->value('stamp');
+        } catch (QueryException $error) {
+            if (Schema::hasTable(self::TABLE)) {
+                throw $error;
+            }
+            $stamp = null;
+        }
 
         return is_string($stamp) ? $stamp : null;
     }
@@ -34,8 +43,8 @@ final class StrapiAccountStamps
     /** What a new token for $user carries beside its id, or null when its password or address is no longer the one $user was read with. */
     public static function claims(User $user): ?array
     {
-        return DB::transaction(static function () use ($user): ?array {
-            $row = self::lock($user);
+        return CamisAccountRow::transaction(static function () use ($user): ?array {
+            $row = CamisAccountRow::lock($user->getKey());
             if ($row === null || $row->password !== $user->getRawOriginal('password') || $row->email !== $user->getRawOriginal('email')) {
                 return null;
             }
@@ -54,8 +63,8 @@ final class StrapiAccountStamps
     /** Ends every session of the account, here and on Strapi, and takes back the codes mailed to it. */
     public static function renew(User $user): void
     {
-        DB::transaction(static function () use ($user): void {
-            self::lock($user);
+        CamisAccountRow::transaction(static function () use ($user): void {
+            CamisAccountRow::lock($user->getKey());
             DB::table($user->getTable())->where('id', $user->getKey())->update(['reset_password_token' => null, 'confirmation_token' => null]);
             if (Schema::hasTable(self::TABLE)) {
                 DB::table(self::TABLE)->updateOrInsert(['account' => $user->getKey()], ['stamp' => bin2hex(random_bytes(16))]);
@@ -64,18 +73,5 @@ final class StrapiAccountStamps
                 DB::table(self::SESSIONS)->where('user_id', (string) $user->getKey())->where('origin', 'users-permissions')->delete();
             }
         });
-    }
-
-    /** Locks the account's row until the transaction ends. */
-    private static function lock(User $user): ?object
-    {
-        $row = DB::table($user->getTable())->where('id', $user->getKey());
-        // SQLite has no row locks: this takes the database's write lock with the first statement,
-        // where a transaction that began by reading could not write once another had.
-        if (DB::connection()->getDriverName() === 'sqlite') {
-            (clone $row)->update(['id' => $user->getKey()]);
-        }
-
-        return $row->lockForUpdate()->first(['password', 'email']);
     }
 }

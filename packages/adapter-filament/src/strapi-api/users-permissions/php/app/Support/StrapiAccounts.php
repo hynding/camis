@@ -7,7 +7,6 @@ namespace App\Support;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Deleting an account: every row it owns (StrapiOwnedRows, the rows a grant assigned to it), its
@@ -19,7 +18,7 @@ final class StrapiAccounts
 {
     public static function delete(User $user): void
     {
-        DB::transaction(function () use ($user): void {
+        CamisAccountRow::transaction(function () use ($user): void {
             // Held first, so that a sign-in either finds no account or its token goes too.
             StrapiAccountCredentials::lock($user->getKey());
             foreach (StrapiOwnedRows::TYPES as $model => $columns) {

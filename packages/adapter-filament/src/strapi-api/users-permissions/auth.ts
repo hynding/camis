@@ -31,6 +31,7 @@ namespace App\\Http\\Controllers\\Api;
 
 use App\\Http\\Controllers\\Controller;
 use App\\Models\\User;
+use App\\Support\\CamisAccountLimits;
 use App\\Support\\StrapiAccountCredentials;
 use App\\Support\\StrapiError;
 use App\\Support\\StrapiProviders;
@@ -156,6 +157,7 @@ ${
         $user = User::query()->where('provider', 'local')
             ->where(fn ($q) => $q->where('email', mb_strtolower($identifier))->orWhere('username', $identifier))
             ->first();
+        $user = CamisAccountLimits::reached($user, $identifier);
         // One hash check whether or not the name found an account with a password, as Strapi's
         // order of errors already hides which of them failed.
         if (! StrapiUsers::passwordMatches($user, (string) $body['password'])) {
@@ -247,11 +249,7 @@ ${
     {
         $query = $request->query();
         StrapiUsers::validate($query, ['confirmation' => ['string', 'required']]);
-        $user = User::query()->where('confirmation_token', (string) $query['confirmation'])->first()
-            ?? throw StrapiError::validation('Invalid token');
-        if (StrapiAccountCredentials::whileHeld($user, fn (): bool => $user->forceFill(['confirmed' => true, 'confirmation_token' => null])->save()) === false) {
-            throw StrapiError::validation('Invalid token');
-        }
+        StrapiUsers::confirm((string) $query['confirmation'], fn (): bool => true);
         $redirection = StrapiUsers::advanced()['email_confirmation_redirection'] ?? null;
 
         return redirect()->away(is_string($redirection) && $redirection !== '' ? $redirection : '/');

@@ -99,7 +99,7 @@ final class StrapiSessions
      */
     public static function end(User $user): void
     {
-        DB::transaction(static function () use ($user): void {
+        CamisAccountRow::transaction(static function () use ($user): void {
             StrapiAccountCredentials::lock($user->getKey());
             DB::table(self::TABLE)->where('user_id', $user->getKey())->delete();
             Sanctum::$personalAccessTokenModel::query()
@@ -151,7 +151,7 @@ final class StrapiSessions
         $sessionId = bin2hex(random_bytes(16));
         $secret = bin2hex(random_bytes(32));
 
-        return DB::transaction(function () use ($current, $user, $sessionId, $secret): ?array {
+        return CamisAccountRow::transaction(function () use ($current, $user, $sessionId, $secret): ?array {
             // The account's row first, as whatever ends its sessions takes it: the successor is
             // then either ended with them, or finds its parent gone.
             StrapiAccountCredentials::lock($current->user_id);

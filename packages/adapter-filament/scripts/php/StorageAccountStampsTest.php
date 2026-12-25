@@ -39,7 +39,7 @@ class StorageAccountStampsTest extends TestCase
             $table->boolean('confirmed')->nullable();
             $table->boolean('blocked')->nullable();
             foreach (['created_at', 'updated_at', 'published_at'] as $column) {
-                $table->bigInteger($column)->nullable();
+                $table->{DB::connection()->getDriverName() === 'sqlite' ? 'bigInteger' : 'dateTime'}($column)->nullable();
             }
             $table->integer('created_by_id')->nullable();
             $table->integer('updated_by_id')->nullable();

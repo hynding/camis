@@ -1812,8 +1812,8 @@ jobs:
             mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
             pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
           esac
-          cp ../packages/adapter-filament/scripts/php/AccountSessionsTest.php ../packages/adapter-filament/scripts/php/FailedQueryReportsTest.php ../packages/adapter-filament/scripts/php/AccountAddressesTest.php tests/Feature/
-          php artisan test tests/Feature/AccountSessionsTest.php tests/Feature/FailedQueryReportsTest.php tests/Feature/AccountAddressesTest.php
+          cp ../packages/adapter-filament/scripts/php/AccountSessionsTest.php ../packages/adapter-filament/scripts/php/AccountIsolationTest.php ../packages/adapter-filament/scripts/php/FailedQueryReportsTest.php ../packages/adapter-filament/scripts/php/AccountAddressesTest.php tests/Feature/
+          php artisan test tests/Feature/AccountSessionsTest.php tests/Feature/AccountIsolationTest.php tests/Feature/FailedQueryReportsTest.php tests/Feature/AccountAddressesTest.php
       - name: The same races sent to an app of several workers, with either kind of token (${{ matrix.db }})
         run: |
           cd app

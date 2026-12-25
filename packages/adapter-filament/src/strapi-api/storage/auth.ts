@@ -112,6 +112,7 @@ class AuthController extends Controller
         // callback/local controller has. Kept for parity rather than closed with a dummy hash.
         $user = User::query()->where('provider', 'local')->where('email', strtolower($identifier))->first()
             ?? User::query()->where('provider', 'local')->where('username', $identifier)->first();
+        $user = CamisAccountLimits::reached($user, $identifier);
         if ($user === null || ! password_verify($data['password'], (string) $user->password)) {
             throw ValidationException::withMessages(['identifier' => 'Invalid identifier or password']);
         }

@@ -89,7 +89,7 @@ final class UserController extends Controller
             }
         }
         $wire = StrapiUsers::wire($user);
-        StrapiAccounts::delete($user);
+        StrapiAccountCredentials::writing($request, $user, fn () => StrapiAccounts::delete($user));
         $response = response()->json($wire);
 
         return StrapiSessions::cookieMode($request) ? $response->withCookie(StrapiSessions::forget()) : $response;
@@ -145,10 +145,12 @@ final class UserController extends Controller
         if (isset($body['password'])) {
             $changes['password'] = Hash::make((string) $body['password']);
         }
-        StrapiAccountCredentials::save($user, $changes);
-        if ($role !== false) {
-            $user->syncRoles([$role]);
-        }
+        StrapiAccountCredentials::writing($request, $user, function () use ($user, $changes, $role): void {
+            StrapiAccountCredentials::save($user, $changes);
+            if ($role !== false) {
+                $user->syncRoles([$role]);
+            }
+        });
 
         return response()->json(StrapiUsers::wire($user));
     }
@@ -161,7 +163,7 @@ final class UserController extends Controller
             return response()->noContent();
         }
         $wire = StrapiUsers::wire($user);
-        StrapiAccounts::delete($user);
+        StrapiAccountCredentials::writing($request, $user, fn () => StrapiAccounts::delete($user));
 
         return response()->json($wire);
     }

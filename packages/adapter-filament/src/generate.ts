@@ -54,6 +54,7 @@ import { publicHtaccessFile } from "./htaccess";
 import { emitField, isSupportedField, type FieldEmit } from "./fields";
 import { accountAddressesFile } from "./account-addresses";
 import { accountLimitsFile } from "./account-limits";
+import { accountRowFile } from "./account-row";
 import { failedQueriesFile } from "./failed-queries";
 import { emitHookFiles, hasAccountHooks } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
@@ -666,7 +667,9 @@ export const filamentAdapter: GenerateAdapter = {
       ...aiGenFiles,
       publicHtaccessFile(),
       failedQueriesFile(),
-      ...(apiStyle === "strapi" ? [accountAddressesFile(), accountLimitsFile()] : []),
+      ...(apiStyle === "strapi"
+        ? [accountAddressesFile(), accountLimitsFile(), accountRowFile()]
+        : []),
       ...guardsDependentsFiles(doc),
       deployFile(storage, {
         graphql: options.graphql === true && apiStyle === "strapi" && storage !== "strapi",

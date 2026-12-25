@@ -141,6 +141,27 @@ final class StrapiUsers
         return StrapiAccountCredentials::whileHeld($user, fn (): bool => $user->forceFill([$column => $code])->save());
     }
 
+    /**
+     * Confirms the account $code was mailed to, and answers what $then makes of it. Both hold the
+     * account's row as the code was read with it, so a session made here is ended by any change
+     * that comes after, and none is made for one that came before.
+     */
+    public static function confirm(string $code, \Closure $then): mixed
+    {
+        $user = User::query()->where('confirmation_token', $code)->first();
+        $confirmed = $user === null ? false : StrapiAccountCredentials::whileHeld($user, static function () use ($user, $code, $then): mixed {
+            // Another request may have used the code since, which changes no credential.
+            if (! User::query()->whereKey($user->getKey())->where('confirmation_token', $code)->lockForUpdate()->exists()) {
+                return false;
+            }
+            $user->forceFill(['confirmed' => true, 'confirmation_token' => null])->save();
+
+            return $then($user);
+        });
+
+        return $confirmed === false ? throw StrapiError::validation('Invalid token') : $confirmed;
+    }
+
     public static function sendConfirmation(User $user): void
     {
         $token = bin2hex(random_bytes(20));

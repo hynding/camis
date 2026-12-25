@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Models\User;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -24,6 +25,21 @@ final class CamisAccountLimits
         if ($wait !== null) {
             throw new ThrottleRequestsException('Too Many Attempts.', null, ['Retry-After' => $wait, 'X-RateLimit-Limit' => $rate, 'X-RateLimit-Remaining' => 0]);
         }
+    }
+
+    /**
+     * The account a sign-in to $identifier found, or null for one its name is counted apart from: a
+     * collation may take for it a name that folds to another (MySQL ignores control characters and
+     * zero-width ones), and each such name would be fresh turns at the account.
+     */
+    public static function reached(?User $user, string $identifier): ?User
+    {
+        if ($user === null || (int) config('camis.sign_in_per_account_per_hour', 0) <= 0) {
+            return $user;
+        }
+        $names = array_map(fn (mixed $name): string => self::folded((string) $name), [$user->username, $user->email]);
+
+        return in_array(self::folded($identifier), $names, true) ? $user : null;
     }
 
     /** Takes a turn of the requests that check $account's password: null when allowed, else the wait. */

@@ -10,7 +10,7 @@ use App\Support\StrapiError;
 use App\Support\StrapiSessions;
 use App\Support\StrapiUsers;
 use Illuminate\Database\QueryException;
-use Illuminate\Foundation\Testing\DatabaseMigrations;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -23,15 +23,21 @@ use Tests\TestCase;
  */
 class AccountIsolationTest extends TestCase
 {
-    use DatabaseMigrations;
-
     private User $user;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->artisan('migrate:fresh')->assertExitCode(0);
         StrapiUsers::add(['username' => 'ada', 'email' => 'ada@example.test', 'password' => Hash::make('secret1'), 'confirmed' => true]);
         $this->user = User::query()->sole();
+    }
+
+    protected function tearDown(): void
+    {
+        // What was written stays, so whichever test comes next is to migrate again.
+        RefreshDatabaseState::$migrated = false;
+        parent::tearDown();
     }
 
     private static function onPostgres(): bool
@@ -72,10 +78,10 @@ class AccountIsolationTest extends TestCase
             DB::setDefaultConnection($default);
             $this->user->forceFill(['password' => Hash::make('secret2')])->save();
             DB::commit();
-        } catch (QueryException $refused) {
+        } catch (\PDOException $refused) {
             DB::rollBack();
             $changed = false;
-            self::assertSame('40001', (string) $refused->getCode());
+            self::assertStringContainsString('SQLSTATE[40001]', $refused->getMessage());
         } finally {
             DB::setDefaultConnection($default);
             DB::purge('another');
