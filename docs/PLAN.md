@@ -5285,7 +5285,8 @@ them, and an access token is accepted only while its session's row exists.
 - Whatever holds the row to issue a session also writes it (`id = id`) on PostgreSQL. At repeatable
   read a change begun before a sign-in it waited for cannot see that session to delete it; the row
   written makes the database refuse the change instead. camis's own transactions run at read
-  committed, and what a database refuses is answered 400, to try again, on both targets.
+  committed, the document service's edits and removals of a user (the Content Manager's) in one of
+  them, and what a database refuses is answered 400, to try again, on both targets.
 - A write by a filter finds its accounts first and locks them by id. A call on one account changes
   the one the engine's result names, which of several matches need not be the first found: only
   that one's stamp moves, is forgotten, or has hooks run for it.
@@ -5309,8 +5310,8 @@ checked. The User model's `updating` and `updated` events, registered by the gen
 delete every token and session, whichever code saved the model (both, since a save outside a
 transaction can be seen between them); the auth endpoints, the API and the panel do both in one
 transaction. SQLite, which has no row locks, takes the database's write lock with the transaction's
-first statement. A sign-in's rehash of an unchanged password writes only over the hash it read and
-is no change. In the Strapi-storage layout the token is Strapi's own JWT, and the app reads and
+first statement. A sign-in's rehash of an unchanged password writes only over the hash it read, is
+no change, and is left to the next sign-in where another write of the account comes first. In the Strapi-storage layout the token is Strapi's own JWT, and the app reads and
 renews the same stamps.
 
 **Hooks.** `endSessions(strapi, userId)` from `src/accounts/sessions` on Strapi, and

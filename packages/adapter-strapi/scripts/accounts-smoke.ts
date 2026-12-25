@@ -244,8 +244,11 @@ const raceChanges = async (db: Knex): Promise<void> => {
         }),
       ),
     );
-    if ([answers, resets].every((pair) => pair.filter((a) => a.status === 200).length === 1))
-      held += 1;
+    // 401 where it came once the other change had ended the session it was sent with.
+    const one = (pair: Answer[]) =>
+      pair.filter((a) => a.status === 200).length === 1 &&
+      pair.every((a) => [200, 400, 401].includes(a.status));
+    if ([answers, resets].every(one)) held += 1;
     else console.log(JSON.stringify([answers.map((a) => a.status), resets.map((a) => a.status)]));
   }
   check("of two changes proving one password or code, one is made", held === 5, held);
@@ -418,7 +421,14 @@ const connect = (dir: string): Knex => {
           connection: { filename: join(dir, ".tmp", "data.db") },
           useNullAsDefault: true,
         }
-      : { client: "pg", connection: POSTGRES },
+      : {
+          client: "pg",
+          // These statements are the smoke's own: they wait for the app's, whatever the server's default.
+          connection: {
+            connectionString: POSTGRES,
+            options: "-c default_transaction_isolation=read\\ committed",
+          },
+        },
   );
 };
 

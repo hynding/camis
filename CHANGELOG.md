@@ -339,6 +339,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Security
 
+- On Laravel, a sign-in that stores the password it checked again at the configured cost (after an
+  import, or a change of `BCRYPT_ROUNDS`) no longer writes it over one changed meanwhile, which
+  brought the old password back; it is written only where the hash checked is still there (#159).
 - On the Strapi API style a create condition was not enforced at all: any role holding create
   under a condition created whatever entry it sent. The policy's new `store` ability checks it on
   the entry as written, inside the create's transaction (403, nothing kept), on the API, GraphQL,
