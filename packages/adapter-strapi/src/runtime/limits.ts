@@ -245,3 +245,6 @@ export const limitAccounts = (strapi: LimitsStrapi): void => {
     wrapped(user, { destroyMe: takesPassword }),
   );
 };
+
+/** What a change of address counts by (./email-change.ts), in a project that has one. */
+export { counter, keyOf, setting, type Counter };

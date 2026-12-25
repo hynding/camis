@@ -5,10 +5,13 @@ import {
   buildManifest,
   builtinUserGaps,
   createOnlyFieldGaps,
+  emailChangeSettings,
+  emailChangeWithoutRolesGap,
   jsonMaxBytesGaps,
   mediaMimeTypesGaps,
   serverOwnedFieldGaps,
   stableJson,
+  withEmailChange,
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
@@ -37,6 +40,7 @@ import { emitScheduleFiles } from "./hooks/schedules";
 import {
   ACCOUNTS_DEPLOY,
   accountFiles,
+  emailChangeDeploy,
   FAILED_QUERIES_DEPLOY,
   failedQueriesFile,
 } from "./accounts";
@@ -133,7 +137,10 @@ const fieldPlugins = (doc: IrDocument): string[] =>
 
 export const strapiAdapter: GenerateAdapter = {
   target: "strapi",
-  generate: (ir, options): GenerationResult => {
+  generate: (written, options): GenerationResult => {
+    const emailChange = emailChangeSettings(written);
+    // Strapi stamps an account's credentials, so what waits for them holds the stamp.
+    const ir = withEmailChange(written, { stamp: true });
     const doc = normalize(ir.document);
     const inverses = synthesizedInverses(doc);
     const builtinUsers = new Set(
@@ -161,6 +168,7 @@ export const strapiAdapter: GenerateAdapter = {
         cron,
         users: {
           hooked: accountHooks(doc).length > 0,
+          emailChange: emailChange !== undefined,
           attributes: userInverses,
           owned: accountDeletion.owned,
           onDelete: onDeleteUser,
@@ -193,8 +201,9 @@ export const strapiAdapter: GenerateAdapter = {
         accountDeletion.owned,
         onDeleteUser,
         accountHooks(doc).length > 0,
+        emailChange !== undefined,
       ),
-      ...accountFiles(),
+      ...accountFiles(emailChange),
       failedQueriesFile(),
       ...accountHookFiles(doc),
       ...accountDeletion.files,
@@ -244,9 +253,10 @@ export const strapiAdapter: GenerateAdapter = {
       ...perm.files,
       ...emitHookFiles(doc),
       ...emitRouteHookFiles(doc),
-      ...emitEndpointFiles(doc),
+      ...emitEndpointFiles(doc, emailChange !== undefined),
       ...emitEndpointGuardFiles(doc),
       ...emitDeploy([
+        emailChange === undefined ? undefined : emailChangeDeploy(emailChange),
         ACCOUNTS_DEPLOY,
         accountHooksDeploy(doc),
         FAILED_QUERIES_DEPLOY,
@@ -297,6 +307,7 @@ export const strapiAdapter: GenerateAdapter = {
             keptRegistrations,
           ),
           ...accountDeletion.gaps,
+          ...emailChangeWithoutRolesGap(written),
           ACCOUNT_EXISTENCE_GAP,
           SECURITY_HEADERS_GAP,
           CONTENT_API_THROTTLE_GAP,

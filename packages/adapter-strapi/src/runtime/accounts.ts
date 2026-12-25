@@ -623,3 +623,6 @@ export const guardAccounts = (
   guardDocuments(strapi);
   watchUsers(strapi, runHooks);
 };
+
+/** What a change of address asks of them (./email-change.ts), in a project that has one. */
+export { CONFLICTS, holding, inTransaction, refuseEnded };

@@ -1,5 +1,11 @@
 import { endpointOnlyMiddlewares, withMarker, type GeneratedFile } from "@camis/adapter-kernel";
-import type { ContentType, Endpoint, IrDocument } from "@camis/ir-schema";
+import {
+  EMAIL_CHANGE_TYPE,
+  type ContentType,
+  type Endpoint,
+  type IrDocument,
+} from "@camis/ir-schema";
+import { emailChangeController } from "../accounts";
 import { strapiNames } from "@camis/strapi-schema";
 import { hookSlug } from "./names";
 
@@ -90,20 +96,23 @@ const endpointMiddlewareFiles = (doc: IrDocument): GeneratedFile[] =>
  * Per content type with endpoints, their custom routes file, and a seeded controller each; and a
  * seeded file for each middleware only endpoints name.
  */
-export const emitEndpointFiles = (doc: IrDocument): GeneratedFile[] => [
+export const emitEndpointFiles = (
+  doc: IrDocument,
+  /** Whether the document has camis's own change of address, whose handlers are generated. */
+  emailChange = false,
+): GeneratedFile[] => [
   ...endpointMiddlewareFiles(doc),
   ...doc.contentTypes.flatMap((ct) => {
     const endpoints = (doc.endpoints ?? []).filter((e) => e.contentType === ct.name);
     if (endpoints.length === 0) return [];
     return [
       routesFile(ct, endpoints),
-      ...endpoints.map(
-        (e): GeneratedFile => ({
-          path: `src/api/${strapiNames(ct).singularName}/controllers/${hookSlug(e.name)}.ts`,
-          content: controllerStub(e, ct),
-          mode: "seed",
-        }),
-      ),
+      ...endpoints.map((e): GeneratedFile => {
+        const path = `src/api/${strapiNames(ct).singularName}/controllers/${hookSlug(e.name)}.ts`;
+        return emailChange && ct.name === EMAIL_CHANGE_TYPE
+          ? { path, content: emailChangeController(e.name) }
+          : { path, content: controllerStub(e, ct), mode: "seed" };
+      }),
     ];
   }),
 ];

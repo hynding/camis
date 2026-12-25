@@ -112,6 +112,8 @@ export interface Registrations {
   users: {
     /** Whether the project has hooks on its accounts. */
     hooked: boolean;
+    /** Whether they change their address by a mailed link. */
+    emailChange: boolean;
     attributes: Record<string, unknown>;
     owned: Record<string, readonly string[]> | undefined;
     onDelete: { guardsUser: boolean } | undefined;
@@ -150,8 +152,14 @@ const rolesPart = ({ conditions }: NonNullable<Registrations["roles"]>): Part =>
   ],
 });
 
-const usersPart = ({ hooked, attributes, owned, onDelete }: Registrations["users"]): Part => {
-  const accounts = accountRegistration(hooked);
+const usersPart = ({
+  hooked,
+  emailChange,
+  attributes,
+  owned,
+  onDelete,
+}: Registrations["users"]): Part => {
+  const accounts = accountRegistration(hooked, emailChange);
   return {
     imports: [
       ...accounts.imports,
