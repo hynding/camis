@@ -29,7 +29,8 @@ const models = [
       id: { type: "increments" },
       username: { type: "string" },
       email: { type: "string" },
-      password: { type: "string" },
+      // The stand-in for its hash is as long as it.
+      password: { type: "text" },
       resetPasswordToken: { type: "string" },
       confirmationToken: { type: "string" },
       confirmed: { type: "boolean" },
@@ -304,6 +305,36 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
   afterAll(async () => {
     await db.destroy();
     rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("hashes no password over 4096 bytes, though it be the account's", async () => {
+    // Two bytes each: what is hashed is measured, not its letters.
+    const [longest, longer] = ["é".repeat(2048), "é".repeat(2048) + "x"];
+    const ada = await newUser("ada", { password: salted(longest) });
+    const bob = await newUser("bob", { password: salted(longer) });
+    const checked = vi.fn(async () => undefined);
+    onPassword = checked;
+    expect(outcome(await ask(bob, "bob.new@camis.test", longer))).toBe(
+      "400 The provided current password is invalid",
+    );
+    expect(checked).not.toHaveBeenCalled();
+    expect(outcome(await ask(ada, "ada.new@camis.test", longest))).toBe("ok");
+  });
+
+  it("gives the code to no text but the link's, whatever one names", async () => {
+    const [ada, bob] = [await newUser("ada"), await newUser("bob")];
+    const naming = { subject: "s", text: "{{url}} {{site}}" };
+    const mailsOf = { ...settings.mails, taken: naming, asked: naming };
+    const ctx = {
+      state: { user: { id: ada.id } },
+      request: { body: { email: bob.email, password: PASSWORD } },
+      set: () => undefined,
+    };
+    await emailChanges(strapi as unknown as EmailChangeStrapi, {
+      ...settings,
+      mails: mailsOf,
+    }).request(ctx as never);
+    expect(mails.map(({ text }) => text)).toEqual(["{{url}} site.test", "{{url}} site.test"]);
   });
 
   it("changes the address by the code mailed to it, and keeps only the code's hash", async () => {
