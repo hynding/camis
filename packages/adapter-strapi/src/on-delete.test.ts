@@ -320,7 +320,7 @@ const STUBS = `declare module "@strapi/utils" {
 declare const process: { env: Record<string, string | undefined> };
 declare function setTimeout(callback: () => void, ms: number): unknown;
 declare class Buffer { static concat(chunks: Buffer[]): Buffer; static from(value: string, encoding: string): Buffer; readonly length: number; toString(encoding: string): string; }
-declare module "node:crypto" { export function randomBytes(size: number): Buffer; }
+declare module "node:crypto" { export const createHmac: any; export function randomBytes(size: number): Buffer; }
 declare module "node:async_hooks" {
   export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, callback: () => R): R; }
 }
