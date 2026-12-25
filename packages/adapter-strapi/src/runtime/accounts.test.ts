@@ -1,0 +1,608 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Database, Model } from "@strapi/database";
+import { errors } from "@strapi/utils";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  endSessions,
+  guardAccounts,
+  STAMPS_MODEL,
+  type AccountsPlugin,
+  type AccountsStrapi,
+} from "./accounts";
+import { openDatabase, SERVERS } from "./__fixtures__/servers";
+
+// The runtime on Strapi's own query engine (its lifecycles, transactions and row locks), over the
+// databases on-delete.test.ts uses. users-permissions and core's session manager are not installed
+// here: stand-ins make the same calls in the same order as Strapi 5.48's auth controller, user and
+// jwt services and session manager do. scripts/accounts-smoke.ts runs it in a booted Strapi.
+
+const USER = "plugin::users-permissions.user";
+const SESSION = "admin::session";
+
+const models = [
+  {
+    uid: USER,
+    singularName: "user",
+    tableName: "up_users",
+    attributes: {
+      id: { type: "increments" },
+      username: { type: "string" },
+      email: { type: "string" },
+      password: { type: "string" },
+      resetPasswordToken: { type: "string" },
+      confirmationToken: { type: "string" },
+      confirmed: { type: "boolean" },
+    },
+  },
+  {
+    uid: SESSION,
+    singularName: "session",
+    tableName: "strapi_sessions",
+    attributes: {
+      id: { type: "increments" },
+      userId: { type: "string" },
+      sessionId: { type: "string" },
+      childId: { type: "string" },
+      origin: { type: "string" },
+      status: { type: "string" },
+    },
+  },
+  STAMPS_MODEL,
+] as unknown as Model[];
+
+type Row = Record<string, unknown>;
+
+interface Session {
+  jwt: string;
+  refreshToken?: string;
+}
+interface UserService {
+  ensureHashedPasswords(values: Row): Promise<Row>;
+  edit(id: unknown, params?: Row): Promise<unknown>;
+  validatePassword(password: unknown, stored: unknown): Promise<boolean>;
+}
+interface JwtService {
+  issue(payload: Row): unknown;
+  verify(token: string): Promise<Row>;
+}
+interface AuthController {
+  answer(id: unknown): Promise<Session>;
+  callback(body: Row): Promise<Session>;
+  changePassword(body: Row): Promise<Session>;
+  forgotPassword(body: Row): Promise<void>;
+  resetPassword(body: Row): Promise<Session>;
+  emailConfirmation(query: Row): Promise<Session>;
+}
+
+let db: Database;
+let mode: "legacy-support" | "refresh" = "legacy-support";
+
+// A salted form of the password, not a hash: nothing here needs one, only that each is new.
+const salted = (password: unknown): string =>
+  `${randomBytes(4).toString("hex")}:${String(password)}`;
+
+// A token is its payload: signing is not what is tested.
+const encode = (payload: Row): string =>
+  `x.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.x`;
+const decode = (token: string): Row =>
+  JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as Row;
+
+/** Where a test holds a request, by name: it waits there until released. */
+const holds = new Map<string, { reached: () => void; release: Promise<void> }>();
+const pause = async (name: string): Promise<void> => {
+  const hold = holds.get(name);
+  if (hold === undefined) return;
+  holds.delete(name);
+  hold.reached();
+  await hold.release;
+};
+const holdAt = (name: string) => {
+  let reached!: () => void;
+  let release!: () => void;
+  const hold = { reached: new Promise<void>((d) => (reached = d)), release: () => release() };
+  holds.set(name, { reached, release: new Promise<void>((d) => (release = d)) });
+  return hold;
+};
+
+// Core's session manager: its methods on the prototype of what sessionManager(origin) returns.
+class OriginSessionManager {
+  constructor(readonly origin: string) {}
+  async generateRefreshToken(userId: string) {
+    const sessionId = randomBytes(8).toString("hex");
+    await db.query(SESSION).create({
+      data: { userId, sessionId, origin: this.origin, childId: null, status: "active" },
+    });
+    await pause("session created");
+    return { token: encode({ userId, sessionId, type: "refresh" }), sessionId };
+  }
+  async generateAccessToken(refreshToken: string) {
+    const { sessionId, userId } = decode(refreshToken);
+    const session = await db.query(SESSION).findOne({ where: { sessionId } });
+    if (!session || session.status !== "active") return { error: "invalid_refresh_token" };
+    return { token: encode({ userId, sessionId, type: "access" }) };
+  }
+  async rotateRefreshToken(refreshToken: string) {
+    const { sessionId, userId } = decode(refreshToken);
+    const current = await db.query(SESSION).findOne({ where: { sessionId } });
+    if (!current) return { error: "invalid_refresh_token" };
+    await pause("parent read");
+    const childId = randomBytes(8).toString("hex");
+    await db.query(SESSION).create({
+      data: { userId, sessionId: childId, origin: this.origin, childId: null, status: "active" },
+    });
+    await db.query(SESSION).update({ where: { sessionId }, data: { status: "rotated", childId } });
+    return { token: encode({ userId, sessionId: childId, type: "refresh" }) };
+  }
+  validateAccessToken(token: string) {
+    const payload = decode(token);
+    return payload.type === "access"
+      ? { isValid: true, payload }
+      : { isValid: false, payload: null };
+  }
+  async invalidateRefreshToken(userId: string) {
+    await db.query(SESSION).deleteMany({ where: { userId, origin: this.origin } });
+  }
+  async isSessionActive(sessionId: string) {
+    const session = await db.query(SESSION).findOne({ where: { sessionId } });
+    return session !== null && session.origin === this.origin;
+  }
+}
+
+const requests = new AsyncLocalStorage<Row>();
+const registered: { uid: string }[] = [];
+const warnings: string[] = [];
+
+const plugin = {
+  services: {
+    user: (): UserService => ({
+      async ensureHashedPasswords(values) {
+        if (values.password !== undefined) values.password = salted(values.password);
+        return values;
+      },
+      async edit(id, params = {}) {
+        return db
+          .query(USER)
+          .update({ where: { id }, data: await this.ensureHashedPasswords(params) });
+      },
+      validatePassword: async (password, stored) =>
+        String(stored).slice(String(stored).indexOf(":") + 1) === password,
+    }),
+    jwt: (): JwtService => ({
+      issue: (payload) => encode({ ...payload, iat: 1 }),
+      async verify(token) {
+        if (mode === "refresh") {
+          const result = new OriginSessionManager("users-permissions").validateAccessToken(token);
+          if (!result.isValid) throw new Error("Invalid token.");
+          return { id: Number(result.payload!.userId) };
+        }
+        return decode(token);
+      },
+    }),
+  },
+  controllers: {
+    auth: (): AuthController => ({
+      async answer(id) {
+        if (mode === "legacy-support") return { jwt: services.jwt.issue({ id }) as string };
+        const sessions = strapi.sessionManager("users-permissions");
+        const refresh = await sessions.generateRefreshToken(String(id));
+        const access = await sessions.generateAccessToken(refresh.token);
+        if (access.error !== undefined) throw new errors.ApplicationError("Invalid credentials");
+        return { jwt: access.token!, refreshToken: refresh.token };
+      },
+      async callback({ identifier, password }) {
+        await pause("before the user is read");
+        const user = await db.query(USER).findOne({ where: { email: identifier } });
+        if (!user || !(await services.user.validatePassword(password, user.password)))
+          throw new errors.ValidationError("Invalid identifier or password");
+        await pause("password checked");
+        return this.answer(user.id);
+      },
+      async changePassword({ id, currentPassword, password }) {
+        const user = await db.query(USER).findOne({ where: { id } });
+        if (!(await services.user.validatePassword(currentPassword, user!.password)))
+          throw new errors.ValidationError("The provided current password is invalid");
+        await pause("current password checked");
+        await services.user.edit(user!.id, { password });
+        return this.answer(user!.id);
+      },
+      async forgotPassword({ email, code }) {
+        const user = await db.query(USER).findOne({ where: { email } });
+        await pause("recovery read the user");
+        await services.user.edit(user!.id, { resetPasswordToken: code });
+      },
+      async resetPassword({ code, password }) {
+        const user = await db.query(USER).findOne({ where: { resetPasswordToken: code } });
+        if (!user) throw new errors.ValidationError("Incorrect code provided");
+        await pause("code checked");
+        await services.user.edit(user.id, { resetPasswordToken: null, password });
+        return this.answer(user.id);
+      },
+      async emailConfirmation({ confirmation }) {
+        const [user] = await db
+          .query(USER)
+          .findMany({ where: { confirmationToken: confirmation } });
+        if (!user) throw new errors.ValidationError("Invalid token");
+        await services.user.edit(user.id, { confirmed: true, confirmationToken: null });
+        return this.answer(user.id);
+      },
+    }),
+  },
+};
+
+const strapi = {
+  db: {
+    query: (uid: string) => db.query(uid),
+    queryBuilder: (uid: string) => db.queryBuilder(uid),
+    transaction: <T>(work: never): Promise<T> => db.transaction(work) as Promise<T>,
+    inTransaction: () => db.inTransaction(),
+    get lifecycles() {
+      return db.lifecycles;
+    },
+    get dialect() {
+      return db.dialect;
+    },
+  },
+  get: () => ({ add: (model: { uid: string }) => registered.push(model) }),
+  config: { get: () => mode },
+  requestContext: { get: () => requests.getStore() },
+  sessionManager: Object.assign((origin: string) => new OriginSessionManager(origin), {
+    hasOrigin: (origin: string) => origin === "users-permissions",
+  }),
+  log: { warn: (message: string) => warnings.push(message) },
+};
+
+/** The stand-in, as the runtime is given Strapi. */
+const STRAPI = strapi as unknown as AccountsStrapi;
+
+let services: { user: UserService; jwt: JwtService };
+let auth: AuthController;
+
+/** Runs work as a request of its own, as Strapi's request context does. */
+const request = <T>(work: () => Promise<T>): Promise<T> => requests.run({}, work);
+
+const settled = async (work: Promise<unknown>): Promise<unknown> =>
+  work.then(
+    (value) => ({ done: value }),
+    (error: unknown) => ({ failed: error }),
+  );
+
+const after = <T>(work: Promise<T>, ms = 400): Promise<T | "waiting"> =>
+  Promise.race([work, new Promise<"waiting">((d) => setTimeout(() => d("waiting"), ms))]);
+
+const newUser = async (name = "ada"): Promise<{ id: number; email: string }> =>
+  (await db.query(USER).create({
+    data: {
+      username: name,
+      email: `${name}@example.test`,
+      password: salted("old password"),
+      confirmed: true,
+    },
+  })) as never;
+
+const signIn = (user: { email: string }, password = "old password"): Promise<Session> =>
+  request(() => auth.callback({ identifier: user.email, password }));
+
+/** Whether a request with the token is let in, as the strategy's getToken and verify decide. */
+const accepted = (token: string): Promise<boolean> =>
+  request(() =>
+    services.jwt.verify(token).then(
+      () => true,
+      () => false,
+    ),
+  );
+
+const changes: [string, (user: { id: number; email: string }) => Promise<unknown>][] = [
+  [
+    "the owner changes the password",
+    (user) =>
+      request(() =>
+        auth.changePassword({
+          id: user.id,
+          currentPassword: "old password",
+          password: "new password",
+        }),
+      ),
+  ],
+  [
+    "a code resets the password",
+    async (user) => {
+      await request(() => auth.forgotPassword({ email: user.email, code: "a-code" }));
+      return request(() => auth.resetPassword({ code: "a-code", password: "new password" }));
+    },
+  ],
+  [
+    "an administrator sets the password through the user service",
+    (user) => request(() => services.user.edit(user.id, { password: "new password" })),
+  ],
+  [
+    "a transaction writes the password, as the Content Manager's document service does",
+    (user) =>
+      db.transaction(() =>
+        db.query(USER).update({ where: { id: user.id }, data: { password: salted("new") } }),
+      ) as Promise<unknown>,
+  ],
+  [
+    "code writes the password through the query engine",
+    (user) => db.query(USER).update({ where: { id: user.id }, data: { password: salted("new") } }),
+  ],
+  [
+    "code writes the password of many users at once",
+    (user) =>
+      db.query(USER).updateMany({ where: { email: user.email }, data: { password: salted("n") } }),
+  ],
+  [
+    "the address changes",
+    (user) => request(() => services.user.edit(user.id, { email: "other@example.test" })),
+  ],
+  ["code ends the sessions", (user) => endSessions(STRAPI, user.id)],
+];
+
+describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", (server) => {
+  let directory: string;
+
+  beforeAll(async () => {
+    directory = mkdtempSync(join(tmpdir(), "camis-accounts-"));
+    (globalThis as { strapi?: unknown }).strapi = strapi;
+    db = await openDatabase(server, directory, models);
+    const guarded: AccountsPlugin = {
+      services: { ...plugin.services },
+      controllers: { ...plugin.controllers },
+    };
+    guardAccounts(guarded);
+    registered.length = 0;
+    db.lifecycles.subscribe({ models: [USER], afterFindOne: () => pause("user row read") });
+    await guarded.register!({ strapi });
+    db.lifecycles.subscribe({ models: [USER], beforeUpdate: () => pause("row not yet written") });
+    services = {
+      user: guarded.services.user({ strapi }) as UserService,
+      jwt: guarded.services.jwt({ strapi }) as JwtService,
+    };
+    auth = (guarded.controllers.auth as (deps: { strapi: unknown }) => AuthController)({ strapi });
+  });
+
+  afterAll(async () => {
+    await db.destroy();
+    delete (globalThis as { strapi?: unknown }).strapi;
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  beforeEach(async () => {
+    holds.clear();
+    warnings.length = 0;
+    for (const m of models) await db.query(m.uid).deleteMany({});
+  });
+
+  it("registers the stamps' table with Strapi", () => {
+    expect(registered).toEqual([STAMPS_MODEL]);
+  });
+
+  describe.each(["legacy-support", "refresh"] as const)("with jwtManagement %s", (management) => {
+    beforeEach(() => {
+      mode = management;
+    });
+
+    it("takes a token until the account's credentials change", async () => {
+      const { jwt } = await signIn(await newUser());
+      expect(await accepted(jwt)).toBe(true);
+    });
+
+    it.each(changes)("ends every session when %s", async (_, change) => {
+      const user = await newUser();
+      const other = await newUser("grace");
+      const sessions = [await signIn(user), await signIn(user)];
+      const kept = await signIn(other);
+
+      await change(user);
+
+      for (const { jwt } of sessions) expect(await accepted(jwt)).toBe(false);
+      expect(await accepted(kept.jwt)).toBe(true);
+    });
+
+    it("ends them each time, and takes the tokens issued since", async () => {
+      const user = await newUser();
+      const first = await request(() =>
+        auth.changePassword({ id: user.id, currentPassword: "old password", password: "second" }),
+      );
+      expect(await accepted(first.jwt)).toBe(true);
+      const signedIn = await signIn(user, "second");
+      expect(await accepted(signedIn.jwt)).toBe(true);
+      const second = await request(() =>
+        auth.changePassword({ id: user.id, currentPassword: "second", password: "third" }),
+      );
+      expect(await accepted(first.jwt)).toBe(false);
+      expect(await accepted(signedIn.jwt)).toBe(false);
+      expect(await accepted(second.jwt)).toBe(true);
+    });
+
+    it("keeps the sessions on a write that changes neither", async () => {
+      const user = await newUser();
+      const { jwt } = await signIn(user);
+      await request(() => services.user.edit(user.id, { username: "countess" }));
+      await request(() => services.user.edit(user.id, { email: "ADA@example.test" }));
+      expect(await accepted(jwt)).toBe(true);
+    });
+
+    it("gives a sign-in that checked the old password no token that outlives the change", async () => {
+      const user = await newUser();
+      const hold = holdAt("password checked");
+      const signingIn = settled(signIn(user));
+      await hold.reached;
+      await changes[0]![1](user);
+      hold.release();
+      const outcome = (await signingIn) as { done?: { jwt: string }; failed?: Error };
+      if (outcome.done === undefined)
+        expect(outcome.failed!.message).toBe("Invalid identifier or password");
+      else expect(await accepted(outcome.done.jwt)).toBe(false);
+      expect(await signIn(user, "new password").then(({ jwt }) => accepted(jwt))).toBe(true);
+    });
+
+    it("gives none to a sign-in that read the row before the change and the stamp after", async () => {
+      const user = await newUser();
+      const hold = holdAt("user row read");
+      const signingIn = settled(signIn(user));
+      await hold.reached;
+      await changes[2]![1](user);
+      hold.release();
+      const outcome = (await signingIn) as { done?: { jwt: string } };
+      if (outcome.done !== undefined) expect(await accepted(outcome.done.jwt)).toBe(false);
+      expect(await db.query(SESSION).count({})).toBe(0);
+    });
+
+    it("gives none to a sign-in that ran while code outside a transaction wrote the row", async () => {
+      const user = await newUser();
+      const hold = holdAt("row not yet written");
+      const change = changes[4]![1](user);
+      await hold.reached;
+      const { jwt } = await signIn(user);
+      hold.release();
+      await change;
+      expect(await accepted(jwt)).toBe(false);
+      expect(await db.query(SESSION).count({})).toBe(0);
+    });
+
+    it("refuses a second change that proved the password the first one replaced", async () => {
+      const user = await newUser();
+      const hold = holdAt("current password checked");
+      const late = settled(
+        request(() =>
+          auth.changePassword({
+            id: user.id,
+            currentPassword: "old password",
+            password: "the intruder's",
+          }),
+        ),
+      );
+      await hold.reached;
+      await changes[2]![1](user);
+      hold.release();
+      expect(await late).toMatchObject({
+        failed: { message: "The provided current password is invalid" },
+      });
+      expect(await accepted((await signIn(user, "new password")).jwt)).toBe(true);
+    });
+
+    it("takes a reset code once, however many requests carry it at the same time", async () => {
+      const user = await newUser();
+      await request(() => auth.forgotPassword({ email: user.email, code: "a-code" }));
+      const hold = holdAt("code checked");
+      const late = settled(
+        request(() => auth.resetPassword({ code: "a-code", password: "second use" })),
+      );
+      await hold.reached;
+      await request(() => auth.resetPassword({ code: "a-code", password: "first use" }));
+      hold.release();
+      expect(await late).toMatchObject({ failed: { message: "Incorrect code provided" } });
+    });
+
+    it("leaves no reset code for the address an account had", async () => {
+      const user = await newUser();
+      await request(() => auth.forgotPassword({ email: user.email, code: "sent-to-the-old" }));
+      const hold = holdAt("recovery read the user");
+      const late = settled(
+        request(() => auth.forgotPassword({ email: user.email, code: "sent-late" })),
+      );
+      await hold.reached;
+      await request(() => services.user.edit(user.id, { email: "other@example.test" }));
+      hold.release();
+      await late;
+      expect(await db.query(USER).findOne({ where: { id: user.id } })).toMatchObject({
+        email: "other@example.test",
+        resetPasswordToken: null,
+      });
+    });
+
+    it("confirms an address with the mail's code, and signs in from it", async () => {
+      const user = await newUser();
+      await services.user.edit(user.id, { confirmationToken: "a-code" });
+      const { jwt } = await request(() => auth.emailConfirmation({ confirmation: "a-code" }));
+      expect(await accepted(jwt)).toBe(true);
+    });
+
+    it("signs in again after code ended the sessions", async () => {
+      const user = await newUser();
+      await endSessions(STRAPI, user.id);
+      expect(await accepted((await signIn(user)).jwt)).toBe(true);
+    });
+
+    it("forgets a deleted account's stamp", async () => {
+      const user = await newUser();
+      await endSessions(STRAPI, user.id);
+      expect(await db.query(STAMPS_MODEL.uid).count({})).toBe(1);
+      await db.query(USER).delete({ where: { id: user.id } });
+      expect(await db.query(STAMPS_MODEL.uid).count({})).toBe(0);
+    });
+  });
+
+  describe("with refresh tokens", () => {
+    beforeEach(() => {
+      mode = "refresh";
+    });
+
+    it("refuses the refresh tokens of the sessions ended, and their access tokens", async () => {
+      const user = await newUser();
+      const { refreshToken, jwt } = await signIn(user);
+      await endSessions(STRAPI, user.id);
+      expect(
+        await strapi.sessionManager("users-permissions").rotateRefreshToken(refreshToken!),
+      ).toEqual({ error: "invalid_refresh_token" });
+      expect(await accepted(jwt)).toBe(false);
+      expect(await db.query(SESSION).count({})).toBe(0);
+    });
+
+    it("leaves another origin's sessions, an administrator's, alone", async () => {
+      const user = await newUser();
+      const admin = strapi.sessionManager("admin");
+      await admin.generateRefreshToken(String(user.id));
+      await endSessions(STRAPI, user.id);
+      expect(await db.query(SESSION).count({ where: { origin: "admin" } })).toBe(1);
+    });
+
+    it.each([
+      ["a sign-in creates its session", "session created"],
+      ["a refresh token rotates", "parent read"],
+    ])("leaves no session when %s as the password changes", async (_, where) => {
+      const user = await newUser();
+      const { refreshToken } = await signIn(user);
+      const hold = holdAt(where);
+      const racing = settled(
+        where === "parent read"
+          ? strapi.sessionManager("users-permissions").rotateRefreshToken(refreshToken!)
+          : signIn(user),
+      );
+      await hold.reached;
+      const change = changes[2]![1](user);
+      // The change waits for the session's transaction, then deletes what it created.
+      expect(await after(settled(change))).toBe("waiting");
+      hold.release();
+      await racing;
+      await change;
+      expect(await db.query(SESSION).count({})).toBe(0);
+    });
+  });
+
+  describe("with the default tokens", () => {
+    beforeEach(() => {
+      mode = "legacy-support";
+    });
+
+    it("takes a token from before the upgrade, which carries no stamp, until the first change", async () => {
+      const user = await newUser();
+      const earlier = encode({ id: user.id, iat: 1 });
+      expect(await accepted(earlier)).toBe(true);
+      await changes[0]![1](user);
+      expect(await accepted(earlier)).toBe(false);
+    });
+
+    it("warns when code issues a token without reading its account in the request", async () => {
+      const user = await newUser();
+      const jwt = await request(async () => services.jwt.issue({ id: user.id }) as string);
+      expect(await accepted(jwt)).toBe(true);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("read the account");
+    });
+  });
+});
