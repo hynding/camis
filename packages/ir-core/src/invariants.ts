@@ -1,5 +1,5 @@
 import type { Component, ContentType, IrDocument, IrError } from "@camis/ir-schema";
-import { aiPlaceholders, fieldApiName, inverseApiName } from "@camis/ir-schema";
+import { aiPlaceholders, emailChangeType, fieldApiName, inverseApiName } from "@camis/ir-schema";
 import { duplicatePlurals } from "./duplicate-plurals";
 
 const findDuplicates = (names: string[]): string[] => {
@@ -60,6 +60,32 @@ export const SERVER_OWNABLE: ReadonlySet<string> = new Set([
   "blocks",
   "color",
 ]);
+
+/**
+ * The plurals that clash, with those of the type accounts.emailChange adds: the project's own type
+ * is blamed for that one, as its writer never sees the other.
+ */
+const clashingPlurals = ({ contentTypes, accounts }: IrDocument): IrError[] => {
+  if (accounts?.emailChange === undefined) return duplicatePlurals(contentTypes);
+  const project = duplicatePlurals(contentTypes);
+  const known = new Set(project.map((e) => e.location.contentType));
+  const added = emailChangeType("User", false);
+  const taken = contentTypes.filter(
+    (ct) =>
+      !known.has(ct.name) && ct.name !== added.name && duplicatePlurals([added, ct]).length > 0,
+  );
+  return [
+    ...project,
+    ...taken.map(
+      ({ name }): IrError => ({
+        code: "email_change_name_taken",
+        message: `content type "${name}" is named, or has a plural named, as the type "${added.name}" (plural "${added.names!.plural}") that accounts.emailChange adds, so give it another`,
+        location: { contentType: name },
+        path: [],
+      }),
+    ),
+  ];
+};
 
 export const validateInvariants = (doc: IrDocument): IrError[] => {
   const errors: IrError[] = [];
@@ -265,7 +291,7 @@ export const validateInvariants = (doc: IrDocument): IrError[] => {
       path: [],
     });
   }
-  errors.push(...duplicatePlurals(doc.contentTypes));
+  errors.push(...clashingPlurals(doc));
   for (const name of findDuplicates(doc.components.map((c) => c.name))) {
     errors.push({
       code: "duplicate_component_name",

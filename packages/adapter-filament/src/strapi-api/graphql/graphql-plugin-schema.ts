@@ -1,3 +1,4 @@
+import { EMAIL_CHANGE_CONFIRMED, EMAIL_CHANGE_SENT } from "@camis/ir-schema";
 import {
   listArguments,
   PUBLICATION_ARGUMENTS,
@@ -313,11 +314,11 @@ const usersPermissions = (b: DefinitionSink, apis: PluginApis): void => {
 /** camis's own, beside users-permissions': an account's change of address by a mailed link. */
 const emailChange = (b: DefinitionSink, apis: PluginApis): void => {
   b.scalar("DateTime");
-  const sent = payload(b, "EmailChangeSent", [
+  const sent = payload(b, EMAIL_CHANGE_SENT, [
     { name: "email", type: "String!" },
     { name: "expiresAt", type: "DateTime!" },
   ]);
-  const confirmed = payload(b, "EmailChangeConfirmed", [{ name: "email", type: "String!" }]);
+  const confirmed = payload(b, EMAIL_CHANGE_CONFIRMED, [{ name: "email", type: "String!" }]);
   apis.mutations.push(
     {
       name: "requestEmailChange",

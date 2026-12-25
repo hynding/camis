@@ -1,8 +1,15 @@
 import { z } from "zod";
+import type { ContentType } from "./document";
 import type { Endpoint } from "./hooks";
 
 /** The type a change of address is kept as while its link is unopened. */
 export const EMAIL_CHANGE_TYPE = "EmailChange";
+
+const EMAIL_CHANGE_TABLE = "email_changes";
+
+/** What the flow answers with, by name, where a target's API names its answers. */
+export const EMAIL_CHANGE_SENT = "EmailChangeSent";
+export const EMAIL_CHANGE_CONFIRMED = "EmailChangeConfirmed";
 
 const BODY_BYTES = 8192;
 const CODE_BYTES = 4096;
@@ -37,6 +44,40 @@ export const EMAIL_CHANGE_ENDPOINTS: readonly Endpoint[] = [
     accepts: ["application/json"],
   },
 ];
+
+const HASH_LENGTH = 64;
+
+/** That type, owned by the project's users; with the stamp a target gives an account's credentials. */
+export const emailChangeType = (user: string, stamp: boolean): ContentType => {
+  const secret = {
+    type: "string" as const,
+    required: true,
+    private: true,
+    writable: false as const,
+    maxLength: HASH_LENGTH,
+  };
+  return {
+    name: EMAIL_CHANGE_TYPE,
+    kind: "collection",
+    names: { display: "Email change", plural: "EmailChanges", collection: EMAIL_CHANGE_TABLE },
+    description:
+      "An account's change of address, waiting for the link mailed to the new address to be opened. The server alone writes it; its owner reads and cancels it.",
+    fields: [
+      {
+        type: "relation",
+        name: "owner",
+        relationKind: "manyToOne",
+        target: user,
+        required: true,
+      },
+      { type: "email", name: "newEmail", required: true, maxLength: 254, writable: false },
+      { ...secret, name: "tokenHash", unique: true, minLength: HASH_LENGTH },
+      ...(stamp ? [{ ...secret, name: "accountStamp" }] : []),
+      { type: "dateTime", name: "expiresAt", required: true, writable: false },
+    ],
+    options: { timestamps: true, apiActions: ["list", "read", "delete"] },
+  };
+};
 
 export interface MailText {
   subject: string;
@@ -168,8 +209,13 @@ const sameRoute = (a: Endpoint, b: Endpoint): boolean => {
   );
 };
 
+interface Named {
+  name: string;
+  names?: { collection?: string | undefined } | undefined;
+}
 interface Names {
-  contentTypes: readonly { name: string; builtin?: string | undefined }[];
+  contentTypes: readonly (Named & { builtin?: string | undefined })[];
+  components: readonly Named[];
   hooks?: readonly { name: string }[] | undefined;
   policies?: readonly { name: string }[] | undefined;
   middlewares?: readonly { name: string }[] | undefined;
@@ -193,10 +239,21 @@ export const refineEmailChange = (doc: Names, ctx: z.RefinementCtx): void => {
       "accounts.emailChange changes the address of the built-in User, which the document does not have",
       ["accounts", "emailChange"],
     );
+  const ownTypes = [EMAIL_CHANGE_TYPE, EMAIL_CHANGE_SENT, EMAIL_CHANGE_CONFIRMED];
   doc.contentTypes.forEach(({ name }, i) => {
-    if (name === EMAIL_CHANGE_TYPE)
-      taken(`content type "${name}" has the name`, ["contentTypes", i, "name"]);
+    if (ownTypes.includes(name))
+      taken(`content type "${name}" has a name`, ["contentTypes", i, "name"]);
   });
+  for (const list of ["contentTypes", "components"] as const)
+    doc[list].forEach(({ name, names }, i) => {
+      if (names?.collection === EMAIL_CHANGE_TABLE)
+        taken(`"${name}" is kept in the table "${EMAIL_CHANGE_TABLE}"`, [
+          list,
+          i,
+          "names",
+          "collection",
+        ]);
+    });
   const names = new Set(EMAIL_CHANGE_ENDPOINTS.map((e) => e.name));
   for (const list of ["hooks", "policies", "middlewares", "schedules", "endpoints"] as const)
     (doc[list] ?? []).forEach(({ name }, i) => {

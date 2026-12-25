@@ -3,8 +3,8 @@ import {
   EMAIL_CHANGE_ENDPOINTS,
   EMAIL_CHANGE_MAILS,
   EMAIL_CHANGE_TYPE,
+  emailChangeType,
   type CapabilityGap,
-  type ContentType,
   type EmailChangeMailKind,
   type IrDocument,
   type MailText,
@@ -37,39 +37,6 @@ export const emailChangeSettings = ({
       asked: mails.asked ?? EMAIL_CHANGE_MAILS.asked,
       changed: mails.changed ?? EMAIL_CHANGE_MAILS.changed,
     },
-  };
-};
-
-const HASH_LENGTH = 64;
-
-const emailChangeType = (user: string, stamp: boolean): ContentType => {
-  const secret = {
-    type: "string" as const,
-    required: true,
-    private: true,
-    writable: false as const,
-    maxLength: HASH_LENGTH,
-  };
-  return {
-    name: EMAIL_CHANGE_TYPE,
-    kind: "collection",
-    names: { display: "Email change", plural: "EmailChanges", collection: "email_changes" },
-    description:
-      "An account's change of address, waiting for the link mailed to the new address to be opened. The server alone writes it; its owner reads and cancels it.",
-    fields: [
-      {
-        type: "relation",
-        name: "owner",
-        relationKind: "manyToOne",
-        target: user,
-        required: true,
-      },
-      { type: "email", name: "newEmail", required: true, maxLength: 254, writable: false },
-      { ...secret, name: "tokenHash", unique: true, minLength: HASH_LENGTH },
-      ...(stamp ? [{ ...secret, name: "accountStamp" }] : []),
-      { type: "dateTime", name: "expiresAt", required: true, writable: false },
-    ],
-    options: { timestamps: true, apiActions: ["list", "read", "delete"] },
   };
 };
 
