@@ -6,9 +6,10 @@
 # one request both apply; and the member role has no GET /api/users. See
 # scripts/enforcement-smoke.ts. Then boots the on-delete fixture's project and checks that a
 # relation's restrict and cascade hold on the content API, the Content Manager's single and bulk
-# deletes and account deletion, refused with the Filament target's 409 (scripts/on-delete-smoke.ts). Last, a project
-# protecting its own copy of each file camis registers something in, which still holds to its IR,
-# its Content Manager refusing a read-only field and trimming a text (scripts/safeguards-smoke.ts).
+# deletes and account deletion, refused with the Filament target's 409 (scripts/on-delete-smoke.ts).
+# Last, boots a project protecting its own copy of each file camis registers something in, which
+# still holds to its IR, and whose Content Manager refuses a change of a read-only field and trims a
+# text (scripts/safeguards-smoke.ts).
 name: strapi-enforcement-boot
 on:
   workflow_dispatch:
