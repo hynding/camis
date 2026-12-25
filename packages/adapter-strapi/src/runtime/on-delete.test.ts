@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Database, type Model } from "@strapi/database";
+import type { Database, Model } from "@strapi/database";
 import { errors } from "@strapi/utils";
 import {
   BATCH_SIZE,
@@ -15,6 +15,7 @@ import {
   guardedUserService,
   type OnDeleteRules,
 } from "./on-delete";
+import { openDatabase, SERVERS } from "./__fixtures__/servers";
 
 // The runtime runs on Strapi's own query engine, so its link tables, nested relation filters,
 // transactions and row locks are Strapi's: over a throwaway SQLite database, and over PostgreSQL and
@@ -310,97 +311,13 @@ const refused = async (work: Promise<unknown>): Promise<unknown> => {
   throw new Error("the delete was not refused");
 };
 
-type Server = {
-  name: string;
-  client: "sqlite" | "postgres" | "mysql";
-  url: string | undefined;
-  /** The isolation level every transaction runs at, where not the server's default. */
-  isolation?: "READ COMMITTED" | "REPEATABLE READ";
-};
-
-// PostgreSQL defaults to read committed, MySQL to repeatable read: each runs at both.
-const SERVERS: Server[] = [
-  { name: "SQLite", client: "sqlite", url: "" },
-  { name: "PostgreSQL", client: "postgres", url: process.env.CAMIS_TEST_POSTGRES_URL },
-  {
-    name: "PostgreSQL, repeatable read",
-    client: "postgres",
-    url: process.env.CAMIS_TEST_POSTGRES_URL,
-    isolation: "REPEATABLE READ",
-  },
-  { name: "MySQL", client: "mysql", url: process.env.CAMIS_TEST_MYSQL_URL },
-  {
-    name: "MySQL, read committed",
-    client: "mysql",
-    url: process.env.CAMIS_TEST_MYSQL_URL,
-    isolation: "READ COMMITTED",
-  },
-];
-
-/** Each new connection set to the server's isolation level, as a deployment may configure it. */
-const isolated = ({ client, isolation }: Server) =>
-  isolation === undefined
-    ? {}
-    : {
-        afterCreate: (
-          connection: { query(sql: string, done: (error: Error | null) => void): void },
-          done: (error: Error | null, connection: unknown) => void,
-        ): void => {
-          // Not returned: the pool would await mysql2's query, which refuses to be awaited.
-          connection.query(
-            client === "postgres"
-              ? `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${isolation}`
-              : `SET SESSION TRANSACTION ISOLATION LEVEL ${isolation}`,
-            (error) => done(error, connection),
-          );
-        },
-      };
-
-const quiet = () => undefined;
-
-/** A server's URL as the connection Strapi's dialects take: they set options on it. */
-const serverConnection = (url: string) => {
-  const { hostname, port, username, password, pathname } = new URL(url);
-  return {
-    host: hostname,
-    port: Number(port),
-    user: decodeURIComponent(username),
-    password: decodeURIComponent(password),
-    database: pathname.slice(1),
-  };
-};
-
-/** A database over the server, its tables made (or brought up to date) from the models. */
-const open = async (server: Server, directory: string): Promise<Database> => {
-  const { client, url } = server;
-  const database = new Database({
-    connection:
-      client === "sqlite"
-        ? {
-            client,
-            connection: { filename: join(directory, "on-delete.db") },
-            useNullAsDefault: true,
-          }
-        : {
-            client,
-            connection: serverConnection(url!),
-            pool: { min: 0, max: 10, ...isolated(server) },
-          },
-    settings: { runMigrations: false, migrations: { dir: directory } },
-    logger: { info: quiet, warn: quiet, debug: quiet, error: quiet },
-  } as ConstructorParameters<typeof Database>[0]);
-  await database.init({ models });
-  await database.schema.sync();
-  return database;
-};
-
 describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", (server) => {
   let directory: string;
 
   beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), "camis-on-delete-"));
     (globalThis as { strapi?: unknown }).strapi = strapi;
-    db = await open(server, directory);
+    db = await openDatabase(server, directory, models);
     middlewares.length = 0;
     middlewares.push(async (ctx, next) => {
       if (ctx.uid === meeting.uid && ctx.action === "delete" && db.inTransaction()) {

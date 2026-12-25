@@ -74,6 +74,7 @@ const typeErrors = (files: readonly { path: string; content: string }[]): string
       "/project/stubs.d.ts",
       `declare module "@strapi/utils" { export const errors: any; }
 declare module "node:async_hooks" { export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, fn: () => R): R; } }
+declare module "node:crypto" { export const createHmac: any; export const randomBytes: any; }
 declare module "@strapi/strapi" { export namespace Core { type Strapi = any; } }
 declare const Buffer: any;
 declare type Buffer = any;
@@ -205,6 +206,47 @@ describe("a protected copy of a file camis registers something in", () => {
     expect(withInverse).toContain("guardedUserService(strapi, service, onDeleteRules)");
   });
 
+  it("the users-permissions extension of any project: what holds its accounts still does", () => {
+    const module = protects(guardedEndpoints, USERS_EXTENSION).at(MODULE)!;
+    for (const kept of [
+      "hideQueryValues(strapi);",
+      "guardAccounts(strapi);",
+      "guardAddresses(strapi);",
+      "limitAccounts(strapi);",
+    ])
+      expect(module).toContain(kept);
+    // Account deletion is limited too, so it is there first.
+    const owned = protects(ownershipBundle, USERS_EXTENSION).at(MODULE)!;
+    expect(owned.indexOf("keepAccountDeletion(strapi")).toBeLessThan(
+      owned.indexOf("limitAccounts(strapi)"),
+    );
+    expect(owned).not.toContain("runAccountHooks");
+  });
+
+  it("the users-permissions extension: the project's hooks on its accounts still run", () => {
+    const module = protects(
+      {
+        document: {
+          version: 1,
+          contentTypes: [{ name: "User", kind: "collection", builtin: "user", fields: [] }],
+          components: [],
+          hooks: [
+            {
+              name: "TellOwner",
+              trigger: "afterPasswordChange",
+              contentType: "User",
+              input: [{ name: "id", type: "integer" }],
+              output: [],
+            },
+          ],
+        },
+        roles: [],
+      },
+      USERS_EXTENSION,
+    ).at(MODULE)!;
+    expect(module).toContain("guardAccounts(strapi, () => runAccountHooks(strapi, accountHooks));");
+  });
+
   it("the i18n extension: onDelete still applies as a locale is deleted", () => {
     const module = protects(localized, I18N_EXTENSION).at(MODULE)!;
     expect(module).toContain("guardedLocaleService(strapi, service, onDeleteRules)");
@@ -263,6 +305,9 @@ describe("a protected copy of a file nothing can stand in for", () => {
     [onDeleteBundle, "src/on-delete/rules.json", "onDelete"],
     [guardedEndpoints, "src/middlewares/camis_endpoint_guards.ts", "endpoints"],
     [readOnly, MODULE, "holds the project"],
+    [guardedEndpoints, "src/accounts/sessions.ts", "accounts"],
+    [guardedEndpoints, "src/accounts/limits.js", "accounts"],
+    [guardedEndpoints, "src/database/failed-queries.ts", "failed query"],
   ] as const)("is an error naming the file and what it does: %#", (bundle, path, does) => {
     const { errors } = generate(bundle, { protectedPaths: [path] });
     expect(errors).toMatchObject([

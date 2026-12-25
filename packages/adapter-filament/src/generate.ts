@@ -52,7 +52,11 @@ import { trimmedTextFiles } from "./trimmed-text";
 import { deployFile } from "./deploy";
 import { publicHtaccessFile } from "./htaccess";
 import { emitField, isSupportedField, type FieldEmit } from "./fields";
-import { emitHookFiles } from "./hooks/emit";
+import { accountAddressesFile } from "./account-addresses";
+import { accountLimitsFile } from "./account-limits";
+import { accountRowFile } from "./account-row";
+import { failedQueriesFile } from "./failed-queries";
+import { emitHookFiles, hasAccountHooks } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
 import { userFieldsOf } from "./builtin-user";
@@ -662,6 +666,10 @@ export const filamentAdapter: GenerateAdapter = {
       ...perm.files,
       ...aiGenFiles,
       publicHtaccessFile(),
+      failedQueriesFile(),
+      ...(apiStyle === "strapi"
+        ? [accountAddressesFile(), accountLimitsFile(), accountRowFile()]
+        : []),
       ...guardsDependentsFiles(doc),
       deployFile(storage, {
         graphql: options.graphql === true && apiStyle === "strapi" && storage !== "strapi",
@@ -672,6 +680,7 @@ export const filamentAdapter: GenerateAdapter = {
         mcp: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
         cors: apiStyle === "strapi",
         sessions: apiStyle === "strapi" && storage !== "strapi",
+        accountHooks: hasAccountHooks(doc, hooks.observedModels),
         endpoints: endpoints.served,
         upserts:
           apiStyle === "strapi" &&
@@ -683,7 +692,7 @@ export const filamentAdapter: GenerateAdapter = {
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),
-      gaps: { target: "filament", gaps: [...gaps, ...perm.gaps, ...aiGaps] },
+      gaps: { target: "filament", gaps: [...gaps, ...hooks.gaps, ...perm.gaps, ...aiGaps] },
       ...(notices.length > 0 ? { notices } : {}),
     };
   },

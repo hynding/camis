@@ -36,6 +36,8 @@ export type IrErrorCode =
   | "unknown_hook_content_type"
   | "duplicate_hook"
   | "unknown_hook_field"
+  | "password_hook_not_user"
+  | "hook_field_secret"
   | "cross_origin_not_public"
   | "duplicate_endpoint_middleware"
   | "endpoint_middleware_name_taken"

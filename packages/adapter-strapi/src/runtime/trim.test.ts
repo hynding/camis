@@ -139,6 +139,8 @@ describe("a trimmed text in a content API body", () => {
     await api.create({ request: {} });
     expect(written[1]).toBeUndefined();
     await expect(api.find({})).resolves.toBe("found");
+    // Its own, or users-permissions deletes the action's permissions at the next boot.
+    expect(Object.keys(api).sort()).toEqual(["create", "find"]);
   });
 });
 

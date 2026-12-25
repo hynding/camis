@@ -131,10 +131,42 @@ final class StrapiUsers
         ]);
     }
 
+    /**
+     * Stores a code to mail to the address $user was read with, unless the account has changed its
+     * address or password since: a code is good only for the account it was asked for.
+     */
+    public static function keepCode(User $user, string $column, string $code): bool
+    {
+        return StrapiAccountCredentials::whileHeld($user, fn (): bool => $user->forceFill([$column => $code])->save());
+    }
+
+    /**
+     * Confirms the account $code was mailed to, and answers what $then makes of it. Both hold the
+     * account's row as the code was read with it, so a session made here is ended by any change
+     * that comes after, and none is made for one that came before.
+     */
+    public static function confirm(string $code, \Closure $then): mixed
+    {
+        $user = User::query()->where('confirmation_token', $code)->first();
+        $confirmed = $user === null ? false : StrapiAccountCredentials::whileHeld($user, static function () use ($user, $code, $then): mixed {
+            // Another request may have used the code since, which changes no credential.
+            if (! User::query()->whereKey($user->getKey())->where('confirmation_token', $code)->lockForUpdate()->exists()) {
+                return false;
+            }
+            $user->forceFill(['confirmed' => true, 'confirmation_token' => null])->save();
+
+            return $then($user);
+        });
+
+        return $confirmed === false ? throw StrapiError::validation('Invalid token') : $confirmed;
+    }
+
     public static function sendConfirmation(User $user): void
     {
         $token = bin2hex(random_bytes(20));
-        $user->forceFill(['confirmation_token' => $token])->save();
+        if (! self::keepCode($user, 'confirmation_token', $token)) {
+            return;
+        }
         self::send($user->email, self::emails()['email_confirmation'] ?? [], [
             'URL' => url('/api/auth/email-confirmation'),
             'SERVER_URL' => url('/'),
@@ -145,7 +177,7 @@ final class StrapiUsers
 
     /**
      * Strapi's yup validation of a request body, with its messages: each rule is a field's list of
-     * checks (required, email, nonEmpty, maxPassword, or same:<field>).
+     * checks (required, email, address, nonEmpty, maxPassword, or same:<field>).
      *
      * @param array<string, list<string>> $rules
      */
@@ -227,6 +259,8 @@ final class StrapiUsers
                 str_starts_with($check, 'max:') => is_string($value) && mb_strlen($value) > (int) substr($check, 4),
                 $check === 'required' => ! $present,
                 $check === 'email' => $present && filter_var($value, FILTER_VALIDATE_EMAIL) === false,
+                // One to give an account: stricter than 'email', which an account's own may be.
+                $check === 'address' => $present && CamisAccountAddresses::stored($value) === null,
                 $check === 'nonEmpty' => array_key_exists($field, $body) && (! is_scalar($value) || (string) $value === ''),
                 $check === 'maxPassword' => is_string($value) && strlen($value) > 72,
                 str_starts_with($check, 'same:') => $present && $value !== ($body[substr($check, 5)] ?? null),
@@ -239,7 +273,7 @@ final class StrapiUsers
                     $check === 'updatePassword' => 'Password must be at least 1 character',
                     str_starts_with($check, 'max:') => "{$field} must be at most ".substr($check, 4).' characters',
                     $check === 'required' => "{$field} is a required field",
-                    $check === 'email' => "{$field} must be a valid email",
+                    $check === 'email', $check === 'address' => "{$field} must be a valid email",
                     $check === 'nonEmpty' => "{$field} must be at least 1 characters",
                     $check === 'maxPassword' => 'Password must be less than 73 bytes',
                     default => 'Passwords do not match',

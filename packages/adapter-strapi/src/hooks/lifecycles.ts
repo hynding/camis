@@ -4,7 +4,7 @@ import { hookSlug } from "./names";
 
 const lower = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
 
-type Lifecycle = Exclude<HookTrigger, "onPublish">;
+type Lifecycle = Exclude<HookTrigger, "onPublish" | "afterPasswordChange">;
 
 // Each Strapi lifecycle, in the order a record meets them, with what its event carries: the data
 // about to be written, the row written, or (before a delete) only the filter that finds it.

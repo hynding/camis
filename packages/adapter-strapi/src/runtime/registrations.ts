@@ -141,13 +141,14 @@ export const keepUserAttributes = (
 
 /** DELETE /api/users/me, as the generated users-permissions extension registers it. */
 export const keepAccountDeletion = (strapi: StrapiInstance, destroyMe: unknown): void => {
-  strapi
-    .get("controllers")
-    .extend(USER, (controller) =>
-      controller.destroyMe === undefined
-        ? Object.assign(Object.create(controller) as object, { destroyMe })
-        : controller,
-    );
+  strapi.get("controllers").extend(USER, (controller) => {
+    if (controller.destroyMe !== undefined) return controller;
+    // Extended, with each action its own: at a boot users-permissions deletes the permissions of
+    // one it finds on no controller, and it does not look at the prototype.
+    const extended = Object.create(controller) as Record<string, unknown>;
+    for (const name in controller) extended[name] = controller[name];
+    return Object.assign(extended, { destroyMe });
+  });
   const { routes } = strapi.plugin("users-permissions").routes["content-api"]!;
   const served = routes.some((route) => route.method === "DELETE" && route.path === "/users/me");
   // Ahead of DELETE /users/:id, which would otherwise take "me" for an id.

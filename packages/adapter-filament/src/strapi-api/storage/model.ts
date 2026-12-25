@@ -251,8 +251,24 @@ ${methodsSection}}
  * `App\Models\User` on Strapi's `up_users` — the builtin the users-permissions plugin owns.
  * No `StrapiComponentAttributes`: Strapi's own user/role tables never carry component fields.
  */
-export const emitStorageUserModel = (): string =>
-  runtimePhp(new URL("./php/app/Models/User.php", import.meta.url));
+const OBSERVED: readonly [from: string, to: string][] = [
+  [
+    "use App\\Support\\StrapiAccountStamps;\n",
+    "use App\\Observers\\CamisUserObserver;\nuse App\\Support\\StrapiAccountStamps;\nuse Illuminate\\Database\\Eloquent\\Attributes\\ObservedBy;\n",
+  ],
+  ["class User extends", "#[ObservedBy(CamisUserObserver::class)]\nclass User extends"],
+];
+
+/** `observed`: the project has hooks on its accounts, which its model then declares. */
+export const emitStorageUserModel = (observed = false): string => {
+  const php = runtimePhp(new URL("./php/app/Models/User.php", import.meta.url));
+  if (!observed) return php;
+  return OBSERVED.reduce((patched, [from, to]) => {
+    if (patched.split(from).length !== 2)
+      throw new Error(`User.php must contain "${from.trim()}" exactly once`);
+    return patched.replace(from, to);
+  }, php);
+};
 
 /** `App\Models\UpRole` on Strapi's `up_roles` — the users-permissions plugin's role table. */
 export const emitStorageUpRoleModel = (): string =>

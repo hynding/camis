@@ -558,6 +558,20 @@
     "body": 2
   },
   {
+    "name": "login after another address",
+    "status": 200,
+    "body": {
+      "jwt": "<jwt>",
+      "user": {
+        "blocked": false,
+        "confirmed": true,
+        "email": "robert@example.test",
+        "provider": "local",
+        "username": "robert"
+      }
+    }
+  },
+  {
     "name": "login blocked",
     "status": 400,
     "error": {

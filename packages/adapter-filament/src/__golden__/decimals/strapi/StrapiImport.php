@@ -723,11 +723,15 @@ final class StrapiImport
             'updated_at' => self::value($data['updatedAt'] ?? null, 'dateTime', $dateFormat),
         ];
         $table = (new User())->getTable();
-        $id = DB::table($table)->where('email', $email)->value('id');
-        if ($id === null) {
+        $account = User::query()->where('email', $email)->first();
+        $id = $account?->getKey();
+        if ($account === null) {
             $id = DB::table($table)->insertGetId($values);
         } else {
             DB::table($table)->where('id', $id)->update($values);
+            if ($values['password'] !== $account->getRawOriginal('password')) {
+                StrapiSessions::end($account);
+            }
         }
         $this->rows['plugin::users-permissions.user'][$ref] = (int) $id;
     }

@@ -79,18 +79,39 @@ const droppedGap = (
   };
 };
 
+/** A field the target keeps private of its users proves an account: no hook is handed one. */
+const secretGaps = (
+  doc: IrDocument,
+  user: ContentType,
+  target: string,
+  native: NativeUserFields,
+): CapabilityGap[] =>
+  (doc.hooks ?? [])
+    .filter((hook) => hook.contentType === user.name)
+    .flatMap((hook) =>
+      [...new Set([...hook.input, ...hook.output].map(({ name }) => name))]
+        .filter((name) => Object.hasOwn(native, name) && native[name]!.states?.private === true)
+        .map((name) => ({
+          feature: "accountHookSecret",
+          location: { contentType: user.name, field: name },
+          severity: "error" as const,
+          message: `hook "${hook.name}" names "${name}", which ${target} keeps private: what proves an account is handed to no hook`,
+        })),
+    );
+
 /**
  * One gap per field of the builtin user that the users a target brings itself do not hold, and one
  * per field they hold without every rule the IR states on it. A relation another type reads back
- * is an `error`: that type would be generated with an inverse of nothing.
+ * is an `error`: that type would be generated with an inverse of nothing. So is a hook that names
+ * a field they keep private.
  */
 export const builtinUserGaps = (
   doc: IrDocument,
   target: string,
   native: NativeUserFields,
 ): CapabilityGap[] =>
-  usersOf(doc).flatMap((user) =>
-    user.fields.flatMap((field): CapabilityGap[] => {
+  usersOf(doc).flatMap((user) => [
+    ...user.fields.flatMap((field): CapabilityGap[] => {
       const held = nativeOf(field, native);
       if (held === undefined) return [droppedGap(user, field, target, native)];
       const rules = unapplied(field, held);
@@ -105,7 +126,8 @@ export const builtinUserGaps = (
             },
           ];
     }),
-  );
+    ...secretGaps(doc, user, target, native),
+  ]);
 
 /** The document with only the fields of the builtin user a target's own users hold. */
 export const withKeptUserFields = (doc: IrDocument, native: NativeUserFields): IrDocument => ({

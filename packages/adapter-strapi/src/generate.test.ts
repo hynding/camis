@@ -296,11 +296,10 @@ describe("strapiAdapter.generate — components + inverses", () => {
     expect(task.attributes.assignee.inversedBy).toBe("tasks");
   });
 
-  it("emits no plugin extension when nothing inverts onto the builtin user", () => {
+  it("adds no attribute to the builtin user when nothing inverts onto it", () => {
     const r = strapiAdapter.generate({ document: doc, roles: [] }, { projectName: "blog" });
-    expect(r.files.map((f) => f.path)).not.toContain(
-      "src/extensions/users-permissions/strapi-server.ts",
-    );
+    const ext = r.files.find((f) => f.path === "src/extensions/users-permissions/strapi-server.ts");
+    expect(ext!.content).not.toContain("schema.attributes,");
   });
 
   it("adds the synthesized inverse attribute to the target type schema", () => {

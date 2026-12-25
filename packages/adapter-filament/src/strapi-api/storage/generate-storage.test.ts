@@ -84,6 +84,7 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
       "app/Support/StrapiComponents.php",
       "app/Support/StrapiComponentAttributes.php",
       "app/Http/Middleware/StrapiJwtGuard.php",
+      "app/Support/StrapiAccountStamps.php",
       "app/Http/Middleware/StrapiErrors.php",
       "app/Models/User.php",
       "app/Models/UpRole.php",

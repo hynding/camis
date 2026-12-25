@@ -29,6 +29,9 @@ namespace App\\Http\\Controllers\\Api;
 use App\\Http\\Controllers\\Controller;
 use App\\Models\\UpRole;
 use App\\Models\\User;
+use App\\Support\\CamisAccountAddresses;
+use App\\Support\\CamisAccountLimits;
+use App\\Support\\StrapiAccountStamps;
 use App\\Support\\StrapiRows;
 use Firebase\\JWT\\JWT;
 use Illuminate\\Http\\JsonResponse;
@@ -51,7 +54,11 @@ class AuthController extends Controller
     {
         $data = $request->validate([
             'username' => ['required', 'string', 'min:3'],
-            'email' => ['required', 'email'],
+            'email' => ['required', function (string $attribute, mixed $value, \\Closure $fail): void {
+                if (CamisAccountAddresses::stored($value) === null) {
+                    $fail(CamisAccountAddresses::MESSAGE);
+                }
+            }],
             'password' => ['required', 'string', 'min:6'],
         ]);
         $username = $data['username'];
@@ -100,10 +107,12 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
         $identifier = $data['identifier'];
+        CamisAccountLimits::refuseSignIn($identifier);
         // password_verify runs only for a user that exists — the same timing oracle Strapi's own
         // callback/local controller has. Kept for parity rather than closed with a dummy hash.
         $user = User::query()->where('provider', 'local')->where('email', strtolower($identifier))->first()
             ?? User::query()->where('provider', 'local')->where('username', $identifier)->first();
+        $user = CamisAccountLimits::reached($user, $identifier);
         if ($user === null || ! password_verify($data['password'], (string) $user->password)) {
             throw ValidationException::withMessages(['identifier' => 'Invalid identifier or password']);
         }
@@ -135,11 +144,14 @@ class AuthController extends Controller
         if (strlen($secret) < 32) {
             throw new \\RuntimeException('camis.jwt_secret must be set (>= 32 bytes) — see DEPLOY.md');
         }
+        // Refused as a wrong password is, once the account no longer has the one just checked.
+        $claims = StrapiAccountStamps::claims($user)
+            ?? throw ValidationException::withMessages(['identifier' => 'Invalid identifier or password']);
         $now = time();
 
         return [
             'jwt' => JWT::encode(
-                ['id' => $user->id, 'iat' => $now, 'exp' => $now + 30 * 86400],
+                ['id' => $user->id, 'iat' => $now, 'exp' => $now + 30 * 86400] + $claims,
                 $secret,
                 'HS256',
             ),

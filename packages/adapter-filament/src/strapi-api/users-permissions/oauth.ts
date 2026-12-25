@@ -139,7 +139,11 @@ final class StrapiProviders
         }
         $users = User::query()->where('email', $email)->get();
         $advanced = StrapiUsers::advanced();
-        $user = $users->firstWhere('provider', $provider);
+        // Compared here as well: a collation, or lowercasing, may read another's address in it.
+        $user = $users->first(fn (User $found): bool => $found->provider === $provider && CamisAccountAddresses::same((string) $profile['email'], $found->email));
+        if ($user === null && CamisAccountAddresses::stored($profile['email']) === null) {
+            throw new \RuntimeException(CamisAccountAddresses::MESSAGE);
+        }
         if ($user === null && ! (bool) ($advanced['allow_register'] ?? false)) {
             throw new \RuntimeException('Register action is actually not available.');
         }

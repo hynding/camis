@@ -4,15 +4,8 @@
 
 const STRAPI_VERSION = "5.48.0";
 
-/**
- * `plugins` names the Strapi plugins the project's fields need beyond users-permissions; `utils`,
- * whether its own code imports @strapi/utils (the on-delete runtime's HttpError).
- */
-export const packageJson = (
-  projectName: string,
-  plugins: readonly string[] = [],
-  utils = false,
-): string =>
+/** `plugins` names the Strapi plugins the project's fields need beyond users-permissions. */
+export const packageJson = (projectName: string, plugins: readonly string[] = []): string =>
   JSON.stringify(
     {
       name: projectName,
@@ -29,7 +22,8 @@ export const packageJson = (
         ...Object.fromEntries(plugins.map((p) => [`@strapi/plugin-${p}`, STRAPI_VERSION])),
         "@strapi/plugin-users-permissions": STRAPI_VERSION,
         "@strapi/strapi": STRAPI_VERSION,
-        ...(utils ? { "@strapi/utils": STRAPI_VERSION } : {}),
+        // The errors the project's own runtime answers with (accounts, a relation's onDelete).
+        "@strapi/utils": STRAPI_VERSION,
         "better-sqlite3": "^12.10.0",
         react: "^18.0.0",
         "react-dom": "^18.0.0",
@@ -112,13 +106,57 @@ export const ADMIN_TS = `export default ({ env }) => ({
 `;
 
 /**
- * The upload plugin's security (plugin::upload's, which Strapi checks each upload's MIME type
- * against) from the CAMIS_UPLOAD_* variables the Filament target reads too: a comma-separated list
- * of types or patterns (image/*). Unset leaves the list out, as Strapi's default; set but empty
- * allows no type at all.
+ * From the CAMIS_* variables the Filament target reads too. The upload plugin's security, which
+ * Strapi checks each upload's MIME type against: a comma-separated list of types or patterns
+ * (image/*); unset leaves the list out, as Strapi's default; set but empty allows no type at all.
+ * And users-permissions' tokens and sessions: a variable unset, empty or no number leaves the
+ * setting to Strapi's default.
  */
 export const PLUGINS_TS = `const types = (value) =>
   value === undefined ? undefined : value.split(',').map((type) => type.trim()).filter((type) => type !== '');
+
+// The settings that are set: Strapi merges its defaults into what is left out.
+const present = (settings) =>
+  Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+
+const text = (value) => (value === undefined || value === '' ? undefined : value);
+const number = (value) =>
+  /^\\d+$/.test(String(value ?? '').trim()) ? Number(value) : undefined;
+const positive = (value) => (number(value) > 0 ? number(value) : undefined);
+const flag = (value) => (text(value) === undefined ? undefined : /^(true|1)$/i.test(value));
+
+const jwtManagement = (value) => {
+  const mode = text(value);
+  if (mode !== undefined && mode !== 'legacy-support' && mode !== 'refresh')
+    throw new Error("CAMIS_JWT_MANAGEMENT must be 'legacy-support' or 'refresh'");
+  return mode;
+};
+
+// jsonwebtoken reads a number as seconds and has no number for no expiry: 0 is a century.
+const CENTURY = 3153600000;
+
+const accounts = (env) => {
+  const lifespan = number(env('CAMIS_JWT_LIFESPAN'));
+  const cookie = present({
+    name: text(env('CAMIS_SESSIONS_COOKIE_NAME')),
+    secure: flag(env('CAMIS_SESSIONS_COOKIE_SECURE')),
+    sameSite: text(env('CAMIS_SESSIONS_COOKIE_SAME_SITE')),
+    path: text(env('CAMIS_SESSIONS_COOKIE_PATH')),
+    domain: text(env('CAMIS_SESSIONS_COOKIE_DOMAIN')),
+  });
+  const sessions = present({
+    accessTokenLifespan: positive(env('CAMIS_ACCESS_TOKEN_LIFESPAN')),
+    maxRefreshTokenLifespan: positive(env('CAMIS_MAX_REFRESH_TOKEN_LIFESPAN')),
+    idleRefreshTokenLifespan: positive(env('CAMIS_IDLE_REFRESH_TOKEN_LIFESPAN')),
+    httpOnly: flag(env('CAMIS_SESSIONS_HTTP_ONLY')),
+    cookie: Object.keys(cookie).length > 0 ? cookie : undefined,
+  });
+  return present({
+    jwtManagement: jwtManagement(env('CAMIS_JWT_MANAGEMENT')),
+    jwt: lifespan === undefined ? undefined : { expiresIn: lifespan === 0 ? CENTURY : lifespan },
+    sessions: Object.keys(sessions).length > 0 ? sessions : undefined,
+  });
+};
 
 export default ({ env }) => {
   const allowedTypes = types(env('CAMIS_UPLOAD_ALLOWED_TYPES'));
@@ -132,6 +170,7 @@ export default ({ env }) => {
         },
       },
     },
+    'users-permissions': { config: accounts(env) },
   };
 };
 `;

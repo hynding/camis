@@ -6,6 +6,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Models\User;
+use App\Support\StrapiAccountStamps;
 use Closure;
 use DomainException;
 use Firebase\JWT\ExpiredException;
@@ -20,7 +21,7 @@ use UnexpectedValueException;
 
 /**
  * Authenticates a request with the JWT Strapi's users-permissions plugin issues: HS256 over
- * `{ id, iat, exp }`, signed with the same JWT_SECRET the Strapi instance uses, so a token minted
+ * `{ id, iat, exp }`, with the account's stamp once it has one (StrapiAccountStamps), signed with the same JWT_SECRET the Strapi instance uses, so a token minted
  * by either app is accepted by both.
  *
  * Every failure — no header, a token that will not decode, an unknown user, a blocked one — raises
@@ -65,6 +66,10 @@ class StrapiJwtGuard
         $user = is_int($id) || (is_string($id) && ctype_digit($id)) ? User::find((int) $id) : null;
 
         if (! $user instanceof User || (bool) $user->blocked) {
+            throw new AuthenticationException();
+        }
+        // Read after the user, so a change between the two refuses the token rather than taking it.
+        if (($payload->stamp ?? null) !== StrapiAccountStamps::current((int) $user->id)) {
             throw new AuthenticationException();
         }
 

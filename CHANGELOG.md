@@ -9,6 +9,21 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Added
 
+- Ending an account's sessions from a project's own code, on both targets (#159):
+  `endSessions(strapi, userId)` from `src/accounts/sessions`, and
+  `\App\Support\StrapiSessions::end($user)`.
+- IR hook trigger `afterPasswordChange`, on the built-in User only, whoever sets the password (#159).
+  It is given the fields it names, `id` among them, never the password or its hash (`hook_field_secret`)
+  nor another field its target keeps private (`accountHookSecret`, an error),
+  and runs in the write's transaction: one that throws undoes the change.
+- The Strapi target reads users-permissions' session settings from the `CAMIS_*` variables the
+  Laravel app reads (`CAMIS_JWT_MANAGEMENT`, `CAMIS_JWT_LIFESPAN`, `CAMIS_ACCESS_TOKEN_LIFESPAN`,
+  `CAMIS_MAX_REFRESH_TOKEN_LIFESPAN`, `CAMIS_IDLE_REFRESH_TOKEN_LIFESPAN`, `CAMIS_SESSIONS_*`), each
+  Strapi's default when unset (#159).
+- Limits an hour per account, whatever address the caller has, each off unless set (#159):
+  `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR` (sign-ins to one name) and
+  `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR` (changes of password and account deletions) on both
+  targets, and `CAMIS_ACCOUNT_MAIL_PER_HOUR`, which the Laravel app had, on Strapi too.
 - IR `writable: false` on a content type's own scalar field: the server alone writes it. Strapi
   gets a non-writable attribute; the Strapi API style refuses it in a body with 400
   `Invalid key <field>`; the Laravel API style leaves it out of the input; the admin form shows it
@@ -132,6 +147,36 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Changed
 
+- A change of an account's password, or of its address, ends every session and token the account
+  has, whoever makes it (its owner, a reset, an administrator's edit, the project's code), on both
+  targets, and no sign-in, refresh or second change that began before it outlives it (#159). The
+  request that made the change is answered with a new session; codes mailed before it are taken
+  back, and a request whose session has ended meanwhile neither edits nor deletes its own account.
+  Strapi's default token is stateless: a random stamp per account, in the table
+  `camis_account_stamps`, is carried by its tokens and renewed by a change, so an upgrade signs
+  nobody out. With `CAMIS_JWT_MANAGEMENT=refresh` an access token is refused as soon as its session
+  has ended, a logout included, rather than when it expires. A write past the query engine or the
+  model's events (SQL, `saveQuietly()`, a data transfer) ends nothing: DEPLOY.md says which.
+  **Upgrading:** clients must keep the token a password change answers with. Every Strapi project
+  now has `src/accounts/`, `src/database/failed-queries.ts`, a users-permissions extension and a
+  `DEPLOY.md`; where a project's protected folder holds that extension, camis registers what it does
+  in `src/api/camis-safeguards/index.ts` (#156), so nothing need be copied into it. A token from
+  before a password change made before the upgrade stays valid until the account's next change:
+  `endSessions` ends it. Laravel needs `CamisAuthServiceProvider` in
+  `bootstrap/providers.php`, as before.
+- A failed query's error keeps none of its values: the log, an error tracker and, on Strapi, the
+  answers of users-permissions' controllers have the statement with its placeholders and the
+  driver's code (#159). A statement that may hold a value of its own is withheld but for its first
+  word, and a number written into one shows as `?`. A job's row in Laravel's `failed_jobs` keeps them.
+- An account is given only an address that every mailer sends as it stands and every database
+  compares alike, at registration, through `/api/users`, in the admin and by a sign-in provider, on
+  both targets, and on Strapi in every write through the document service (#159): printable ASCII, at most 254 characters, no quoted local part, address literal
+  or single-label domain, an international domain in its `xn--` form; anything else answers 400
+  "email must be a valid email". An account that already has another keeps it and signs in. A
+  provider's sign-in no longer finds an account whose address only looks like the provider's (a
+  Kelvin sign for a k, or, on MySQL, an é for an e).
+- A project's hooks on the built-in User run, on both targets (#159): Strapi emitted them for a
+  content type no project has. A hook on publishing an account is reported (`hook`).
 - **What a protected file replaced is no longer dropped on the Strapi target (#156).** A protected
   copy of `src/index.ts`, `config/middlewares.ts`, `config/server.ts` or the users-permissions or
   i18n extension replaced the generated file whole, and with it the roles' seeding, the endpoints'
@@ -292,8 +337,27 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   project's migration has it; on an existing PostgreSQL database change the three columns by hand
   (`ALTER TABLE files ALTER COLUMN formats TYPE jsonb USING formats::jsonb`, and the others).
 
+### Fixed
+
+- **A Strapi restart no longer deletes permissions of users-permissions' roles (#159).** This
+  concerns projects built from master since #161 (`16e0fa16`) only; 0.2.0 and master before it are
+  not affected. There each start of Strapi deleted one role's permission, so in time every role's, of
+  each action it no longer found on a controller camis extends:
+  - of a type with a trimmed text, `find`, `findOne` and `delete`; of one with a create-only field
+    and no trimmed text, `create` too;
+  - of users-permissions' `user`, where a protected copy of its extension left account deletion to
+    camis, every action but `destroyMe`: `me`, `find`, `findOne`, `count`, `create`, `update` and
+    `destroy`.
+
+  **Upgrading:** run `camis upgrade` and `camis build`, build Strapi and restart it. What the IR
+  grants is seeded again at that start. What Strapi gives by default (`user.me`) or an administrator
+  ticked is not: tick it again under Settings, Users & Permissions plugin, Roles.
+
 ### Security
 
+- On Laravel, a sign-in that stores the password it checked again at the configured cost (after an
+  import, or a change of `BCRYPT_ROUNDS`) no longer writes it over one changed meanwhile, which
+  brought the old password back; it is written only where the hash checked is still there (#159).
 - On the Strapi API style a create condition was not enforced at all: any role holding create
   under a condition created whatever entry it sent. The policy's new `store` ability checks it on
   the entry as written, inside the create's transaction (403, nothing kept), on the API, GraphQL,

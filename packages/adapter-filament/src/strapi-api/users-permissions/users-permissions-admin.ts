@@ -49,6 +49,7 @@ use App\\Filament\\Resources\\Users\\Pages\\EditUser;
 use App\\Filament\\Resources\\Users\\Pages\\ListUsers;
 use App\\Filament\\StrapiNavigation;
 use App\\Models\\User;
+use App\\Support\\CamisAccountAddresses;
 use BackedEnum;
 use Filament\\Forms\\Components\\Select;
 use Filament\\Forms\\Components\\TextInput;
@@ -71,7 +72,13 @@ ${navigationProperties(navigation)}
     {
         return $schema->components([
             TextInput::make('username')->required()->unique(ignoreRecord: true),
-            TextInput::make('email')->email()->required()->unique(ignoreRecord: true),
+            TextInput::make('email')->email()->required()->unique(ignoreRecord: true)
+                ->rule(fn (?User $record): \\Closure => function (string $attribute, mixed $value, \\Closure $fail) use ($record): void {
+                    // The address an account already has stays, whatever it is.
+                    if (! CamisAccountAddresses::accepts($value, $record?->email)) {
+                        $fail(CamisAccountAddresses::MESSAGE);
+                    }
+                }),
             TextInput::make('password')->password()->revealable()
                 ->required(fn (string $operation): bool => $operation === 'create')
                 ->dehydrated(fn (?string $state): bool => filled($state))
@@ -165,7 +172,7 @@ ${
         if (isset($data['email'])) {
             $data['email'] = mb_strtolower((string) $data['email']);
         }
-        $record->forceFill(array_intersect_key($data, array_flip(${ACCOUNT_KEYS})))->save();
+        \\App\\Support\\StrapiAccountCredentials::save($record, array_intersect_key($data, array_flip(${ACCOUNT_KEYS})));
 
         return $record;
     }`,

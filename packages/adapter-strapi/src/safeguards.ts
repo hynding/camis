@@ -15,7 +15,12 @@ import {
   type IrDocument,
 } from "@camis/ir-schema";
 import { componentUid, strapiNames } from "@camis/strapi-schema";
-import { I18N_EXTENSION_PATH, USERS_PERMISSIONS_EXTENSION_PATH } from "./extensions";
+import {
+  accountRegistration,
+  I18N_EXTENSION_PATH,
+  USERS_PERMISSIONS_EXTENSION_PATH,
+} from "./extensions";
+import { FAILED_QUERIES_PATH } from "./accounts";
 import type { EndpointGuardMiddlewares } from "./hooks/endpoint-guards";
 
 /** An API module of no content type: Strapi runs its register whatever else a project replaces. */
@@ -103,8 +108,10 @@ export interface Registrations {
   endpointGuards: EndpointGuardMiddlewares;
   /** config/server.ts: whether it names scheduled tasks. */
   cron: boolean;
-  /** The users-permissions extension: inverses on the user, account deletion and onDelete. */
+  /** The users-permissions extension: every project's accounts, and what the IR adds to them. */
   users: {
+    /** Whether the project has hooks on its accounts. */
+    hooked: boolean;
     attributes: Record<string, unknown>;
     owned: Record<string, readonly string[]> | undefined;
     onDelete: { guardsUser: boolean } | undefined;
@@ -143,37 +150,41 @@ const rolesPart = ({ conditions }: NonNullable<Registrations["roles"]>): Part =>
   ],
 });
 
-const usersPart = ({ attributes, owned, onDelete }: Registrations["users"]): Part => ({
-  imports: [
-    ...(owned === undefined
-      ? []
-      : [`import { accountDeletion } from "../../permissions/account-deletion";`]),
-  ],
-  keeps: [
-    ...(Object.keys(attributes).length === 0 ? [] : ["keepUserAttributes"]),
-    ...(owned === undefined ? [] : ["keepAccountDeletion"]),
-  ],
-  register: [
-    "// src/extensions/users-permissions: what relations, account deletion and onDelete add to it.",
-    ...(Object.keys(attributes).length === 0
-      ? []
-      : [`keepUserAttributes(strapi, ${literal(attributes)});`]),
-    ...(owned === undefined
-      ? []
-      : [`keepAccountDeletion(strapi, accountDeletion(${literal(owned)}));`]),
-    ...(onDelete === undefined ? [] : ["guardDeletes(strapi, onDeleteRules);"]),
-    ...(onDelete?.guardsUser === true
-      ? [
-          `strapi.get("services").extend("plugin::users-permissions.user", (service: any) =>`,
-          `  guardedUserService(strapi, service, onDeleteRules),`,
-          `);`,
-        ]
-      : []),
-  ],
-});
-
-const hasUsersPart = ({ attributes, owned, onDelete }: Registrations["users"]): boolean =>
-  Object.keys(attributes).length > 0 || owned !== undefined || onDelete !== undefined;
+const usersPart = ({ hooked, attributes, owned, onDelete }: Registrations["users"]): Part => {
+  const accounts = accountRegistration(hooked);
+  return {
+    imports: [
+      ...accounts.imports,
+      ...(owned === undefined
+        ? []
+        : [`import { accountDeletion } from "../../permissions/account-deletion";`]),
+    ],
+    keeps: [
+      ...(Object.keys(attributes).length === 0 ? [] : ["keepUserAttributes"]),
+      ...(owned === undefined ? [] : ["keepAccountDeletion"]),
+    ],
+    register: [
+      "// src/extensions/users-permissions: what holds its accounts, and what relations, account",
+      "// deletion and onDelete add to it.",
+      ...(Object.keys(attributes).length === 0
+        ? []
+        : [`keepUserAttributes(strapi, ${literal(attributes)});`]),
+      ...(owned === undefined
+        ? []
+        : [`keepAccountDeletion(strapi, accountDeletion(${literal(owned)}));`]),
+      ...(onDelete === undefined ? [] : ["guardDeletes(strapi, onDeleteRules);"]),
+      ...(onDelete?.guardsUser === true
+        ? [
+            `strapi.get("services").extend("plugin::users-permissions.user", (service: any) =>`,
+            `  guardedUserService(strapi, service, onDeleteRules),`,
+            `);`,
+          ]
+        : []),
+      ...accounts.register,
+      ...accounts.limits,
+    ],
+  };
+};
 
 const moduleSource = (parts: readonly Part[]): string => {
   const keeps = parts.flatMap((part) => part.keeps ?? []).sort();
@@ -204,12 +215,6 @@ const rewiredBootstrap = (index: string): string =>
   // The same bootstrap, one folder down.
   index.replaceAll(`from "./permissions/`, `from "./`);
 
-export interface SafeguardsPlan {
-  files: GeneratedFile[];
-  /** Whether the project's own code imports @strapi/utils. */
-  utils: boolean;
-}
-
 /**
  * The module holding a project to what its other files cannot: the Content Manager to read-only
  * fields, and, for each file of the protected folder that replaces one camis registers something
@@ -220,7 +225,7 @@ export const safeguardsPlan = (
   registrations: Registrations,
   protectedPaths: readonly string[],
   keptRegistrations: readonly string[],
-): SafeguardsPlan => {
+): GeneratedFile[] => {
   const kept = new Set(keptRegistrations);
   const dropped = new Set(protectedPaths.filter((path) => !kept.has(path)).map(replaced));
   const drops = (path: string): boolean => dropped.has(stem(path));
@@ -230,7 +235,7 @@ export const safeguardsPlan = (
   const trims = types.length > 0;
   const roles = drops("src/index.ts") ? registrations.roles : undefined;
   const { cors, guards } = registrations.endpointGuards;
-  const users = drops(USERS_PERMISSIONS_EXTENSION_PATH) && hasUsersPart(registrations.users);
+  const users = drops(USERS_PERMISSIONS_EXTENSION_PATH);
   const locales = drops(I18N_EXTENSION_PATH) && registrations.localeDeletion;
   const onDeleteNames = [
     ...(users && registrations.users.onDelete !== undefined ? ["guardDeletes"] : []),
@@ -315,26 +320,23 @@ export const safeguardsPlan = (
           },
         ]),
   ];
-  if (parts.length === 0) return { files: [], utils: false };
-  return {
-    files: [
-      { path: SAFEGUARDS_MODULE_PATH, content: moduleSource(parts) },
-      ...(readOnly ? [{ path: READ_ONLY_PATH, content: runtime("read-only.ts") }] : []),
-      ...(trims
-        ? [
-            { path: TRIM_PATH, content: runtime("trim.ts") },
-            { path: TRIMMED_TEXT_PATH, content: trimmedTextSource() },
-          ]
-        : []),
-      ...(parts.some((part) => (part.keeps ?? []).length > 0)
-        ? [{ path: REGISTRATIONS_PATH, content: runtime("registrations.ts") }]
-        : []),
-      ...(roles === undefined
-        ? []
-        : [{ path: BOOTSTRAP_PATH, content: rewiredBootstrap(roles.content) }]),
-    ],
-    utils: readOnly,
-  };
+  if (parts.length === 0) return [];
+  return [
+    { path: SAFEGUARDS_MODULE_PATH, content: moduleSource(parts) },
+    ...(readOnly ? [{ path: READ_ONLY_PATH, content: runtime("read-only.ts") }] : []),
+    ...(trims
+      ? [
+          { path: TRIM_PATH, content: runtime("trim.ts") },
+          { path: TRIMMED_TEXT_PATH, content: trimmedTextSource() },
+        ]
+      : []),
+    ...(parts.some((part) => (part.keeps ?? []).length > 0)
+      ? [{ path: REGISTRATIONS_PATH, content: runtime("registrations.ts") }]
+      : []),
+    ...(roles === undefined
+      ? []
+      : [{ path: BOOTSTRAP_PATH, content: rewiredBootstrap(roles.content) }]),
+  ];
 };
 
 /** Warns of a file the project says it keeps the registrations of, but does not protect. */
@@ -366,6 +368,8 @@ export const enforcingFiles = (
     if (path === SAFEGUARDS_MODULE_PATH || path.startsWith("src/safeguards/"))
       return "holds the project to what its other files may drop";
     if (path.startsWith("src/on-delete/")) return "applies the relations' onDelete";
+    if (path.startsWith("src/accounts/")) return "holds the project's accounts to camis's rules";
+    if (path === FAILED_QUERIES_PATH) return "keeps a failed query's values out of its error";
     if (path.startsWith("src/permissions/")) return "holds and enforces the roles' grants";
     if (path === "src/extensions/upload/strapi-server.ts")
       return "enforces the roles' grants on uploads";

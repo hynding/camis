@@ -244,6 +244,7 @@ import {
 } from "./users-permissions/users-permissions-admin";
 import {
   emitSettingsMigration,
+  emitStrapiAccountCredentials,
   emitStrapiActiveUser,
   emitStrapiEncryptCookies,
   emitStrapiRateLimits,
@@ -743,6 +744,10 @@ const usersPermissionsFiles = (
   { path: USERS_PERMISSIONS_MIGRATION_PATH, content: emitUsersPermissionsMigration() },
   { path: SETTINGS_MIGRATION_PATH, content: emitSettingsMigration() },
   { path: "app/Support/StrapiSessions.php", content: emitStrapiSessions() },
+  {
+    path: "app/Support/StrapiAccountCredentials.php",
+    content: emitStrapiAccountCredentials(),
+  },
   { path: "app/Http/Controllers/Api/SessionController.php", content: emitSessionController() },
   { path: "app/Http/Controllers/Api/RoleController.php", content: emitRoleController() },
   { path: STRAPI_SERVICES_PATH, content: emitStrapiServices(secured, guests) },

@@ -119,6 +119,51 @@ describe("a rule of the builtin user's field", () => {
   });
 });
 
+describe("a hook on the builtin user", () => {
+  const native: NativeUserFields = {
+    username: { types: ["string"] },
+    recoveryCode: { types: ["string"], states: { private: true } },
+  };
+  const fields: ContentType["fields"] = [
+    { type: "string", name: "username" },
+    { type: "string", name: "recoveryCode", private: true },
+  ];
+  const hooked = (names: string[], contentType = "Member") =>
+    builtinUserGaps(
+      {
+        ...withUser(fields),
+        hooks: [
+          {
+            name: "TellOwner",
+            trigger: "afterUpdate",
+            contentType,
+            input: names.map((name) => ({ name, type: "string" })),
+            output: [],
+          },
+        ],
+      },
+      "a target",
+      native,
+    );
+
+  it("is refused a field the target keeps private, which proves the account", () => {
+    expect(hooked(["username", "recoveryCode"])).toEqual([
+      {
+        feature: "accountHookSecret",
+        location: { contentType: "Member", field: "recoveryCode" },
+        severity: "error",
+        message:
+          'hook "TellOwner" names "recoveryCode", which a target keeps private: what proves an account is handed to no hook',
+      },
+    ]);
+  });
+
+  it("is given the others, and one of another type its own fields", () => {
+    expect(hooked(["username"])).toEqual([]);
+    expect(hooked(["recoveryCode"], "Team")).toEqual([]);
+  });
+});
+
 describe("withKeptUserFields", () => {
   it("leaves out of the builtin user what the target drops, and nothing else", () => {
     const doc = withUser([

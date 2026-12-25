@@ -41,7 +41,7 @@ describe("DEPLOY.md of a project seeding admin roles", () => {
     expect(prose).toContain("each role of the IR as an admin role");
   });
 
-  it("is not written for a project with no roles and no guarded endpoint", () => {
-    expect(deploy(false)).toBeUndefined();
+  it("has no such section for a project with no roles", () => {
+    expect(deploy(false)).not.toContain("## Admin roles");
   });
 });

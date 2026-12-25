@@ -1,6 +1,100 @@
 <!-- @camis:generated — do not edit -->
 # Deploying this camis-generated Strapi project
 
+## Accounts and their sessions
+
+A change of an account's password or address ends every session it has, whoever makes it: the
+account's owner, a reset, an administrator in the Content Manager or the API, the project's own
+code. No sign-in or token refresh that began before the change outlives it, whatever isolation
+level the database defaults to, and the request that made the change answers with a new session. A
+request whose session has ended meanwhile neither edits nor deletes its own account: it answers
+401. Two changes of one account at the same moment, or a sign-in beside one, may be answered 400
+"The account was changed at the same time: try again". `src/accounts/sessions.ts` does this,
+registered by the users-permissions extension, and by `src/api/camis-safeguards` where a protected
+copy of the project's replaces that.
+
+Code of the project's (a hook, a controller) ends an account's sessions with:
+
+```ts
+import { endSessions } from "../accounts/sessions";
+await endSessions(strapi, user.id);
+```
+
+- With the default tokens each account whose credentials have changed has a random stamp in the
+  table `camis_account_stamps`, which its tokens carry. An account that has none takes tokens
+  without one, so upgrading signs nobody out, and an emptied table refuses every token carrying one:
+  do not empty it, and restore it with the users.
+- A password changed before the project had these files ended nothing, and still has not: a token
+  issued before that change is accepted until it expires or the account's next change. Where one
+  may have leaked, call `endSessions` for the account once after upgrading.
+- With `CAMIS_JWT_MANAGEMENT=refresh` an access token is refused as soon as its session has ended,
+  rather than when it expires.
+- Code issuing a token itself (`strapi.plugin("users-permissions").service("jwt").issue({ id })`)
+  must have read the account in the same request, with `strapi.db.query(...).findOne` or
+  `strapi.documents(...)`; otherwise the token carries no stamp, Strapi logs a warning, and it is
+  refused if the account's credentials ever changed.
+- Where PostgreSQL's default isolation level is repeatable read, an update of a user by code of the
+  project's own through the query engine may be refused with 40001 beside a sign-in to the account:
+  nothing is written, and it may be sent again.
+- A write that Strapi's query engine does not see (SQL, `strapi.db.connection`) ends nothing, nor
+  does one of the project's own through the query engine while a data transfer to or from this
+  server is open, when Strapi runs no lifecycles for the whole process; the auth endpoints and
+  `PUT /api/users/:id` do not depend on them. While one is open, a sign-in to an account that has a
+  stamp gets a token that is refused.
+
+The session settings are the variables the Laravel app reads; unset, each is Strapi's default:
+
+- `CAMIS_JWT_MANAGEMENT` (`jwtManagement`): `legacy-support`, one lasting token, or `refresh`.
+- `CAMIS_JWT_LIFESPAN` (`jwt.expiresIn`): seconds a lasting token goes on; `0` for a century.
+- `CAMIS_ACCESS_TOKEN_LIFESPAN`, `CAMIS_MAX_REFRESH_TOKEN_LIFESPAN` and
+  `CAMIS_IDLE_REFRESH_TOKEN_LIFESPAN` (`sessions`), in seconds.
+- `CAMIS_SESSIONS_HTTP_ONLY` (`sessions.httpOnly`): the refresh token in a cookie.
+- `CAMIS_SESSIONS_COOKIE_NAME`, `CAMIS_SESSIONS_COOKIE_SECURE`,
+  `CAMIS_SESSIONS_COOKIE_SAME_SITE`, `CAMIS_SESSIONS_COOKIE_PATH` and
+  `CAMIS_SESSIONS_COOKIE_DOMAIN` (`sessions.cookie`).
+
+The Laravel app's cookie is stricter where these are unset (Secure, SameSite=Strict, `/api/auth`);
+Strapi's is `lax` on `/`, and Secure in production.
+
+An account is given only an address that every mailer sends as it stands and every database
+compares alike, at registration, through `/api/users`, in the Content Manager and by a sign-in
+provider: printable ASCII, no quoted local part or address literal, and an international domain in
+its `xn--` form. An account that already has another keeps it and signs in.
+`src/accounts/addresses.ts` checks it there and in every write through the document service (the
+admin's MCP server, the project's own `strapi.documents`). A project that writes an address with
+`strapi.db.query` checks it itself, with that file's `storedAddress()`.
+
+users-permissions limits what one caller address asks. A caller with many has as many turns at one
+account, so these variables bound them per account, over an hour, whoever asks. Each is off unless
+set, and a refusal answers 429 with `Retry-After`:
+
+- `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR`: sign-ins to one name (an account's address and its
+  username are two), counted alike whether an account has it. Whoever knows a name can use its
+  turns up, which keeps the account's owner from signing in with it meanwhile: set it well above
+  what a person needs (30, say). Case, width, accents and spaces around a name make no other name
+  of it; one a database still takes for the account's (MySQL ignores control characters) finds no
+  account.
+- `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR`: changes of password and account deletions together, so a
+  copied token cannot be used to guess the password.
+- `CAMIS_ACCOUNT_MAIL_PER_HOUR`: mails of one kind (a reset, a confirmation) to one address. One
+  over the bound is skipped, and answered as one sent.
+
+`src/accounts/limits.ts` counts in the server's memory, so each instance has counts of its own,
+and a restart begins them afresh. It keeps a digest of each name, of at most 100,000 names a limit;
+past that those asked least go first, so pushing one account's count out takes about 100,000
+requests for every turn it had taken.
+
+## Failed queries in the log
+
+knex writes a failed query's values into its error, and PostgreSQL and MySQL quote the one they
+refused: an address or a password's hash in Strapi's log. `src/database/failed-queries.ts`, which
+the users-permissions extension registers, takes them out of the error itself, so no log, error
+tracker or answer has them: what is left is the statement with its placeholders (or its first word,
+where it may hold a value of its own; a number written into it shows as `?`) and the driver's code.
+The error of a query read as a stream (knex's `.stream()`, which Strapi does not use) keeps what
+the driver wrote: do not log one as it is. To see the values, repeat the query in
+development with knex's `debug`.
+
 ## Admin roles
 
 On every boot, `src/index.ts` seeds each role of the IR as an admin role (Strapi's admin keeps a

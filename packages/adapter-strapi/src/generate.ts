@@ -18,6 +18,12 @@ import type { CapabilityGap, Component, ContentType, IrDocument } from "@camis/i
 import { aiFieldContentTypes, aiLifecycleFile, aiProviderFile, hasAiField } from "./ai";
 import { apiFactoryFiles } from "./api-files";
 import { i18nExtensionFile, usersPermissionsExtensionFile } from "./extensions";
+import {
+  accountHookFiles,
+  accountHookGaps,
+  accountHooks,
+  accountHooksDeploy,
+} from "./hooks/account-hooks";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles, routerConfig } from "./hooks/route-hooks";
 import { emitEndpointFiles } from "./hooks/endpoints";
@@ -28,6 +34,12 @@ import {
   endpointGuardMiddlewares,
 } from "./hooks/endpoint-guards";
 import { emitScheduleFiles } from "./hooks/schedules";
+import {
+  ACCOUNTS_DEPLOY,
+  accountFiles,
+  FAILED_QUERIES_DEPLOY,
+  failedQueriesFile,
+} from "./accounts";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
 import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique-index";
@@ -147,7 +159,12 @@ export const strapiAdapter: GenerateAdapter = {
         roles: perm.index,
         endpointGuards,
         cron,
-        users: { attributes: userInverses, owned: accountDeletion.owned, onDelete: onDeleteUser },
+        users: {
+          hooked: accountHooks(doc).length > 0,
+          attributes: userInverses,
+          owned: accountDeletion.owned,
+          onDelete: onDeleteUser,
+        },
         localeDeletion: guardsLocaleDeletion(doc),
       },
       protectedPaths,
@@ -158,7 +175,6 @@ export const strapiAdapter: GenerateAdapter = {
         cron,
         plugins: fieldPlugins(doc),
         endpointGuards,
-        utils: onDelete || safeguards.utils,
       }),
       ...doc.contentTypes
         .filter((ct) => ct.builtin === undefined)
@@ -172,13 +188,19 @@ export const strapiAdapter: GenerateAdapter = {
           ),
         ),
       ...doc.components.map((c) => componentFile(c, builtinUsers, uids)),
-      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined || onDelete
-        ? [usersPermissionsExtensionFile(userInverses, accountDeletion.owned, onDeleteUser)]
-        : []),
+      usersPermissionsExtensionFile(
+        userInverses,
+        accountDeletion.owned,
+        onDeleteUser,
+        accountHooks(doc).length > 0,
+      ),
+      ...accountFiles(),
+      failedQueriesFile(),
+      ...accountHookFiles(doc),
       ...accountDeletion.files,
       ...onDeleteFiles(doc),
       ...(guardsLocaleDeletion(doc) ? [i18nExtensionFile()] : []),
-      ...safeguards.files,
+      ...safeguards,
     ];
     const controllerPaths = new Map<string, string>(
       doc.contentTypes
@@ -225,6 +247,9 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitEndpointFiles(doc),
       ...emitEndpointGuardFiles(doc),
       ...emitDeploy([
+        ACCOUNTS_DEPLOY,
+        accountHooksDeploy(doc),
+        FAILED_QUERIES_DEPLOY,
         endpointGuardsDeploy(doc),
         ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
         onDeleteDeploy(doc),
@@ -243,6 +268,7 @@ export const strapiAdapter: GenerateAdapter = {
         target: "strapi",
         gaps: [
           ...strapiReservedNameGaps(doc),
+          ...accountHookGaps(doc),
           ...strapiDecimalGaps(doc),
           ...strapiStringLengthGaps(doc),
           ...softDeleteGaps(doc),

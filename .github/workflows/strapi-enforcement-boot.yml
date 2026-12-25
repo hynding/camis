@@ -7,9 +7,12 @@
 # scripts/enforcement-smoke.ts. Then boots the on-delete fixture's project and checks that a
 # relation's restrict and cascade hold on the content API, the Content Manager's single and bulk
 # deletes and account deletion, refused with the Filament target's 409 (scripts/on-delete-smoke.ts).
-# Last, boots a project protecting its own copy of each file camis registers something in, which
+# Then boots a project protecting its own copy of each file camis registers something in, which
 # still holds to its IR, and whose Content Manager refuses a change of a read-only field and trims a
 # text (scripts/safeguards-smoke.ts).
+# Last, a project with either kind of token: a change of an account's password or address, by
+# whoever makes it, ends every session, and no sign-in, refresh or second change sent around it
+# outlives it (scripts/accounts-smoke.ts).
 name: strapi-enforcement-boot
 on:
   workflow_dispatch:
@@ -25,7 +28,7 @@ jobs:
   enforcement:
     runs-on: ubuntu-latest
     # Each smoke's npm install of Strapi plus a boot takes a few minutes; a hung boot stops here.
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # Actions are pinned by tag, as in the other camis workflows.
       - uses: actions/checkout@v4
@@ -42,3 +45,5 @@ jobs:
         run: pnpm --filter @camis/adapter-strapi on-delete-smoke
       - name: What a protected file or the Content Manager would drop (issues #156 and #160)
         run: pnpm --filter @camis/adapter-strapi safeguards-smoke
+      - name: A credential change ends every session, whatever races it (issue #159)
+        run: pnpm --filter @camis/adapter-strapi accounts-smoke

@@ -129,7 +129,10 @@ export const trimTexts = (
           return (action as Action).call(controller, ctx, next);
         };
       }
-      // Strapi's core actions are on the controller's prototype, so it is extended, not copied.
-      return Object.assign(Object.create(controller) as object, actions);
+      // Strapi's core actions may be on the controller's prototype, so it is extended; but each is
+      // the result's own too, or users-permissions deletes its permissions at the next boot.
+      const extended = Object.create(controller) as Record<string, unknown>;
+      for (const name in controller) extended[name] = controller[name];
+      return Object.assign(extended, actions);
     });
 };

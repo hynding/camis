@@ -78,6 +78,24 @@ class ProvidersTest extends TestCase
         $this->assertNull(User::where('username', 'jack')->sole()->password);
     }
 
+    public function test_a_query_that_fails_as_a_provider_signs_in_tells_none_of_its_values(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        StrapiProviders::configure('twitter', ['enabled' => true, 'key' => 'consumer', 'secret' => 'shh', 'callback' => 'http://frontend.test/twitter']);
+        Http::fake([
+            'api.twitter.com/oauth/request_token' => Http::response('oauth_token=req&oauth_token_secret=s&oauth_callback_confirmed=true', 200, ['Content-Type' => 'application/x-www-form-urlencoded']),
+            'api.twitter.com/oauth/access_token' => Http::response('oauth_token=acc&oauth_token_secret=s&screen_name=jack', 200, ['Content-Type' => 'application/x-www-form-urlencoded']),
+            'api.twitter.com/1.1/account/verify_credentials.json*' => Http::response(['screen_name' => 'jack', 'email' => 'jack@example.test']),
+        ]);
+        $this->get('/api/connect/twitter');
+        $this->get('/api/connect/twitter/callback?oauth_token=req&oauth_verifier=v')->assertRedirect('http://frontend.test/twitter');
+        User::creating(fn () => throw new \PDOException('SQLSTATE[HY000]: General error: a row of jack@example.test'));
+
+        $answer = $this->getJson('/api/auth/twitter/callback')->assertStatus(500);
+
+        $this->assertStringNotContainsString('jack@example.test', (string) $answer->getContent());
+    }
+
     public function test_a_token_for_another_request_ends_the_twitter_round_trip(): void
     {
         StrapiProviders::configure('twitter', ['enabled' => true, 'key' => 'consumer', 'secret' => 'shh', 'callback' => 'http://frontend.test/twitter']);

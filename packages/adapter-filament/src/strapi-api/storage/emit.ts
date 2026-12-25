@@ -7,6 +7,7 @@ import type { StrapiApiEmission, StrapiApiInput } from "../emit";
 import { emitStrapiErrorsMiddleware, emitStrapiJsonBody } from "../core/errors";
 import { emitStrapiError } from "../core/rest-runtime";
 import { emitApiConfig, emitStrapiRoutes } from "../core/routes";
+import { hasAccountHooks } from "../../hooks/emit";
 import { emitCorsConfig } from "../core/cors";
 import { httpSecurityFiles } from "../core/http-security";
 import { emitScopeMethod } from "../core/scope";
@@ -20,6 +21,7 @@ import { componentMap } from "./component-map";
 import { emitStorageModel, emitStorageUpRoleModel, emitStorageUserModel } from "./model";
 import { ownerLinks } from "./names";
 import {
+  emitStrapiAccountStamps,
   emitStrapiComponentAttributes,
   emitStrapiComponents,
   emitStrapiDateTime,
@@ -150,7 +152,10 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   }
 
   // Strapi's users-permissions tables: the host Laravel app owns no `users` table here.
-  files.push({ path: "app/Models/User.php", content: emitStorageUserModel() });
+  files.push({
+    path: "app/Models/User.php",
+    content: emitStorageUserModel(hasAccountHooks(doc, observedModels ?? new Set())),
+  });
   files.push({ path: "app/Models/UpRole.php", content: emitStorageUpRoleModel() });
 
   files.push({ path: "app/Casts/StrapiDateTime.php", content: emitStrapiDateTime() });
@@ -163,6 +168,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
     path: "app/Support/StrapiComponentAttributes.php",
     content: emitStrapiComponentAttributes(),
   });
+  files.push({ path: "app/Support/StrapiAccountStamps.php", content: emitStrapiAccountStamps() });
   files.push({ path: "app/Http/Middleware/StrapiJwtGuard.php", content: emitStrapiJwtGuard() });
   files.push({
     path: VALIDATOR_PATH,

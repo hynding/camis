@@ -79,10 +79,12 @@ describe("skeletonFiles", () => {
       await writeFile(join(dir, "plugins.mjs"), plugins.content);
       const config = (
         (await import(join(dir, "plugins.mjs"))) as {
-          default: (helpers: { env: (name: string) => string | undefined }) => unknown;
+          default: (helpers: { env: (name: string) => string | undefined }) => { upload: unknown };
         }
       ).default;
-      const withEnv = (vars: Record<string, string>) => config({ env: (name) => vars[name] });
+      const withEnv = (vars: Record<string, string>) => ({
+        upload: config({ env: (name) => vars[name] }).upload,
+      });
       expect(withEnv({})).toEqual({ upload: { config: { security: {} } } });
       expect(
         withEnv({
@@ -103,6 +105,67 @@ describe("skeletonFiles", () => {
       expect(withEnv({ CAMIS_UPLOAD_ALLOWED_TYPES: "" })).toEqual({
         upload: { config: { security: { allowedTypes: [] } } },
       });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // #159: the Strapi target could not set users-permissions' jwtManagement or sessions, which the
+  // Laravel app reads from CAMIS_* variables. Unset leaves each to Strapi's own default.
+  it("sets users-permissions' sessions from the CAMIS_* variables the Laravel app reads", async () => {
+    const plugins = skeletonFiles("blog").find((f) => f.path === "config/plugins.ts")!;
+    const dir = await mkdtemp(join(tmpdir(), "camis-plugins-"));
+    try {
+      await writeFile(join(dir, "sessions.mjs"), plugins.content);
+      const config = (
+        (await import(join(dir, "sessions.mjs"))) as {
+          default: (helpers: { env: (name: string) => string | undefined }) => {
+            "users-permissions": { config: unknown };
+          };
+        }
+      ).default;
+      const withEnv = (vars: Record<string, string>) =>
+        config({ env: (name) => vars[name] })["users-permissions"].config;
+      expect(withEnv({})).toEqual({});
+      // An empty variable, and a number that is none, are as unset.
+      expect(withEnv({ CAMIS_JWT_MANAGEMENT: "", CAMIS_ACCESS_TOKEN_LIFESPAN: "soon" })).toEqual(
+        {},
+      );
+      expect(
+        withEnv({
+          CAMIS_JWT_MANAGEMENT: "refresh",
+          CAMIS_JWT_LIFESPAN: "3600",
+          CAMIS_ACCESS_TOKEN_LIFESPAN: "300",
+          CAMIS_MAX_REFRESH_TOKEN_LIFESPAN: "86400",
+          CAMIS_IDLE_REFRESH_TOKEN_LIFESPAN: "7200",
+          CAMIS_SESSIONS_HTTP_ONLY: "true",
+          CAMIS_SESSIONS_COOKIE_NAME: "refresh",
+          CAMIS_SESSIONS_COOKIE_SECURE: "false",
+          CAMIS_SESSIONS_COOKIE_SAME_SITE: "none",
+          CAMIS_SESSIONS_COOKIE_PATH: "/api/auth",
+          CAMIS_SESSIONS_COOKIE_DOMAIN: "example.test",
+        }),
+      ).toEqual({
+        jwtManagement: "refresh",
+        jwt: { expiresIn: 3600 },
+        sessions: {
+          accessTokenLifespan: 300,
+          maxRefreshTokenLifespan: 86400,
+          idleRefreshTokenLifespan: 7200,
+          httpOnly: true,
+          cookie: {
+            name: "refresh",
+            secure: false,
+            sameSite: "none",
+            path: "/api/auth",
+            domain: "example.test",
+          },
+        },
+      });
+      // 0 is no expiry on the Laravel app; jsonwebtoken has none for a number, so a century.
+      expect(withEnv({ CAMIS_JWT_LIFESPAN: "0" })).toEqual({ jwt: { expiresIn: 3153600000 } });
+      // Neither mode: Strapi would fall back to the legacy tokens without a word.
+      expect(() => withEnv({ CAMIS_JWT_MANAGEMENT: "refersh" })).toThrow("CAMIS_JWT_MANAGEMENT");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -12,6 +12,7 @@ const METHOD: Record<Exclude<HookTrigger, "onPublish">, ObserverMethod> = {
   afterUpdate: "updated",
   beforeDelete: "deleting",
   afterDelete: "deleted",
+  afterPasswordChange: "updated",
 };
 const METHODS: ObserverMethod[] = [
   "creating",
@@ -51,7 +52,13 @@ const onFirstPublish = (h: Hook): string =>
 ${indent(run(h), "    ")}${h.output.length > 0 ? "\n    $record->saveQuietly();" : ""}
 }`;
 
+const onNewPassword = (h: Hook): string =>
+  `if ($record->wasChanged('password')) {
+${indent(run(h), "    ")}
+}`;
+
 const blocks = (h: Hook, ct: ContentType, method: ObserverMethod): string[] => {
+  if (h.trigger === "afterPasswordChange") return method === "updated" ? [onNewPassword(h)] : [];
   if (h.trigger !== "onPublish") return METHOD[h.trigger] === method ? [run(h)] : [];
   if (method === "updated") return [onPublish(h)];
   if (method === "created" && ct.options?.draftPublish === true) return [onFirstPublish(h)];
@@ -59,7 +66,11 @@ const blocks = (h: Hook, ct: ContentType, method: ObserverMethod): string[] => {
 };
 
 /** The content type's Eloquent observer, which runs each of its hooks on the model event it names. */
-export const emitHookObserver = (hooks: Hook[], ct: ContentType): string => {
+export const emitHookObserver = (
+  hooks: Hook[],
+  ct: ContentType,
+  observer = `${filamentNames(ct).model}Observer`,
+): string => {
   const n = filamentNames(ct);
   const methods = METHODS.map((method) => ({
     method,
@@ -86,7 +97,7 @@ namespace App\\Observers;
 
 ${uses}
 
-class ${n.model}Observer
+class ${observer}
 {
 ${methods}
 }

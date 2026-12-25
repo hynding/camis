@@ -155,7 +155,7 @@ describe("a relation's onDelete, on Strapi", () => {
     const extension = file(USERS_PERMISSIONS_EXTENSION_PATH);
     expect(extension).toContain('import { guardDeletes } from "../../on-delete/guard";');
     expect(extension).toContain('import onDeleteRules from "../../on-delete/rules.json";');
-    expect(extension).toContain("guardDeletes(deps.strapi, onDeleteRules);");
+    expect(extension).toContain("guardDeletes(strapi, onDeleteRules);");
     await expect(extension).toMatchFileSnapshot(
       "./__golden__/on-delete/registered.strapi-server.ts.txt",
     );
@@ -164,7 +164,7 @@ describe("a relation's onDelete, on Strapi", () => {
     const bare = generated(shelves()).files;
     expect(file("src/index.ts", bare)).toBe(SRC_INDEX_TS);
     expect(file(USERS_PERMISSIONS_EXTENSION_PATH, bare)).toContain(
-      "guardDeletes(deps.strapi, onDeleteRules);",
+      "guardDeletes(strapi, onDeleteRules);",
     );
   });
 
@@ -182,7 +182,7 @@ describe("a relation's onDelete, on Strapi", () => {
       await mirrorProtected(own, out, result.manifest.files);
       expect(readFileSync(join(out, "src/index.ts"), "utf8")).toContain("the project's own");
       expect(readFileSync(join(out, USERS_PERMISSIONS_EXTENSION_PATH), "utf8")).toContain(
-        "guardDeletes(deps.strapi, onDeleteRules);",
+        "guardDeletes(strapi, onDeleteRules);",
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -210,10 +210,6 @@ describe("a relation's onDelete, on Strapi", () => {
     expect(paths).not.toContain(ON_DELETE_RULES_PATH);
     expect(paths).not.toContain(ON_DELETE_GUARD_PATH);
     expect(file("src/index.ts", plain.files)).not.toContain("on-delete");
-    expect(
-      (JSON.parse(file("package.json", plain.files)) as { dependencies: Record<string, string> })
-        .dependencies["@strapi/utils"],
-    ).toBeUndefined();
     const setNull = generated(shelves(), "shelves");
     expect(setNull.gaps.gaps.filter((g) => g.location.field === "label")).toEqual([]);
   });
@@ -253,7 +249,7 @@ describe("a relation's onDelete, on Strapi", () => {
       'import { guardDeletes, guardedUserService } from "../../on-delete/guard";',
     );
     expect(extension).toContain(
-      "plugin.services.user = (deps) => guardedUserService(deps.strapi, user(deps), onDeleteRules);",
+      "guardedUserService(deps.strapi, user(deps) as any, onDeleteRules);",
     );
     await expect(extension).toMatchFileSnapshot(
       "./__golden__/on-delete/users-permissions.strapi-server.ts.txt",
@@ -319,11 +315,12 @@ describe("a relation's onDelete, on Strapi", () => {
 });
 
 const STUBS = `declare module "@strapi/utils" {
-  export const errors: { HttpError: { prototype: Error }; ValidationError: new (message: string) => Error };
+  export const errors: { HttpError: { prototype: Error }; ValidationError: new (message: string, details?: unknown) => Error; ApplicationError: new (message: string) => Error; RateLimitError: new (message?: string) => Error; UnauthorizedError: new (message: string) => Error };
 }
 declare const process: { env: Record<string, string | undefined> };
 declare function setTimeout(callback: () => void, ms: number): unknown;
-declare class Buffer { static concat(chunks: Buffer[]): Buffer; readonly length: number; toString(encoding: string): string; }
+declare class Buffer { static concat(chunks: Buffer[]): Buffer; static from(value: string, encoding: string): Buffer; readonly length: number; toString(encoding: string): string; }
+declare module "node:crypto" { export const createHmac: any; export function randomBytes(size: number): Buffer; }
 declare module "node:async_hooks" {
   export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, callback: () => R): R; }
 }
@@ -337,7 +334,7 @@ const compileErrors = (files: readonly { path: string; content: string }[]): str
     if (
       f.path === "src/index.ts" ||
       extension.test(f.path) ||
-      /^src\/(permissions|on-delete)\//.test(f.path)
+      /^src\/(accounts|database|permissions|on-delete)\//.test(f.path)
     )
       sources.set(`/project/${f.path}`, f.content);
   const roots = [
