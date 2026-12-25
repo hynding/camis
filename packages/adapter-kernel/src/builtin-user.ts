@@ -19,6 +19,7 @@ const RULES = [
   "pattern",
   "validate",
   "trim",
+  "writable",
   "default",
 ] as const;
 type Rule = (typeof RULES)[number];
@@ -48,6 +49,8 @@ const unapplied = (field: Field, { states = {} }: NativeUserField): Rule[] =>
     const stated = (field as Partial<Record<Rule, unknown>>)[rule];
     if (stated === undefined || stated === states[rule]) return false;
     if (rule === "default") return true;
+    // The one rule whose `true` is what a target does anyway.
+    if (rule === "writable") return stated !== true;
     return (
       stated !== false && !(rule === "minLength" && Number(stated) <= Number(states[rule] ?? 0))
     );
