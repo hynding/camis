@@ -58,6 +58,13 @@ const entriesUnder = async (dir: string): Promise<{ files: string[]; links: stri
   return { files: files.sort(byPath), links: links.sort(byPath) };
 };
 
+/**
+ * The files `mirrorProtected` copies from a protected folder, in path order; none where the folder
+ * does not exist (the mirror itself fails on it).
+ */
+export const protectedFiles = async (protectedDir: string): Promise<string[]> =>
+  existsSync(protectedDir) ? (await entriesUnder(protectedDir)).files : [];
+
 const isRecord = (value: unknown): value is ProtectedRecord =>
   typeof value === "object" &&
   value !== null &&

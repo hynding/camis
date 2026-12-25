@@ -19,7 +19,7 @@ export interface PermissionEmission {
   files: GeneratedFile[];
   gaps: CapabilityGap[];
   /** Replacement bootstrap when permissions are emitted (else undefined → keep skeleton default). */
-  indexContent?: string;
+  index?: { content: string; conditions: boolean };
   /** Replacement controller per content type uid whose content API actions are enforced. */
   controllers: Map<string, string>;
 }
@@ -74,7 +74,10 @@ export const emitPermissions = (doc: IrDocument, roles: Role[]): PermissionEmiss
   return {
     files,
     gaps: [...gaps, ...apiRoles.gaps, ...enforcement.gaps],
-    indexContent: permissionsIndexTs(conditions.length > 0),
+    index: {
+      content: permissionsIndexTs(conditions.length > 0),
+      conditions: conditions.length > 0,
+    },
     controllers: controllersOf(enforcement),
   };
 };

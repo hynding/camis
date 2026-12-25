@@ -21,3 +21,4 @@ export {
 } from "./reserved-names";
 export { strapiDecimalGaps } from "./decimals";
 export { strapiStringLengthGaps } from "./string-lengths";
+export { expandedPattern, strapiPattern } from "./patterns";

@@ -930,6 +930,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       },
       getDefaultLocale: async () => "en",
     };
+    type Counted = typeof service & { count(): Promise<number> };
     const guarded = () => guardedLocaleService(strapi, service, RULES);
     const shelfIn = async (...locales: string[]): Promise<string> => {
       const shelf = `shelf-${++seq}`;
@@ -941,6 +942,18 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     beforeEach(() => {
       removed.length = 0;
       beforeDeleting = async () => undefined;
+    });
+
+    it("answers alike guarded twice", async () => {
+      const twice = guardedLocaleService(strapi, guarded(), RULES);
+      await shelfIn("en", "fr");
+      const held = await entry(SHELF, await shelfIn("fr"));
+      const crate = await create(CRATE, { shelf: held });
+      expect(await refused(twice.delete({ id: 2 }))).toMatchObject({ status: 409 });
+      await strapi.documents(CRATE).delete({ documentId: crate });
+      await twice.delete({ id: 2 });
+      expect(removed).toEqual(["fr"]);
+      expect(await count(SHELF)).toBe(1);
     });
 
     it.runIf(server.client !== "sqlite")(
@@ -1066,26 +1079,33 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await count(BOX)).toBe(1);
     });
 
-    it("lets the count i18n's delete leaves running, for its metrics, end after the delete's transaction", async () => {
-      await shelfIn("fr");
-      let counting: Promise<number> | undefined;
-      const wrapped = guardedLocaleService(
-        strapi,
-        {
-          ...service,
-          // As i18n's: its delete sends a metrics event it does not wait for, which counts locales.
-          async delete(params: { id: number }) {
-            const deleted = await service.delete(params);
-            counting = wrapped.count();
-            return deleted;
-          },
-          count: () => db.query(SHELF).count({}),
-        },
-        RULES,
-      );
-      await wrapped.delete({ id: 2 });
-      expect(await counting).toBe(0);
-    });
+    it.each([
+      ["guarded once", (own: Counted) => own],
+      // As by a protected copy of the i18n extension that kept the generated one's lines (#156).
+      ["guarded twice", (own: Counted) => guardedLocaleService(strapi, own, RULES)],
+    ])(
+      "lets the count i18n's delete leaves running, for its metrics, end after the delete's transaction (%s)",
+      async (_, inner) => {
+        await shelfIn("fr");
+        let counting: Promise<number> | undefined;
+        const wrapped: Counted = guardedLocaleService(
+          strapi,
+          inner({
+            ...service,
+            // As i18n's: its delete sends a metrics event it does not wait for, which counts locales.
+            async delete(params: { id: number }) {
+              const deleted = await service.delete(params);
+              counting = wrapped.count();
+              return deleted;
+            },
+            count: () => db.query(SHELF).count({}),
+          }),
+          RULES,
+        );
+        await wrapped.delete({ id: 2 });
+        expect(await counting).toBe(0);
+      },
+    );
 
     it("keeps the service's other methods, and a locale it does not know to the service", async () => {
       expect(await guarded().getDefaultLocale()).toBe("en");
@@ -1133,6 +1153,20 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await count(USER)).toBe(0);
       expect((await db.query(NOTE).findMany({})).map((n) => n.documentId)).toEqual([others]);
       expect(guarded().fetch()).toBe("kept");
+    });
+
+    // A project's protected copy of the extension may guard what the safeguards module guards.
+    it("answers alike guarded twice", async () => {
+      const twice = guardedUserService(strapi, guarded(), RULES);
+      await create(USER, {}, "user-3");
+      const user = await entry(USER, "user-3");
+      await create(NOTE, { owner: user });
+      const contract = await create(CONTRACT, { signer: user });
+      expect(await refused(twice.remove({ id: user }))).toMatchObject({ status: 409 });
+      await strapi.documents(CONTRACT).delete({ documentId: contract });
+      await twice.remove({ id: user });
+      expect(removed).toEqual([{ id: user }]);
+      expect([await count(USER), await count(NOTE)]).toEqual([0, 0]);
     });
   });
 });

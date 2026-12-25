@@ -7,13 +7,14 @@ import {
   expandComponents,
   mediaMimeTypesGaps,
   privateFieldGaps,
+  trimmedTextSource,
   type ExpandedContentType,
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
 } from "@camis/adapter-kernel";
 import { decimalsBeyondDouble, normalize } from "@camis/ir-core";
-import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
+import { isTrimmed, type CapabilityGap, type IrDocument } from "@camis/ir-schema";
 import { adminResourceFiles } from "./admin-resources";
 import { adminStaticFiles } from "./admin-app";
 import { aiColumnsOf, aiFiles, hasAiField } from "./ai";
@@ -167,6 +168,8 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     if (secured || links.own.size > 0) files.push(atomicFile(dialect));
     if (hasMaxLengths(doc.contentTypes)) files.push(lengthsFile());
     files.push(valuesFile(dialect));
+    if (doc.contentTypes.some((ct) => ct.fields.some(isTrimmed)))
+      files.push({ path: "src/trimmed-text.ts", content: trimmedTextSource() });
     files.push(camisSchemaFile(doc));
 
     if (hasAiField(doc)) files.push(...aiFiles(doc));

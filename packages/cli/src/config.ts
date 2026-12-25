@@ -17,6 +17,11 @@ export const targetConfig = z.object({
    * its language only, which another target's project never receives.
    */
   protected: z.string().min(1).optional(),
+  /**
+   * Strapi only: the protected files (by their path in the output) that do all the generated ones
+   * they replace do, so camis neither registers it elsewhere nor refuses to build.
+   */
+  keptRegistrations: z.array(z.string().min(1)).optional(),
 });
 export type TargetConfig = z.infer<typeof targetConfig>;
 
@@ -54,6 +59,12 @@ export const loadConfig = async (io: Io, configPath: string): Promise<LoadResult
       return {
         ok: false,
         error: `targets.${i}: storageLayout "strapi" requires apiStyle "strapi"`,
+      };
+    }
+    if (t.keptRegistrations !== undefined && t.target !== "strapi") {
+      return {
+        ok: false,
+        error: `targets.${i}: keptRegistrations is the strapi target's, not ${t.target}'s`,
       };
     }
   }

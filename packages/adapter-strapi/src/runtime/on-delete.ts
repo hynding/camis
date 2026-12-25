@@ -564,6 +564,10 @@ export const guardedLocaleService = <
   return {
     ...service,
     delete: (params: { id: number }) => {
+      // Guarded twice (by a project's copy of the i18n extension and by camis's safeguards), the
+      // outer guard has applied the rules, and the one transaction is its own: a second within it
+      // would keep hold of it once it ended, for the metrics event to run on.
+      if (localeDeletion.getStore() !== undefined) return service.delete(params);
       const removed = remove(params);
       deleting = removed.catch(() => undefined);
       return removed;

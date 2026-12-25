@@ -1,5 +1,5 @@
 // Generates a Strapi project, boots it once with the default tokens and once with refresh tokens,
-// and checks over HTTP what phase 116 (#159) says of accounts: every credential change ends every
+// and checks over HTTP what phase 117 (#159) says of accounts: every credential change ends every
 // session, no sign-in or refresh racing one outlives it, the project's settings reach
 // users-permissions, its hooks on accounts run, a failed query's values reach neither its log nor
 // its answers, no account is given an address that reads as another, and sign-ins to one name are

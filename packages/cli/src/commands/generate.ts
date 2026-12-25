@@ -88,6 +88,9 @@ export const generateCommand = async (
   let exit = 0;
   for (const t of cfg.value.targets) {
     const projectName = t.projectName ?? basename(t.out);
+    const protectedDir = t.protected ?? cfg.value.protected;
+    const protectedPaths =
+      protectedDir === undefined ? [] : ((await io.protectedFiles?.(protectedDir)) ?? []);
     const result = adapterFor(t).generate(
       { document, roles, ...(defaultRole !== undefined ? { defaultRole } : {}) },
       {
@@ -99,6 +102,8 @@ export const generateCommand = async (
           : {}),
         ...(t.graphql !== undefined ? { graphql: t.graphql } : {}),
         ...(t.documentation !== undefined ? { documentation: t.documentation } : {}),
+        ...(protectedPaths.length > 0 ? { protectedPaths } : {}),
+        ...(t.keptRegistrations !== undefined ? { keptRegistrations: t.keptRegistrations } : {}),
       },
     );
     const errorGap = printGaps(io, result.gaps.gaps);
@@ -111,7 +116,6 @@ export const generateCommand = async (
     await opts.onResult?.(t, result);
     if (opts.write) {
       await io.materialize(result, t.out);
-      const protectedDir = t.protected ?? cfg.value.protected;
       if (protectedDir !== undefined) {
         const mirrored = await io.mirror(protectedDir, t.out, result.manifest.files);
         io.out(

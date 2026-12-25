@@ -12,6 +12,7 @@ import {
   type RouteAction,
 } from "./hooks";
 import { collectionName, fieldName, typeName } from "./identifiers";
+import { routablePlural } from "./plural-name";
 
 const RESERVED_FIELD_NAMES = new Set(["id"]);
 
@@ -125,6 +126,15 @@ export const contentType = z
   })
   .superRefine((ct, ctx) => {
     nodeRefine(ct.fields as RefinedField[], ctx);
+    const plural = ct.names?.plural;
+    if (plural !== undefined && routablePlural(plural) === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `the plural "${plural}" of content type "${ct.name}" names its API path and its table, which need words of a to z and 0 to 9 beginning with a letter`,
+        params: { irCode: "invalid_plural_name" },
+        path: ["names", "plural"],
+      });
+    }
     if (ct.kind === "single") {
       // A single type is one entry: there is no list of them, and nothing to create beside it.
       (ct.options?.apiActions ?? []).forEach((action, i) => {

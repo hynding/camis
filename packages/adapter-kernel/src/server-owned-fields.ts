@@ -1,4 +1,8 @@
-import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
+import type { CapabilityGap, ContentType, IrDocument } from "@camis/ir-schema";
+
+/** The project's own types: `builtinUserGaps` reports a rule the target's users do not apply. */
+const ownTypes = (doc: IrDocument): ContentType[] =>
+  doc.contentTypes.filter((ct) => ct.builtin === undefined);
 
 /**
  * One gap per field the server alone writes (`writable: false`), for a target that lets something
@@ -6,7 +10,7 @@ import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
  * Only a content type's own fields can be such a field (ir-core's invariants).
  */
 export const serverOwnedFieldGaps = (doc: IrDocument, consequence: string): CapabilityGap[] =>
-  doc.contentTypes.flatMap((ct) =>
+  ownTypes(doc).flatMap((ct) =>
     ct.fields
       .filter((f) => f.writable === false)
       .map(
@@ -24,7 +28,7 @@ export const serverOwnedFieldGaps = (doc: IrDocument, consequence: string): Capa
  * target where something can still change it; `consequence` says what.
  */
 export const createOnlyFieldGaps = (doc: IrDocument, consequence: string): CapabilityGap[] =>
-  doc.contentTypes.flatMap((ct) =>
+  ownTypes(doc).flatMap((ct) =>
     ct.fields
       .filter((f) => f.writable === "create")
       .map(

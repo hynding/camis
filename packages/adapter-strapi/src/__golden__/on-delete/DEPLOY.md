@@ -125,8 +125,8 @@ data transfer does, for the whole process, while a remote transfer's websocket i
 a push to it). The project enables transfer tokens (`TRANSFER_TOKEN_SALT`), so whoever holds one
 can make a locale's delete run without the check during a transfer; the content API and the
 Content Manager cannot. Do not delete a locale while a transfer runs, and issue no transfer token
-that is not needed. A protected copy of either extension must keep
-what it does; one of `src/index.ts` need not do anything.
+that is not needed. A protected copy of either extension need not keep
+what it does: camis then registers it in `src/api/camis-safeguards/index.ts`.
 
 Each relation applies in the order the IR declares it, as on the Filament target:
 

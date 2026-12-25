@@ -3,6 +3,7 @@ import { STRING_LENGTH, isStringLike, stringColumn } from "@camis/adapter-kernel
 import { fieldApiName, inverseApiName, type Field } from "@camis/ir-schema";
 import { toStrapiMediaKinds } from "./media-kinds";
 import { kebab } from "./names";
+import { strapiPattern } from "./patterns";
 
 type Attribute = Record<string, unknown>;
 
@@ -118,7 +119,7 @@ export const toAttribute = (
   put(attr, "default", f.default);
   put(attr, "targetField", f.targetField);
   put(attr, "multiple", f.multiple);
-  put(attr, "regex", f.pattern);
+  if (typeof f.pattern === "string") attr.regex = strapiPattern(f.pattern);
   // Strapi's database layer lays an attribute's `column` over the column its type makes, which
   // for a decimal is decimal(10, 2).
   const digits = decimalDigits(field);
