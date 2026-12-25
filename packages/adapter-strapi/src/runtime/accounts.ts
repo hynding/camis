@@ -91,6 +91,11 @@ export interface AccountsStrapi {
     lifecycles: { subscribe(subscriber: Row): unknown };
     dialect: { client: string };
   };
+  documents: {
+    use(
+      middleware: (call: { uid: string; action: string }, next: () => unknown) => unknown,
+    ): unknown;
+  };
   get(name: "models"): { add(model: typeof STAMPS_MODEL): unknown };
   get(name: "services" | "controllers"): {
     extend(uid: string, wrap: (current: Row) => object): unknown;
@@ -579,6 +584,19 @@ const watchUsers = (strapi: AccountsStrapi, runHooks: () => void): void => {
   });
 };
 
+/**
+ * The document service opens its transaction before the accounts are locked in it: the Content
+ * Manager's edits and removals of a user join one of camis's instead, so that they wait for a
+ * sign-in and go on, where a snapshot from before it could only be refused.
+ */
+const guardDocuments = (strapi: AccountsStrapi): void => {
+  strapi.documents.use(({ uid, action }, next) =>
+    uid === USER_UID && ["update", "delete"].includes(action)
+      ? inTransaction(strapi, async () => next())
+      : next(),
+  );
+};
+
 /** The Strapi instances whose accounts are guarded already. */
 const guarded = new WeakSet<object>();
 
@@ -602,5 +620,6 @@ export const guardAccounts = (
   );
   strapi.get("controllers").extend("plugin::users-permissions.auth", guardedAuthController);
   guardSessions(strapi);
+  guardDocuments(strapi);
   watchUsers(strapi, runHooks);
 };
