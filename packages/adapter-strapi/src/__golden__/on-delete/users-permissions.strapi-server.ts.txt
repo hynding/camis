@@ -22,14 +22,14 @@ export default (plugin: UsersPermissionsPlugin): UsersPermissionsPlugin => {
   const { register } = plugin;
   plugin.register = async (deps) => {
     const { strapi } = deps;
+    // A relation's restrict and cascade, applied to every delete through the document service.
+    guardDeletes(strapi, onDeleteRules);
     // A failed query's error holds none of its values, whoever logs or answers it.
     hideQueryValues(strapi);
     // A change of an account's password or address ends its sessions.
     guardAccounts(strapi);
     // An account is given only an address every mailer and database reads alike.
     guardAddresses(strapi);
-    // A relation's restrict and cascade, applied to every delete through the document service.
-    guardDeletes(strapi, onDeleteRules);
     // What is asked of one account is limited, where CAMIS_*_PER_HOUR say so.
     limitAccounts(strapi);
     await register?.(deps);

@@ -348,6 +348,22 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   project's migration has it; on an existing PostgreSQL database change the three columns by hand
   (`ALTER TABLE files ALTER COLUMN formats TYPE jsonb USING formats::jsonb`, and the others).
 
+### Fixed
+
+- **A Strapi restart no longer deletes permissions of users-permissions' roles (#159).** This
+  concerns projects built from master since #161 (`16e0fa16`) only; 0.2.0 and master before it are
+  not affected. There each start of Strapi deleted, for every role, the permissions of actions it
+  no longer found on a controller camis extends:
+  - of a type with a trimmed text, `find`, `findOne` and `delete`; of one with a create-only field
+    and no trimmed text, `create` too;
+  - of users-permissions' `user`, where a protected copy of its extension left account deletion to
+    camis, every action but `destroyMe`: `me`, `find`, `findOne`, `count`, `create`, `update` and
+    `destroy`.
+
+  **Upgrading:** run `camis upgrade` and `camis build`, build Strapi and restart it. What the IR
+  grants is seeded again at that start. What Strapi gives by default (`user.me`) or an administrator
+  ticked is not: tick it again under Settings, Users & Permissions plugin, Roles.
+
 ### Security
 
 - On Laravel, a sign-in that stores the password it checked again at the configured cost (after an

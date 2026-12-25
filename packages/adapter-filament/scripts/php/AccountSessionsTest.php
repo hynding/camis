@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Support\StrapiSessions;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Hashing\BcryptHasher;
 use Illuminate\Support\Facades\DB;
@@ -209,9 +210,9 @@ class AccountSessionsTest extends TestCase
         app('hash')->forgetDrivers();
     }
 
-    private static function changedElsewhere(string $password = self::NEW): void
+    private static function changedElsewhere(string $password = self::NEW, string $username = 'ada'): void
     {
-        self::account()->forceFill(['password' => password_hash($password, PASSWORD_BCRYPT, ['cost' => 4])])->save();
+        self::account($username)->forceFill(['password' => password_hash($password, PASSWORD_BCRYPT, ['cost' => 4])])->save();
     }
 
     #[DataProvider('modes')]
@@ -387,6 +388,65 @@ class AccountSessionsTest extends TestCase
 
         self::assertSame(['ada@example.test', false], [self::account()->email, (bool) self::account()->blocked]);
         $this->signIn('ada', self::NEW)->assertOk();
+    }
+
+    /** A project whose API takes the browser's session (Sanctum's stateful one) has no token to look for. */
+    public function test_a_browser_session_writes_nothing_of_its_account_once_the_password_changed(): void
+    {
+        $user = $this->administrator();
+        $this->freshRequest();
+        $this->actingAs($user->fresh())->putJson("/api/users/{$user->id}", ['username' => 'rooted'])->assertOk();
+        $this->freshRequest();
+        $this->actingAs($user->fresh());
+        self::asAccountIsRead(1, fn () => self::changedElsewhere(username: 'rooted'));
+
+        // As Strapi answers a request that brings no token.
+        $this->putJson("/api/users/{$user->id}", ['password' => 'the intruders'])->assertStatus(403);
+
+        $this->signIn('rooted', self::NEW)->assertOk();
+    }
+
+    /** What an ended session of its own is refused is its own account: the request was let in before. */
+    public function test_an_administrators_write_of_another_account_goes_on_as_either_sessions_end(): void
+    {
+        $user = $this->register();
+        $this->administrator();
+        foreach (['root', 'ada'] as $changed) {
+            $jwt = (string) $this->signIn('root', $changed === 'root' ? self::OLD : self::NEW)->json('jwt');
+            $this->freshRequest();
+            $this->withToken($jwt);
+            $pending = true;
+            User::retrieved(function (User $read) use (&$pending, $user, $changed): void {
+                if ($pending && $read->is($user)) {
+                    $pending = false;
+                    self::changedElsewhere(username: $changed);
+                }
+            });
+            $this->putJson("/api/users/{$user->id}", ['blocked' => $changed === 'root'])->assertOk();
+            self::assertFalse($pending);
+            self::assertSame($changed === 'root', (bool) self::account()->blocked);
+        }
+    }
+
+    /** The account first, as a change locks it, and then its token: the other way round the two would meet. */
+    public function test_a_write_of_an_account_locks_it_before_the_token_that_asks(): void
+    {
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            self::markTestSkipped('SQLite has no row locks');
+        }
+        $user = $this->administrator();
+        $jwt = (string) $this->signIn('root')->json('jwt');
+        $this->freshRequest();
+        $locked = [];
+        DB::listen(function (QueryExecuted $query) use (&$locked): void {
+            if (preg_match('/ from .(\w+). .*for update\b/', $query->sql, $table) === 1) {
+                $locked[] = $table[1];
+            }
+        });
+
+        $this->withToken($jwt)->putJson("/api/users/{$user->id}", ['username' => 'rooted'])->assertOk();
+
+        self::assertSame(['users', 'personal_access_tokens'], array_slice($locked, 0, 2));
     }
 
     public function test_a_session_goes_on_writing_its_own_account_until_it_ends(): void

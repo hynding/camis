@@ -7,6 +7,7 @@ import type { Database, Model } from "@strapi/database";
 import { errors } from "@strapi/utils";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { endSessions, guardAccounts, STAMPS_MODEL, type AccountsStrapi } from "./accounts";
+import { deleteAccount } from "../permissions/runtime/account-deletion";
 import { registry, type Registry } from "./__fixtures__/registry";
 import { openDatabase, SERVERS } from "./__fixtures__/servers";
 
@@ -238,7 +239,8 @@ const plugin = {
       async emailConfirmation({ confirmation }) {
         const [user] = await db
           .query(USER)
-          .findMany({ where: { confirmationToken: confirmation } });
+          // The first created, so that a test of a code many accounts have knows which is read.
+          .findMany({ where: { confirmationToken: confirmation }, orderBy: { id: "asc" } });
         if (!user) throw new errors.ValidationError("Invalid token");
         await pause("confirmation read");
         await services.user.edit(user.id, { confirmed: true, confirmationToken: null });
@@ -333,6 +335,7 @@ const accepted = (token: string): Promise<boolean> =>
 const signedIn = <T>(token: string, work: () => Promise<T>): Promise<T> =>
   request(async () => {
     const { id } = await services.jwt.verify(token);
+    await pause("token verified");
     await db.query(USER).findOne({ where: { id } });
     await pause("let in");
     return work();
@@ -568,12 +571,18 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await accepted((await signIn(user, "new password")).jwt)).toBe(true);
     });
 
-    it.each(ownWrites)(
-      "refuses %s of its own account by a request whose session has ended since",
-      async (_, write) => {
+    // The change commits either once the request is let in, or between its token's check and the
+    // read of its account, whose row and stamp are then those of the change.
+    it.each(
+      ownWrites.flatMap(([what, write]) =>
+        ["let in", "token verified"].map((when) => [what, when, write] as const),
+      ),
+    )(
+      "refuses %s of its own account by a request whose session has ended since it was %s",
+      async (_, when, write) => {
         const user = await newUser();
         const { jwt } = await signIn(user);
-        const hold = holdAt("let in");
+        const hold = holdAt(when);
         const late = settled(signedIn(jwt, () => write(user.id)));
         await hold.reached;
         await changes[0]![1](user);
@@ -602,9 +611,10 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     it("leaves an administrator's edit alone, the account's own sessions ended meanwhile", async () => {
       const user = await newUser();
       const { jwt } = await signIn(await newUser("grace"));
-      const hold = holdAt("let in");
+      const hold = holdAt("other account read");
       const edit = signedIn(jwt, async () => {
         await db.query(USER).findOne({ where: { id: user.id } });
+        await pause("other account read");
         return services.user.edit(user.id, { password: "given" });
       });
       await hold.reached;
@@ -858,6 +868,116 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       await change;
       if (action === "update") expect(await db.query(SESSION).count({})).toBe(0);
       expect(await db.query(USER).count({ where: { password: { $contains: "old" } } })).toBe(0);
+    });
+
+    // Code of the project's own, in a transaction that has read the account before another request
+    // ends its sessions: at repeatable read its plain reads go on showing what was there.
+    it.skipIf(server.client === "sqlite").each([
+      [
+        "an edit of its own account",
+        (user: { id: number }) => services.user.edit(user.id, { password: "intruder's" }),
+        (user: { email: string }) => changes[2]![1](user as never),
+      ],
+      [
+        "a session",
+        (user: { id: number }) =>
+          strapi.sessionManager("users-permissions").generateRefreshToken(String(user.id)),
+        (user: { id: number }) => endSessions(STRAPI, user.id),
+      ],
+    ])("refuses %s in a transaction begun before the sessions ended", async (_, write, change) => {
+      const user = await newUser();
+      const { jwt } = await signIn(user);
+      const hold = holdAt("snapshot taken");
+      const late = settled(
+        signedIn(jwt, () =>
+          db.transaction(async () => {
+            await db.query(USER).findOne({ where: { id: user.id } });
+            await db.query(STAMPS_MODEL.uid).findMany({});
+            await pause("snapshot taken");
+            return write(user);
+          }),
+        ),
+      );
+      await hold.reached;
+      await change(user);
+      hold.release();
+      expect(await late).toMatchObject({ failed: expect.any(errors.ApplicationError) as unknown });
+      expect(await db.query(SESSION).count({})).toBe(0);
+      expect(await db.query(USER).count({ where: { password: { $contains: "intruder" } } })).toBe(
+        0,
+      );
+    });
+
+    // The account's first stamp, which the transaction's own reads do not show it has.
+    it.skipIf(server.client === "sqlite")(
+      "ends them for a change in a transaction begun before the account's first one",
+      async () => {
+        const user = await newUser();
+        const hold = holdAt("snapshot taken");
+        const change = settled(
+          db.transaction(async () => {
+            await db.query(STAMPS_MODEL.uid).findMany({});
+            await pause("snapshot taken");
+            await db
+              .query(USER)
+              .update({ where: { id: user.id }, data: { password: salted("second") } });
+          }) as Promise<unknown>,
+        );
+        await hold.reached;
+        await changes[2]![1](user);
+        const { jwt } = await signIn(user, "new password");
+        hold.release();
+        const { failed } = (await change) as { failed?: Error };
+        // PostgreSQL at repeatable read refuses it, to be sent again; MySQL makes the change.
+        if (failed !== undefined) {
+          expect(server).toMatchObject({ client: "postgres", isolation: "REPEATABLE READ" });
+          expect(failed).toBeInstanceOf(errors.ApplicationError);
+        }
+        expect(await accepted(jwt)).toBe(failed !== undefined);
+      },
+    );
+
+    it.each([
+      ["once its deletion has begun", "owned rows found"],
+      ["as its deletion begins", "parent read"],
+    ])("deletes an account whose session is refreshed %s, and leaves none", async (_, where) => {
+      const user = await newUser();
+      const { jwt, refreshToken } = await signIn(user);
+      const NOTE = "api::note.note";
+      // The rows the account owns: found by a query, then removed by the document service.
+      const deleting = {
+        ...strapi,
+        db: Object.create(strapi.db, {
+          query: {
+            value: (uid: string) =>
+              uid === NOTE
+                ? {
+                    findMany: async () => {
+                      await db.query(ROLE).findMany({});
+                      return [{ documentId: "note" }];
+                    },
+                  }
+                : db.query(uid),
+          },
+        }) as typeof strapi.db,
+        documents: () => ({ delete: () => pause("owned rows found") }),
+        plugin: () => ({ service: () => services.user }),
+      } as unknown as Parameters<typeof deleteAccount>[0];
+      const deletion = () =>
+        settled(signedIn(jwt, () => deleteAccount(deleting, { [NOTE]: ["owner"] }, user.id)));
+      const refresh = () =>
+        settled(strapi.sessionManager("users-permissions").rotateRefreshToken(refreshToken!));
+      const deletionFirst = where === "owned rows found";
+      const hold = holdAt(where);
+      const first = (deletionFirst ? deletion : refresh)();
+      await hold.reached;
+      const second = (deletionFirst ? refresh : deletion)();
+      await after(second);
+      hold.release();
+      const outcomes = [await first, await second];
+      expect(outcomes[deletionFirst ? 0 : 1]).toMatchObject({ done: { id: user.id } });
+      expect(await db.query(USER).count({})).toBe(0);
+      expect(await db.query(SESSION).count({})).toBe(0);
     });
 
     it("leaves the document service's other calls as they are", async () => {
