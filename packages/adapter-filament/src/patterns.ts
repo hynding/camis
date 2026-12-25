@@ -250,9 +250,11 @@ const translated = (pattern: string): Translation => {
  * A pattern's source as PCRE reads the same with PHP's u and D flags; undefined where PCRE cannot
  * (`patternGaps` says why). A pattern PCRE reads as JavaScript does is returned as it stands.
  *
- * One difference is left: a pattern read without JavaScript's u flag (`patternOf`) counts a
+ * Two differences are left. A pattern read without JavaScript's u flag (`patternOf`) counts a
  * character beyond U+FFFF in the text as two, so that `^.$` refuses an emoji there and takes it
- * here. One that names such a character or a property counts it as one in both.
+ * here; one that names such a character or a property counts it as one in both. And JavaScript
+ * empties a repeated part's groups each time round while PCRE keeps what they last held, so that
+ * a reference to one may differ: `^(?:(a)|b)*\1$` takes `ab` there and refuses it here.
  */
 export const pcrePattern = (pattern: string): string | undefined => {
   const result = translated(pattern);

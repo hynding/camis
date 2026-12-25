@@ -11,12 +11,6 @@ const statedPlural = (plural: string | undefined): string | undefined =>
 export const finalPlural = (ct: ContentType): string =>
   statedPlural(ct.names?.plural) ?? pluralize(ct.name);
 
-/**
- * What a plural is to the targets' names, which part its words by hyphens (a path) or underscores
- * (a table) and lower them: two alike would name the same files.
- */
-export const pluralKey = (plural: string): string => snakeCase(plural).replace(/[_\s]+/g, "-");
-
 const normalizeContentType = (ct: ContentType): ContentType => ({
   ...ct,
   names: {

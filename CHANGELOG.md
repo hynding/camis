@@ -161,9 +161,11 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   the wrong text: it is written out for Strapi. A pattern naming half of a surrogate pair, which
   PCRE cannot, is a `patternSurrogate` error on Filament, and one PCRE does not compile (a
   lookbehind for text of no one length, such as `(?<=a+)b`) a `patternSyntax` error; every write
-  of such a field failed there. One difference is left: a pattern that names no such character or
-  property counts one in the text as two on Strapi and as one on Filament, so `^.$` refuses an
-  emoji on Strapi alone. Express still enforces no pattern.
+  of such a field failed there. Two differences are left. A pattern that names no such
+  character or property counts one in the text as two on Strapi and as one on Filament, so `^.$`
+  refuses an emoji on Strapi alone. And a reference to a group inside a repeated part
+  (`^(?:(a)|b)*\1$`) may match other text, as JavaScript empties the group each time round and
+  PCRE does not. Express still enforces no pattern.
 - A content type's plural that no path can hold as stated (a space, an accent, punctuation) is
   written in kebab-case, the same on every target (`Field Devices` is served at
   `/api/field-devices`) (#160); Strapi refused to start on it. One nothing can be derived from is
@@ -172,7 +174,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   start on it, and the classes and variables named by it are no PHP or TypeScript, so that neither
   the Filament app nor the Express one ran; state another in `names.plural`. Two types whose
   plurals are written as one (`Data points` and `data_points`, or `café items` and `cafe items`)
-  would overwrite each other's files and are the IR error `duplicate_plural_name`.
+  would overwrite each other's files
+  and are the IR error `duplicate_plural_name`, as is a plural another type is named by, on which
+  Strapi refused to start.
 - A field the IR puts on the builtin user that a target's own users do not hold is a
   `builtinUserField` gap naming it (an error for a relation another type's side names, which kept
   Strapi from starting), and a rule stated there that the target does not apply a `builtinUserRule`
