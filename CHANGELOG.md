@@ -15,7 +15,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   type `EmailChange` a waiting change is looked up and cancelled as; the Laravel app adds three
   GraphQL mutations and the OpenAPI paths. Whether an address is taken is in no answer, only the
   code's hash is kept, a waiting change ends with the password or address it was asked with, and
-  confirming ends every session and tells the old address. `expiresInMinutes` and the `mails`' texts
+  confirming ends every session and tells the old address. The server alone writes a waiting change,
+  whatever a token or an administrator's role may do, and no webhook has its address.
+  `expiresInMinutes` and the `mails`' texts
   are the IR's; `CAMIS_EMAIL_CHANGE_URL` (required) and `CAMIS_EMAIL_CHANGE_PER_HOUR` the
   environment's. The Laravel API style and Express report `emailChange`; the Strapi storage layout
   leaves the routes to the Strapi app (`endpoint`). A project that does not ask for it is

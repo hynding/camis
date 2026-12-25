@@ -104,7 +104,19 @@ every session of the account.
 The mails go through the email plugin: a server without a provider that sends answers 503, and so
 does one whose provider fails. A link is good for ${minutes} minutes, once, until the account asks again or its
 password or address changes. An address another account has is answered as any other, and mailed a
-notice. An account made by a sign-in provider has no password, so it cannot ask.
+notice. An account made by a sign-in provider has no password, so it cannot ask. The old address is
+told where it can be: one whose mailbox refuses the notice keeps no account to itself, so the change
+goes on and the log says so.
+
+The server alone writes a waiting change: the Content Manager shows and deletes one, and answers
+403 to anything else, whatever the role. The type lists people's addresses, so the stock Editor and
+Author are given no permission on it, as they are given none on the users; give a role its own where
+it needs one. Changes that expired are deleted by the next ask. Without \`accounts.emailChange\`
+again, Strapi drops the table as it starts.
+
+An account written at the same moment by two requests may answer one of them 400 \`try again\`. Code
+of your own that deletes users by \`strapi.db.query\`, on PostgreSQL at \`repeatable read\`, gets the
+database's own error (40001) instead, to retry as any there.
 
 Strapi has no unique index on the address of its users: an account registering with an address at
 the very moment another confirms it leaves two with it, as two registering at once do. A project that

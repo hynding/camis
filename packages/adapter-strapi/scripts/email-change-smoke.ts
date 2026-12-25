@@ -1,7 +1,7 @@
 // Generates the Strapi project of accounts.emailChange, boots it, and sends it EMAIL_CHANGE_VECTORS
 // over HTTP: the requests, answers and mails the Filament target's EmailChangeTest runs too (phase
 // 118, #162). Then what only a booted Strapi shows: the rows an administrator sees, the endpoints'
-// throttle, a race of confirmations, and a log without an address or a code.
+// throttle, a race of confirmations, what a webhook is told (at the port after the server's), and a log without an address or a code.
 //
 // CI installs the project with npm, on SQLite. Offline, CAMIS_STRAPI_NODE_MODULES names an
 // installed node_modules to link instead; CAMIS_SMOKE_PORT is the port to serve on (1337 by
@@ -19,6 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -368,6 +369,39 @@ const takeover = async (dir: string, db: Knex, admin: string): Promise<void> => 
   );
 };
 
+/** What the project's webhook is told while the work runs: every event of an entry. */
+const toldWhile = async (db: Knex, dir: string, work: () => Promise<void>): Promise<void> => {
+  const told: string[] = [];
+  const receiver = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on("data", (part: Buffer) => parts.push(part));
+    req.on("end", () => {
+      told.push(Buffer.concat(parts).toString("utf8"));
+      res.end();
+    });
+  });
+  const port = Number(PORT) + 1;
+  await new Promise<void>((done) => receiver.listen(port, "127.0.0.1", done));
+  // Written before the server starts, which reads them once; its admin takes no local address.
+  const events = JSON.stringify(["entry.create", "entry.update", "entry.delete"]);
+  await db.raw(
+    `INSERT INTO strapi_webhooks (name, url, headers, events, enabled) VALUES ('all', 'http://127.0.0.1:${port}', '{}', '${events}', ${POSTGRES === undefined ? "1" : "true"})`,
+  );
+  try {
+    await work();
+  } finally {
+    receiver.close();
+  }
+  const changes = told.filter((body) => body.includes(`"uid":"${UID}"`));
+  const asked = mailsOf(dir).filter((mail) => mail.text.includes("?code="));
+  check("a webhook is told that a change was cancelled", changes.length > 0, told);
+  check(
+    "a webhook is told no address nobody has proved",
+    !changes.some((body) => body.includes("newEmail") || asked.some(({ to }) => body.includes(to))),
+    changes,
+  );
+};
+
 const throttles = async (): Promise<void> => {
   const statuses: number[] = [];
   for (let i = 0; i < 12; i += 1)
@@ -530,10 +564,12 @@ try {
         await db.raw("DELETE FROM email_changes");
         await db.raw("DELETE FROM up_users");
       }
-      await booted(dir, { ...unthrottled, CAMIS_JWT_MANAGEMENT: mode }, async () => {
-        await runVectors(dir, db);
-        if (mode === "legacy-support") await alone(dir, db);
-      });
+      const run = () =>
+        booted(dir, { ...unthrottled, CAMIS_JWT_MANAGEMENT: mode }, async () => {
+          await runVectors(dir, db);
+          if (mode === "legacy-support") await alone(dir, db);
+        });
+      await (mode === "refresh" ? toldWhile(db, dir, run) : run());
     }
     console.log("== the endpoints' own limits");
     await booted(dir, {}, throttles);
