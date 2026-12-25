@@ -21,7 +21,7 @@ describe("an account's sessions, on Strapi", () => {
     expect(content(ACCOUNT_SESSIONS_PATH)).toContain("export const endSessions");
   });
 
-  it("wraps users-permissions in its extension, ahead of what else the project adds", async () => {
+  it("wraps users-permissions in its extension, with what else the project adds", async () => {
     await expect(content(USERS_PERMISSIONS_EXTENSION_PATH)).toMatchFileSnapshot(
       "./__golden__/users-permissions.strapi-server.ts.txt",
     );
@@ -30,7 +30,24 @@ describe("an account's sessions, on Strapi", () => {
       strapiAdapter.generate(onDeleteBundle, { projectName: "properties" }).files,
     );
     expect(guarded.indexOf("guardAccounts(strapi)")).toBeGreaterThan(-1);
-    expect(guarded.indexOf("guardAccounts(strapi)")).toBeLessThan(guarded.indexOf("guardDeletes("));
+  });
+
+  // The document service runs its middlewares in the order they are registered. The accounts' opens
+  // the transaction of a user's delete, and guardDeletes starts a delete that met a deadlock again
+  // only while the transaction is its own.
+  it.each([
+    ["the extension", USERS_PERMISSIONS_EXTENSION_PATH, []],
+    ["the safeguards", "src/api/camis-safeguards/index.ts", [USERS_PERMISSIONS_EXTENSION_PATH]],
+  ])("applies onDelete outside the accounts' transaction in %s", (_, path, protectedPaths) => {
+    const { files } = strapiAdapter.generate(onDeleteBundle, {
+      projectName: "properties",
+      protectedPaths,
+    });
+    const module = content(path, files);
+    expect(module.indexOf("guardDeletes(strapi")).toBeGreaterThan(-1);
+    expect(module.indexOf("guardDeletes(strapi")).toBeLessThan(
+      module.indexOf("guardAccounts(strapi"),
+    );
   });
 
   it("keeps a failed query's values out of its error, before anything else is registered", () => {

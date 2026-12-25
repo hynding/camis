@@ -34,10 +34,30 @@ const fakeStrapi = (fake: Fake) => ({
         );
       },
     }),
-    transaction: async <T>(work: () => Promise<T>): Promise<T> => {
+    queryBuilder: () => {
+      let account: unknown;
+      const query = {
+        select: () => query,
+        where: ({ id }: { id: unknown }) => {
+          account = id;
+          return query;
+        },
+        forUpdate: () => query,
+        execute: async () => {
+          fake.log.push(`lock user ${String(account)}${fake.inTransaction ? " (tx)" : ""}`);
+          return [];
+        },
+      };
+      return query;
+    },
+    inTransaction: () => fake.inTransaction,
+    dialect: { client: "sqlite" },
+    transaction: async <T>(
+      work: (scope: { trx: { raw(sql: string): Promise<unknown> } }) => Promise<T>,
+    ): Promise<T> => {
       fake.inTransaction = true;
       try {
-        return await work();
+        return await work({ trx: { raw: async () => undefined } });
       } finally {
         fake.inTransaction = false;
       }
@@ -140,16 +160,17 @@ afterEach(() => {
 const destroyMe = accountDeletion(OWNED);
 
 describe("accountDeletion", () => {
-  it("deletes every document the user owns, their sessions and the user, in one transaction", async () => {
+  it("holds the user's row, then deletes every document the user owns and the user, in one transaction", async () => {
     const { ctx, sent } = context({ id: 7 }, JSON.stringify({ password: "secret" }));
     await destroyMe(ctx);
     expect(sent).toEqual({ status: 200, body: { id: 7, username: "alice" } });
+    // The user service's remove deletes the sessions, which only one holding the row may.
     expect(fake.log).toEqual([
+      "lock user 7 (tx)",
       `find ${NOTE} (tx)`,
       `delete ${NOTE} n1 * (tx)`,
       `find ${MEMO} (tx)`,
       `delete ${MEMO} m1 * (tx)`,
-      "sessions 7 (tx)",
       "remove user 7 (tx)",
     ]);
   });

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { limitAccounts } from "./limits";
-import { registry, withAction } from "./__fixtures__/registry";
+import { limitAccounts, type LimitsStrapi } from "./limits";
+import { registry, withAction, type Registry } from "./__fixtures__/registry";
 
 // The limits per account (issue #159), around users-permissions' controllers as Strapi calls them.
 
@@ -53,7 +53,10 @@ const action =
     asked.push(body?.identifier ?? body?.email);
   };
 /** The controllers of a server that has just started: each has counts of its own. */
-const server = (): ((name: string, sent?: Partial<Context>) => Promise<Context>) => {
+const server = (
+  /** What other files of the project register after camis's limits. */
+  register: (controllers: Registry, strapi: LimitsStrapi) => void = () => undefined,
+): ((name: string, sent?: Partial<Context>) => Promise<Context>) => {
   const controllers = registry(
     {
       "plugin::users-permissions.auth": () => ({
@@ -74,6 +77,7 @@ const server = (): ((name: string, sent?: Partial<Context>) => Promise<Context>)
     withAction(user, { destroyMe: action("destroyMe") }),
   );
   limitAccounts(strapi);
+  register(controllers, strapi);
   const actionOf = (name: string) =>
     (controllers.get("plugin::users-permissions.auth")[name] ??
       controllers.get("plugin::users-permissions.user")[name]) as (ctx: Context) => Promise<void>;
@@ -152,6 +156,29 @@ describe("the limits per account on Strapi", () => {
     // A request with no session is Strapi's to refuse.
     await call("changePassword");
     expect(ran).toEqual(["changePassword", "destroyMe", "changePassword", "changePassword"]);
+  });
+
+  // A protected extension may keep camis's limits and not what guards the accounts, which camis's
+  // safeguards then register: an action once limited is another function by the second call.
+  it("count a turn once, though another file has wrapped the action since the first call", async () => {
+    vi.stubEnv("CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR", "4");
+    vi.stubEnv("CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR", "4");
+    const call = server((controllers, strapi) => {
+      for (const uid of ["plugin::users-permissions.auth", "plugin::users-permissions.user"])
+        controllers.extend(uid, (controller) => {
+          const guarded: Row = {};
+          for (const name in controller)
+            guarded[name] = (ctx: Context) => (controller[name] as (ctx: Context) => unknown)(ctx);
+          return guarded;
+        });
+      limitAccounts(strapi);
+    });
+    const signIn = () => call("callback", body({ identifier: "ada", password: "x" }));
+    const destroyMe = () => call("destroyMe", { state: { user: { id: 1 } } });
+    for (const ask of [signIn, destroyMe]) {
+      for (let i = 0; i < 4; i += 1) expect((await ask()).sent).toBeUndefined();
+      expect((await ask()).sent).toEqual(refused);
+    }
   });
 
   it("leave a controller its other actions, on its prototype or not", async () => {
