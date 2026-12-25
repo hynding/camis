@@ -85,9 +85,16 @@ describe("a project that asks for it", () => {
       `            CamisEmailChanges::forget($user->getKey());
             StrapiSessions::end($user);`,
     );
-    expect(credentials).toContain(
-      "User::deleting(static fn (User $user) => CamisEmailChanges::forget($user->getKey()));",
+    // The account's row is held before the change's, as a confirmation holds the two.
+    expect(credentials).not.toContain("User::deleting");
+    const migration = on.files.find((f) => f.path.endsWith("_create_email_changes_table.php"));
+    expect(migration?.content).toContain(
+      "$table->foreignId('owner_id')->constrained('users')->cascadeOnDelete();",
     );
+    // An event of its own, and no 409, is what a relation's own cascade gives: none is stated here.
+    expect(on.paths.filter((path) => path.includes("GuardsDependents"))).toEqual([]);
+    expect(on.gaps.gaps.filter(({ feature }) => feature === "onDelete")).toEqual([]);
+    expect(on.notices).toBeUndefined();
   });
 
   it("reads its variables and texts from a config of its own", () => {
@@ -149,6 +156,7 @@ describe("a project that asks for it", () => {
     const guide = on.at("DEPLOY.md");
     expect(guide).toContain("CAMIS_EMAIL_CHANGE_URL");
     expect(guide).toContain("CAMIS_EMAIL_CHANGE_PER_HOUR");
+    expect(guide).toContain("Schema::dropIfExists('email_changes')");
     expect(guide).toContain("CAMIS_ENDPOINT_REQUEST_EMAIL_CHANGE_THROTTLE_PER_MINUTE");
   });
 

@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Spatie\Permission\PermissionRegistrar;
 use Symfony\Component\Mailer\Envelope;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\SentMessage;
@@ -233,6 +234,36 @@ class EmailChangeTest extends TestCase
         return Mail::getSymfonyTransport()->messages()->map(fn (SentMessage $sent): Email => $sent->getOriginalMessage())->values()->all();
     }
 
+    /** Mails go where they went, but for those to $address. */
+    private static function refuseMailTo(string $address): void
+    {
+        app('mailer')->setSymfonyTransport(new class (Mail::getSymfonyTransport(), $address) implements TransportInterface {
+            public function __construct(private TransportInterface $mailer, private string $refused)
+            {
+            }
+
+            public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
+            {
+                if ($message instanceof Email && $message->getTo()[0]->getAddress() === $this->refused) {
+                    throw new TransportException("550 <{$this->refused}> unknown");
+                }
+
+                return $this->mailer->send($message, $envelope);
+            }
+
+            /** @return \Illuminate\Support\Collection<int, SentMessage> */
+            public function messages(): \Illuminate\Support\Collection
+            {
+                return $this->mailer->messages();
+            }
+
+            public function __toString(): string
+            {
+                return 'refusing://';
+            }
+        });
+    }
+
     private function lastCode(): string
     {
         foreach (array_reverse(self::mails()) as $mail) {
@@ -320,6 +351,30 @@ class EmailChangeTest extends TestCase
         Http::assertNotSent(fn ($request): bool => ($request['model'] ?? null) === 'email-change');
     }
 
+    /** @return array<string, array{string, string, array<string, string>}> */
+    public static function heardDeletions(): array
+    {
+        return [
+            'its owner cancels it' => ['DELETE', '/api/email-changes/%s'],
+            'the account goes' => ['DELETE', '/api/users/me'],
+        ];
+    }
+
+    #[DataProvider('heardDeletions')]
+    public function test_a_webhook_is_not_sent_the_address_nobody_proved(string $method, string $path): void
+    {
+        [$jwt] = $this->asked('ada', 'ada.new@camis.test');
+        $id = EmailChange::query()->sole()->document_id;
+        Http::fake();
+        StrapiWebhook::create(['name' => 'site', 'url' => 'https://example.test/hook', 'headers' => [], 'events' => ['entry.delete']]);
+
+        $this->send($method, sprintf($path, $id), ['password' => self::password()], $jwt)->assertSuccessful();
+        StrapiWebhooks::flush();
+
+        Http::assertSent(fn ($request): bool => $request['model'] === 'email-change' && $request['entry']['documentId'] === $id);
+        Http::assertNotSent(fn ($request): bool => str_contains((string) $request->body(), 'ada.new'));
+    }
+
     /** A bound of the mails to one address, whoever asks: the mail is skipped, and answered as sent. */
     public function test_an_address_over_its_mails_keeps_the_link_it_has(): void
     {
@@ -375,17 +430,7 @@ class EmailChangeTest extends TestCase
     public function test_a_mail_that_fails_keeps_nothing(): void
     {
         $jwt = $this->register('ada');
-        app('mailer')->setSymfonyTransport(new class implements TransportInterface {
-            public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
-            {
-                throw new TransportException('550 <ada.new@camis.test> unknown');
-            }
-
-            public function __toString(): string
-            {
-                return 'failing://';
-            }
-        });
+        self::refuseMailTo('ada.new@camis.test');
 
         $this->assertUnavailable($this->ask($jwt, 'ada.new@camis.test'), 'the mail could not be sent (TransportException)');
 
@@ -393,20 +438,22 @@ class EmailChangeTest extends TestCase
         $this->send('POST', self::RESEND, null, $jwt)->assertStatus(404);
     }
 
+    public function test_a_mailbox_that_refuses_the_notice_keeps_no_account(): void
+    {
+        $jwt = $this->register('ada');
+        self::refuseMailTo('ada@camis.test');
+
+        $this->ask($jwt, 'ada.new@camis.test')->assertOk();
+
+        self::assertStringContainsString('could not be sent (TransportException)', (string) file_get_contents($this->log));
+        $this->confirm($this->lastCode())->assertOk();
+        self::assertSame('ada.new@camis.test', self::account('ada')->email);
+    }
+
     public function test_a_confirmation_whose_notice_fails_is_a_confirmation(): void
     {
         [, $code] = $this->asked('ada', 'ada.new@camis.test');
-        app('mailer')->setSymfonyTransport(new class implements TransportInterface {
-            public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
-            {
-                throw new TransportException('550 <ada@camis.test> unknown');
-            }
-
-            public function __toString(): string
-            {
-                return 'failing://';
-            }
-        });
+        self::refuseMailTo('ada@camis.test');
 
         $this->confirm($code)->assertOk()->assertExactJson(['data' => ['email' => 'ada.new@camis.test']]);
 
@@ -467,6 +514,25 @@ class EmailChangeTest extends TestCase
         $this->confirm($code)->assertOk();
     }
 
+    public function test_it_goes_with_the_accounts_row_whatever_deletes_that(): void
+    {
+        // As an app from which the option was taken: the table is left, and no code of the flow.
+        $this->asked('ada', 'ada.new@camis.test');
+
+        DB::table('users')->where('username', 'ada')->delete();
+
+        self::assertSame(0, DB::table('email_changes')->count());
+    }
+
+    public function test_the_next_ask_deletes_those_that_expired(): void
+    {
+        $this->asked('ada', 'ada.new@camis.test');
+        $this->travel(31)->minutes();
+        $this->asked('grace', 'grace.new@camis.test');
+
+        self::assertSame(['grace.new@camis.test'], EmailChange::query()->pluck('new_email')->all());
+    }
+
     /** @return array<string, array{\Closure(self, User, string): mixed}> */
     public static function deletions(): array
     {
@@ -489,6 +555,76 @@ class EmailChangeTest extends TestCase
         $this->assertRefused($this->confirm($code));
     }
 
+    public function test_an_address_that_is_another_accounts_username_is_in_use(): void
+    {
+        $this->register('grace');
+        self::account('grace')->forceFill(['username' => 'Wanted@camis.test'])->save();
+        $jwt = $this->register('ada');
+
+        $this->ask($jwt, 'wanted@camis.test')->assertOk();
+
+        $sent = array_map(fn (Email $mail): array => [$mail->getTo()[0]->getAddress(), str_contains((string) $mail->getTextBody(), 'code=')], self::mails());
+        self::assertSame([['wanted@camis.test', false], ['ada@camis.test', false]], $sent);
+    }
+
+    public function test_an_address_that_became_another_accounts_username_is_refused(): void
+    {
+        [, $code] = $this->asked('ada', 'wanted@camis.test');
+        $this->register('grace');
+        self::account('grace')->forceFill(['username' => 'Wanted@camis.test'])->save();
+
+        $this->assertRefused($this->confirm($code));
+
+        self::assertSame('ada@camis.test', self::account('ada')->email);
+    }
+
+    public function test_the_database_is_asked_the_same_of_an_address_in_use_as_of_a_free_one(): void
+    {
+        $this->register('grace');
+        $jwt = $this->register('ada');
+        $this->ask($jwt, 'first@camis.test')->assertOk();
+        $seen = [];
+        DB::listen(function ($query) use (&$seen): void {
+            $seen[] = $query->sql;
+        });
+        $asked = function (string $email) use (&$seen, $jwt): array {
+            $seen = [];
+            $this->ask($jwt, $email)->assertOk();
+
+            return $seen;
+        };
+
+        $free = $asked('free@camis.test');
+        self::assertSame($free, $asked('grace@camis.test'));
+        $looked = array_keys(array_filter($free, fn (string $sql): bool => str_contains($sql, 'lower(')));
+        self::assertCount(1, $looked);
+        // Every account is read: a query for one that has it stops at the first.
+        self::assertMatchesRegularExpression('/^select count\(\*\)/', $free[$looked[0]]);
+        self::assertDoesNotMatchRegularExpression('/limit|exists/', $free[$looked[0]]);
+        // It takes a while on a large table, which no other write of the account waits for.
+        $held = array_keys(array_filter($free, fn (string $sql): bool => str_contains($sql, 'for update')));
+        if (DB::getDriverName() !== 'sqlite') {
+            self::assertGreaterThan($looked[0], $held[0]);
+        }
+    }
+
+    public function test_a_confirmation_holds_the_account_before_the_change(): void
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            self::markTestSkipped('SQLite runs one write at a time, and has no such lock.');
+        }
+        [, $code] = $this->asked('ada', 'ada.new@camis.test');
+        $seen = [];
+        DB::listen(function ($query) use (&$seen): void {
+            $seen[] = $query->sql;
+        });
+
+        $this->confirm($code)->assertOk();
+
+        $first = fn (string $pattern): int => (int) array_key_first(preg_grep($pattern, $seen));
+        self::assertLessThan($first('/^delete from .email_changes./'), $first('/from .users.*for update/'));
+    }
+
     public function test_a_blocked_account_confirms_nothing(): void
     {
         [, $code] = $this->asked('ada', 'ada.new@camis.test');
@@ -502,7 +638,7 @@ class EmailChangeTest extends TestCase
     public function test_confirming_clears_the_codes_mailed_before_it(): void
     {
         [, $code] = $this->asked('ada', 'ada.new@camis.test');
-        self::account('ada')->forceFill(['reset_password_token' => 'to the old address', 'confirmation_token' => 'this too'])->save();
+        self::account('ada')->forceFill(['confirmed' => false, 'reset_password_token' => 'to the old address', 'confirmation_token' => 'this too'])->save();
 
         $this->confirm($code)->assertOk();
 
@@ -543,6 +679,44 @@ class EmailChangeTest extends TestCase
         $this->send('GET', '/api/users/me', null, $jwt)->assertOk();
     }
 
+    /** Only the users' own index says the address is taken: any other is the project's to hear of. */
+    public function test_another_tables_unique_index_is_no_address_in_use(): void
+    {
+        [, $code] = $this->asked('ada', 'ada.new@camis.test');
+        $pending = true;
+        User::updating(function () use (&$pending): void {
+            if ($pending) {
+                $pending = false;
+                $role = (array) DB::table('roles')->first();
+                DB::table('roles')->insert(['id' => $role['id'] + 1000, 'document_id' => 'another'] + $role);
+            }
+        });
+
+        $this->assertUnavailable($this->confirm($code), 'it failed (UniqueConstraintViolationException)');
+
+        self::assertFalse($pending);
+        $this->confirm($code)->assertOk();
+    }
+
+    public function test_a_change_replaced_since_it_was_looked_up_is_not_sent_again(): void
+    {
+        [$jwt] = $this->asked('ada', 'ada.new@camis.test');
+        $sent = count(self::mails());
+        $pending = true;
+        DB::listen(function ($query) use (&$pending): void {
+            if ($pending && str_starts_with($query->sql, 'select') && str_contains($query->sql, 'new_email')) {
+                $pending = false;
+                DB::table('email_changes')->update(['new_email' => 'another@camis.test']);
+            }
+        });
+
+        $this->send('POST', self::RESEND, null, $jwt)->assertStatus(404);
+
+        self::assertFalse($pending);
+        self::assertCount($sent, self::mails());
+        self::assertSame(['another@camis.test'], EmailChange::query()->pluck('new_email')->all());
+    }
+
     public function test_a_code_used_while_it_was_looked_up_is_refused(): void
     {
         [, $code] = $this->asked('ada', 'ada.new@camis.test');
@@ -568,6 +742,48 @@ class EmailChangeTest extends TestCase
 
         $this->ask($key, 'x@camis.test')->assertStatus(403);
         $this->send('POST', self::RESEND, null, $key)->assertStatus(403);
+    }
+
+    /** With an account of the token's own number, which it must not be taken for. */
+    public function test_an_api_token_is_not_the_account_a_session_is(): void
+    {
+        $this->register('ada');
+        $key = StrapiApiTokens::create(['name' => 'full', 'type' => 'full-access'])['accessKey'];
+        $this->app['auth']->forgetGuards();
+        $this->actingAs(self::account('ada'), 'web');
+
+        $this->withToken($key)->json('POST', self::ASK, ['email' => 'x@camis.test', 'password' => self::password()])->assertStatus(403);
+
+        self::assertSame(0, EmailChange::query()->count());
+    }
+
+    /** The takeover of #162's review: a change moved to another account by who may write any row. */
+    public function test_no_token_makes_a_change_another_accounts(): void
+    {
+        $this->register('victim');
+        [, $code] = $this->asked('mallory', 'mine@camis.test');
+        $change = EmailChange::query()->sole();
+        $victim = self::account('victim')->id;
+        $key = StrapiApiTokens::create(['name' => 'full', 'type' => 'full-access'])['accessKey'];
+
+        $this->graphql("mutation { updateEmailChange(documentId: \"{$change->document_id}\", data: { owner: {$victim} }) { newEmail } }", $key)->assertJsonPath('errors.0.extensions.code', 'FORBIDDEN');
+        $this->graphql("mutation { createEmailChange(data: { owner: {$victim} }) { newEmail } }", $key)->assertJsonPath('errors.0.extensions.code', 'FORBIDDEN');
+
+        self::assertSame(['mallory'], EmailChange::query()->get()->map(fn (EmailChange $row): string => $row->owner->username)->all());
+        $this->confirm($code)->assertOk();
+        self::assertSame('victim@camis.test', self::account('victim')->email);
+    }
+
+    public function test_no_password_over_4096_bytes_is_hashed(): void
+    {
+        $jwt = $this->register('ada');
+        $long = str_repeat('x', 4096);
+        // The hash of what bcrypt reads of either.
+        self::account('ada')->forceFill(['password' => password_hash(substr($long, 0, 72), PASSWORD_BCRYPT, ['cost' => 4])])->saveQuietly();
+        $ask = fn (string $password): TestResponse => $this->send('POST', self::ASK, ['email' => 'ada.new@camis.test', 'password' => $password], $jwt);
+
+        $ask($long.'x')->assertStatus(400)->assertJsonPath('error.message', 'The provided current password is invalid');
+        $ask($long)->assertOk();
     }
 
     public function test_each_route_has_a_limit_of_its_own_per_caller(): void
@@ -650,6 +866,22 @@ class EmailChangeTest extends TestCase
         Livewire::test(ListEmailChanges::class)
             ->assertCanSeeTableRecords([$change])
             ->assertSee('ada.new@camis.test');
+    }
+
+    /** It lists people's new addresses: an administrator of no role that reads accounts sees none. */
+    public function test_an_administrator_of_another_role_has_none_of_it(): void
+    {
+        $this->asked('ada', 'ada.new@camis.test');
+        $change = EmailChange::query()->sole();
+        $editor = AdminUser::forceCreate(['firstname' => 'Editor', 'email' => 'editor@example.test', 'is_active' => true]);
+        $editor->assignRole(app(PermissionRegistrar::class)->getRoleClass()::firstOrCreate(['name' => 'Editor']));
+
+        foreach (['viewAny', 'create', 'deleteAny'] as $ability) {
+            self::assertFalse($editor->can($ability, EmailChange::class), $ability);
+        }
+        foreach (['view', 'update', 'delete'] as $ability) {
+            self::assertFalse($editor->can($ability, $change), $ability);
+        }
     }
 
     /** PHP reads the option's {} as an empty list, which is not the option when written back. */
