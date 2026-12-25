@@ -98,6 +98,17 @@ class StorageAccountStampsTest extends TestCase
         self::assertSame(1, User::query()->count());
     }
 
+    public function test_sign_ins_to_one_name_are_limited_where_the_setting_says(): void
+    {
+        config(['camis.sign_in_per_account_per_hour' => 2]);
+        $from = fn (int $client, string $name) => $this->withServerVariables(['REMOTE_ADDR' => "10.1.{$client}.1"])
+            ->postJson('/api/auth/local', ['identifier' => $name, 'password' => self::PASSWORD]);
+        $from(1, 'ada')->assertOk();
+        $from(2, 'ADA');
+        $from(3, 'ada')->assertStatus(429);
+        $from(4, 'ada@example.test')->assertOk();
+    }
+
     public function test_a_strapi_without_the_stamps_table_is_served_as_before(): void
     {
         self::assertSame(200, $this->answered($this->signIn()));

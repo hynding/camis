@@ -51,4 +51,13 @@ describe("an account's sessions, on Strapi", () => {
     expect(deploy).toContain("endSessions(strapi, user.id)");
     expect(deploy).toContain("CAMIS_JWT_MANAGEMENT");
   });
+
+  it("limits what is asked of one account, where the settings say so", () => {
+    expect(content("src/accounts/limits.ts")).toContain("@camis:generated");
+    const extension = content("src/extensions/users-permissions/strapi-server.ts");
+    expect(extension).toContain("limitAccounts(plugin);");
+    const deploy = content("DEPLOY.md");
+    for (const name of ["SIGN_IN_PER_ACCOUNT", "PASSWORD_PER_ACCOUNT", "ACCOUNT_MAIL"])
+      expect(deploy).toContain(`CAMIS_${name}_PER_HOUR`);
+  });
 });
