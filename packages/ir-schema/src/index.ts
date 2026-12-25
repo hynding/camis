@@ -11,6 +11,7 @@ export {
 export type { ComponentFieldT, Field, FieldType, OnDelete, RelationKind } from "./fields";
 export { patternOf } from "./pattern";
 export type { Pattern } from "./pattern";
+export { routablePlural } from "./plural-name";
 export { component, contentType, irDocument, isPublicApiAction, servesApiAction } from "./document";
 export type { Component, ContentType, IrDocument } from "./document";
 export { parseDocument } from "./parse";
