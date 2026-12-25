@@ -13,6 +13,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -89,6 +90,71 @@ class AccountIsolationTest extends TestCase
         self::assertSame($changed ? 0 : 1, $this->user->tokens()->count());
         self::assertSame($changed, Hash::check('secret2', (string) $this->user->fresh()->password));
         self::assertSame(! self::onPostgres(), $changed);
+    }
+
+    /** @return array<string, array{string|null, int, string}> */
+    public static function whatHoldsTheRow(): array
+    {
+        return [
+            'a change of the password' => ['secret2', 400, 'secret2'],
+            'another sign-in' => [null, 200, 'secret1'],
+        ];
+    }
+
+    /** A sign-in that stores the password it checked again at the configured cost, as another process holds the row. */
+    #[DataProvider('whatHoldsTheRow')]
+    public function test_storing_a_password_again_as_another_request_holds_the_account(?string $changed, int $status, string $password): void
+    {
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            self::markTestSkipped('a database in memory has one connection');
+        }
+        if (self::onPostgres()) {
+            DB::statement('SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+        $stored = password_hash('secret1', PASSWORD_BCRYPT, ['cost' => 5]);
+        DB::table('users')->where('id', $this->user->id)->update(['password' => $stored]);
+        self::assertTrue(Hash::needsRehash($stored));
+        $hash = $changed === null ? $stored : Hash::make($changed);
+        $holder = null;
+        DB::listen(function ($query) use (&$holder, $hash): void {
+            // Once the sign-in has read the account.
+            if ($holder === null && str_starts_with($query->sql, 'select') && in_array('ada', $query->bindings, true)) {
+                $holder = $this->holdElsewhere($hash);
+            }
+        });
+
+        $signedIn = $this->postJson('/api/auth/local', ['identifier' => 'ada', 'password' => 'secret1']);
+
+        self::assertIsResource($holder);
+        proc_close($holder);
+        $signedIn->assertStatus($status);
+        self::assertTrue(Hash::check($password, (string) $this->user->fresh()->password));
+        self::assertSame($status === 200 ? 1 : 0, $this->user->tokens()->count());
+    }
+
+    /**
+     * Another process that writes the account's password and commits a while later: returned once
+     * it holds the row.
+     *
+     * @return resource
+     */
+    private function holdElsewhere(string $hash): mixed
+    {
+        $config = DB::connection()->getConfig();
+        $driver = self::onPostgres() ? 'pgsql' : 'mysql';
+        $holder = proc_open([PHP_BINARY, '-r', <<<'PHP'
+            [, $dsn, $user, $password, $id, $hash] = $argv;
+            $db = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $db->beginTransaction();
+            $db->prepare('UPDATE users SET password = ?, updated_at = NULL WHERE id = ?')->execute([$hash, $id]);
+            echo "held\n";
+            usleep(700_000);
+            $db->commit();
+            PHP, '--', "{$driver}:host={$config['host']};port={$config['port']};dbname={$config['database']}", (string) $config['username'], (string) $config['password'], (string) $this->user->id, $hash], [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($holder);
+        self::assertSame("held\n", fgets($pipes[1]));
+
+        return $holder;
     }
 
     /** What a database refuses for another at work on the same rows is answered, not a 500. */
