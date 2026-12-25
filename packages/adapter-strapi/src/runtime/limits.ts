@@ -100,44 +100,54 @@ const mailing = (action: Action, answer: (email: string) => unknown): Action => 
 
 type Controller = Record<string, unknown>;
 
-const wrapped = (controller: object, wraps: Record<string, (action: Action) => Action>): object => {
+/** The part of Strapi the limits reach. */
+export interface LimitsStrapi {
+  get(name: "controllers"): { extend(uid: string, wrap: (current: Controller) => object): unknown };
+}
+
+/** The actions already limited, so that a second call limits only what was not there before. */
+const limitedActions = new WeakSet<object>();
+
+const wrapped = (controller: Controller, wraps: Record<string, (action: Action) => Action>) => {
   const result: Controller = { ...controller };
-  for (const [name, wrap] of Object.entries(wraps))
-    if (typeof result[name] === "function") result[name] = wrap(result[name] as Action);
+  for (const [name, wrap] of Object.entries(wraps)) {
+    const action = result[name];
+    if (typeof action !== "function" || limitedActions.has(action)) continue;
+    const limit = wrap(action as Action);
+    limitedActions.add(limit);
+    result[name] = limit;
+  }
   return result;
 };
 
-/** Wraps users-permissions, in its extension: what takes a password, and what sends mail. */
-export const limitAccounts = (plugin: { controllers: object }): void => {
-  const controllers = plugin.controllers as {
-    auth: object | ((deps: { strapi: unknown }) => object);
-    user: object;
-  };
-  const { auth, user } = controllers;
-  const signIns = counter();
-  const passwords = counter();
+/** The counts of each server: one of each kind, whichever file asked for the limits. */
+const countersOf = new WeakMap<object, { signIns: Counter; passwords: Counter }>();
+
+/** Wraps, from a register, what takes a password and what sends mail. */
+export const limitAccounts = (strapi: LimitsStrapi): void => {
+  const counters = countersOf.get(strapi) ?? { signIns: counter(), passwords: counter() };
+  countersOf.set(strapi, counters);
   const takesPassword = (action: Action): Action =>
-    limited(action, passwords, "CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR", ({ state }) =>
+    limited(action, counters.passwords, "CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR", ({ state }) =>
       state.user?.id === undefined ? undefined : String(state.user.id),
     );
-  const wraps = {
-    callback: (action: Action): Action =>
-      limited(action, signIns, "CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR", (ctx) => {
-        // A provider's callback brings no password.
-        if ((ctx.params.provider ?? "local") !== "local") return undefined;
-        const identifier = field(ctx, "identifier");
-        return identifier === undefined ? undefined : folded(identifier);
-      }),
-    changePassword: takesPassword,
-    forgotPassword: (action: Action): Action => mailing(action, () => ({ ok: true })),
-    sendEmailConfirmation: (action: Action): Action =>
-      mailing(action, (email) => ({ email, sent: true })),
-  };
-  controllers.auth =
-    typeof auth === "function"
-      ? (deps: { strapi: unknown }) =>
-          wrapped((auth as (deps: { strapi: unknown }) => object)(deps), wraps)
-      : wrapped(auth, wraps);
-  // destroyMe: account deletion's, where the project has it.
-  controllers.user = wrapped(user, { destroyMe: takesPassword });
+  const controllers = strapi.get("controllers");
+  controllers.extend("plugin::users-permissions.auth", (auth) =>
+    wrapped(auth, {
+      callback: (action) =>
+        limited(action, counters.signIns, "CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR", (ctx) => {
+          // A provider's callback brings no password.
+          if ((ctx.params.provider ?? "local") !== "local") return undefined;
+          const identifier = field(ctx, "identifier");
+          return identifier === undefined ? undefined : folded(identifier);
+        }),
+      changePassword: takesPassword,
+      forgotPassword: (action) => mailing(action, () => ({ ok: true })),
+      sendEmailConfirmation: (action) => mailing(action, (email) => ({ email, sent: true })),
+    }),
+  );
+  // Account deletion's, where the project has it.
+  controllers.extend("plugin::users-permissions.user", (user) =>
+    wrapped(user, { destroyMe: takesPassword }),
+  );
 };

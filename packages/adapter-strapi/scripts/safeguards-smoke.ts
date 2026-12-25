@@ -2,7 +2,8 @@
 // in (src/index.ts, config/middlewares.ts, config/server.ts and the users-permissions and i18n
 // extensions) with one that registers nothing of camis's, boots it on sqlite and checks over HTTP
 // that what the IR states still holds (issue #156): the roles are seeded, a relation's inverse on
-// the user is there, onDelete holds on an account and a locale, an account deletes itself, an
+// the user is there, onDelete holds on an account and a locale, an account deletes itself, a
+// change of its password ends its sessions, its address and sign-ins are held to camis's rules, an
 // endpoint's guards answer and a scheduled task runs. In the same project, what Strapi itself
 // would let through (issue #160): the Content Manager refuses a change of a read-only field and
 // shows it as one, in each locale of a localized type too, a plural name with a space is served, a pattern names characters beyond U+FFFF,
@@ -323,6 +324,46 @@ const registrations = async (dir: string, admin: string): Promise<void> => {
     "config/middlewares.ts: the endpoint refuses a third request in a minute (429)",
     answers.join() === "200,200,429",
     answers,
+  );
+};
+
+const USERS = "/content-manager/collection-types/plugin::users-permissions.user";
+
+/** What the protected users-permissions extension leaves out of every project's accounts (#159). */
+const accounts = async (dir: string, admin: string): Promise<void> => {
+  const { jwt, id } = await register("owner");
+  const me = () => call("GET", "/api/users/me", jwt);
+  check("users-permissions: a new account's token is taken", (await me()).status === 200, id);
+  const [row] = sql(dir, "SELECT document_id FROM up_users WHERE id = ?", id);
+  const changed = await call("PUT", `${USERS}/${String(row!.document_id)}`, admin, {
+    password: "An0ther!camis",
+  });
+  const refused = await me();
+  check(
+    "users-permissions: an administrator's change of its password ends its sessions (401)",
+    changed.status === 200 && refused.status === 401,
+    [changed.status, refused],
+  );
+  const quoted = await call("POST", "/api/auth/local/register", undefined, {
+    username: "quoted",
+    email: '"a b"@[127.0.0.1]',
+    password: PASSWORD,
+  });
+  check(
+    "users-permissions: an address no mailer reads alike is refused (400)",
+    quoted.status === 400 && messageOf(quoted) === "email must be a valid email",
+    quoted,
+  );
+  const signIns: Response[] = [];
+  for (let i = 0; i < 3; i += 1)
+    signIns.push(
+      await call("POST", "/api/auth/local", undefined, { identifier: "owner", password: "wrong" }),
+    );
+  check(
+    "users-permissions: a third sign-in to one name in the hour is refused (429)",
+    signIns.map(({ status }) => status).join() === "400,400,429" &&
+      signIns[2]!.headers.get("retry-after") !== null,
+    signIns,
   );
 };
 
@@ -688,7 +729,13 @@ try {
     cwd: dir,
     stdio: "inherit",
     detached: true,
-    env: { ...process.env, NODE_ENV: "production", PORT, STRAPI_TELEMETRY_DISABLED: "true" },
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      PORT,
+      STRAPI_TELEMETRY_DISABLED: "true",
+      CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR: "2",
+    },
   });
   try {
     if (!(await pollUntilUp(proc, 180_000))) failures.push("Strapi did not answer GET /_health");
@@ -702,6 +749,7 @@ try {
       const token = (admin.body as { data?: { token?: string } } | null)?.data?.token;
       if (token === undefined) throw new Error(`register-admin: ${JSON.stringify(admin)}`);
       await registrations(dir, token);
+      await accounts(dir, token);
       await readOnlyFields(dir, token);
       await localizedFields(dir, token);
       await unreadableField(dir, token);

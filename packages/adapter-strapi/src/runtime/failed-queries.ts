@@ -46,7 +46,7 @@ const forgetValues = (error: DriverError, sql: string, client: string): void => 
     if (property in error) (error as unknown as Record<string, unknown>)[property] = undefined;
 };
 
-interface QueriesStrapi {
+export interface QueriesStrapi {
   db: {
     connection: {
       on(event: "query-error", listener: (error: unknown, query: FailedQuery) => void): unknown;
@@ -55,21 +55,18 @@ interface QueriesStrapi {
   };
 }
 
-interface QueriesPlugin {
-  register?: ((deps: { strapi: unknown }) => unknown) | undefined;
-}
+/** The Strapi instances listened to already: the extension and camis's safeguards both ask. */
+const listening = new WeakSet<object>();
 
 /**
- * Listens for every failed query, before whoever sent it is given its error. From a plugin's
+ * Listens for every failed query, before whoever sent it is given its error. Called from a
  * register, which every project runs before it can send any but the schema's.
  */
-export const hideQueryValues = (plugin: QueriesPlugin): void => {
-  const { register } = plugin;
-  plugin.register = async (deps) => {
-    const { db } = deps.strapi as QueriesStrapi;
-    db.connection.on("query-error", (error, query) => {
-      if (error instanceof Error) forgetValues(error, query.sql ?? "", db.dialect.client);
-    });
-    await register?.(deps);
-  };
+export const hideQueryValues = (strapi: QueriesStrapi): void => {
+  if (listening.has(strapi)) return;
+  listening.add(strapi);
+  const { db } = strapi;
+  db.connection.on("query-error", (error, query) => {
+    if (error instanceof Error) forgetValues(error, query.sql ?? "", db.dialect.client);
+  });
 };

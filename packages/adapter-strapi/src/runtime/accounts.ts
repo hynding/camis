@@ -84,14 +84,13 @@ export interface AccountsStrapi {
     dialect: { client: string };
   };
   get(name: "models"): { add(model: typeof STAMPS_MODEL): unknown };
+  get(name: "services" | "controllers"): {
+    extend(uid: string, wrap: (current: Row) => object): unknown;
+  };
   config: { get(key: string, fallback?: unknown): unknown };
   requestContext: { get(): object | undefined };
   sessionManager: ((origin: string) => Sessions) & { hasOrigin(origin: string): boolean };
   log: { warn(message: string): unknown };
-}
-
-interface Deps {
-  strapi: unknown;
 }
 
 /** The user service's methods the runtime calls or wraps. */
@@ -102,13 +101,6 @@ interface UserService {
 interface JwtService {
   issue(payload: Row, options?: Row): unknown;
   verify(token: string): Promise<Row | undefined>;
-}
-
-/** What the runtime wraps of the users-permissions plugin, as its extension is given it. */
-export interface AccountsPlugin {
-  register?: ((deps: Deps) => unknown) | undefined;
-  services: { user: (deps: Deps) => UserService; jwt: (deps: Deps) => JwtService };
-  controllers: { auth: ((deps: Deps) => object) | object };
 }
 
 /** A stamp no account has: that of a row that changed between its reading and the stamp's. */
@@ -396,22 +388,29 @@ const watchUsers = (strapi: AccountsStrapi): void => {
   });
 };
 
-/** Wraps users-permissions, in its extension: its services, its auth controller and its register. */
-export const guardAccounts = (plugin: AccountsPlugin): void => {
-  const { register, services, controllers } = plugin;
-  const { user, jwt } = services;
-  const { auth } = controllers;
-  services.user = (deps) => guardedUserService(deps.strapi as AccountsStrapi, user(deps));
-  services.jwt = (deps) => guardedJwtService(deps.strapi as AccountsStrapi, jwt(deps));
-  controllers.auth =
-    typeof auth === "function"
-      ? (deps: Deps) => guardedAuthController((auth as (deps: Deps) => object)(deps))
-      : guardedAuthController(auth);
-  plugin.register = async (deps) => {
-    const strapi = deps.strapi as AccountsStrapi;
-    strapi.get("models").add(STAMPS_MODEL);
-    guardSessions(strapi);
-    watchUsers(strapi);
-    await register?.(deps);
-  };
+/** The Strapi instances whose accounts are guarded already. */
+const guarded = new WeakSet<object>();
+
+/**
+ * Wraps users-permissions' services and auth controller, and watches the accounts, from a register.
+ * `runHooks` registers the project's hooks on them, whether or not the rest is there already.
+ */
+export const guardAccounts = (
+  strapi: AccountsStrapi,
+  runHooks: () => void = () => undefined,
+): void => {
+  runHooks();
+  if (guarded.has(strapi)) return;
+  guarded.add(strapi);
+  strapi.get("models").add(STAMPS_MODEL);
+  const services = strapi.get("services");
+  services.extend("plugin::users-permissions.user", (user) =>
+    guardedUserService(strapi, user as unknown as UserService),
+  );
+  services.extend("plugin::users-permissions.jwt", (jwt) =>
+    guardedJwtService(strapi, jwt as unknown as JwtService),
+  );
+  strapi.get("controllers").extend("plugin::users-permissions.auth", guardedAuthController);
+  guardSessions(strapi);
+  watchUsers(strapi);
 };

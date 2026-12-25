@@ -20,9 +20,9 @@ const db = {
       accounts.find((row) =>
         Object.entries(where).every(([k, v]) => String(row[k]) === String(v)),
       ) ?? null,
-    findMany: async ({ where }: { where: { email: string } }) =>
+    findMany: async ({ where }: { where: Row }) =>
       // As MySQL's collation compares them: e and é are one letter.
-      accounts.filter((row) => plain(String(row.email)) === plain(where.email)),
+      accounts.filter((row) => plain(String(row.email)) === plain(String(where.email))),
   }),
 };
 const plain = (address: string): string => address.normalize("NFD").replace(/\u0301/g, "");

@@ -37,19 +37,20 @@ interface Context {
   params: { id?: unknown };
 }
 
-interface AddressesStrapi {
-  db: {
-    query(uid: string): {
-      findOne(params: { select: string[]; where: Row }): Promise<Row | null>;
-      findMany(params: { select: string[]; where: Row }): Promise<Row[]>;
-    };
+interface Accounts {
+  findOne(params: { select: string[]; where: Row }): Promise<Row | null>;
+  findMany(params: { select: string[]; where: Row }): Promise<Row[]>;
+}
+
+/** The parts of Strapi the check reaches. */
+export interface AddressesStrapi {
+  db: { query(uid: string): Accounts };
+  get(name: "controllers" | "services"): {
+    extend(uid: string, wrap: (current: Row) => object): unknown;
   };
 }
 
 type Action = (this: unknown, ctx: Context, ...rest: unknown[]) => Promise<unknown>;
-
-const users = () =>
-  (globalThis as unknown as { strapi: AddressesStrapi }).strapi.db.query(USER_UID);
 
 /** Strapi's own refusal of a body's address (validateYupSchema's). */
 const refusal = (value: unknown): Error =>
@@ -65,14 +66,14 @@ const unchanged = (value: string, kept: unknown): boolean =>
  * An action of a controller, its body's address checked first. Strapi's own validation answers for
  * one that is missing, empty or no string.
  */
-const checked = (action: Action, key?: "id" | "documentId"): Action =>
+const checked = (users: Accounts, action: Action, key?: "id" | "documentId"): Action =>
   async function (this: unknown, ctx, ...rest) {
     const email = (ctx.request.body as { email?: unknown } | null | undefined)?.email;
     if (typeof email === "string" && email !== "" && storedAddress(email) === undefined) {
       const account =
         key === undefined
           ? null
-          : await users().findOne({ select: ["id", "email"], where: { [key]: ctx.params.id } });
+          : await users.findOne({ select: ["id", "email"], where: { [key]: ctx.params.id } });
       if (account === null || !unchanged(email, account.email)) throw refusal(email);
     }
     return action.call(this, ctx, ...rest);
@@ -86,14 +87,17 @@ const ACTIONS: Record<string, Record<string, "id" | "documentId" | undefined>> =
   contentmanageruser: { create: undefined, update: "documentId" },
 };
 
-const checkedController = (controller: object, actions: (typeof ACTIONS)[string]): object => {
+const checkedController = (
+  users: Accounts,
+  controller: Row,
+  actions: (typeof ACTIONS)[string],
+): Row => {
   const result: Row = { ...controller };
   for (const [name, key] of Object.entries(actions))
-    if (typeof result[name] === "function") result[name] = checked(result[name] as Action, key);
+    if (typeof result[name] === "function")
+      result[name] = checked(users, result[name] as Action, key);
   return result;
 };
-
-type Factory = (deps: { strapi: unknown }) => object;
 
 interface ProvidersRegistry {
   run(options: { provider: string }): Promise<{ email?: unknown } | null | undefined>;
@@ -104,14 +108,14 @@ interface ProvidersRegistry {
  * looks the address up in lower case, so one that only looks like an account's (in the database's
  * collation, or once lowercased) would sign in as it.
  */
-const checkedRegistry = (registry: ProvidersRegistry): ProvidersRegistry => ({
+const checkedRegistry = (users: Accounts, registry: ProvidersRegistry): ProvidersRegistry => ({
   ...registry,
   async run(options) {
     const profile = await registry.run.call(this, options);
     const email = profile?.email;
     if (typeof email !== "string" || email === "") return profile;
     const folded = email.toLowerCase();
-    const found = await users().findMany({
+    const found = await users.findMany({
       select: ["id", "email", "provider"],
       where: { email: folded },
     });
@@ -127,19 +131,27 @@ const checkedRegistry = (registry: ProvidersRegistry): ProvidersRegistry => ({
   },
 });
 
-/** Wraps users-permissions, in its extension: what gives an account its address. */
-export const guardAddresses = (plugin: { controllers: object; services: object }): void => {
-  const controllers = plugin.controllers as Record<string, object | Factory>;
-  for (const [name, actions] of Object.entries(ACTIONS)) {
-    const controller = controllers[name];
-    if (controller === undefined) continue;
-    controllers[name] =
-      typeof controller === "function"
-        ? (deps: { strapi: unknown }) => checkedController((controller as Factory)(deps), actions)
-        : checkedController(controller, actions);
-  }
-  const services = plugin.services as Record<string, Factory>;
-  const registry = services["providers-registry"];
-  if (registry !== undefined)
-    services["providers-registry"] = (deps) => checkedRegistry(registry(deps) as ProvidersRegistry);
+/** The Strapi instances whose accounts are checked already. */
+const checking = new WeakSet<object>();
+
+/** Wraps, from a register, what gives an account its address. */
+export const guardAddresses = (strapi: AddressesStrapi): void => {
+  if (checking.has(strapi)) return;
+  checking.add(strapi);
+  // Asked for as a request needs it: the database is set up after the registers.
+  const users: Accounts = {
+    findOne: (params) => strapi.db.query(USER_UID).findOne(params),
+    findMany: (params) => strapi.db.query(USER_UID).findMany(params),
+  };
+  for (const [name, actions] of Object.entries(ACTIONS))
+    strapi
+      .get("controllers")
+      .extend(`plugin::users-permissions.${name}`, (controller) =>
+        checkedController(users, controller, actions),
+      );
+  strapi
+    .get("services")
+    .extend("plugin::users-permissions.providers-registry", (registry) =>
+      checkedRegistry(users, registry as unknown as ProvidersRegistry),
+    );
 };

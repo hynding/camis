@@ -155,7 +155,7 @@ describe("a relation's onDelete, on Strapi", () => {
     const extension = file(USERS_PERMISSIONS_EXTENSION_PATH);
     expect(extension).toContain('import { guardDeletes } from "../../on-delete/guard";');
     expect(extension).toContain('import onDeleteRules from "../../on-delete/rules.json";');
-    expect(extension).toContain("guardDeletes(deps.strapi, onDeleteRules);");
+    expect(extension).toContain("guardDeletes(strapi, onDeleteRules);");
     await expect(extension).toMatchFileSnapshot(
       "./__golden__/on-delete/registered.strapi-server.ts.txt",
     );
@@ -164,7 +164,7 @@ describe("a relation's onDelete, on Strapi", () => {
     const bare = generated(shelves()).files;
     expect(file("src/index.ts", bare)).toBe(SRC_INDEX_TS);
     expect(file(USERS_PERMISSIONS_EXTENSION_PATH, bare)).toContain(
-      "guardDeletes(deps.strapi, onDeleteRules);",
+      "guardDeletes(strapi, onDeleteRules);",
     );
   });
 
@@ -182,7 +182,7 @@ describe("a relation's onDelete, on Strapi", () => {
       await mirrorProtected(own, out, result.manifest.files);
       expect(readFileSync(join(out, "src/index.ts"), "utf8")).toContain("the project's own");
       expect(readFileSync(join(out, USERS_PERMISSIONS_EXTENSION_PATH), "utf8")).toContain(
-        "guardDeletes(deps.strapi, onDeleteRules);",
+        "guardDeletes(strapi, onDeleteRules);",
       );
     } finally {
       rmSync(root, { recursive: true, force: true });

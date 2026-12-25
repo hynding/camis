@@ -46,7 +46,7 @@ account's owner, a reset, an administrator in the Content Manager or the API, th
 code. No sign-in or token refresh that began before the change outlives it, and the request that
 made the change answers with a new session. \`src/accounts/sessions.ts\`, which the users-permissions
 extension registers, does this; a protected copy of the extension must keep its
-\`guardAccounts(plugin)\`.
+\`guardAccounts(strapi)\`.
 
 Code of the project's (a hook, a controller) ends an account's sessions with:
 
@@ -89,7 +89,7 @@ An account is given only an address that every mailer sends as it stands and eve
 compares alike, at registration, through \`/api/users\`, in the Content Manager and by a sign-in
 provider: printable ASCII, no quoted local part or address literal, and an international domain in
 its \`xn--\` form. An account that already has another keeps it and signs in.
-\`src/accounts/addresses.ts\` checks it, from the extension's \`guardAddresses(plugin)\`.
+\`src/accounts/addresses.ts\` checks it, from the extension's \`guardAddresses(strapi)\`.
 
 users-permissions limits what one caller address asks. A caller with many has as many turns at one
 account, so these variables bound them per account, over an hour, whoever asks. Each is off unless

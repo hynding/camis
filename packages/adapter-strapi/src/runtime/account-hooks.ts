@@ -30,15 +30,11 @@ interface UserEvent {
   state: { updated?: unknown[]; passwords?: unknown[]; deleted?: Row[] };
 }
 
-interface HooksStrapi {
+export interface HooksStrapi {
   db: {
     query(uid: string): { findMany(params: { where: Row }): Promise<Row[]> };
     lifecycles: { subscribe(subscriber: object): unknown };
   };
-}
-
-interface HooksPlugin {
-  register?: ((deps: { strapi: unknown }) => unknown) | undefined;
 }
 
 const subscriber = (strapi: HooksStrapi, hooks: AccountHooks): object => {
@@ -92,12 +88,12 @@ const subscriber = (strapi: HooksStrapi, hooks: AccountHooks): object => {
   };
 };
 
-/** Runs the hooks, from the users-permissions plugin's register, before any account can be written. */
-export const runAccountHooks = (plugin: HooksPlugin, hooks: AccountHooks): void => {
-  const { register } = plugin;
-  plugin.register = async (deps) => {
-    const strapi = deps.strapi as HooksStrapi;
-    strapi.db.lifecycles.subscribe(subscriber(strapi, hooks));
-    await register?.(deps);
-  };
+/** The Strapi instances whose accounts run the hooks already. */
+const hooked = new WeakSet<object>();
+
+/** Runs the hooks, from a register, before any account can be written. */
+export const runAccountHooks = (strapi: HooksStrapi, hooks: AccountHooks): void => {
+  if (hooked.has(strapi)) return;
+  hooked.add(strapi);
+  strapi.db.lifecycles.subscribe(subscriber(strapi, hooks));
 };

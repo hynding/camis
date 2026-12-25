@@ -159,7 +159,12 @@ export const strapiAdapter: GenerateAdapter = {
         roles: perm.index,
         endpointGuards,
         cron,
-        users: { attributes: userInverses, owned: accountDeletion.owned, onDelete: onDeleteUser },
+        users: {
+          hooked: accountHooks(doc).length > 0,
+          attributes: userInverses,
+          owned: accountDeletion.owned,
+          onDelete: onDeleteUser,
+        },
         localeDeletion: guardsLocaleDeletion(doc),
       },
       protectedPaths,

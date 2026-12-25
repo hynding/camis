@@ -74,6 +74,7 @@ const typeErrors = (files: readonly { path: string; content: string }[]): string
       "/project/stubs.d.ts",
       `declare module "@strapi/utils" { export const errors: any; }
 declare module "node:async_hooks" { export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, fn: () => R): R; } }
+declare module "node:crypto" { export const randomBytes: any; }
 declare module "@strapi/strapi" { export namespace Core { type Strapi = any; } }
 declare const Buffer: any;
 declare type Buffer = any;
