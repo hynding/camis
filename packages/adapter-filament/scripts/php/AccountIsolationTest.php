@@ -127,7 +127,7 @@ class AccountIsolationTest extends TestCase
 
         self::assertIsResource($holder);
         proc_close($holder);
-        $signedIn->assertStatus($status);
+        $signedIn->assertStatus($status)->assertJsonPath('error.message', $changed === null ? null : 'Invalid identifier or password');
         self::assertTrue(Hash::check($password, (string) $this->user->fresh()->password));
         self::assertSame($status === 200 ? 1 : 0, $this->user->tokens()->count());
     }

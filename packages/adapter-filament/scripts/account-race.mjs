@@ -100,6 +100,10 @@ for (let round = 0; round < Number(rounds); round += 1) {
   const choices = ["first choice", "second choice"];
   const answers = await Promise.all(choices.map((password) => change(jwt, password)));
   const made = choices.filter((_, index) => answers[index].status === 200);
+  const other = answers.find(({ status }) => status !== 200)?.status;
+  // 401 where it came once the other change had ended the session it was sent with.
+  if (![400, 401].includes(other))
+    failures.push(`round ${round}: of two changes at once, the other answered ${other}`);
   const works = [];
   for (const password of choices)
     if ((await signIn(username, password)).status === 200) works.push(password);

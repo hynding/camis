@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use Illuminate\Database\DetectsConcurrencyErrors;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
@@ -13,6 +14,8 @@ use Illuminate\Support\Str;
 /** Password hashes as Strapi writes them, read by the hasher this app is configured with. */
 final class StrapiHashes
 {
+    use DetectsConcurrencyErrors;
+
     /** bcryptjs writes `$2a$` (and `$2b$`), the same hash PHP verifies as `$2y$`. */
     public static function fromBcryptjs(mixed $hash): ?string
     {
@@ -54,11 +57,21 @@ final class StrapiHashes
     /**
      * Writes $hash over the one it was made from, and nothing over another: a password changed since
      * is not brought back. By the query builder, since no password changes: no model event says so.
+     * Another write of the account may refuse this one (PostgreSQL at repeatable read, a deadlock):
+     * the next sign-in stores it then. In a transaction of the caller's own it has ended that one.
      */
     private static function store(Model $owner, string $stored, string $hash): bool
     {
-        $written = $owner->getConnection()->table($owner->getTable())
-            ->where($owner->getKeyName(), $owner->getKey())->where('password', $stored)->update(['password' => $hash]);
+        $connection = $owner->getConnection();
+        try {
+            $written = $connection->table($owner->getTable())
+                ->where($owner->getKeyName(), $owner->getKey())->where('password', $stored)->update(['password' => $hash]);
+        } catch (\PDOException $error) {
+            if ($connection->transactionLevel() > 0 || ! (new self())->causedByConcurrencyError($error)) {
+                throw $error;
+            }
+            $written = 0;
+        }
         if ($written === 1) {
             $owner->forceFill(['password' => $hash])->syncOriginalAttribute('password');
         }
