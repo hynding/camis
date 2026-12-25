@@ -149,7 +149,7 @@ class OriginSessionManager {
   async rotateRefreshToken(refreshToken: string) {
     const { sessionId, userId } = decode(refreshToken);
     const current = await db.query(SESSION).findOne({ where: { sessionId } });
-    if (!current) return { error: "invalid_refresh_token" };
+    if (!current || current.status !== "active") return { error: "invalid_refresh_token" };
     await pause("parent read");
     const childId = randomBytes(8).toString("hex");
     await db.query(SESSION).create({
@@ -187,9 +187,12 @@ const plugin = {
         return values;
       },
       async edit(id, params = {}) {
-        return db
-          .query(USER)
-          .update({ where: { id }, data: await this.ensureHashedPasswords(params) });
+        // Through the document service, which finds the entry and hashes the password itself.
+        const user = await db.query(USER).findOne({ where: { id }, select: ["id"] });
+        if (!user) return null;
+        return documentCall(USER, "update", async () =>
+          db.query(USER).update({ where: { id }, data: await this.ensureHashedPasswords(params) }),
+        );
       },
       async remove(params) {
         await strapi.sessionManager("users-permissions").invalidateRefreshToken(String(params.id));
@@ -266,11 +269,11 @@ const plugin = {
 type DocumentMiddleware = (call: Row, next: () => Promise<unknown>) => Promise<unknown>;
 let middlewares: DocumentMiddleware[] = [];
 
-/** A call of the document service: its middlewares, around the transaction it writes in. */
+/** A call of the document service: its middlewares, around the transaction or savepoint it writes in. */
 const documentCall = (uid: string, action: string, write: () => Promise<unknown>) =>
   middlewares.reduceRight<() => Promise<unknown>>(
     (next, middleware) => async () => middleware({ uid, action }, next),
-    () => db.transaction(write) as Promise<unknown>,
+    async () => (db.inTransaction() ? db.savepoint(write) : db.transaction(write)),
   )();
 
 let registries: { services: Registry; controllers: Registry };
@@ -704,21 +707,30 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
         expect(await accepted(token)).toBe(users[i]!.id !== written.id);
     });
 
+    // The document service writes in a savepoint of the change's transaction, and Strapi goes on
+    // giving what a hook leaves behind that savepoint: a change made there later is an error, not a
+    // change whose sessions live on. Made by a request of its own, it ends them as any does.
     it("ends them for a change that work a change's hook began makes later", async () => {
       const user = await newUser();
       let release!: () => void;
       const later = new Promise<void>((done) => (release = done));
+      const change = () =>
+        db.query(USER).update({ where: { id: user.id }, data: { email: "later@example.test" } });
       let work: Promise<unknown> | undefined;
       afterWrite = () => {
         afterWrite = undefined;
-        work = later.then(() =>
-          db.query(USER).update({ where: { id: user.id }, data: { email: "later@example.test" } }),
-        );
+        work = settled(later.then(change));
       };
       await request(() => services.user.edit(user.id, { password: "new password" }));
       const { jwt } = await signIn(user, "new password");
       release();
-      await work;
+      const { failed } = (await work) as { failed?: Error };
+      expect(failed?.message).toMatch(/Transaction query already complete/);
+      expect(await db.query(USER).findOne({ where: { id: user.id } })).toMatchObject({
+        email: user.email,
+      });
+      expect(await accepted(jwt)).toBe(true);
+      await request(change);
       expect(await accepted(jwt)).toBe(false);
     });
 
