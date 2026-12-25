@@ -416,6 +416,18 @@ class AccountSessionsTest extends TestCase
         self::assertNull($this->confirmOverGraphql('a-code')->json('data.emailConfirmation.jwt'));
     }
 
+    public function test_two_requests_with_one_confirmation_code_sign_in_once(): void
+    {
+        $user = $this->register();
+        $user->forceFill(['confirmed' => false, 'confirmation_token' => 'a-code'])->save();
+        $tokens = $user->tokens()->count();
+        // The other request, between this one's lookup of the code and its write.
+        self::asAccountIsRead(1, fn () => DB::table('users')->where('id', $user->id)->update(['confirmed' => true, 'confirmation_token' => null]));
+
+        self::assertNull($this->confirmOverGraphql('a-code')->json('data.emailConfirmation.jwt'));
+        self::assertSame($tokens, $user->tokens()->count());
+    }
+
     /** @return iterable<string, array{string}> */
     public static function confirmations(): iterable
     {
