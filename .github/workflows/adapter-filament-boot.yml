@@ -1220,6 +1220,18 @@ jobs:
           esac
           cp ../packages/adapter-filament/scripts/php/StringSizesTest.php tests/Feature/
           php artisan test tests/Feature/StringSizesTest.php
+      - name: Overlay (apiStyle strapi, the trimmed-texts fixture)
+        run: pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app" --style strapi --bundle trimmed-texts
+      - name: A trimmed text is checked and stored without its ends' white space, by the API, its MCP tools and the admin form, and a pattern names characters beyond U+FFFF (${{ matrix.db }})
+        run: |
+          cd app
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          cp ../packages/adapter-filament/scripts/php/TrimmedTextTest.php tests/Feature/
+          php artisan test tests/Feature/TrimmedTextTest.php
   strapi-api:
     runs-on: ubuntu-latest
     # The REST and populate vectors build SQL per dialect (LIKE escapes, casts, relation
