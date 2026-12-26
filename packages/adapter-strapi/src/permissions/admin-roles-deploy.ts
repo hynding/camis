@@ -13,7 +13,17 @@ defaults, or an administrator's) are named once, and again only when they change
 script or a plugin wrote straight to the database, without going through that service, has no
 code either, and counts as camis's.
 
+On a type that keeps locales, Strapi's admin gives a role nothing in a locale its permission does
+not name, so each permission there is seeded naming every field and every locale there is (a rule on
+one field: that field, in every locale). A locale added while the project runs is the roles' after
+its next boot.
+
 ### Upgrading
+
+A camis before this one named neither fields nor locales on such a type: a role could create an
+entry there and then not see it. The first boot replaces those rows, and the role's administrators
+read and edit the entries of a type that keeps locales, in every locale, as the IR grants them. If
+one should not, take the grant out of the IR before that boot.
 
 A project an earlier camis built (before it recorded what it seeded) has rows of the roles camis
 made that no boot recorded: some may be seeds the IR has since narrowed, still granting what it took

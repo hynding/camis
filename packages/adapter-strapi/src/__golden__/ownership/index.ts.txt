@@ -1,6 +1,7 @@
 import { conditions } from "./permissions/conditions";
 import roles from "./permissions/roles.json";
 import apiRoles from "./permissions/api-roles.json";
+import { adminPermissionForms } from "./permissions/admin-properties";
 
 export default {
   async register() {},
@@ -22,16 +23,26 @@ export default {
     const named: Record<string, string[]> = storedNamed !== null && typeof storedNamed === "object" ? storedNamed : {};
     const storedSeeds = await store.get({ key: "seeded-admin-permissions" });
     const seeded: Record<string, string[]> = storedSeeds !== null && typeof storedSeeds === "object" ? storedSeeds : {};
+    // Each recorded permission in every form Strapi may have left its row in.
+    const forms = await adminPermissionForms(strapi);
+    const storedKeys = (recorded: string): string[] => {
+      const [action, subject, properties, conditions] = JSON.parse(recorded);
+      return forms.stored({ action, subject, properties, conditions }).map(permissionKey);
+    };
     const seededBy = (name: string): Set<string> =>
-      new Set(Object.prototype.hasOwnProperty.call(seeded, name) && Array.isArray(seeded[name]) ? seeded[name] : []);
+      new Set(Object.prototype.hasOwnProperty.call(seeded, name) && Array.isArray(seeded[name]) ? seeded[name].flatMap(storedKeys) : []);
     // Read once, at boot: a project upgraded from a camis that recorded nothing claims, for one
     // boot, every row of the roles camis made, so those the IR no longer grants are revoked.
     const adopt = process.env.CAMIS_ADOPT_ADMIN_PERMISSIONS === "true";
     const revoke = async (roleId: unknown, keys: Set<string>, keep: Set<string>) => {
       const rows = await strapi.query("admin::permission").findMany({ where: { role: roleId } });
+      const kept = new Set<string>();
       for (const row of rows) {
         const key = permissionKey(row);
-        if (keys.has(key) && !keep.has(key)) await strapi.query("admin::permission").delete({ where: { id: row.id } });
+        // One row of each kept: an earlier camis seeded another at every boot where Strapi had
+        // rewritten the last.
+        if (keys.has(key) && (!keep.has(key) || kept.has(key))) await strapi.query("admin::permission").delete({ where: { id: row.id } });
+        kept.add(key);
       }
     };
     for (const role of roles) {
@@ -48,7 +59,7 @@ export default {
       for (const p of role.permissions) {
         // Explicit even when empty: Strapi 5's query engine binds the json default unserialised,
         // which sqlite refuses.
-        const data = { conditions: [], ...p };
+        const data = await forms.seeded({ conditions: [], ...p });
         const key = permissionKey(data);
         if (held.has(key)) {
           if (earlier.has(key)) mine.add(key);

@@ -178,7 +178,7 @@ interface Held {
   conditions: unknown;
 }
 
-/** The permissions of an admin role, in the order they were made. */
+/** The permissions of an admin role. */
 const heldBy = async (db: Knex, role: string): Promise<Held[]> => {
   const [record] = await db("admin_roles").where({ name: role }).select("id");
   const links = await db("admin_permissions_role_lnk")
@@ -194,8 +194,7 @@ const heldBy = async (db: Knex, role: string): Promise<Held[]> => {
       ...row,
       properties: parsed(row.properties),
       conditions: parsed(row.conditions),
-    }))
-    .sort((a, b) => Number((a as Row).id) - Number((b as Row).id)) as Held[];
+    })) as unknown as Held[];
 };
 
 const NAMES = bundle.roles.map(({ name }) => name);
@@ -219,10 +218,16 @@ const asSeededBefore = (dir: string, roles: { name: string; permissions: Row[] }
     const seeds: Record<string, string[]> = {};
     for (const { name, permissions } of roles) {
       seeds[name] = [];
-      for (const [i, row] of (await heldBy(db, name)).entries()) {
-        const { action, subject, properties = {}, conditions = [] } = permissions[i]!;
-        if (row.action !== action || row.subject !== subject)
-          throw new Error(`${name}: row ${i} is ${row.action} on ${row.subject}`);
+      const rows = await heldBy(db, name);
+      for (const { action, subject, properties = {}, conditions = [] } of permissions) {
+        const [field] = (properties as Held["properties"]).fields ?? [];
+        const row = rows.find(
+          (r) =>
+            r.action === action &&
+            r.subject === subject &&
+            (field === undefined || r.properties.fields?.[0]?.split(".")[0] === field),
+        );
+        if (row === undefined) throw new Error(`${name} holds no ${action} on ${subject}`);
         await db("admin_permissions")
           .where({ id: row.id })
           .update({ properties: JSON.stringify(properties) });

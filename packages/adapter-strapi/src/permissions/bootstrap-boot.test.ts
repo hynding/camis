@@ -349,6 +349,7 @@ describe("generated bootstrap boots", () => {
         .sort(([a], [b]) => (String(a) < String(b) ? -1 : 1));
     const SEEDS = "camis:seeded-admin-permissions";
     const every = (fields: string[], locales: string[]) => [
+      ["create", { fields: ["title"], locales }],
       ["delete", { locales }],
       ["read", { fields, locales }],
       ["update", { fields: ["title"], locales }],
@@ -357,6 +358,7 @@ describe("generated bootstrap boots", () => {
     const before = (content: FakeContent): Stored => {
       const stored: Stored = { ...database(content), roles: new Map([["editor", 1]]) };
       const rows = [
+        ["create", { fields: ["title"] }],
         ["delete", {}],
         ["read", {}],
         ["update", { fields: ["title"] }],
@@ -424,9 +426,10 @@ describe("generated bootstrap boots", () => {
     // Strapi rewrote a component's path in the row, so each boot of an earlier camis added another.
     it("keeps one of the equal rows an earlier camis added at each boot", async () => {
       const stored = before(contentOf(["en"], false));
-      stored.permissions.push({ ...stored.permissions[2]!, id: 7 });
+      stored.permissions.push({ ...stored.permissions[3]!, id: 7 });
       await runBootstrap(editors, stored);
       expect(held(stored)).toEqual([
+        ["create", { fields: ["title"] }],
         ["delete", {}],
         ["read", {}],
         ["update", { fields: ["title"] }],
