@@ -24,6 +24,13 @@ tokens='Schema::hasTable("personal_access_tokens")'
 dated='DB::table("migrations")->where("migration", "like", "2026%")->count()'
 
 build a
+[ "$(value a 'count(Schema::getTables(Schema::getCurrentSchemaName()))')" = 0 ] ||
+  fail "scaffolding made tables in the database"
+# What composer create-project does beside migrating is done.
+grep -q '^APP_KEY=base64:' "$builds/a/.env" || fail "the app has no key"
+for made in database/database.sqlite bootstrap/cache/packages.php; do
+  [ -f "$builds/a/$made" ] || fail "the app has no $made"
+done
 artisan a migrate --force
 artisan a db:seed --class='Database\Seeders\RolePermissionSeeder' --force
 kept="$(value a "$roles")"

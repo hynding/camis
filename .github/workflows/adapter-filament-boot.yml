@@ -742,9 +742,9 @@ jobs:
           php artisan test tests/Feature/AccountDeletionTest.php
           php artisan test tests/Feature/AccountHooksTest.php
   rescaffold:
-    # An account changes its address by a mailed link (issue #162): the answers the Strapi target gives
-    # too (EMAIL_CHANGE_VECTORS), and writes at the same moment, which each database's locks and
-    # unique index decide, so it runs on all three; then real requests in parallel to a served app.
+    # A deployment that scaffolds the app anew on each build (issue #167): `camis scaffold filament`
+    # itself, twice, and one database migrated by the one app and then by the other. What a second
+    # create of a table answers is each database's own, so it runs on all three.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

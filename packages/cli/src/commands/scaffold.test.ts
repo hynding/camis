@@ -28,6 +28,7 @@ interface ExecCall {
   cmd: string;
   args: string[];
   cwd: string;
+  env?: Record<string, string> | undefined;
 }
 
 const STOCK_PROVIDERS = `<?php
@@ -127,8 +128,8 @@ const fakeIo = (opts: {
       delete written[p];
       return Promise.resolve();
     },
-    exec: (cmd, args, cwd) => {
-      calls.push({ cmd, args, cwd });
+    exec: (cmd, args, cwd, env) => {
+      calls.push({ cmd, args, cwd, env });
       const time = opts.time === undefined ? "2026_12_26_035643" : opts.time;
       const published = time === null ? undefined : publishedBy(args, time);
       if (published !== undefined)
@@ -989,6 +990,20 @@ describe("scaffoldCommand", () => {
       expect(php.lastIndexOf(guard)).toBeLessThan(php.indexOf("Schema::drop"));
     }
   });
+
+  // composer create-project ends with an `artisan migrate` of its own.
+  it.each(["laravel", "strapi"] as const)(
+    "runs nothing on the database the environment names (%s storage), and says to migrate",
+    async (storage) => {
+      const { io, calls, lines } = fakeIo({ files: STOCK_APP });
+      expect(await scaffoldCommand("filament", "app", io, { storage })).toBe(0);
+      expect(calls.length).toBeGreaterThan(1);
+      for (const { env } of calls)
+        expect(env).toEqual({ DB_CONNECTION: "sqlite", DB_DATABASE: ":memory:", DB_URL: "" });
+      // Strapi owns its database's schema: no app migrates it.
+      expect(lines.join("\n").includes("php artisan migrate")).toBe(storage === "laravel");
+    },
+  );
 
   it("fails where a migration to name was not published, or is of a form it does not know", async () => {
     const none = fakeIo({ files: STOCK_APP, time: null });
