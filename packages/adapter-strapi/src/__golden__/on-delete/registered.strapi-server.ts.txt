@@ -3,6 +3,7 @@ import { guardAddresses } from "../../accounts/addresses";
 import { limitAccounts } from "../../accounts/limits";
 import { guardAccounts } from "../../accounts/sessions";
 import { limitAccountWebhooks } from "../../accounts/webhooks";
+import { guardPopulateFilters } from "../../content-api/populate-filters";
 import { hideQueryValues } from "../../database/failed-queries";
 import { accountDeletion } from "../../permissions/account-deletion";
 import { guardDeletes } from "../../on-delete/guard";
@@ -26,6 +27,8 @@ export default (plugin: UsersPermissionsPlugin): UsersPermissionsPlugin => {
     guardDeletes(strapi, onDeleteRules);
     // A failed query's error holds none of its values, whoever logs or answers it.
     hideQueryValues(strapi);
+    // A populate filters and sorts only through what its caller may find.
+    guardPopulateFilters(strapi);
     // A change of an account's password or address ends its sessions.
     guardAccounts(strapi);
     // An account is given only an address every mailer and database reads alike.

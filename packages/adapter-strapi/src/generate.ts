@@ -43,6 +43,8 @@ import {
   emailChangeDeploy,
   FAILED_QUERIES_DEPLOY,
   failedQueriesFile,
+  POPULATE_FILTERS_DEPLOY,
+  populateFiltersFile,
 } from "./accounts";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
@@ -205,6 +207,7 @@ export const strapiAdapter: GenerateAdapter = {
       ),
       ...accountFiles(emailChange),
       failedQueriesFile(),
+      populateFiltersFile(),
       ...accountHookFiles(doc),
       ...accountDeletion.files,
       ...onDeleteFiles(doc),
@@ -260,6 +263,7 @@ export const strapiAdapter: GenerateAdapter = {
         ACCOUNTS_DEPLOY,
         accountHooksDeploy(doc),
         FAILED_QUERIES_DEPLOY,
+        POPULATE_FILTERS_DEPLOY,
         endpointGuardsDeploy(doc),
         ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
         onDeleteDeploy(doc),

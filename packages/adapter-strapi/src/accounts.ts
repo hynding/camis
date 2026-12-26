@@ -149,6 +149,25 @@ the driver wrote: do not log one as it is. To see the values, repeat the query i
 development with knex's \`debug\`.
 `;
 
+export const POPULATE_FILTERS_PATH = "src/content-api/populate-filters.ts";
+
+/** The runtime that holds a populate's filters to what the caller may find, in every project. */
+export const populateFiltersFile = (): GeneratedFile =>
+  runtimeFile(POPULATE_FILTERS_PATH, "populate-filters.ts");
+
+/** DEPLOY.md's section on filters inside a populate. */
+export const POPULATE_FILTERS_DEPLOY = `## Filters inside a populate
+
+Strapi refuses a filter or a sort through a relation to a type the caller may not \`find\` (400
+\`Invalid key\`), but not one inside a populate, where \`populate[writer][filters][role][type]=x\` told
+any caller who may read the writer which role that account has.
+\`src/content-api/populate-filters.ts\`, which the users-permissions extension registers, refuses
+those the same way, for every role and custom API token. A client that filters or sorts a populate
+through a relation needs the \`find\` of the relation's type. On a route open to anyone
+(\`auth: false\`), where Strapi checks no grant at all, it refuses a filter or a sort through an
+account's role alone.
+`;
+
 /** DEPLOY.md's section on accounts. */
 export const ACCOUNTS_DEPLOY = `## Accounts and their sessions
 

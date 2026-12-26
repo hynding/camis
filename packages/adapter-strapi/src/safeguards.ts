@@ -20,7 +20,7 @@ import {
   I18N_EXTENSION_PATH,
   USERS_PERMISSIONS_EXTENSION_PATH,
 } from "./extensions";
-import { FAILED_QUERIES_PATH } from "./accounts";
+import { FAILED_QUERIES_PATH, POPULATE_FILTERS_PATH } from "./accounts";
 import type { EndpointGuardMiddlewares } from "./hooks/endpoint-guards";
 
 /** An API module of no content type: Strapi runs its register whatever else a project replaces. */
@@ -401,6 +401,8 @@ export const enforcingFiles = (
     if (path.startsWith("src/on-delete/")) return "applies the relations' onDelete";
     if (path.startsWith("src/accounts/")) return "holds the project's accounts to camis's rules";
     if (path === FAILED_QUERIES_PATH) return "keeps a failed query's values out of its error";
+    if (path === POPULATE_FILTERS_PATH)
+      return "holds a populate's filters to what its caller may find";
     if (path.startsWith("src/permissions/")) return "holds and enforces the roles' grants";
     if (path === "src/extensions/upload/strapi-server.ts")
       return "enforces the roles' grants on uploads";

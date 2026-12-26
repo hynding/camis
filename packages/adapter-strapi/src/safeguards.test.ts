@@ -5,6 +5,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { customCodeDoc } from "./__fixtures__/custom-code";
 import { onDeleteBundle } from "./__fixtures__/on-delete";
+import { QUERY_CHECKS_STUB } from "./__fixtures__/query-checks-stub";
 import { ownershipBundle } from "./__fixtures__/ownership";
 import { strapiAdapter } from "./generate";
 
@@ -72,7 +73,7 @@ const typeErrors = (files: readonly { path: string; content: string }[]): string
   const sources = new Map([
     [
       "/project/stubs.d.ts",
-      `declare module "@strapi/utils" { export const errors: any; }
+      `declare module "@strapi/utils" { export const errors: any; ${QUERY_CHECKS_STUB} }
 declare module "node:async_hooks" { export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, fn: () => R): R; } }
 declare module "node:crypto" { export const createHmac: any; export const randomBytes: any; }
 declare module "@strapi/strapi" { export namespace Core { type Strapi = any; } }

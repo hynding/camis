@@ -29,11 +29,14 @@ export const accountRegistration = (
     ...(hooked ? [`import { runAccountHooks } from "../../accounts/run-hooks";`] : []),
     `import { guardAccounts } from "../../accounts/sessions";`,
     `import { limitAccountWebhooks } from "../../accounts/webhooks";`,
+    `import { guardPopulateFilters } from "../../content-api/populate-filters";`,
     `import { hideQueryValues } from "../../database/failed-queries";`,
   ],
   register: [
     "// A failed query's error holds none of its values, whoever logs or answers it.",
     "hideQueryValues(strapi);",
+    "// A populate filters and sorts only through what its caller may find.",
+    "guardPopulateFilters(strapi);",
     "// A change of an account's password or address ends its sessions.",
     hooked
       ? "guardAccounts(strapi, () => runAccountHooks(strapi, accountHooks));"
@@ -65,7 +68,8 @@ const indented = (json: string): string =>
 
 /**
  * The users-permissions extension every project has: it ends an account's sessions with a change
- * of its credentials and keeps a failed query's values out of its error (./accounts.ts), and gives
+ * of its credentials, keeps a failed query's values out of its error and holds a populate's filters
+ * to the caller's grants (./accounts.ts), and gives
  * the plugin's `user` content type the inverse attributes an IR relation names on it.
  *
  * That content type belongs to a plugin, so this generator writes no schema.json for it and has

@@ -131,6 +131,17 @@ The error of a query read as a stream (knex's `.stream()`, which Strapi does not
 the driver wrote: do not log one as it is. To see the values, repeat the query in
 development with knex's `debug`.
 
+## Filters inside a populate
+
+Strapi refuses a filter or a sort through a relation to a type the caller may not `find` (400
+`Invalid key`), but not one inside a populate, where `populate[writer][filters][role][type]=x` told
+any caller who may read the writer which role that account has.
+`src/content-api/populate-filters.ts`, which the users-permissions extension registers, refuses
+those the same way, for every role and custom API token. A client that filters or sorts a populate
+through a relation needs the `find` of the relation's type. On a route open to anyone
+(`auth: false`), where Strapi checks no grant at all, it refuses a filter or a sort through an
+account's role alone.
+
 ## Admin roles
 
 On every boot, `src/index.ts` seeds each role of the IR as an admin role (Strapi's admin keeps a
