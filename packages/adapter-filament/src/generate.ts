@@ -67,7 +67,7 @@ import { failedQueriesFile } from "./failed-queries";
 import { emitHookFiles, hasAccountHooks } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
-import { userFieldsOf } from "./builtin-user";
+import { userColumnsOf, userFieldsOf } from "./builtin-user";
 import { patternGaps } from "./patterns";
 import { emitPermissions } from "./permissions/emit";
 import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
@@ -225,8 +225,11 @@ export const filamentAdapter: GenerateAdapter = {
               oneToMany: oneToManyKeyColumn,
             },
             {
-              types: new Set(
-                doc.contentTypes.flatMap((ct) => (ct.builtin === undefined ? [] : [ct.name])),
+              // The IR lets no relation name the other built-in type, the media library's files.
+              types: new Map(
+                doc.contentTypes.flatMap((ct) =>
+                  ct.builtin === "user" ? [[ct.name, userColumnsOf(apiStyle)] as const] : [],
+                ),
               ),
               addColumn: (column, holder, names) =>
                 `add it in a migration of your own under protected/database/migrations, Schema::table('${tableOf(holder)}', fn (Blueprint $table) => $table->foreignId('${column}')->nullable()->constrained('${tableOf(names)}')->nullOnDelete());`,

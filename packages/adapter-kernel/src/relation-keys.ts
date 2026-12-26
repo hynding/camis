@@ -24,7 +24,8 @@ export interface RelationKeyColumns {
 
 /** The built-in types whose table the app brings itself. */
 export interface HostTypes {
-  types: ReadonlySet<string>;
+  /** Each, with the columns its table has. */
+  types: ReadonlyMap<string, ReadonlySet<string>>;
   /** How the project adds a key column to such a type's table itself. */
   addColumn: (column: string, holder: string, names: string) => string;
 }
@@ -53,7 +54,8 @@ const wayOut = (key: Key, other: Key): string =>
 /**
  * The one-to-many relations whose key, a column of the target's rows, has no place (issue #110).
  * One to a type whose table the app brings itself (`host`) is told how to get the column, and not
- * refused: a project may have made it in a migration of its own. One keyed on a column another
+ * refused: a project may have made it in a migration of its own; but a column the table has already
+ * holds something else. One keyed on a column another
  * relation keeps its own key in is refused. A one-to-many without an inverse is keyed by its
  * holder's name, so two from one type to another meet there.
  */
@@ -72,17 +74,25 @@ export const relationKeyGaps = (
   ): CapabilityGap => ({ feature: "relationKey", location, severity, message });
   const lists = keys.filter((key) => key.oneToMany);
   return [
-    ...lists.flatMap((key) =>
-      host?.types.has(key.holder) === true
-        ? [
-            gap(
-              key,
-              "downgrade",
-              `one-to-many ${key.relation} keeps its key "${key.column}" on each "${key.holder}", a built-in type whose table the app brings itself, where no generated migration makes the column. Declare it many-to-many, whose links have a table of their own, or ${host.addColumn(key.column, key.holder, key.names)}`,
-            ),
-          ]
-        : [],
-    ),
+    ...lists.flatMap((key) => {
+      const taken = host?.types.get(key.holder);
+      if (host === undefined || taken === undefined) return [];
+      if (taken.has(key.column))
+        return [
+          gap(
+            key,
+            "error",
+            `one-to-many ${key.relation} would keep its key in "${key.column}" of "${key.holder}", a built-in type whose table has that column already, so each link would write over it: give it an inverse of another name, which names its key, or declare it many-to-many, whose links have a table of their own`,
+          ),
+        ];
+      return [
+        gap(
+          key,
+          "downgrade",
+          `one-to-many ${key.relation} keeps its key "${key.column}" on each "${key.holder}", a built-in type whose table the app brings itself, where no generated migration makes the column. Declare it many-to-many, whose links have a table of their own, or ${host.addColumn(key.column, key.holder, key.names)}`,
+        ),
+      ];
+    }),
     ...lists.flatMap((key) => {
       // Each clash is reported once, by the later of two one-to-many relations.
       const other = keys.find(

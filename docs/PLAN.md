@@ -5865,9 +5865,9 @@ API style's runtimes read) take them from it, where each had worked them out for
   which Strapi boots too (a one-to-many with one it does not, #108), or, where the other relation is
   this one's other side, to declare it there alone. One on a built-in type's table, which the app
   brings itself, is a downgrade that names the column and the project's own migration for it: a
-  project may have made it already, so it is not stopped, and the generator does not make a column
-  there, which could be Strapi's own `document_id`. Express makes the users' table itself, so there
-  only the first is reported.
+  project may have made it already, so it is not stopped. Where the table has that column already
+  (`userColumnsOf`: on the Strapi API style a type `Document`'s key is the users' `document_id`) it
+  is an error. Express makes the users' table itself, so there only the first is reported.
 - **`camis:schema-sync` drops in the database's own order.** It went by the order of the
   `migrations` rows, which a type put before another changes: the renumbered migration is recorded
   anew, after that of a table naming the type's. `referringFirst` reads the foreign keys instead

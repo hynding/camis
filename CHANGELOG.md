@@ -538,7 +538,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - Filament: `camis build` reports a one-to-many to the built-in user, whose key no generated
   migration makes (#110). It names the column and the migration to add under
   `protected/database/migrations`; many-to-many needs none. A project that has made the column
-  itself builds as before.
+  itself builds as before. It is an error where the users have that column already: on the Strapi API
+  style a type named `Document`, or an inverse `document`, whose key would be the users'
+  `document_id`, which each link wrote over. Give it an inverse of another name.
 - Express: a many-to-many relation of a type to itself had one key column twice, which does not
   typecheck and, run all the same, kept only one side of each link (#170). It has a table of its own
   now, named as the Laravel app's is. A database that has the old table (`source_source`):

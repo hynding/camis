@@ -615,7 +615,7 @@ final class CamisSchemaSync
             return;
         }
         $schema->withoutForeignKeyConstraints(function () use ($schema, $abandoned): void {
-            foreach ($this->referringFirst(array_reverse($abandoned)) as $table) {
+            foreach ($this->referringFirst(array_values(array_unique(array_reverse($abandoned)))) as $table) {
                 $schema->drop($table);
                 $this->report[] = "dropped table {$table}";
             }
@@ -625,8 +625,8 @@ final class CamisSchemaSync
     /**
      * Tables in an order PostgreSQL drops them in, each after those whose foreign keys name it: the
      * order their migrations ran in says nothing of it once one of them has another number. Where
-     * they name each other, the foreign keys to one of them go first; SQLite, whose keys have no name to drop them
-     * by, is not checking them here.
+     * they name each other, the foreign keys to one of them go first; SQLite, whose keys have no name
+     * to drop them by, is not checking them here.
      *
      * @param  list<string>  $tables
      * @return list<string>
@@ -634,22 +634,24 @@ final class CamisSchemaSync
     private function referringFirst(array $tables): array
     {
         $schema = $this->connection->getSchemaBuilder();
+        // The database's names carry the connection's prefix, the migrations' do not.
+        $prefix = $this->connection->getTablePrefix();
         $ordered = [];
         while ($tables !== []) {
             $named = [];
             foreach ($tables as $table) {
                 foreach ($schema->getForeignKeys($table) as $key) {
-                    if ($key['foreign_table'] !== $table) {
+                    if ($key['foreign_table'] !== $prefix.$table) {
                         $named[$key['foreign_table']] = true;
                     }
                 }
             }
-            $free = array_values(array_filter($tables, fn (string $table): bool => ! isset($named[$table])));
+            $free = array_values(array_filter($tables, fn (string $table): bool => ! isset($named[$prefix.$table])));
             if ($free === []) {
                 $free = [$tables[0]];
                 if ($this->connection->getDriverName() !== 'sqlite') {
                     foreach ($tables as $table) {
-                        $this->dropForeignKeysTo($free[0], $table);
+                        $this->dropForeignKeysTo($prefix.$free[0], $table);
                     }
                 }
             }
@@ -660,6 +662,7 @@ final class CamisSchemaSync
         return $ordered;
     }
 
+    /** @param string $target as the database names it, prefix included */
     private function dropForeignKeysTo(string $target, string $table): void
     {
         $schema = $this->connection->getSchemaBuilder();
