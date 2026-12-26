@@ -56,6 +56,14 @@ final class CamisEmailChanges
     /** The rows one ask clears away. */
     private const SWEPT = 100;
 
+    /** How often work the database undid for another's is begun, and for how long, in seconds. */
+    private const ATTEMPTS = 8;
+
+    private const PATIENCE = 10;
+
+    /** The longest wait before the second attempt, in microseconds; each later one's is as much longer. */
+    private const PAUSE = 20_000;
+
     /** Refuses a write by the model: an API token's, an administrator's, a hook's. */
     public static function refuseWrite(): never
     {
@@ -156,7 +164,7 @@ final class CamisEmailChanges
         $code = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $minutes = (int) config('camis-email-change.minutes');
         // Refused where the session that let the request in, and with it the password checked, is over.
-        $kept = StrapiAccountCredentials::writing($request, $user, static function () use ($account, $wanted, $email, $mailed, $code, $minutes): array {
+        $kept = self::again(static fn (): array => StrapiAccountCredentials::writing($request, $user, static function () use ($account, $wanted, $email, $mailed, $code, $minutes): array {
             $before = self::waiting($account);
             // Cancelled, confirmed or replaced since it was looked up.
             if ($wanted === null && $before?->new_email !== $email) {
@@ -184,7 +192,7 @@ final class CamisEmailChanges
             ]);
 
             return [...$found, 'id' => $id, 'expires' => $expires];
-        });
+        }));
         $values = ['site' => $site, 'url' => $page.'?code='.$code, 'minutes' => (string) $minutes];
         try {
             // The code leaves this request in the link alone, and only to an address no account has.
@@ -219,7 +227,7 @@ final class CamisEmailChanges
         $email = (string) $mailed->new_email;
         $delete = static fn (): int => self::changes()->where('id', $mailed->id)->where('token_hash', $hash)->delete();
         try {
-            return CamisAccountRow::transaction(static function () use ($mailed, $email, $delete): ?array {
+            return self::again(static fn (): ?array => CamisAccountRow::transaction(static function () use ($mailed, $email, $delete): ?array {
                 StrapiAccountCredentials::lock($mailed->owner_id);
                 // It works once, and a code refused here never will: only who deletes it goes on.
                 if ($delete() !== 1 || ! Carbon::parse($mailed->expires_at)->isFuture()) {
@@ -235,7 +243,7 @@ final class CamisEmailChanges
                 StrapiAccountCredentials::save($user, ['email' => $email, 'confirmed' => true, ...$named]);
 
                 return [$old, $email];
-            });
+            }));
         } catch (UniqueConstraintViolationException $error) {
             // Another account took the address as this one was writing it: the users' index has the last word.
             $table = preg_quote((new User())->getTable(), '/');
@@ -245,6 +253,35 @@ final class CamisEmailChanges
             $delete();
 
             return null;
+        }
+    }
+
+    /**
+     * Runs $work, a transaction, and begins it again where the database undid it for another's: a
+     * deadlock leaves nothing written, so the link is as good as it was. 503 where it stays so.
+     *
+     * @template T
+     *
+     * @param \Closure(): T $work
+     * @return T
+     */
+    private static function again(\Closure $work): mixed
+    {
+        $begun = microtime(true);
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return $work();
+            } catch (StrapiError $error) {
+                if (! CamisAccountRow::undone($error)) {
+                    throw $error;
+                }
+                // A wait for a lock may be a minute, each time.
+                if ($attempt === self::ATTEMPTS || microtime(true) - $begun > self::PATIENCE) {
+                    throw self::unavailable("the database undid it for another's work, {$attempt} times");
+                }
+            }
+            // Not all at the same moment again.
+            usleep(random_int(0, self::PAUSE * $attempt));
         }
     }
 

@@ -181,8 +181,10 @@ another account has is answered as any other, and mailed a notice. An account ma
 provider has no password, so it cannot ask. The old address is told where it can be: one whose
 mailbox refuses the notice keeps no account to itself, so the change goes on and the log says so.
 
-The server alone writes a waiting change: an API token, whatever it may do, is answered 403. Those
-that expired are deleted by the next ask.
+The server alone writes a waiting change: an API token, whatever it may do, is answered 403. A
+confirmation or an ask the database undoes for another's work (a deadlock) is begun again, up to 8
+times; where it stays so the answer is 503, and the link is good still. Changes that expired are
+deleted by the next ask.
 
 Without \`accounts.emailChange\` again, the table is left as it is and goes on losing the rows of
 accounts deleted, but a change of password no longer ends a waiting change. Before turning it on again,

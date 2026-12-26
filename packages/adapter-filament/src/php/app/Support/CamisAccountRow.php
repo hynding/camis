@@ -19,6 +19,8 @@ final class CamisAccountRow
 {
     use DetectsConcurrencyErrors;
 
+    private const UNDONE = 'The account was changed at the same time: try again';
+
     /**
      * Runs $work in a transaction that reads what is committed as it goes. What the database refuses
      * because another change of the same rows was at work is answered as a request to try again; in
@@ -40,9 +42,15 @@ final class CamisAccountRow
             });
         } catch (\PDOException $error) {
             throw (new self())->causedByConcurrencyError($error)
-                ? new StrapiError(400, 'ApplicationError', 'The account was changed at the same time: try again')
+                ? new StrapiError(400, 'ApplicationError', self::UNDONE)
                 : $error;
         }
+    }
+
+    /** Whether transaction() answered so work the database undid, which may be begun again. */
+    public static function undone(StrapiError $error): bool
+    {
+        return $error->getMessage() === self::UNDONE;
     }
 
     /** Locks the account's row until the transaction ends: its password and address, or null when there is none. */
