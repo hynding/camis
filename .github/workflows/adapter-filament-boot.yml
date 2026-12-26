@@ -2014,8 +2014,8 @@ jobs:
             mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
             pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
           esac
-          cp ../packages/adapter-filament/scripts/php/MigrationsRoundTripTest.php tests/Feature/
-          php artisan test tests/Feature/MigrationsRoundTripTest.php
+          cp ../packages/adapter-filament/scripts/php/MigrationsRoundTripTest.php ../packages/adapter-filament/scripts/php/MigrationsRollbackRowsTest.php tests/Feature/
+          php artisan test tests/Feature/MigrationsRoundTripTest.php tests/Feature/MigrationsRollbackRowsTest.php
       - name: Server log on failure
         if: failure()
         run: cat app/serve.log app/storage/logs/laravel.log "$RUNNER_TEMP/oauth/serve.log" || true
