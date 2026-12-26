@@ -440,6 +440,13 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Fixed
 
+- `php artisan migrate:rollback` works on SQLite in the Strapi API style (#169): undoing
+  `add_username_to_users_table` failed there, as the column went before its unique index. Rebuild the
+  app before rolling one back. Two rollbacks mind the rows now: with accounts that have no password
+  (made by a sign-in provider), `allow_users_without_password` says so before it changes anything,
+  where SQLite left a table behind that failed every later try; and undoing
+  `add_admin_tokens_to_strapi_api_tokens_table` deletes the admin tokens, which stayed as read-only
+  tokens of the content API.
 - On Strapi, `DELETE /api/users/me` that the database gives up for another write of the same rows
   begins again, up to five times, then answers 400 to try again, no longer 500 (#159). The project's
   delete hooks run again with each attempt.

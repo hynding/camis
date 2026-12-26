@@ -5740,6 +5740,23 @@ may not have been to the scaffold. Strapi drops only tables it once kept a type 
 these. The crosscheck deploys the app by the commands of its own `DEPLOY.md`, on each of the three
 databases, and boots Strapi with a type more after.
 
+## Phase 121 — every migration can be undone (#169) (`adapter-filament`)
+
+`MigrationsRoundTripTest.php` runs an app's migrations one by one, noting the tables, columns, indexes
+and foreign keys before each, and rolls them back one by one: each `down` has to leave what its `up`
+found. Then all at once, and up again. It knows no migration by name, so one added later is held to it
+too. It runs on each database in the jobs `boot` (the Laravel API style), `strapi-api` (the widest
+Strapi one) and `rescaffold` (what `camis scaffold` publishes, and the change of address). Only the
+username's failed, on SQLite, which drops no column an index names. MySQL keeps the index it made for
+a foreign key when that goes (`add_…_foreign_keys`): it hinders nothing, so it is left out of what is
+compared.
+
+`MigrationsRollbackRowsTest.php` has the two migrations whose rows do not fit the schema before them.
+Accounts without a password are refused, since camis cannot give them one; admin tokens go, since
+without their kind they would open the content API. Nothing else a migration did not add is lost, but
+for the milliseconds of the users' and roles' timestamps, which the earlier columns cannot hold.
+Undoing `replace_earlier_email_changes_table` still brings nothing back.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
