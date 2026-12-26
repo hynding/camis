@@ -83,8 +83,8 @@ describe("an entry's other locales, as the Content Manager answers them", () => 
   it("are so in a list of entries, and in one read with some of their columns", async () => {
     const { manager } = managerOf([ARTICLE]);
     const some = { id: 3, localizations: [{ id: 4, locale: "fr", body: "hidden" }] };
-    expect(await manager(ARTICLE).sanitizeOutput([entry(), some])).toMatchObject([
-      { localizations: [{ ...place, status: "draft" }] },
+    expect(await manager(ARTICLE).sanitizeOutput([entry(), some])).toEqual([
+      { id: 1, documentId: "a", title: "t", localizations: [{ ...place, status: "draft" }] },
       { id: 3, localizations: [{ id: 4, locale: "fr" }] },
     ]);
     expect(await manager(ARTICLE).sanitizeOutput(some)).toEqual({
