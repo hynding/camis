@@ -72,7 +72,7 @@ const call = async (
     method,
     headers: {
       "content-type": "application/json",
-      ...(cookie === undefined ? {} : { cookie: `strapi_up_refresh=${cookie}`, ...COOKIES }),
+      ...(cookie === undefined ? {} : { cookie: `${COOKIE_NAME}=${cookie}`, ...COOKIES }),
       ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
     },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
@@ -82,6 +82,8 @@ const call = async (
   return { status: res.status, body, cookies: res.headers.getSetCookie() };
 };
 
+/** The refresh cookie, by a name of the project's own. */
+const COOKIE_NAME = "site_session";
 /** Asks for the refresh token as a cookie, which a logout then clears. */
 const COOKIES = { "x-strapi-refresh-cookie": "httpOnly" };
 
@@ -886,6 +888,9 @@ try {
         dir,
         {
           CAMIS_JWT_MANAGEMENT: mode,
+          CAMIS_SESSIONS_COOKIE_NAME: COOKIE_NAME,
+          // Served over http here, where koa sends no secure cookie.
+          CAMIS_SESSIONS_COOKIE_SECURE: "false",
           CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR: String(SIGN_INS_AN_HOUR),
         },
         async () => {

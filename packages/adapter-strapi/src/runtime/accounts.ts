@@ -460,14 +460,20 @@ interface LogoutContext {
  * another account's nobody is signed out, though the cookie is cleared. One of the caller's own is
  * ended by a token that is spent or not Strapi's too, as DELETE /auth/sessions/:id would; another
  * account's by a valid one alone, which is that sign-in's own secret: who holds it could refresh
- * and sign out of it. A logout of all sessions, or of a device, stays Strapi's.
+ * and sign out of it. A logout of all sessions, or of a device, ends what Strapi's would.
+ *
+ * Before Strapi's own action, which then finds nothing left to end: that one logs a failure, clears
+ * the cookie and answers 200, with the session alive.
  */
 const endNamed = async (strapi: AccountsStrapi, ctx: LogoutContext): Promise<void> => {
   const { user, session } = ctx.state;
   const body = ctx.request.body ?? {};
-  const device = typeof body.deviceId === "string" && body.deviceId !== "";
-  if (!refreshes(strapi) || user === undefined || body.scope === "all" || device) return;
+  if (!refreshes(strapi) || user === undefined) return;
   const sessions = strapi.sessionManager(ORIGIN);
+  const id = String(user.id);
+  if (body.scope === "all") return void (await sessions.invalidateRefreshToken(id));
+  if (typeof body.deviceId === "string" && body.deviceId !== "")
+    return void (await sessions.invalidateRefreshToken(id, body.deviceId));
   const settings = strapi.config.get("plugin::users-permissions.sessions") as
     | { cookie?: { name?: string } }
     | undefined;
@@ -476,11 +482,11 @@ const endNamed = async (strapi: AccountsStrapi, ctx: LogoutContext): Promise<voi
     if (typeof token !== "string") continue;
     const { account, sessionId } = namedBy(token);
     if (account === undefined || sessionId === undefined) continue;
-    if (String(account) === String(user.id) || (await sessions.validateRefreshToken(token)).isValid)
+    if (String(account) === id || (await sessions.validateRefreshToken(token)).isValid)
       await sessions.revokeSessionById(String(account), sessionId);
   }
   // Last: were one before it refused, the caller is signed in still and may ask again.
-  if (session !== undefined) await sessions.revokeSessionById(String(user.id), session.id);
+  if (session !== undefined) await sessions.revokeSessionById(id, session.id);
 };
 
 /** The controller, each action marked as acting on the credential it checks. */

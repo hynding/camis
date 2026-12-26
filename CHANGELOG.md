@@ -201,8 +201,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
     way included, where Strapi ends the one session named; the account's other sign-ins go on. A
     logout ends the sign-in of its access token always, and that of the refresh token in its cookie
     or body as well, another account's only by a token still good; Strapi ended the refresh token's
-    alone, or neither where it was another account's (#167). One that fails is no longer answered
-    200. Strapi gives the authenticated role that in a new database only, so an administrator turns it on
+    alone, or neither where it was another account's (#167). One the database refuses, of all
+    sessions or a device's too, answers an error and keeps the cookie, no longer 200. Strapi gives the authenticated role that in a new database only, so an administrator turns it on
     in an existing one (Users & Permissions, `getSessions` and `revokeSession`).
   - A project's hook on the built-in User must await its database work: what it leaves for later
     fails, as the change's transaction is over.

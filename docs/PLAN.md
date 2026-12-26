@@ -5716,7 +5716,9 @@ the refresh token's too. Among the caller's own any token names it, spent or not
 end any of them by its id. Another account's is ended by a valid token alone: it is that sign-in's own
 secret, whose holder could refresh and sign out of it anyway, and with the cookie cleared nobody
 would be left to end the session. A token another refresh has spent by then proves nothing, so that
-sign-in goes on. `scope: "all"` and `deviceId` are Strapi's. strapi-php ends the access token's own
+sign-in goes on. `scope: "all"` and `deviceId` end what Strapi's do. All three are ended before Strapi's
+own action, which logs a failure, clears the cookie and answers 200 with the session alive: here the
+error is the answer. strapi-php ends the access token's own
 alone and keeps the other's cookie, so nothing is left behind there either.
 
 **An app scaffolded anew on each deployment** (`cli`). Sanctum's and Spatie's migrations are published
