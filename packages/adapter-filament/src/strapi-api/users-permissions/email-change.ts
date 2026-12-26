@@ -126,6 +126,18 @@ ${TABLE_CREATED}`,
   },
 ];
 
+const PROVIDER_WATCHES =
+  "            \\App\\Support\\StrapiAccountCredentials::watch();\n        }\n";
+
+/** The accounts' provider, which gives Laravel's scheduler the sweep of the changes that expired. */
+export const authServiceProvider = (php: string): string =>
+  patched(php, [
+    [
+      PROVIDER_WATCHES,
+      `${PROVIDER_WATCHES}        \\App\\Support\\CamisEmailChanges::schedule($this->app);\n`,
+    ],
+  ]);
+
 const SESSIONS_END = `            }
             StrapiSessions::end($user);
 `;
@@ -212,8 +224,19 @@ mailbox refuses the notice keeps no account to itself, so the change goes on and
 
 The server alone writes a waiting change: an API token, whatever it may do, is answered 403. A
 confirmation or an ask the database undoes for another's work (a deadlock) is begun again, up to 8
-times; where it stays so the answer is 503, and the link is good still. Changes that expired are
-deleted by the next ask.
+times; where it stays so the answer is 503, and the link is good still.
+
+Changes that expired are deleted by the next ask, and each day at 03:41 (the app's timezone), since
+each holds an address nobody proved. The daily sweep is a task of Laravel's scheduler, beside the
+project's own, which its failure neither stops nor delays: it is logged. The scheduler runs only
+where something calls it every minute; on a host with cron, add this line, once for the project:
+
+\`\`\`cron
+* * * * * cd /path/to/app && php artisan schedule:run >> /dev/null 2>&1
+\`\`\`
+
+\`php artisan schedule:list\` shows the task. \`App\\Providers\\CamisAuthServiceProvider\` adds it, so
+\`bootstrap/providers.php\` must list that provider.
 
 The first \`php artisan migrate\` of a build with the flow drops a table \`email_changes\` that is there
 already, such as one of your own flow, and makes it again. What waited in it goes, since links that

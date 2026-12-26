@@ -6,6 +6,8 @@ namespace App\Support;
 
 use App\Models\User;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -53,8 +55,11 @@ final class CamisEmailChanges
     /** The hosts a plain http link may name: this machine, where no one reads it on its way. */
     private const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 
-    /** The rows one ask clears away. */
+    /** The rows a sweep reads at once, and the most one ask clears away. */
     private const SWEPT = 100;
+
+    /** Each day, at a minute few other tasks begin at. */
+    private const DAILY = '41 3 * * *';
 
     /** How often work the database undid for another's is begun, and for how long, in seconds. */
     private const ATTEMPTS = 8;
@@ -74,6 +79,21 @@ final class CamisEmailChanges
     public static function forget(int|string $account): void
     {
         self::changes()->where('owner_id', $account)->delete();
+    }
+
+    /**
+     * Gives Laravel's scheduler the daily sweep: from a provider rather than routes/schedule.php,
+     * which a project may have written itself.
+     */
+    public static function schedule(Application $app): void
+    {
+        $daily = static function (Schedule $schedule): void {
+            $schedule->call(static fn () => self::sweepAll())->cron(self::DAILY)->name('camis: expired changes of address');
+        };
+        $app->afterResolving(Schedule::class, $daily);
+        if ($app->resolved(Schedule::class)) {
+            $daily($app->make(Schedule::class));
+        }
     }
 
     /** Answers the endpoint the request was routed to, never for a cache to keep. */
@@ -389,19 +409,42 @@ final class CamisEmailChanges
         }
     }
 
-    /**
-     * Deletes the changes that have expired, one at a time, so that it waits for no two rows at
-     * once. One that fails is the next ask's to delete.
-     */
-    private static function sweep(): void
+    /** Deletes every change that has expired: a task, whose failure is logged and stops no other. */
+    private static function sweepAll(): void
     {
+        $last = 0;
+        do {
+            $last = self::sweep($last);
+        } while ($last !== null);
+    }
+
+    /**
+     * Deletes changes that have expired, of those after the id $after, and returns the last it saw,
+     * or null once there are no more. One at a time, so that it waits for no two rows at once; one
+     * that fails is the next sweep's.
+     */
+    private static function sweep(int $after = 0): ?int
+    {
+        $failed = null;
+        $last = null;
         try {
-            foreach (self::changes()->where('expires_at', '<', Carbon::now())->limit(self::SWEPT)->pluck('id') as $id) {
-                self::changes()->where('id', $id)->delete();
+            $over = self::changes()->where('expires_at', '<', Carbon::now());
+            foreach ((clone $over)->where('id', '>', $after)->orderBy('id')->limit(self::SWEPT)->pluck('id') as $id) {
+                $last = (int) $id;
+                try {
+                    (clone $over)->where('id', $id)->delete();
+                } catch (\Throwable $error) {
+                    $failed = $error;
+                }
             }
         } catch (\Throwable $error) {
-            Log::warning('camis: changes of address that are over were not deleted ('.self::nameOf($error).')');
+            $failed = $error;
         }
+        if ($failed !== null) {
+            Log::warning('camis: changes of address that are over were not deleted ('.self::nameOf($failed).')');
+        }
+
+        return $last;
     }
 
     private static function onEmail(string $message): StrapiError

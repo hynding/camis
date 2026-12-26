@@ -98,6 +98,7 @@ import {
 import { mediaRelationMethod } from "./strapi-api/upload/media-runtime";
 import { contentManagerSorts, USER_DISPLAY_NAME } from "./strapi-api/admin/admin-navigation";
 import {
+  authServiceProvider,
   emailChangeDeploy,
   emailChangeMigrations,
   goingWithAccount,
@@ -614,7 +615,10 @@ export const filamentAdapter: GenerateAdapter = {
     if (storage !== "strapi" && hasJsonFields(doc)) files.push(...emitJsonEditorFiles());
     files.push(...jsonCastFiles(doc), ...trimmedTextFiles(doc));
     if (storage !== "strapi") {
-      const admin = emitAdminAccessFiles(ir.roles);
+      const admin = emitAdminAccessFiles(
+        ir.roles,
+        emailChange === undefined ? undefined : authServiceProvider,
+      );
       files.push(...admin.files);
       gaps.push(...admin.gaps);
     }
