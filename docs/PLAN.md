@@ -5692,8 +5692,10 @@ the same name has the table, often by a migration of the very same file name, so
 never ran: each ask answered 503 for a column nothing writes, and no cascade deleted the row with its
 account. The generated migration now passes over a table that exists, and
 `9999_12_31_000002_replace_earlier_email_changes_table` drops it and makes it anew, once per
-database. The rows are not carried over, and no shape is kept as good enough: only the earlier flow
-knew which of its links a new password had ended. `camis:schema-sync`, which compares columns and
+database. Rows under the flow's own columns are links good for minutes, and are not carried over: only
+the earlier flow knew which of them a new password had ended. A table of other columns may hold
+anything, an audit say: with a row in it the migration throws before it changes anything, naming the
+rows, the columns that differ and what to do, and runs once the table is emptied. `camis:schema-sync`, which compares columns and
 keeps rows, runs a `replace_` migration that has not run before it compares.
 
 **A deadlock** (Laravel). `CamisAccountRow` answers what the database undid for another's work with

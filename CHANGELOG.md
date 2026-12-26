@@ -38,9 +38,13 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   before needs no step: the next `migrate` records the two under their new names and changes no table.
   An app scaffolded once and kept is as it was. The scaffold no longer runs the migrations itself
   (`install:api` did, on whatever database the environment named).
-- **Upgrading a Laravel app that has a table `email_changes` of its own:** the first
-  `php artisan migrate` with the flow drops it and makes the flow's, and the links waiting in it stop
-  working (#167). If you keep anything else in a table of that name, copy it first.
+- **Upgrading a Laravel app that has a table `email_changes`:** the first `php artisan migrate` with the
+  flow drops it and makes the flow's, if it is empty or has exactly the flow's columns (#167). The
+  links waiting in it stop working, so whoever had asked asks once more; this goes for projects
+  already built from `master` with `accounts.emailChange` too. A table with other columns and rows, an
+  audit of your own say, is not touched: `migrate` (and `camis:schema-sync`) fails, naming the rows
+  and the columns that differ. Copy what you want to keep to a table of another name, empty this one
+  (`DELETE FROM email_changes;`), and run it again.
 - Ending an account's sessions from a project's own code, on both targets (#159):
   `endSessions(strapi, userId)` from `src/accounts/sessions`, and
   `\App\Support\StrapiSessions::end($user)`.
