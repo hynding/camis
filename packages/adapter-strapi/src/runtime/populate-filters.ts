@@ -22,23 +22,6 @@ export interface ValidatingStrapi {
   contentAPI: { validate: { query: ValidateQuery } };
 }
 
-/** What an account may do, by its role. */
-const ACCOUNT_GRANTS = ["plugin::users-permissions.role", "plugin::users-permissions.permission"];
-
-/**
- * Refuses a filter or a sort through an account's role. Strapi checks nothing against the grants of
- * a caller it did not authenticate (a route open to anyone, `auth: false`), the query's own filters
- * included: what else such a route tells is its opener's choice, but no one's role is.
- */
-const throwAccountGrants: Visitor = ({ key, attribute, path }) => {
-  const target = (attribute as { target?: unknown } | undefined)?.target;
-  if (!ACCOUNT_GRANTS.includes(target as string)) return;
-  throw new errors.ValidationError(`Invalid key ${key} at ${String(path.attribute ?? key)}`, {
-    key,
-    path: path.attribute,
-  });
-};
-
 /** A refusal's details as Strapi's own validators give them: which parameter it is of. */
 const naming = async (param: string, check: () => Promise<unknown>): Promise<void> => {
   try {
@@ -63,18 +46,13 @@ const checkQuery = async (
   schema: Model,
   auth: unknown,
 ): Promise<void> => {
-  const refusing =
-    auth === undefined || auth === null
-      ? throwAccountGrants
-      : validate.visitors.throwRestrictedRelations(auth);
-  const { filters, sort, populate } = query;
-  // Of a caller it knows, Strapi has checked the query's own by now.
-  if (refusing === throwAccountGrants) {
-    const options = { schema, getModel };
-    await naming("filters", () => traverse.traverseQueryFilters(refusing, options, filters ?? {}));
-    await naming("sort", () => traverse.traverseQuerySort(refusing, options, sort ?? {}));
-  }
+  const { populate } = query;
   if (populate === undefined || populate === null || populate === "*") return;
+  // Strapi's core controllers make an empty `auth`, which may find nothing, of a request to a route
+  // open to anyone (`auth: false`). A plugin's action opened so, or the project's own code, may
+  // pass none: Strapi then checks the query's own filters against no grant, and those here are held
+  // to the same empty one.
+  const refusing = validate.visitors.throwRestrictedRelations(auth ?? {});
   // Strapi's traversal hands every keyword below a populate to its visitor and goes no further.
   const visitor = async (visited: Visited): Promise<void> => {
     if (visited.value === undefined || visited.value === null || !isKeyword(visited)) return;
