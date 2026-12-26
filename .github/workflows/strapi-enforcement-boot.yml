@@ -12,6 +12,9 @@
 # text (scripts/safeguards-smoke.ts).
 # Then boots a project whose accounts change their address by a mailed link, and sends it the
 # requests both targets answer alike (scripts/email-change-smoke.ts).
+# Then boots a project whose admin roles hold a type that keeps locales, again and again: each boot
+# leaves the roles the same permissions, and an administrator of one does what the IR grants
+# (scripts/admin-roles-smoke.ts).
 # Last, a project with either kind of token: a change of an account's password or address, by
 # whoever makes it, ends every session, and no sign-in, refresh or second change sent around it
 # outlives it (scripts/accounts-smoke.ts).
@@ -51,6 +54,8 @@ jobs:
         run: pnpm --filter @camis/adapter-strapi safeguards-smoke
       - name: An account changes its address by a mailed link (issue #162)
         run: pnpm --filter @camis/adapter-strapi email-change-smoke
+      - name: An admin role keeps its permissions on a type with locales (issue #165)
+        run: pnpm --filter @camis/adapter-strapi admin-roles-smoke
       - name: A credential change ends every session, whatever races it (issue #159)
         run: pnpm --filter @camis/adapter-strapi accounts-smoke
   write-race:

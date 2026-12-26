@@ -2,6 +2,8 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { strapiAdapter } from "../generate";
 import { ownershipBundle } from "../__fixtures__/ownership";
+import { fakeAdmin } from "./runtime/__fixtures__/admin-permissions";
+import { adminPermissionForms } from "./runtime/admin-properties";
 
 interface PermissionRow {
   id: number;
@@ -41,7 +43,9 @@ const runBootstrap = async (
     })
     .outputText.replace(/^import .*$/gm, "")
     .replace("export default", "return");
-  const module = new Function("conditions", "roles", "apiRoles", js) as (...args: unknown[]) => {
+  const module = new Function("conditions", "roles", "apiRoles", "adminPermissionForms", js) as (
+    ...args: unknown[]
+  ) => {
     bootstrap: (p: { strapi: unknown }) => Promise<void>;
   };
 
@@ -93,12 +97,20 @@ const runBootstrap = async (
       db.store.set(`${type}:${name}:${key}`, structuredClone(value));
     },
   });
+  const { admin, ...content } = fakeAdmin({ types: {} });
+  const permission = {
+    ...admin.services.permission,
+    conditionProvider: { registerMany: async () => {} },
+  };
   const strapi = {
-    admin: { services: { permission: { conditionProvider: { registerMany: async () => {} } } } },
+    ...content,
+    admin: { services: { ...admin.services, permission } },
     query,
     store,
   };
-  await module([], adminRoles, { session: [], ...apiRoles }).bootstrap({ strapi });
+  await module([], adminRoles, { session: [], ...apiRoles }, adminPermissionForms).bootstrap({
+    strapi,
+  });
   return upRoles;
 };
 

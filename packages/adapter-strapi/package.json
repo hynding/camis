@@ -16,6 +16,7 @@
     "accounts-smoke": "tsx scripts/accounts-smoke.ts",
     "email-change-smoke": "tsx scripts/email-change-smoke.ts",
     "safeguards-smoke": "tsx scripts/safeguards-smoke.ts",
+    "admin-roles-smoke": "tsx scripts/admin-roles-smoke.ts",
     "write-race-smoke": "tsx scripts/write-race-smoke.ts"
   },
   "dependencies": {
