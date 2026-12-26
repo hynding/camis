@@ -49,7 +49,8 @@ artisan a tinker --execute='
 [ "$(value a "$dated")" = 2 ] || fail "the earlier names are not in place"
 artisan b migrate --force
 [ "$(value b "$roles")" = "$kept" ] || fail "the roles were not kept"
-artisan b migrate --force | grep -q 'Nothing to migrate' || fail "a second run finds something to migrate"
+artisan b migrate --force | tee "$builds/third.log"
+grep -q 'Nothing to migrate' "$builds/third.log" || fail "a second run finds something to migrate"
 # Undoing that deployment takes no table an earlier one made.
 artisan b migrate:rollback --force
 [ "$(value b "$roles")" = "$kept" ] || fail "undoing the deployment took the roles"

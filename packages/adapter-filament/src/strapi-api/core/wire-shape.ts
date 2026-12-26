@@ -1,4 +1,9 @@
-import { expandComponents, type ExpandedTable } from "@camis/adapter-kernel";
+import {
+  expandComponents,
+  manyToManyTable,
+  manyToManyTables,
+  type ExpandedTable,
+} from "@camis/adapter-kernel";
 import { decimalDigits, type DecimalDigits } from "@camis/ir-core";
 import { componentDisplayName } from "@camis/strapi-schema";
 import { beyondPhpFloat } from "../../decimals";
@@ -14,7 +19,6 @@ import {
 } from "@camis/ir-schema";
 import { camelPath, childTableEmit, type ChildMedia, type ChildTableEmit } from "../../components";
 import { componentRelations, type ComponentRelation } from "../../component-relations";
-import { manyToManyTable, manyToManyTables } from "../../many-to-many";
 import { filamentNames, snake, snakeColumn } from "../../names";
 import { FILE_UID } from "../upload/media-runtime";
 import type { WireMorph } from "./morphs";
@@ -472,7 +476,7 @@ const wireRelations = (
   });
   const table = (c: ContentType): string => filamentNames(c).table;
   // A many-to-many keeps both sides' orders on its table, as Strapi's link table does.
-  const linkTables = manyToManyTables(doc);
+  const linkTables = manyToManyTables(doc, snake);
   const pivotOrder = (
     holder: ContentType,
     field: Field,

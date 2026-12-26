@@ -18,6 +18,9 @@ import {
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
+  manyToManyTables,
+  relationKeyGaps,
+  sharedTableNotices,
 } from "@camis/adapter-kernel";
 import { normalize } from "@camis/ir-core";
 import { strapiNames } from "@camis/strapi-schema";
@@ -68,8 +71,6 @@ import { patternGaps } from "./patterns";
 import { emitPermissions } from "./permissions/emit";
 import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
 import { laravelApiConditionGaps } from "./laravel-api-conditions";
-import { sharedTableNotices } from "./many-to-many";
-import { relationKeyGaps } from "./relation-keys";
 import { guardedModel, guardsDependentsFiles, onDeleteGaps, onDeleteNotices } from "./on-delete";
 import {
   emitForeignKeysMigration,
@@ -83,7 +84,12 @@ import {
 import { migrationOrder } from "./migration-order";
 import { emitModel } from "./model";
 import { filamentNames, snake, snakeColumn } from "./names";
-import { constrainedColumn, resolveRelations, type ForeignKeyColumn } from "./relations";
+import {
+  constrainedColumn,
+  oneToManyKeyColumn,
+  resolveRelations,
+  type ForeignKeyColumn,
+} from "./relations";
 import { filamentReservedNameGaps } from "./reserved-names";
 import { decimalDigitsFiles, filamentDecimalGaps } from "./decimals";
 import { emitResourceFiles } from "./resource";
@@ -207,7 +213,16 @@ export const filamentAdapter: GenerateAdapter = {
       ...(apiStyle === "strapi" && storage !== "strapi"
         ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
         : []),
-      ...relationKeyGaps(doc, storage),
+      ...(storage === "laravel"
+        ? relationKeyGaps(
+            doc,
+            {
+              toOne: (f) => `${snakeColumn(f.name)}_id`,
+              oneToMany: oneToManyKeyColumn,
+            },
+            new Set(doc.contentTypes.flatMap((ct) => (ct.builtin === undefined ? [] : [ct.name]))),
+          )
+        : []),
       ...onDeleteGaps(doc, storage, (type) => versioned.has(type) || localized.has(type)),
       ...jsonMaxBytesGaps(
         doc,
@@ -738,7 +753,16 @@ export const filamentAdapter: GenerateAdapter = {
     ];
     const notices = [
       ...onDeleteNotices(doc, storage),
-      ...sharedTableNotices(doc, storage, apiStyle === "strapi"),
+      ...(storage === "laravel"
+        ? sharedTableNotices(manyToManyTables(doc, snake), {
+            after: "php artisan migrate",
+            columns: (own) => [
+              own.ownerKey,
+              own.targetKey,
+              ...(apiStyle === "strapi" ? [own.ownerOrder, own.targetOrder] : []),
+            ],
+          })
+        : []),
     ];
     return {
       files: allFiles,

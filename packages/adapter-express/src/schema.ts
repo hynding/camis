@@ -93,13 +93,14 @@ ${relBlocks.join("\n")}
   }
   blocks.push(...childBlocks);
 
-  for (const [key, lines] of rel.fkColumns) {
-    if (!key.startsWith("__pivot__")) continue;
+  for (const pivot of rel.pivots) {
     importNames.add(fkImport);
-    const name = key.slice("__pivot__".length);
-    blocks.push(`export const ${name} = ${spec.tableFn}("${name}", {
-${lines.join("\n")}
-});`);
+    if (pivot.namedKeys.length > 0) importNames.add("foreignKey");
+    const named =
+      pivot.namedKeys.length > 0 ? `, (table) => [\n${pivot.namedKeys.join("\n")}\n]` : "";
+    blocks.push(`export const ${pivot.table} = ${spec.tableFn}("${pivot.table}", {
+${pivot.columns.join("\n")}
+}${named});`);
   }
 
   for (const ct of cts) {

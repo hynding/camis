@@ -1,3 +1,4 @@
+import { manyToManyTable, manyToManyTables } from "@camis/adapter-kernel";
 import { foreignKeyOnDelete } from "./on-delete";
 import {
   fieldApiName,
@@ -6,7 +7,6 @@ import {
   type IrDocument,
   type RelationKind,
 } from "@camis/ir-schema";
-import { manyToManyTable, manyToManyTables } from "./many-to-many";
 import { filamentNames, snake, snakeColumn } from "./names";
 
 /** The field types Strapi's Content Manager lets a relation's entries be titled by. */
@@ -282,7 +282,7 @@ export const resolveRelations = (
     inverseHolders: new Set(),
   };
   const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
-  const linkTables = manyToManyTables(doc);
+  const linkTables = manyToManyTables(doc, snake);
   const names = (n: string): ReturnType<typeof filamentNames> =>
     filamentNames(byName.get(n) as ContentType);
   const label = (n: string): string => defaultMainColumn(byName.get(n));

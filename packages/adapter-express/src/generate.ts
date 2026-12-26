@@ -6,8 +6,11 @@ import {
   emailChangeGap,
   buildManifest,
   expandComponents,
+  manyToManyTables,
   mediaMimeTypesGaps,
   privateFieldGaps,
+  relationKeyGaps,
+  sharedTableNotices,
   trimmedTextSource,
   type ExpandedContentType,
   type GenerateAdapter,
@@ -24,7 +27,7 @@ import { authFiles } from "./auth";
 import { type Dialect } from "./dialect";
 import { isSupportedField } from "./fields";
 import { camisSchemaFile } from "./import";
-import { expressNames } from "./names";
+import { expressNames, snakeColumn } from "./names";
 import { emitEnforce } from "./permissions/enforce";
 import { emitRelated, readsRelationPaths } from "./permissions/related";
 import { projectExpressPermissions, type ExpressPermissions } from "./permissions/project";
@@ -36,7 +39,7 @@ import {
   type NamedCondition,
 } from "./permissions/ring1";
 import { emitMorphsFile, morphLinks } from "./morphs";
-import { resolveRelations } from "./relations";
+import { oneToManyKeyColumn, resolveRelations, toOneKeyColumn } from "./relations";
 import { emitRoutes } from "./routes";
 import { hasMaxLengths, lengthsFile } from "./lengths";
 import { valuesFile } from "./values";
@@ -94,6 +97,10 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     );
     const gaps: CapabilityGap[] = [
       ...expressReservedNameGaps(doc),
+      ...relationKeyGaps(doc, {
+        toOne: (f) => toOneKeyColumn(f.name),
+        oneToMany: (type, f) => oneToManyKeyColumn(type, f.inverse),
+      }),
       ...emailChangeGap(
         ir.document,
         "the Express target has no accounts that sign in over its API",
@@ -195,7 +202,16 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       files.push(...adminResourceFiles(doc));
     }
 
-    return { files, manifest: buildManifest(files), gaps: { target: "express", gaps } };
+    const notices = sharedTableNotices(manyToManyTables(doc, snakeColumn), {
+      after: "npm run db:push",
+      columns: (own) => [own.ownerKey, own.targetKey],
+    });
+    return {
+      files,
+      manifest: buildManifest(files),
+      gaps: { target: "express", gaps },
+      ...(notices.length > 0 ? { notices } : {}),
+    };
   },
 });
 

@@ -1,7 +1,4 @@
-import type { StorageLayout } from "@camis/adapter-kernel";
 import type { CapabilityGap, Field, IrDocument } from "@camis/ir-schema";
-import { snakeColumn } from "./names";
-import { oneToManyKeyColumn } from "./relations";
 
 type RelationField = Extract<Field, { type: "relation" }>;
 
@@ -15,7 +12,15 @@ interface Key {
   oneToMany: boolean;
 }
 
-const keyOf = (type: string, field: RelationField): Key[] => {
+/** How a target names the columns relations keep their keys in. */
+export interface RelationKeyColumns {
+  /** A to-one relation's, on its own type's table. */
+  toOne: (field: RelationField) => string;
+  /** A one-to-many's, on its target's table. */
+  oneToMany: (type: string, field: RelationField) => string;
+}
+
+const keyOf = (type: string, field: RelationField, columns: RelationKeyColumns): Key[] => {
   if (field.relationKind === "manyToMany") return [];
   const oneToMany = field.relationKind === "oneToMany";
   return [
@@ -23,26 +28,25 @@ const keyOf = (type: string, field: RelationField): Key[] => {
       relation: `"${type}.${field.name}"`,
       location: { contentType: type, field: field.name },
       holder: oneToMany ? field.target : type,
-      column: oneToMany ? oneToManyKeyColumn(type, field) : `${snakeColumn(field.name)}_id`,
+      column: oneToMany ? columns.oneToMany(type, field) : columns.toOne(field),
       oneToMany,
     },
   ];
 };
 
 /**
- * The one-to-many relations whose key has no place on Laravel's storage layout, where it is a
- * column of the target's rows: one to a built-in type, whose table the app brings itself, and one
- * keyed on a column another relation keeps its own key in (issue #110). A one-to-many without an
- * inverse is keyed by its holder's name, so two from one type to another meet there. Strapi's
- * storage layout keeps each in a link table.
+ * The one-to-many relations whose key, a column of the target's rows, has no place: one to a type
+ * whose table the app brings itself (`hostTypes`), and one keyed on a column another relation keeps
+ * its own key in (issue #110). A one-to-many without an inverse is keyed by its holder's name, so
+ * two from one type to another meet there.
  */
-export const relationKeyGaps = (doc: IrDocument, storage: StorageLayout): CapabilityGap[] => {
-  if (storage !== "laravel") return [];
-  const builtins = new Set(
-    doc.contentTypes.flatMap((ct) => (ct.builtin === undefined ? [] : [ct.name])),
-  );
+export const relationKeyGaps = (
+  doc: IrDocument,
+  columns: RelationKeyColumns,
+  hostTypes: ReadonlySet<string> = new Set(),
+): CapabilityGap[] => {
   const keys = doc.contentTypes.flatMap((ct) =>
-    ct.fields.flatMap((f) => (f.type === "relation" ? keyOf(ct.name, f) : [])),
+    ct.fields.flatMap((f) => (f.type === "relation" ? keyOf(ct.name, f, columns) : [])),
   );
   const gap = (key: Key, message: string): CapabilityGap => ({
     feature: "relationKey",
@@ -52,7 +56,7 @@ export const relationKeyGaps = (doc: IrDocument, storage: StorageLayout): Capabi
   });
   return keys.flatMap((key, at) => {
     if (!key.oneToMany) return [];
-    if (builtins.has(key.holder))
+    if (hostTypes.has(key.holder))
       return [
         gap(
           key,

@@ -1,17 +1,4 @@
-import { createHash } from "node:crypto";
-
-/** PostgreSQL keeps 63 characters of an identifier and MySQL refuses one over 64. */
-const MAX_IDENTIFIER = 63;
-
-/** An identifier cut to fit, ended with a hash of the whole so two long ones stay apart. */
-const cut = (name: string): string => {
-  const hash = createHash("sha256").update(name).digest("hex").slice(0, 8);
-  return `${name.slice(0, MAX_IDENTIFIER - hash.length - 1)}_${hash}`;
-};
-
-/** A table's name, cut where no database could hold it. */
-export const tableIdentifier = (name: string): string =>
-  name.length <= MAX_IDENTIFIER ? name : cut(name);
+import { fitIdentifier } from "@camis/adapter-kernel";
 
 /**
  * The name Laravel gives a key or index (`table_columns_suffix`) when it fits; otherwise a name
@@ -24,7 +11,8 @@ export const indexName = (
   suffix: "foreign" | "unique",
 ): string | null => {
   const name = `${table}_${columns.join("_")}_${suffix}`.replace(/[-.]/g, "_").toLowerCase();
-  return name.length <= MAX_IDENTIFIER ? null : cut(name);
+  const fit = fitIdentifier(name);
+  return fit === name ? null : fit;
 };
 
 /** `->constrained('target')`, naming the key when Laravel's name would not fit. */

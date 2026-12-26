@@ -1,3 +1,9 @@
+import {
+  fitIdentifier,
+  manyToManyTable,
+  manyToManyTables,
+  type ManyToManyTable,
+} from "@camis/adapter-kernel";
 import type { ContentType, IrDocument, OnDelete, RelationKind } from "@camis/ir-schema";
 import { DIALECTS, type Dialect } from "./dialect";
 import { expressNames, snakeColumn } from "./names";
@@ -12,9 +18,19 @@ const FOREIGN_KEY_ACTION: Record<OnDelete, string> = {
 const onDeleteOption = (onDelete: OnDelete | undefined): string =>
   onDelete === undefined ? "" : `, { onDelete: "${FOREIGN_KEY_ACTION[onDelete]}" }`;
 
+/** A many-to-many relation's table of links. */
+export interface Pivot {
+  table: string;
+  /** Its drizzle column lines. */
+  columns: string[];
+  /** The foreign keys whose name the schema states, in the table's extra configuration. */
+  namedKeys: string[];
+}
+
 export interface ResolvedRelations {
-  fkColumns: Map<string, string[]>; // content type name (or "__pivot__<name>") → drizzle FK column lines
+  fkColumns: Map<string, string[]>; // content type name → drizzle FK column lines
   relationBlocks: Map<string, string[]>; // content type name → relations() body lines
+  pivots: Pivot[];
 }
 
 const push = <V>(m: Map<string, V[]>, k: string, v: V): void => {
@@ -39,10 +55,52 @@ export const referencesItself = (ct: ContentType): boolean =>
 const fkType = (dialect: Dialect, col: string): string =>
   dialect === "mysql" ? `int('${col}')` : `integer('${col}')`;
 
+/** The column a one-to-many keeps its key in, on its target's table. */
+export const oneToManyKeyColumn = (owner: string, inverse: string | undefined): string =>
+  `${snakeColumn(inverse ?? owner.toLowerCase())}_id`;
+
+/** The column a to-one relation keeps its key in, on its own type's table. */
+export const toOneKeyColumn = (field: string): string => `${snakeColumn(field)}_id`;
+
+/**
+ * A relation's table of links. Drizzle names a key by its table, column and target, which for a
+ * table named after its relation can be longer than MySQL allows and than PostgreSQL keeps, so
+ * such a key is named here. A plain table's keys stay as existing databases have them, and SQLite
+ * has no limit.
+ */
+const pivotOf = (
+  dialect: Dialect,
+  own: ManyToManyTable,
+  ownerTable: string,
+  targetTable: string,
+): Pivot => {
+  const pivot: Pivot = { table: own.table, columns: [], namedKeys: [] };
+  for (const [column, table] of [
+    [own.ownerKey, ownerTable],
+    [own.targetKey, targetTable],
+  ] as const) {
+    const drizzleName = `${own.table}_${column}_${table}_id_fk`;
+    const name = fitIdentifier(drizzleName);
+    if (dialect === "sqlite" || own.apartFrom === undefined || name === drizzleName) {
+      pivot.columns.push(`  ${column}: ${fkType(dialect, column)}.references(() => ${table}.id),`);
+    } else {
+      pivot.columns.push(`  ${column}: ${fkType(dialect, column)},`);
+      pivot.namedKeys.push(
+        `  foreignKey({ name: "${name}", columns: [table.${column}], foreignColumns: [${table}.id] }),`,
+      );
+    }
+  }
+  return pivot;
+};
+
 export const resolveRelations = (doc: IrDocument, dialect: Dialect): ResolvedRelations => {
-  const out: ResolvedRelations = { fkColumns: new Map(), relationBlocks: new Map() };
+  const out: ResolvedRelations = {
+    fkColumns: new Map(),
+    relationBlocks: new Map(),
+    pivots: [],
+  };
   const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
-  const seenPivot = new Set<string>();
+  const tables = manyToManyTables(doc, snakeColumn);
 
   for (const ct of doc.contentTypes) {
     for (const f of ct.fields) {
@@ -55,7 +113,7 @@ export const resolveRelations = (doc: IrDocument, dialect: Dialect): ResolvedRel
       const inverse = f.inverse;
 
       if (kind === "manyToOne" || kind === "oneToOne") {
-        const fk = `${snakeColumn(f.name)}_id`;
+        const fk = toOneKeyColumn(f.name);
         const uniq = kind === "oneToOne" ? ".unique()" : "";
         push(
           out.fkColumns,
@@ -75,7 +133,7 @@ export const resolveRelations = (doc: IrDocument, dialect: Dialect): ResolvedRel
           );
         }
       } else if (kind === "oneToMany") {
-        const fk = `${snakeColumn(inverse ?? owner.toLowerCase())}_id`;
+        const fk = oneToManyKeyColumn(owner, inverse);
         push(out.relationBlocks, owner, `  ${f.name}: many(${targetT}),`);
         push(
           out.fkColumns,
@@ -90,25 +148,10 @@ export const resolveRelations = (doc: IrDocument, dialect: Dialect): ResolvedRel
           );
         }
       } else {
-        const a = snakeColumn(owner);
-        const b = snakeColumn(target);
-        const [l, rr] = a < b ? [a, b] : [b, a];
-        const pivot = `${l}_${rr}`;
-        push(out.relationBlocks, owner, `  ${f.name}: many(${pivot}),`);
-        if (inverse) push(out.relationBlocks, target, `  ${inverse}: many(${pivot}),`);
-        if (!seenPivot.has(pivot)) {
-          seenPivot.add(pivot);
-          push(
-            out.fkColumns,
-            `__pivot__${pivot}`,
-            `  ${a}_id: ${fkType(dialect, `${a}_id`)}.references(() => ${ownerT}.id),`,
-          );
-          push(
-            out.fkColumns,
-            `__pivot__${pivot}`,
-            `  ${b}_id: ${fkType(dialect, `${b}_id`)}.references(() => ${targetT}.id),`,
-          );
-        }
+        const own = manyToManyTable(tables, owner, f);
+        push(out.relationBlocks, owner, `  ${f.name}: many(${own.table}),`);
+        if (inverse) push(out.relationBlocks, target, `  ${inverse}: many(${own.table}),`);
+        out.pivots.push(pivotOf(dialect, own, ownerT, targetT));
       }
     }
   }
