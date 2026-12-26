@@ -12,6 +12,7 @@ use App\Models\Plaque;
 use App\Models\Property;
 use App\Models\User;
 use App\Support\StrapiAdminTokens;
+use App\Support\StrapiApiTokens;
 use App\Support\StrapiMcpServer;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -154,6 +155,43 @@ class InverseWritesTest extends TestCase
         $agenda->events()->attach($this->events['alice']->id);
         self::assertForbidden($this->as($this->alice, 'PUT', 'events/'.$this->doc('alice'), ['agendas' => ['set' => []]]), 'an unlink is an update too');
         $this->assertSame([$this->events['alice']->id], array_map('intval', $agenda->events()->pluck('events.id')->all()));
+    }
+
+    /**
+     * An API token stands for no account, so none of its rows decide: a custom one is refused every
+     * inverse, whatever its scopes (DEPLOY.md, "API tokens"), and a full-access one writes any.
+     */
+    public function test_a_custom_token_writes_no_inverse_and_a_full_access_one_any(): void
+    {
+        $scopes = [];
+        foreach (['property', 'event', 'plaque', 'agenda'] as $type) {
+            foreach (['find', 'findOne', 'create', 'update', 'delete'] as $action) {
+                $scopes[] = "api::{$type}.{$type}.{$action}";
+            }
+        }
+        $custom = StrapiApiTokens::create(['name' => 'custom', 'type' => 'custom', 'permissions' => $scopes])['accessKey'];
+        $full = StrapiApiTokens::create(['name' => 'full', 'type' => 'full-access'])['accessKey'];
+        $agenda = Agenda::forceCreate(['title' => 'week']);
+        $put = function (string $key, string $uri, array $data): TestResponse {
+            $this->app['auth']->forgetGuards();
+
+            return $this->withToken($key)->json('PUT', '/api/'.$uri, ['data' => $data]);
+        };
+        $before = $this->where();
+        $put($custom, $this->house('alice'), ['name' => 'Alice House'])->assertOk();
+        foreach ([
+            [$this->house('alice'), ['events' => ['connect' => [$this->doc('bob')]]]],
+            [$this->house('alice'), ['events' => ['set' => []]]],
+            [$this->house('barn'), ['plaque' => $this->plaques['bob']->document_id]],
+            ['events/'.$this->doc('alice'), ['agendas' => ['connect' => [$agenda->document_id]]]],
+        ] as [$uri, $data]) {
+            self::assertForbidden($put($custom, $uri, $data), (string) json_encode($data));
+        }
+        $this->assertSame($before, $this->where());
+        $this->assertSame([], $agenda->events()->pluck('events.id')->all());
+
+        $put($full, $this->house('alice'), ['events' => ['connect' => [$this->doc('bob')]]])->assertOk();
+        $this->assertSame($this->properties['alice']->id, (int) $this->events['bob']->fresh()->property_id);
     }
 
     public function test_an_admin_roles_mcp_inverse_write_takes_the_same_checks(): void

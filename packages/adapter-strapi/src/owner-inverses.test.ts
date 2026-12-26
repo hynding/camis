@@ -64,6 +64,21 @@ describe("the user's side of an assigned relation", () => {
     expect(module).toContain(DROP);
     expect(module).toContain('from "../../accounts/owner-inverses"');
   });
+  it("is named as the user's attribute is, where the IR gives it another name on the API", () => {
+    const renamed: IrDocument = {
+      ...document,
+      contentTypes: document.contentTypes.map((ct) =>
+        ct.name === "Memo"
+          ? { ...ct, fields: [{ ...toOne("owner", "memos"), inverseNames: { api: "my_memos" } }] }
+          : ct,
+      ) as IrDocument["contentTypes"],
+    };
+    const extension = generated({ document: renamed, roles: [assigning("Memo", "owner")] })(
+      USERS_PERMISSIONS_EXTENSION_PATH,
+    )!;
+    expect(extension).toContain('dropOwnerInverses(strapi, ["my_memos"]);');
+    expect(extension).toContain('"my_memos": {');
+  });
   it("needs nothing where no assigned relation has one", () => {
     const at = generated({ document, roles: [assigning("Mark", "owner")] });
     expect(at(FILE)).toBeUndefined();

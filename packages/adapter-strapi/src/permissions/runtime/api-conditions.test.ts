@@ -1049,7 +1049,7 @@ describe("an API token", () => {
   // Said where one action of a type is closed, and where every one is.
   it("is told in its refusal of what it asked, not of the whole route", () => {
     expect(CUSTOM_TOKEN_REFUSAL).toBe(
-      "A custom API token may not do this here, whatever its scopes: use an account whose role may, or a full-access or read-only token",
+      "A custom API token may not do this here, whatever its scopes: use an account whose role may, or a full-access token (or a read-only one, to read)",
     );
   });
   const poly: Tables = {
