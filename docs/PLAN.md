@@ -5883,8 +5883,9 @@ Strapi's REST, GraphQL and MCP, link order from both sides, publishing within a 
 through the relation, a component's relation to its holder's type, an exported archive and one
 Strapi 5.67 exported (`self-relations-archive.ts` makes it); then one project whose relations are
 added, moved, removed and renamed with rows in place (`self-relations-steps.sh`), over `migrate` and
-over `camis:schema-sync`, which then also gets types put before the others and takes them all away. On Express, `self-relations.test.ts` there and the boot job's link smoke,
-which typechecks and pushes the schema and reads links written through it from both sides.
+over `camis:schema-sync`, which then also gets types put before the others and takes them all away.
+On Express, `self-relations.test.ts` there and the boot job's link smoke, which typechecks and
+pushes the schema and reads links written through it from both sides.
 
 ## Sequencing rationale (quick reference)
 
