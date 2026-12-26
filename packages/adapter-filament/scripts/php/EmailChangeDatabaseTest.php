@@ -81,6 +81,11 @@ class EmailChangeDatabaseTest extends TestCase
                 $table->string('password_stamp', 64)->nullable();
                 $table->foreignId('owner_id')->constrained('users')->cascadeOnDelete();
             }, ['password_stamp' => 'of a password changed since']],
+            // Nothing tells it from the flow's, nor whether its own flow had ended the link.
+            'the very shape of the flow\'s' => [static function (Blueprint $table): void {
+                self::columns($table);
+                $table->foreignId('owner_id')->constrained('users')->cascadeOnDelete();
+            }, []],
             'the same columns, and no cascade' => [static function (Blueprint $table): void {
                 self::columns($table);
                 $table->foreignId('owner_id')->constrained('users');
@@ -184,11 +189,10 @@ class EmailChangeDatabaseTest extends TestCase
         return ['migrate' => ['migrate'], 'the schema sync' => ['camis:schema-sync']];
     }
 
-    /** An app that had the flow before this migration keeps the links it mailed. */
+    /** It is replaced once: a later deployment keeps the links the flow has mailed since. */
     #[DataProvider('upgrades')]
-    public function test_the_table_the_flow_made_is_left_as_it_is(string $command): void
+    public function test_the_table_is_left_as_it_is_from_then_on(string $command): void
     {
-        DB::table('migrations')->where('migration', self::REPLACED)->delete();
         $this->waits();
 
         $this->artisan($command, ['--force' => true])->assertExitCode(0);
