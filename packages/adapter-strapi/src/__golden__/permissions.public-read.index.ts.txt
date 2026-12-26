@@ -54,11 +54,13 @@ export default {
       const camisMade = existing === null || !existing.code;
       const earlier = adopt && camisMade ? new Set([...seededBy(role.name), ...held]) : seededBy(role.name);
       const mine = new Set<string>();
+      const wanted = new Set<string>();
       for (const p of role.permissions) {
         // Explicit even when empty: Strapi 5's query engine binds the json default unserialised,
         // which sqlite refuses.
         const data = await forms.seeded({ conditions: [], ...p });
         const key = permissionKey(data);
+        wanted.add(key);
         if (held.has(key)) {
           if (earlier.has(key)) mine.add(key);
           continue;
@@ -76,7 +78,7 @@ export default {
       // named for the operator to review. A role carrying a code (Strapi's own, whose default rows
       // no boot recorded, or an administrator's) is never adopted: its rows are named once, and
       // again only when they change.
-      const unclaimed = [...held].filter((key) => !earlier.has(key) && !mine.has(key)).sort();
+      const unclaimed = [...held].filter((key) => !earlier.has(key) && !wanted.has(key)).sort();
       if (unclaimed.length > 0 && camisMade)
         strapi.log.warn(
           `camis: admin role "${role.name}" holds permissions the IR does not grant and camis did not record seeding: ${unclaimed.join(" ")}. Review them; if camis seeded them (a project built before camis recorded its seeds), boot once with CAMIS_ADOPT_ADMIN_PERMISSIONS=true to revoke them.`,
