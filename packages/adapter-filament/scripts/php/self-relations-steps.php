@@ -9,6 +9,7 @@ use App\Models\Album;
 use App\Models\Source;
 use App\Models\Tag;
 use App\Models\Track;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 $step = (string) getenv('SELF_RELATIONS_STEP');
@@ -58,6 +59,8 @@ if ($step === 'renamed') {
     $track = Track::create(['title' => 'track', 'album_id' => $album->getKey()]);
     $album->update(['opener_id' => $track->getKey()]);
     Tag::sole()->update(['track_id' => $track->getKey()]);
+    // A table recorded under two numbers, as `migrate` leaves one it was told of twice, goes once.
+    DB::table('migrations')->insert(['migration' => '0001_01_02_000098_create_sources_table', 'batch' => 1]);
 } else {
     $same(['A' => ['B', 'C'], 'B' => ['C']], $links('kin'), 'kin');
     $same(['B' => ['A'], 'C' => ['A', 'B']], $links('kinOf'), 'kinOf');
