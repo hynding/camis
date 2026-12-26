@@ -74,6 +74,12 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
     ]);
   });
 
+  it("DEPLOY.md says a project's own migrations are run one by one", () => {
+    expect(content("DEPLOY.md")).toContain(
+      "\nphp artisan migrate --force --path=database/migrations/<file>\n",
+    );
+  });
+
   // Strapi owns the schema, the admin panel and the Spatie-free authorization model, so every
   // Laravel-layout artifact that would fight it must be absent — not merely unused.
   it("emits nothing Strapi owns: no migrations, no Filament resources, no permission seeder", () => {
