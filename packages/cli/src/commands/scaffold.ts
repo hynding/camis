@@ -1,6 +1,7 @@
 import { isAbsolute, dirname, join, resolve } from "node:path";
 import type { GenerationResult, StorageLayout } from "@camis/adapter-kernel";
 import type { Io } from "../io";
+import { fixPublishedMigrations } from "./published-migrations";
 import {
   DEFAULT_FILAMENT,
   DEFAULT_LARAVEL,
@@ -578,7 +579,12 @@ const steps = (
       args: ["artisan", "filament:install", "--panels", "--no-interaction"],
       cwd: appDir,
     },
-    { cmd: "php", args: ["artisan", "install:api", "--no-interaction"], cwd: appDir },
+    {
+      cmd: "php",
+      // Left alone it runs the migrations, on whatever database the environment names.
+      args: ["artisan", "install:api", "--without-migration-prompt", "--no-interaction"],
+      cwd: appDir,
+    },
     ...require("spatie/laravel-permission"),
     {
       cmd: "php",
@@ -715,6 +721,13 @@ export const scaffoldCommand = async (
     io.out(reproduceHint(dir, versions.laravel));
     return 0;
   }
+
+  const wrong = await fixPublishedMigrations(appDir, io);
+  if (wrong !== undefined) {
+    io.out(`✗ ${wrong}`);
+    return 1;
+  }
+  io.out("✓ gave the published migrations names that stay the same from one scaffold to the next");
 
   const userModelPath = join(appDir, "app/Models/User.php");
   try {

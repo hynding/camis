@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { materialize, mirrorProtected, protectedFiles } from "@camis/adapter-kernel";
 import type { Io } from "./io";
@@ -17,6 +17,8 @@ const io: Io = {
   makeDir: async (p) => {
     await mkdir(p, { recursive: true });
   },
+  list: (dir) => readdir(dir),
+  remove: (p) => rm(p),
   exec: (cmd, args, cwd) =>
     new Promise((resolvePromise, rejectPromise) => {
       const child = spawn(cmd, args, { cwd, stdio: "inherit" });

@@ -468,7 +468,7 @@ describe("generateCommand on a Filament app that no longer asks for changes of a
     expect(output).toContain("⚠ filament: this build no longer changes accounts' addresses");
     expect(output).toContain("DROP TABLE email_changes;");
     expect(output).toContain(
-      "DELETE FROM migrations WHERE migration LIKE '%_create_email_changes_table';",
+      "DELETE FROM migrations WHERE migration LIKE '%_email_changes_table';",
     );
   });
 
