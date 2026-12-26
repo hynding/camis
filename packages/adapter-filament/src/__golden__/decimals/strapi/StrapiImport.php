@@ -937,7 +937,7 @@ final class StrapiImport
                     $orders[$descriptor[$key]] = $side['pos'];
                 }
             }
-            $attach[] = [StrapiTransferMap::TYPES[$left['type']]['model'], $this->rows[$left['type']][$left['ref']] ?? null, $descriptor['relation'], $this->rows[$right['type']][$right['ref']] ?? null, $orders, $left['pos'] ?? 0, $index];
+            $attach[] = [StrapiTransferMap::TYPES[$left['type']]['model'], $this->rows[$left['type']][$left['ref']], $descriptor['relation'], $this->rows[$right['type']][$right['ref']], $orders, $left['pos'] ?? 0, $index];
         }
         // In each list's order: by position, then as the archive lists them.
         usort($attach, fn (array $a, array $b): int => [$a[0], $a[1], $a[2], $a[5], $a[6]] <=> [$b[0], $b[1], $b[2], $b[5], $b[6]]);
