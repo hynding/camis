@@ -66,47 +66,78 @@ class EmailChangeDatabaseTest extends TestCase
         $table->timestamps(3);
     }
 
-    /** @return iterable<string, array{\Closure(Blueprint): void, array<string, mixed>, bool}> */
+    /** @return iterable<string, array{\Closure(Blueprint): void, bool}> */
     public static function earlierTables(): iterable
     {
         $shapes = [
-            // A type of the project's own: a password changed since is told by the stamp alone.
-            'a stamp, and no cascade' => [static function (Blueprint $table): void {
-                self::columns($table);
-                $table->string('password_stamp', 64);
-                $table->foreignId('owner_id')->constrained('users');
-            }, ['password_stamp' => 'of a password changed since']],
-            'a stamp that may be missing' => [static function (Blueprint $table): void {
-                self::columns($table);
-                $table->string('password_stamp', 64)->nullable();
-                $table->foreignId('owner_id')->constrained('users')->cascadeOnDelete();
-            }, ['password_stamp' => 'of a password changed since']],
             // Nothing tells it from the flow's, nor whether its own flow had ended the link.
             'the very shape of the flow\'s' => [static function (Blueprint $table): void {
                 self::columns($table);
                 $table->foreignId('owner_id')->constrained('users')->cascadeOnDelete();
-            }, []],
+            }],
             'the same columns, and no cascade' => [static function (Blueprint $table): void {
                 self::columns($table);
                 $table->foreignId('owner_id')->constrained('users');
-            }, []],
+            }],
             'the same columns, and no key' => [static function (Blueprint $table): void {
                 self::columns($table);
                 $table->unsignedBigInteger('owner_id');
-            }, []],
+            }],
             'an owner that may be missing' => [static function (Blueprint $table): void {
                 self::columns($table);
                 $table->foreignId('owner_id')->nullable()->constrained('users')->cascadeOnDelete();
-            }, []],
+            }],
         ];
-        foreach ($shapes as $shape => [$make, $more]) {
-            yield "{$shape}, by a migration of the same name" => [$make, $more, true];
-            yield "{$shape}, by one of another name" => [$make, $more, false];
+        yield from self::byEitherName($shapes);
+    }
+
+    /**
+     * Tables that hold something else, with a row and the difference a refusal names.
+     *
+     * @return iterable<string, array{\Closure(Blueprint): void, array<string, mixed>, string, bool, string}>
+     */
+    public static function otherTables(): iterable
+    {
+        $tables = self::byEitherName([
+            // A type of the project's own: a password changed since is told by the stamp alone.
+            "a waiting change of another flow's" => [static function (Blueprint $table): void {
+                self::columns($table);
+                $table->string('password_stamp', 64);
+                $table->foreignId('owner_id')->constrained('users');
+            }, ['document_id' => 'a', 'owner_id' => 1, 'new_email' => 'ada.new@camis.test', 'token_hash' => 'a', 'expires_at' => '2030-01-02 03:04:05', 'password_stamp' => 'a'],
+                'it has password_stamp, which the flow does not'],
+            'an audit of the addresses accounts had' => [static function (Blueprint $table): void {
+                $table->id();
+                $table->unsignedBigInteger('user_id');
+                $table->string('old_email');
+                $table->string('new_email');
+                $table->timestamp('created_at')->nullable();
+            }, ['user_id' => 1, 'old_email' => 'ada@camis.test', 'new_email' => 'ada.new@camis.test'],
+                'it has old_email, user_id, which the flow does not, and lacks created_by_id, document_id, expires_at, owner_id, token_hash, updated_at, updated_by_id'],
+            'fewer columns' => [static function (Blueprint $table): void {
+                $table->id();
+                $table->string('new_email');
+            }, ['new_email' => 'ada.new@camis.test'],
+                'it lacks created_at, created_by_id, document_id, expires_at, owner_id, token_hash, updated_at, updated_by_id'],
+        ]);
+        foreach ($tables as $name => $table) {
+            foreach (['migrate', 'camis:schema-sync'] as $command) {
+                yield "{$name}, on {$command}" => [...$table, $command];
+            }
         }
     }
 
-    /** The database as the project left it before it asked for the flow, with a change that waits. */
-    private function madeBefore(\Closure $make, array $more, bool $sameName): void
+    /** @param array<string, list<mixed>> $tables */
+    private static function byEitherName(array $tables): iterable
+    {
+        foreach ($tables as $name => $table) {
+            yield "{$name}, by a migration of the same name" => [...$table, true];
+            yield "{$name}, by one of another name" => [...$table, false];
+        }
+    }
+
+    /** The database as the project left it before it asked for the flow. */
+    private function madeBefore(\Closure $make, bool $sameName): void
     {
         Schema::drop(self::TABLE);
         Schema::create(self::TABLE, $make);
@@ -116,14 +147,13 @@ class EmailChangeDatabaseTest extends TestCase
             $created->delete();
         }
         DB::table('migrations')->where('migration', self::REPLACED)->delete();
-        $this->waits($more);
     }
 
-    private function waits(array $more = []): void
+    private function waits(): void
     {
         $this->postJson('/api/auth/local/register', ['username' => 'ada', 'email' => 'ada@camis.test', 'password' => self::PASSWORD])->assertOk();
         $user = User::query()->sole();
-        DB::table(self::TABLE)->insert(['document_id' => 'a', 'owner_id' => $user->id, 'new_email' => 'ada.new@camis.test', 'token_hash' => hash('sha256', $this->code), 'expires_at' => now()->addMinutes(20), ...$more]);
+        DB::table(self::TABLE)->insert(['document_id' => 'a', 'owner_id' => $user->id, 'new_email' => 'ada.new@camis.test', 'token_hash' => hash('sha256', $this->code), 'expires_at' => now()->addMinutes(20)]);
     }
 
     private function confirm(string $code): TestResponse
@@ -147,9 +177,10 @@ class EmailChangeDatabaseTest extends TestCase
     }
 
     #[DataProvider('earlierTables')]
-    public function test_a_table_made_before_the_flow_is_replaced_with_what_waited_in_it(\Closure $make, array $more, bool $sameName): void
+    public function test_a_table_made_before_the_flow_is_replaced_with_what_waited_in_it(\Closure $make, bool $sameName): void
     {
-        $this->madeBefore($make, $more, $sameName);
+        $this->madeBefore($make, $sameName);
+        $this->waits();
 
         $this->artisan('migrate', ['--force' => true])->assertExitCode(0);
 
@@ -162,13 +193,47 @@ class EmailChangeDatabaseTest extends TestCase
 
     /** The Content-Type Builder's sync, which compares what the migrations declare and keeps rows. */
     #[DataProvider('earlierTables')]
-    public function test_the_schema_sync_replaces_it_too(\Closure $make, array $more, bool $sameName): void
+    public function test_the_schema_sync_replaces_it_too(\Closure $make, bool $sameName): void
     {
-        $this->madeBefore($make, $more, $sameName);
+        $this->madeBefore($make, $sameName);
+        $this->waits();
 
         $this->artisan('camis:schema-sync', ['--force' => true])->assertExitCode(0);
 
         self::assertSame(0, DB::table(self::TABLE)->count());
+        $this->assertServed();
+    }
+
+    /** A table that holds something else is no one's to drop: refused as it is, until it is emptied. */
+    #[DataProvider('otherTables')]
+    public function test_a_table_that_holds_something_else_is_refused_until_it_is_empty(\Closure $make, array $row, string $differs, bool $sameName, string $command): void
+    {
+        $this->postJson('/api/auth/local/register', ['username' => 'ada', 'email' => 'ada@camis.test', 'password' => self::PASSWORD])->assertOk();
+        if (isset($row['owner_id'])) {
+            $row['owner_id'] = User::query()->sole()->id;
+        }
+        $this->madeBefore($make, $sameName);
+        DB::table(self::TABLE)->insert($row);
+        $columns = Schema::getColumns(self::TABLE);
+        $held = DB::table(self::TABLE)->get()->all();
+
+        // Twice: a refused run changes nothing, for the next one either.
+        for ($i = 0; $i < 2; $i++) {
+            $said = null;
+            try {
+                $this->artisan($command, ['--force' => true])->run();
+            } catch (\RuntimeException $refused) {
+                $said = $refused->getMessage();
+            }
+            self::assertStringContainsString('The table email_changes is not of accounts.emailChange, and holds rows: 1', (string) $said);
+            self::assertStringContainsString("{$differs}.", $said);
+            self::assertStringContainsString('DELETE FROM email_changes;', $said);
+            self::assertEquals($held, DB::table(self::TABLE)->get()->all());
+            self::assertEquals($columns, Schema::getColumns(self::TABLE));
+        }
+
+        DB::table(self::TABLE)->delete();
+        $this->artisan($command, ['--force' => true])->assertExitCode(0);
         $this->assertServed();
     }
 
