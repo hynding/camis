@@ -387,15 +387,15 @@ const writeOwnCode = (dir: string): void => {
   async run(ctx) {
     const tasks = strapi.get("cron").jobs;
     await tasks.find(({ name }) => name === ctx.params.name)?.job.invoke();
-    ctx.body = tasks.map(({ name, job }) => [name, job.nextInvocation() !== null]);
+    ctx.body = tasks.filter(({ job }) => job.nextInvocation() !== null).map(({ name }) => name);
   },
 };
 `,
   );
 };
 
-/** The sweep as Strapi's cron has it, whose task is the project's own beside it. */
-const sweeps = async (db: Knex): Promise<void> => {
+/** The sweep as Strapi's cron has it, whose `tasks` of the project's own run beside it. */
+const sweeps = async (db: Knex, tasks: readonly string[]): Promise<void> => {
   const session = await register("swept");
   const waiting = await register("waiting");
   for (const [jwt, name] of [
@@ -414,11 +414,13 @@ const sweeps = async (db: Knex): Promise<void> => {
   ]);
   const ran = await call("POST", "/api/own-tasks/camisEmailChangeSweep", {});
   check(
-    "the sweep is scheduled beside the project's own task",
-    isDeepStrictEqual(ran.body, [
-      ["own", true],
-      ["camisEmailChangeSweep", true],
-    ]),
+    tasks.length === 0
+      ? "the sweep is scheduled, though the project's cron is off"
+      : "the sweep is scheduled beside the project's own task",
+    isDeepStrictEqual(
+      (ran.body as string[]).filter((name) => ["own", "camisEmailChangeSweep"].includes(name)),
+      ["camisEmailChangeSweep", ...tasks],
+    ),
     ran,
   );
   const left = await rows(db, "SELECT new_email FROM email_changes ORDER BY id DESC");
@@ -521,7 +523,7 @@ module.exports = {
   );
   writeFileSync(
     join(env, "server.ts"),
-    `export default { cron: { tasks: { own: { task: () => undefined, options: { rule: "0 7 * * *" } } } } };
+    `export default { cron: { enabled: process.env.CRON === "on", tasks: { own: { task: () => undefined, options: { rule: "0 7 * * *" } } } } };
 `,
   );
   if (POSTGRES !== undefined)
@@ -632,13 +634,15 @@ try {
         await db.raw("DELETE FROM up_users");
       }
       const run = () =>
-        booted(dir, { ...unthrottled, CAMIS_JWT_MANAGEMENT: mode }, async () => {
-          await runVectors(dir, db);
-          if (mode === "legacy-support") {
-            await alone(dir, db);
-            await sweeps(db);
-          }
-        });
+        booted(
+          dir,
+          { ...unthrottled, CAMIS_JWT_MANAGEMENT: mode, CRON: mode === "refresh" ? "on" : "off" },
+          async () => {
+            await runVectors(dir, db);
+            if (mode === "legacy-support") await alone(dir, db);
+            await sweeps(db, mode === "refresh" ? ["own"] : []);
+          },
+        );
       await (mode === "refresh" ? toldWhile(db, dir, run) : run());
     }
     console.log("== the endpoints' own limits");

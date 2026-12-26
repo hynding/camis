@@ -167,7 +167,8 @@ describe("a project that asks for it", () => {
     const [created] = on.files.filter((f) => f.path.endsWith("_create_email_changes_table.php"));
     const replacing = on.at(REPLACING);
     expect(created!.content).toContain("if (Schema::hasTable('email_changes')) {");
-    expect(replacing).toContain(`require __DIR__.'/${created!.path.split("/").at(-1)}'`);
+    expect(created!.path).toMatch(/\/0001_01_02_\d{6}_create_email_changes_table\.php$/);
+    expect(replacing).toContain("glob(__DIR__.'/0001_01_02_*_create_email_changes_table.php')");
     // The columns it takes for the flow's own are the ones the flow's migration makes.
     const made = [
       ...created!.content.matchAll(/\$table->\w+\('(\w+)'(?:, \d+)?\)(->nullable\(\))?/g),

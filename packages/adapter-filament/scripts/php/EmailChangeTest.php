@@ -575,7 +575,7 @@ class EmailChangeTest extends TestCase
         $stuck = self::kept('ada', now()->subMinute());
         self::kept('grace', now()->subMinute());
         DB::beforeExecuting(function (string $sql, array $bindings) use ($stuck): void {
-            if (str_starts_with($sql, 'delete') && str_contains($sql, 'email_changes') && $bindings[0] === $stuck) {
+            if (str_starts_with($sql, 'delete') && str_contains($sql, 'email_changes') && in_array($stuck, $bindings, true)) {
                 throw new \RuntimeException('not ada.new@camis.test');
             }
         });

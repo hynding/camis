@@ -74,7 +74,7 @@ interface Ctx {
 let db: Database;
 let mails: Mail[] = [];
 let logged: string[] = [];
-let config = new Map<string, unknown>();
+let scheduled: Record<string, { task(): Promise<void>; options: { rule: string } }>[] = [];
 let failMail: ((mail: Mail) => boolean) | undefined;
 let emitted: [event: string, info: Row][] = [];
 type DocumentMiddleware = (
@@ -171,17 +171,15 @@ const makeStrapi = () => ({
       return db.dialect;
     },
   },
-  get: (name: "models" | "services" | "controllers") =>
-    name === "models" ? { add: () => undefined } : registries[name],
+  get: (name: "models" | "cron" | "services" | "controllers") =>
+    name === "models"
+      ? { add: () => undefined }
+      : name === "cron"
+        ? { add: (tasks: (typeof scheduled)[number]) => void scheduled.push(tasks) }
+        : registries[name],
   documents: { use: (middleware: DocumentMiddleware) => void middlewares.push(middleware) },
   eventHub: { emit: async (event: string, info: Row) => void emitted.push([event, info]) },
-  config: {
-    get: (key: string, fallback?: unknown) =>
-      key === "plugin::users-permissions.jwtManagement"
-        ? "legacy-support"
-        : (config.get(key) ?? fallback),
-    set: (key: string, value: unknown) => void config.set(key, value),
-  },
+  config: { get: () => "legacy-support" },
   requestContext: { get: () => requests.getStore() },
   sessionManager: Object.assign(
     () =>
@@ -273,8 +271,6 @@ const UNAVAILABLE = {
     details: {},
   },
 };
-/** A scheduled task the project's own config/server.ts names. */
-const OWN_TASK = { task: () => undefined, options: { rule: "0 7 * * *" } };
 const REFUSED = "400 This link is not valid, or has expired";
 
 describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", (server) => {
@@ -293,7 +289,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       services: registry(services as never, () => strapi),
       controllers: registry({ "plugin::users-permissions.auth": {} }, () => strapi),
     };
-    config = new Map([["server.cron.tasks", { digest: OWN_TASK }]]);
+    scheduled = [];
     strapi = makeStrapi();
     (globalThis as { strapi?: unknown }).strapi = strapi;
     guardAccounts(strapi as unknown as AccountsStrapi, () =>
@@ -817,22 +813,19 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
   });
 
   /** The task as Strapi's cron runs it. */
-  const daily = async (): Promise<void> => {
-    const tasks = config.get("server.cron.tasks") as Record<
-      string,
-      { task(): Promise<void>; options: { rule: string } }
-    >;
-    await tasks.camisEmailChangeSweep!.task();
-  };
+  const daily = (): Promise<void> => scheduled[0]!.camisEmailChangeSweep!.task();
 
-  it("is swept each day, beside the project's own tasks", () => {
-    expect(config.get("server.cron.tasks")).toEqual({
-      digest: OWN_TASK,
-      camisEmailChangeSweep: {
-        task: expect.any(Function) as unknown,
-        options: { rule: "41 3 * * *" },
+  // Not through config/server.ts, whose tasks run only where the project turned its cron on.
+  it("is swept each day by Strapi's cron, once however often it is registered", () => {
+    guardEmailChanges(strapi as unknown as EmailChangeStrapi);
+    expect(scheduled).toEqual([
+      {
+        camisEmailChangeSweep: {
+          task: expect.any(Function) as unknown,
+          options: { rule: "41 3 * * *" },
+        },
       },
-    });
+    ]);
   });
 
   it("deletes each day every change that expired or is no account's, and no other", async () => {
