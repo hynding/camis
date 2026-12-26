@@ -1008,10 +1008,10 @@ describe("callers no role restricts", () => {
 });
 
 // A content API token stands for no role: a full-access or read-only one reads every type, so its
-// requests are Strapi's as they come. A custom one is checked against its own scopes by Strapi,
-// whose sanitizer keeps a polymorphic list whole when the token may read none of its entries, at
-// any depth (the built-in user's inverses included): camis does not support it on a route it
-// serves, and refuses every action before Strapi reads anything.
+// requests are Strapi's as they come. A custom one is checked against its own scopes by Strapi: on
+// a type that reaches entries no rule narrows (a file's related ones, at any depth, the built-in
+// user's inverses included) camis refuses every action before Strapi reads anything, and an action
+// a role holds under a condition wherever it is.
 describe("API tokens, by their type", () => {
   const related = { attachment: { populate: { related: true } } };
   it("passes a full-access or read-only token's request to Strapi, related entries included", async () => {
@@ -1022,9 +1022,9 @@ describe("API tokens, by their type", () => {
     }
     expect(calls).toEqual([`core.find ${NOTE}`, `core.find ${NOTE}`]);
   });
-  it("refuses a custom token every action on every served type, before Strapi", async () => {
+  it("refuses a custom token every action on a type that reaches a file, before Strapi", async () => {
     const custom = tokenState("custom");
-    for (const controller of [notes(), tags(), controllers[BOOKMARK]!] as const)
+    for (const controller of [notes(), tags()] as const)
       for (const method of ["find", "findOne", "create", "update", "delete"] as const) {
         const ctx = context(custom, {
           params: { id: "mine" },
@@ -1034,6 +1034,50 @@ describe("API tokens, by their type", () => {
         expect(ctx.status, method).toBe(403);
       }
     expect(calls).toEqual([]);
+  });
+});
+
+// The estates reach no file: a custom token is refused only what a condition is on (issue #115).
+describe("a custom API token where nothing polymorphic is reached", () => {
+  const custom = tokenState("custom");
+  const as = async (uid: string, method: keyof Controller, extra: Partial<Context> = {}) => {
+    const ctx = context(custom, extra);
+    const body = await controllers[uid]![method](ctx);
+    return { status: ctx.status, body };
+  };
+  const write = (data: object, id?: string): Partial<Context> => ({
+    ...(id === undefined ? {} : { params: { id } }),
+    request: { body: { data } },
+  });
+  it("is Strapi's on a type with no rules and no reach", async () => {
+    expect((await as(BOOKMARK, "find")).status).toBeUndefined();
+    expect((await as(BOOKMARK, "create", write({ label: "by token" }))).status).toBe(201);
+    expect((await as(BOOKMARK, "delete", { params: { id: "b1" } })).status).toBeUndefined();
+    expect(calls).toEqual([`core.find ${BOOKMARK}`, `core.delete ${BOOKMARK}`]);
+  });
+  it("is refused what a role holds under a condition, reading and writing nothing", async () => {
+    for (const [uid, id] of [
+      [EVENT, "e1"],
+      [TASK, "k1"],
+    ] as const)
+      for (const method of ["find", "findOne", "update", "delete"] as const)
+        expect((await as(uid, method, write({ title: "t" }, id))).status, method).toBe(403);
+    expect(calls).toEqual([]);
+    expect(byDocument(EVENT, "e1")!.title).toBe("at home");
+  });
+  // No role creates an event: no rule is on it, and Strapi asks the token's own scope.
+  it("creates where no condition is on creating, linking only what it may see", async () => {
+    const made = await as(EVENT, "create", write({ title: "by token", property: "p2" }));
+    expect(made.status).toBe(201);
+    expect(byDocument(EVENT, "new-4")).toMatchObject({ title: "by token" });
+    const task = await as(TASK, "create", write({ title: "by token", parent: "k1" }));
+    expect(task.status).toBe(403);
+    expect(rowsOf(TASK)).toHaveLength(3);
+  });
+  it("sends no key Strapi reads and camis does not decide on", async () => {
+    const pivot = { connect: [{ id: 1, __pivot: { event_id: 1 } }] };
+    expect((await as(EVENT, "create", write({ title: "x", property: pivot }))).status).toBe(400);
+    expect((await as(EVENT, "create", write({ title: "x", documentId: "e1" }))).status).toBe(400);
   });
 });
 
