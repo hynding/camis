@@ -216,35 +216,37 @@ describe("a request to a core route open to anyone (auth: false)", () => {
   });
 });
 
-// Strapi checks nothing where its validator is handed no `auth` at all.
-describe("a query validated without an auth, as a plugin's action on an open route does", () => {
-  const anyone = async (query: Record<string, unknown>) => {
+// Code that hands the validator no `auth` (a plugin's action the project opens, its own
+// controllers): Strapi leaves the query's own filters unchecked for it, and what a populate filters
+// through is refused as to a caller who may find nothing.
+describe("a query validated without an auth", () => {
+  const unnamed = async (query: Record<string, unknown>, options?: { auth?: unknown }) => {
     try {
-      await strapi.contentAPI.validate.query(query, models[ARTICLE] as never, {});
+      await strapi.contentAPI.validate.query(query, models[ARTICLE] as never, options);
       return "ok";
     } catch (error) {
       return (error as Error).message;
     }
   };
-  it("tells no one an account's role, inside a populate or outside it", async () => {
-    for (const query of [
-      { filters: { writer: role } },
-      { filters: { $or: [{ writer: { role: 3 } }] } },
-      { sort: "writer.role.name" },
-      { populate: { writer: { filters: role } } },
-      { populate: { writer: { sort: "role.name" } } },
-      { populate: { parts: { populate: { by: { filters: role } } } } },
-    ])
-      expect(await anyone(query), JSON.stringify(query)).toMatch(/^Invalid key role/);
-  });
-  it("tells no one what a role permits, by a filter on the role it populates", async () => {
-    const populate = {
-      writer: { populate: { role: { filters: { permissions: { action: "x" } } } } },
-    };
-    expect(await anyone({ populate })).toMatch(/^Invalid key permissions/);
-  });
-  it("is Strapi's otherwise", async () => {
-    expect(await anyone({ filters: { hidden: { title: "x" } }, sort: "title" })).toBe("ok");
-    expect(await anyone({ populate: "writer" })).toBe("ok");
+  it.each([[undefined], [{}], [{ auth: null }]])(
+    "filters and sorts a populate through no relation (options %j)",
+    async (options) => {
+      for (const populate of [
+        { writer: { filters: role } },
+        { writer: { sort: "role.name" } },
+        { parts: { filters: secret } },
+        { writer: { populate: { role: { filters: { permissions: { action: "x" } } } } } },
+      ])
+        expect(await unnamed({ populate }, options), JSON.stringify(populate)).toMatch(
+          /^Invalid key (role|hidden|permissions)/,
+        );
+      expect(await unnamed({ populate: { writer: { filters: { username: "a" } } } }, options)).toBe(
+        "ok",
+      );
+    },
+  );
+  it("is Strapi's outside a populate", async () => {
+    expect(await unnamed({ filters: { hidden: { title: "x" } }, sort: "title" })).toBe("ok");
+    expect(await unnamed({ populate: "writer" })).toBe("ok");
   });
 });

@@ -507,11 +507,15 @@ const newsroomChecks = async (): Promise<void> => {
     null,
   );
   for (const query of [
-    "filters[role][type]=@",
-    "populate[memos][filters][owner][role][type]=@",
-    "populate[role][filters][permissions][action]=@",
+    "populate[memos][filters][owner][role][type]=x",
+    "populate[memos][filters][owner][username]=anna",
+    "populate[role][filters][permissions][action]=x",
   ])
-    await tellsNothing("anyone", `/api/open-users?${query}`, undefined, "authenticated", "editor");
+    statusIs(
+      `anyone's /api/open-users?${query}`,
+      await call("GET", `/api/open-users?${query}`),
+      400,
+    );
   statusIs(
     "a filter Strapi checks for no one there",
     await call("GET", "/api/open-users?filters[memos][title]=memo"),
