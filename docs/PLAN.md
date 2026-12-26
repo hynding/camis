@@ -2949,7 +2949,7 @@ relation write, and a database seeded once kept it.
     `documentId`, `createdAt`, `publishedAt` included) and on known relations, components and media
     pass, under `$or`, `$and` and `$not` too. These refusals hold on the paths the generated
     controllers walk: a served type's own query and its populates through graph links. Two paths
-    stayed Strapi's own behaviour until Phase 121 (issue #113), which refuses them everywhere: a
+    stayed Strapi's own behaviour until Phase 122 (issue #113), which refuses them everywhere: a
     type that links to the user but that camis does not serve, and a populatable relation that is
     not a graph link (`populate[ref][filters][writer][role][type]`, where `ref` leads to no
     conditioned type). On those, a populate's filter or sort through the user's `role` (or an
@@ -2964,7 +2964,7 @@ relation write, and a database seeded once kept it.
       200.
     - `populate[writer][populate][albums][populate]=art`, through the first user type's inverse, is
       200.
-  - **API tokens.** (Phase 121 changes this: a custom token acts on a served route no rule is
+  - **API tokens.** (Phase 122 changes this: a custom token acts on a served route no rule is
     bypassed on, and Strapi 5.67 no longer keeps such a list whole.) Strapi 5.48 authenticates a
     content API token with the strategy `content-api-token` (`@strapi/admin`
     `strategies/content-api-token.js`) and leaves `ctx.state.auth` as `{ strategy, credentials,
@@ -3053,7 +3053,7 @@ relation write, and a database seeded once kept it.
   role cannot read `record.*`, so its condition there denies every entry: `conditionContext`
   (downgrade) says so, as the adapter already projects every role onto an admin role.
 - **users-permissions.** A role whose grants on a type assign every user relation of it (since Phase
-  121, whichever role's do) no longer gets `user.find` (nor the `userRelationWrite` gap). The
+  122, whichever role's do) no longer gets `user.find` (nor the `userRelationWrite` gap). The
   bootstrap revokes every `api::` action it no longer grants and a `plugin::` action only when an
   earlier boot of it created that action for that role, as recorded in Strapi's core store
   (`strapi.store({ type: "plugin", name: "camis" })`, key `granted-plugin-actions`); an action
@@ -4544,7 +4544,7 @@ without an owner.
   The Strapi storage layout of strapi-php adds account deletion to its users-permissions gap.
 - **The owner is no role's to write (issue #136).** A role that may update rows it does not own could
   name itself the owner of one on the Strapi target, and then delete it with its account. Since
-  Phase 121 that target drops every assigned field from every API write, as the Strapi API style of
+  Phase 122 that target drops every assigned field from every API write, as the Strapi API style of
   strapi-php does.
 
 **Tests:** `ownedRelations` in `permissions`; on strapi-php, the routes, `UserController`,
@@ -5741,7 +5741,24 @@ may not have been to the scaffold. Strapi drops only tables it once kept a type 
 these. The crosscheck deploys the app by the commands of its own `DEPLOY.md`, on each of the three
 databases, and boots Strapi with a type more after.
 
-## Phase 121 — what a role or a token reaches past its grants (#111, #113, #115, #136) (`adapter-strapi`)
+## Phase 121 — every migration can be undone (#169) (`adapter-filament`)
+
+`MigrationsRoundTripTest.php` runs an app's migrations one by one, noting the tables, columns, indexes
+and foreign keys before each, and rolls them back one by one: each `down` has to leave what its `up`
+found. Then all at once, and up again. It knows no migration by name, so one added later is held to it
+too. It runs on each database in the jobs `boot` (the Laravel API style), `strapi-api` (the widest
+Strapi one) and `rescaffold` (what `camis scaffold` publishes, and the change of address). Only the
+username's failed, on SQLite, which drops no column an index names. MySQL keeps the index it made for
+a foreign key when that goes (`add_…_foreign_keys`): it hinders nothing, so it is left out of what is
+compared.
+
+`MigrationsRollbackRowsTest.php` has the two migrations whose rows do not fit the schema before them.
+Accounts without a password are refused, since camis cannot give them one; admin tokens go, since
+without their kind they would open the content API. Nothing else a migration did not add is lost, but
+for the milliseconds of the users' and roles' timestamps, which the earlier columns cannot hold.
+Undoing `replace_earlier_email_changes_table` still brings nothing back.
+
+## Phase 122 — what a role or a token reaches past its grants (#111, #113, #115, #136) (`adapter-strapi`, `adapter-filament`, `permissions`)
 
 Each was reproduced on a booted project first, on Strapi 5.67.
 
