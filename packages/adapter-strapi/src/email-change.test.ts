@@ -108,6 +108,7 @@ describe("a project that asks for it", () => {
     expect(deploy).toContain("## Changes of address");
     for (const name of ["CAMIS_EMAIL_CHANGE_URL", "CAMIS_EMAIL_CHANGE_PER_HOUR"])
       expect(deploy).toContain(`\`${name}\``);
+    expect(deploy).toContain("`camisEmailChangeSweep`");
   });
 
   it("generates twice the same", () => {

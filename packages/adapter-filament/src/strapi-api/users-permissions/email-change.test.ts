@@ -36,6 +36,7 @@ const plain: IrBundle = { ...EMAIL_CHANGE_VECTORS_BUNDLE, document: plainDocumen
 const on = generate(EMAIL_CHANGE_VECTORS_BUNDLE);
 const RUNTIME = "app/Support/CamisEmailChanges.php";
 const CONFIG = "config/camis-email-change.php";
+const REPLACING = "database/migrations/9999_12_31_000002_replace_earlier_email_changes_table.php";
 
 describe("a project that does not ask for it", () => {
   it.each<[string, Parameters<typeof generate>[1]]>([
@@ -151,6 +152,37 @@ describe("a project that asks for it", () => {
     );
     const without = generate(EMAIL_CHANGE_VECTORS_BUNDLE, { graphql: false });
     expect(without.paths.filter((path) => path.startsWith("app/GraphQL/"))).toEqual([]);
+  });
+
+  it("deletes each day those that expired, whatever routes/schedule.php holds", () => {
+    const provider = "app/Providers/CamisAuthServiceProvider.php";
+    expect(on.at(provider)).toContain(
+      "        \\App\\Support\\CamisEmailChanges::schedule($this->app);\n",
+    );
+    expect(on.paths).not.toContain("routes/schedule.php");
+    expect(on.at("DEPLOY.md")).toContain("php artisan schedule:run");
+  });
+
+  it("replaces a table of the same name that another migration made", () => {
+    const [created] = on.files.filter((f) => f.path.endsWith("_create_email_changes_table.php"));
+    const replacing = on.at(REPLACING);
+    expect(created!.content).toContain("if (Schema::hasTable('email_changes')) {");
+    expect(replacing).toContain(`require __DIR__.'/${created!.path.split("/").at(-1)}'`);
+    // The columns it takes for the flow's own are the ones the flow's migration makes.
+    const made = [
+      ...created!.content.matchAll(/\$table->\w+\('(\w+)'(?:, \d+)?\)(->nullable\(\))?/g),
+    ].map(([, name, nullable]) => [name!, nullable !== undefined] as const);
+    const own = Object.fromEntries<boolean>([
+      ["id", false],
+      ...made,
+      ["created_at", true],
+      ["updated_at", true],
+    ]);
+    const known = [...replacing.matchAll(/'(\w+)' => (true|false),/g)].map(
+      ([, name, nullable]) => [name!, nullable === "true"] as const,
+    );
+    expect(Object.fromEntries(known)).toEqual(own);
+    expect(on.at("DEPLOY.md")).toContain("table `email_changes` of its own");
   });
 
   it("tells who deploys it of its settings", () => {

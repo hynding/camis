@@ -1,7 +1,8 @@
 // Generates the Strapi project of accounts.emailChange, boots it, and sends it EMAIL_CHANGE_VECTORS
 // over HTTP: the requests, answers and mails the Filament target's EmailChangeTest runs too (phase
 // 118, #162). Then what only a booted Strapi shows: the rows an administrator sees, the endpoints'
-// throttle, a race of confirmations, what a webhook is told (at the port after the server's), and a log without an address or a code.
+// throttle, a race of confirmations, the daily sweep beside a scheduled task of the project's own,
+// what a webhook is told (at the port after the server's), and a log without an address or a code.
 //
 // CI installs the project with npm, on SQLite. Offline, CAMIS_STRAPI_NODE_MODULES names an
 // installed node_modules to link instead; CAMIS_SMOKE_PORT is the port to serve on (1337 by
@@ -369,6 +370,66 @@ const takeover = async (dir: string, db: Knex, admin: string): Promise<void> => 
   );
 };
 
+/** The scheduled tasks, by a route of the project's own, which runs the one it is given. */
+const writeOwnCode = (dir: string): void => {
+  const own = join(dir, "src/api/own-code");
+  for (const kind of ["routes", "controllers"]) mkdirSync(join(own, kind), { recursive: true });
+  writeFileSync(
+    join(own, "routes/own-code.ts"),
+    `export default {
+  routes: [{ method: "POST", path: "/own-tasks/:name", handler: "own-code.run", config: { auth: false } }],
+};
+`,
+  );
+  writeFileSync(
+    join(own, "controllers/own-code.ts"),
+    `export default {
+  async run(ctx) {
+    const tasks = strapi.get("cron").jobs;
+    await tasks.find(({ name }) => name === ctx.params.name)?.job.invoke();
+    ctx.body = tasks.map(({ name, job }) => [name, job.nextInvocation() !== null]);
+  },
+};
+`,
+  );
+};
+
+/** The sweep as Strapi's cron has it, whose task is the project's own beside it. */
+const sweeps = async (db: Knex): Promise<void> => {
+  const session = await register("swept");
+  const waiting = await register("waiting");
+  for (const [jwt, name] of [
+    [session, "swept"],
+    [waiting, "waiting"],
+  ] as const)
+    await call(
+      "POST",
+      "/api/account/email-change",
+      { email: `${name}.new@camis.test`, password: EMAIL_CHANGE_PASSWORD },
+      jwt,
+    );
+  await db.raw("UPDATE email_changes SET expires_at = ? WHERE new_email = ?", [
+    POSTGRES === undefined ? Date.now() - 1000 : new Date(Date.now() - 1000),
+    "swept.new@camis.test",
+  ]);
+  const ran = await call("POST", "/api/own-tasks/camisEmailChangeSweep", {});
+  check(
+    "the sweep is scheduled beside the project's own task",
+    isDeepStrictEqual(ran.body, [
+      ["own", true],
+      ["camisEmailChangeSweep", true],
+    ]),
+    ran,
+  );
+  const left = await rows(db, "SELECT new_email FROM email_changes ORDER BY id DESC");
+  const addresses = JSON.stringify(left);
+  check(
+    "it deletes the change that expired, and leaves the one that waits",
+    !addresses.includes("swept.new@") && addresses.includes("waiting.new@"),
+    left,
+  );
+};
+
 /** What the project's webhook is told while the work runs: every event of an entry. */
 const toldWhile = async (db: Knex, dir: string, work: () => Promise<void>): Promise<void> => {
   const told: string[] = [];
@@ -458,6 +519,11 @@ module.exports = {
 };
 `,
   );
+  writeFileSync(
+    join(env, "server.ts"),
+    `export default { cron: { tasks: { own: { task: () => undefined, options: { rule: "0 7 * * *" } } } } };
+`,
+  );
   if (POSTGRES !== undefined)
     writeFileSync(
       join(dir, "config", "database.ts"),
@@ -535,6 +601,7 @@ try {
     dir,
   );
   environment(dir);
+  writeOwnCode(dir);
   const linked = process.env.CAMIS_STRAPI_NODE_MODULES;
   if (linked !== undefined) symlinkSync(linked, join(dir, "node_modules"));
   else {
@@ -567,7 +634,10 @@ try {
       const run = () =>
         booted(dir, { ...unthrottled, CAMIS_JWT_MANAGEMENT: mode }, async () => {
           await runVectors(dir, db);
-          if (mode === "legacy-support") await alone(dir, db);
+          if (mode === "legacy-support") {
+            await alone(dir, db);
+            await sweeps(db);
+          }
         });
       await (mode === "refresh" ? toldWhile(db, dir, run) : run());
     }

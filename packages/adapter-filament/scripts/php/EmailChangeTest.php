@@ -12,14 +12,17 @@ use App\Models\User;
 use App\Support\ContentTypeBuilderSchema;
 use App\Support\StrapiAccounts;
 use App\Support\StrapiApiTokens;
+use App\Support\StrapiUsers;
 use App\Support\StrapiWebhooks;
 use Filament\Facades\Filament;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Hashing\BcryptHasher;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -531,6 +534,65 @@ class EmailChangeTest extends TestCase
         $this->asked('grace', 'grace.new@camis.test');
 
         self::assertSame(['grace.new@camis.test'], EmailChange::query()->pluck('new_email')->all());
+    }
+
+    /** The scheduler as cron calls it, at the minute of the sweep, beside a task of the project's own. */
+    private function atTheSweep(): int
+    {
+        $ran = 0;
+        app(Schedule::class)->call(function () use (&$ran): void {
+            $ran++;
+        })->everyMinute()->name('own');
+        $this->travelTo(now()->addDay()->setTime(3, 41));
+        $this->artisan('schedule:run')->assertExitCode(0);
+
+        return $ran;
+    }
+
+    /** @return int the id of a change that waits, or that is over */
+    private static function kept(string $name, \DateTimeInterface $expires): int
+    {
+        $user = StrapiUsers::add(['username' => $name, 'email' => "{$name}@camis.test", 'password' => 'x', 'confirmed' => true]);
+
+        return DB::table('email_changes')->insertGetId(['document_id' => $name, 'owner_id' => $user->id, 'new_email' => "{$name}.new@camis.test", 'token_hash' => hash('sha256', $name), 'expires_at' => $expires]);
+    }
+
+    public function test_each_day_those_that_expired_are_deleted_and_no_other(): void
+    {
+        $sweep = now()->addDay()->setTime(3, 41);
+        for ($i = 0; $i < 230; $i++) {
+            self::kept("over{$i}", $sweep->copy()->subSeconds($i + 1));
+        }
+        self::kept('ada', $sweep->copy()->addSecond());
+
+        self::assertSame(1, $this->atTheSweep());
+
+        self::assertSame(['ada.new@camis.test'], EmailChange::query()->pluck('new_email')->all());
+    }
+
+    public function test_one_that_cannot_be_deleted_keeps_no_other(): void
+    {
+        $stuck = self::kept('ada', now()->subMinute());
+        self::kept('grace', now()->subMinute());
+        DB::beforeExecuting(function (string $sql, array $bindings) use ($stuck): void {
+            if (str_starts_with($sql, 'delete') && str_contains($sql, 'email_changes') && $bindings[0] === $stuck) {
+                throw new \RuntimeException('not ada.new@camis.test');
+            }
+        });
+
+        $this->atTheSweep();
+
+        self::assertSame([$stuck], DB::table('email_changes')->pluck('id')->all());
+        self::assertStringContainsString('were not deleted (RuntimeException)', (string) @file_get_contents($this->log));
+    }
+
+    public function test_a_sweep_that_fails_stops_no_other_task(): void
+    {
+        Schema::drop('email_changes');
+
+        self::assertSame(1, $this->atTheSweep());
+
+        self::assertStringContainsString('were not deleted (QueryException)', (string) @file_get_contents($this->log));
     }
 
     /** @return array<string, array{\Closure(self, User, string): mixed}> */

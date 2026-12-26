@@ -1,0 +1,303 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Support\StrapiUsers;
+use Illuminate\Database\Events\TransactionRolledBack;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+/**
+ * What a change of address (the email-change fixture) needs a database without a transaction around
+ * the test for (issue #167): a table of the same name another migration left, and a confirmation the
+ * database undoes for another's work. CI's email-change job copies this into the scaffolded app's
+ * tests/Feature, once per database.
+ */
+class EmailChangeDatabaseTest extends TestCase
+{
+    private const TABLE = 'email_changes';
+
+    private const REPLACED = '9999_12_31_000002_replace_earlier_email_changes_table';
+
+    private const PASSWORD = 'secret1';
+
+    private string $code;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->artisan('migrate:fresh')->assertExitCode(0);
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        config(['camis-email-change.url' => 'https://site.camis.test/confirm']);
+        foreach (['RequestEmailChange', 'ConfirmEmailChange'] as $endpoint) {
+            config(["camis-endpoints.{$endpoint}.throttle_per_minute" => 1000]);
+        }
+        $this->code = str_repeat('a', 43);
+    }
+
+    protected function tearDown(): void
+    {
+        // What was written stays, so whichever test comes next is to migrate again.
+        RefreshDatabaseState::$migrated = false;
+        parent::tearDown();
+    }
+
+    // ------------------------------------------------------------------- a table made before it
+
+    private static function columns(Blueprint $table): void
+    {
+        $table->id();
+        $table->string('document_id', 24)->unique();
+        $table->string('new_email', 254);
+        $table->string('token_hash', 64)->unique();
+        $table->dateTime('expires_at', 3);
+        $table->foreignId('created_by_id')->nullable()->constrained('admin_users')->nullOnDelete();
+        $table->foreignId('updated_by_id')->nullable()->constrained('admin_users')->nullOnDelete();
+        $table->timestamps(3);
+    }
+
+    /** @return iterable<string, array{\Closure(Blueprint): void, array<string, mixed>, bool}> */
+    public static function earlierTables(): iterable
+    {
+        $shapes = [
+            // A type of the project's own: a password changed since is told by the stamp alone.
+            'a stamp, and no cascade' => [static function (Blueprint $table): void {
+                self::columns($table);
+                $table->string('password_stamp', 64);
+                $table->foreignId('owner_id')->constrained('users');
+            }, ['password_stamp' => 'of a password changed since']],
+            'a stamp that may be missing' => [static function (Blueprint $table): void {
+                self::columns($table);
+                $table->string('password_stamp', 64)->nullable();
+                $table->foreignId('owner_id')->constrained('users')->cascadeOnDelete();
+            }, ['password_stamp' => 'of a password changed since']],
+            'the same columns, and no cascade' => [static function (Blueprint $table): void {
+                self::columns($table);
+                $table->foreignId('owner_id')->constrained('users');
+            }, []],
+            'the same columns, and no key' => [static function (Blueprint $table): void {
+                self::columns($table);
+                $table->unsignedBigInteger('owner_id');
+            }, []],
+            'an owner that may be missing' => [static function (Blueprint $table): void {
+                self::columns($table);
+                $table->foreignId('owner_id')->nullable()->constrained('users')->cascadeOnDelete();
+            }, []],
+        ];
+        foreach ($shapes as $shape => [$make, $more]) {
+            yield "{$shape}, by a migration of the same name" => [$make, $more, true];
+            yield "{$shape}, by one of another name" => [$make, $more, false];
+        }
+    }
+
+    /** The database as the project left it before it asked for the flow, with a change that waits. */
+    private function madeBefore(\Closure $make, array $more, bool $sameName): void
+    {
+        Schema::drop(self::TABLE);
+        Schema::create(self::TABLE, $make);
+        $created = DB::table('migrations')->where('migration', 'like', '%_create_email_changes_table');
+        self::assertSame(1, $created->count());
+        if (! $sameName) {
+            $created->delete();
+        }
+        DB::table('migrations')->where('migration', self::REPLACED)->delete();
+        $this->waits($more);
+    }
+
+    private function waits(array $more = []): void
+    {
+        $user = StrapiUsers::add(['username' => 'ada', 'email' => 'ada@camis.test', 'password' => bcrypt(self::PASSWORD), 'confirmed' => true]);
+        DB::table(self::TABLE)->insert(['document_id' => 'a', 'owner_id' => $user->id, 'new_email' => 'ada.new@camis.test', 'token_hash' => hash('sha256', $this->code), 'expires_at' => now()->addMinutes(20), ...$more]);
+    }
+
+    private function confirm(string $code): TestResponse
+    {
+        return $this->postJson('/api/account/email-change/confirm', ['token' => $code]);
+    }
+
+    /** The flow on the table as it is now: an ask, its link, and an account deleted while it waits. */
+    private function assertServed(): void
+    {
+        $jwt = (string) $this->postJson('/api/auth/local', ['identifier' => 'ada@camis.test', 'password' => self::PASSWORD])->assertOk()->json('jwt');
+        $this->withToken($jwt)->postJson('/api/account/email-change', ['email' => 'ada.new@camis.test', 'password' => self::PASSWORD])->assertOk();
+        $this->flushHeaders();
+        $link = Mail::getSymfonyTransport()->messages()->map(fn ($sent): string => (string) $sent->getOriginalMessage()->getTextBody())->first(fn (string $text): bool => str_contains($text, '?code='));
+        self::assertSame(1, preg_match('/\?code=([A-Za-z0-9_-]{43})/', (string) $link, $match));
+        $this->confirm($match[1])->assertOk();
+        $user = User::query()->where('email', 'ada.new@camis.test')->sole();
+        DB::table(self::TABLE)->insert(['document_id' => 'b', 'owner_id' => $user->id, 'new_email' => 'b@camis.test', 'token_hash' => 'b', 'expires_at' => now()->addMinutes(20)]);
+        $user->delete();
+        self::assertSame(0, DB::table(self::TABLE)->count());
+    }
+
+    #[DataProvider('earlierTables')]
+    public function test_a_table_made_before_the_flow_is_replaced_with_what_waited_in_it(\Closure $make, array $more, bool $sameName): void
+    {
+        $this->madeBefore($make, $more, $sameName);
+
+        $this->artisan('migrate', ['--force' => true])->assertExitCode(0);
+
+        self::assertSame(0, DB::table(self::TABLE)->count());
+        $this->confirm($this->code)->assertStatus(400);
+        self::assertSame('ada@camis.test', User::query()->sole()->email);
+        $this->assertServed();
+        $this->artisan('migrate', ['--force' => true])->expectsOutputToContain('Nothing to migrate')->assertExitCode(0);
+    }
+
+    /** The Content-Type Builder's sync, which compares what the migrations declare and keeps rows. */
+    #[DataProvider('earlierTables')]
+    public function test_the_schema_sync_replaces_it_too(\Closure $make, array $more, bool $sameName): void
+    {
+        $this->madeBefore($make, $more, $sameName);
+
+        $this->artisan('camis:schema-sync', ['--force' => true])->assertExitCode(0);
+
+        self::assertSame(0, DB::table(self::TABLE)->count());
+        $this->assertServed();
+    }
+
+    /** One a database without transactions for its schema was cut off at, once the earlier was gone. */
+    public function test_a_table_that_is_not_there_is_made(): void
+    {
+        Schema::drop(self::TABLE);
+        DB::table('migrations')->where('migration', self::REPLACED)->delete();
+
+        $this->artisan('migrate', ['--force' => true])->assertExitCode(0);
+
+        self::assertTrue(Schema::hasTable(self::TABLE));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function upgrades(): array
+    {
+        return ['migrate' => ['migrate'], 'the schema sync' => ['camis:schema-sync']];
+    }
+
+    /** An app that had the flow before this migration keeps the links it mailed. */
+    #[DataProvider('upgrades')]
+    public function test_the_table_the_flow_made_is_left_as_it_is(string $command): void
+    {
+        DB::table('migrations')->where('migration', self::REPLACED)->delete();
+        $this->waits();
+
+        $this->artisan($command, ['--force' => true])->assertExitCode(0);
+
+        self::assertSame(1, DB::table('migrations')->where('migration', self::REPLACED)->count());
+        $this->confirm($this->code)->assertOk();
+    }
+
+    // -------------------------------------------------------------- undone for another's work
+
+    /** Refuses the account's write for a deadlock so many times. */
+    private static function refuseWrites(int $times): \Closure
+    {
+        $refused = 0;
+        User::updating(function () use (&$refused, $times): void {
+            if ($refused < $times) {
+                $refused++;
+                throw new QueryException('camis', 'update', [], new class ('SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock; try restarting transaction') extends \PDOException {
+                    protected $code = '40001';
+                });
+            }
+        });
+
+        return function () use (&$refused): int {
+            return $refused;
+        };
+    }
+
+    public function test_a_confirmation_undone_for_a_deadlock_is_begun_again(): void
+    {
+        $this->waits();
+        $refused = self::refuseWrites(7);
+
+        $this->confirm($this->code)->assertOk()->assertExactJson(['data' => ['email' => 'ada.new@camis.test']]);
+
+        self::assertSame(7, $refused());
+        self::assertSame(0, DB::table(self::TABLE)->count());
+    }
+
+    public function test_one_undone_each_time_answers_503_and_its_link_stays_good(): void
+    {
+        $this->waits();
+        $refused = self::refuseWrites(8);
+
+        $this->confirm($this->code)->assertStatus(503)->assertJsonPath('error.name', 'ServiceUnavailableError');
+
+        self::assertSame(8, $refused());
+        self::assertSame('ada@camis.test', User::query()->sole()->email);
+        $this->confirm($this->code)->assertOk();
+    }
+
+    /** Another process that holds the change, then wants the account the confirmation holds. */
+    public function test_a_confirmation_the_database_ends_for_a_deadlock_succeeds(): void
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            self::markTestSkipped('SQLite runs one write at a time.');
+        }
+        $this->waits();
+        $begun = 0;
+        DB::listen(function ($query) use (&$begun): void {
+            $begun += (int) preg_match('/^delete from .email_changes./', $query->sql);
+        });
+        $undone = 0;
+        Event::listen(TransactionRolledBack::class, function () use (&$undone): void {
+            $undone++;
+        });
+        $other = $this->holdElsewhere();
+
+        $this->confirm($this->code)->assertOk();
+
+        $said = stream_get_contents($other[1]);
+        proc_close($other[0]);
+        self::assertSame("done\n", $said);
+        self::assertSame(1, $undone);
+        self::assertSame(1, $begun);
+        self::assertSame('ada.new@camis.test', User::query()->where('username', 'ada')->sole()->email);
+    }
+
+    /**
+     * Returned once it holds the change. A while later it writes the account, whose row the
+     * confirmation holds by then: a cycle, which the database ends by the confirmation, since this
+     * one looks for it later (PostgreSQL) or has written more (MySQL).
+     *
+     * @return array{resource, resource}
+     */
+    private function holdElsewhere(): array
+    {
+        $config = DB::connection()->getConfig();
+        $driver = DB::getDriverName() === 'pgsql' ? 'pgsql' : 'mysql';
+        $other = proc_open([PHP_BINARY, '-r', <<<'PHP'
+            [, $driver, $dsn, $user, $password] = $argv;
+            $db = new PDO("{$driver}:{$dsn}", $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            if ($driver === 'pgsql') {
+                $db->exec("SET deadlock_timeout = '20s'");
+            }
+            $db->beginTransaction();
+            $db->exec("UPDATE email_changes SET created_at = NULL");
+            for ($i = 0; $i < 300; $i++) {
+                $db->exec("INSERT INTO password_reset_tokens (email, token) VALUES ('filler{$i}', 'x')");
+            }
+            echo "held\n";
+            usleep(700_000);
+            $db->exec("UPDATE users SET updated_at = NULL WHERE username = 'ada'");
+            $db->commit();
+            echo "done\n";
+            PHP, '--', $driver, "host={$config['host']};port={$config['port']};dbname={$config['database']}", (string) $config['username'], (string) $config['password']], [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($other);
+        self::assertSame("held\n", fgets($pipes[1]));
+
+        return [$other, $pipes[1]];
+    }
+}

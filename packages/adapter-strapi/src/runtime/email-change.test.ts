@@ -74,6 +74,7 @@ interface Ctx {
 let db: Database;
 let mails: Mail[] = [];
 let logged: string[] = [];
+let config = new Map<string, unknown>();
 let failMail: ((mail: Mail) => boolean) | undefined;
 let emitted: [event: string, info: Row][] = [];
 type DocumentMiddleware = (
@@ -174,7 +175,13 @@ const makeStrapi = () => ({
     name === "models" ? { add: () => undefined } : registries[name],
   documents: { use: (middleware: DocumentMiddleware) => void middlewares.push(middleware) },
   eventHub: { emit: async (event: string, info: Row) => void emitted.push([event, info]) },
-  config: { get: () => "legacy-support" },
+  config: {
+    get: (key: string, fallback?: unknown) =>
+      key === "plugin::users-permissions.jwtManagement"
+        ? "legacy-support"
+        : (config.get(key) ?? fallback),
+    set: (key: string, value: unknown) => void config.set(key, value),
+  },
   requestContext: { get: () => requests.getStore() },
   sessionManager: Object.assign(
     () =>
@@ -266,6 +273,8 @@ const UNAVAILABLE = {
     details: {},
   },
 };
+/** A scheduled task the project's own config/server.ts names. */
+const OWN_TASK = { task: () => undefined, options: { rule: "0 7 * * *" } };
 const REFUSED = "400 This link is not valid, or has expired";
 
 describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", (server) => {
@@ -284,6 +293,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       services: registry(services as never, () => strapi),
       controllers: registry({ "plugin::users-permissions.auth": {} }, () => strapi),
     };
+    config = new Map([["server.cron.tasks", { digest: OWN_TASK }]]);
     strapi = makeStrapi();
     (globalThis as { strapi?: unknown }).strapi = strapi;
     guardAccounts(strapi as unknown as AccountsStrapi, () =>
@@ -804,6 +814,68 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       "camis: changes of address that are over were not deleted (TypeError)",
     ]);
     expect(outcome(await call("confirm", undefined, { token: codeMailed() }))).toBe("ok");
+  });
+
+  /** The task as Strapi's cron runs it. */
+  const daily = async (): Promise<void> => {
+    const tasks = config.get("server.cron.tasks") as Record<
+      string,
+      { task(): Promise<void>; options: { rule: string } }
+    >;
+    await tasks.camisEmailChangeSweep!.task();
+  };
+
+  it("is swept each day, beside the project's own tasks", () => {
+    expect(config.get("server.cron.tasks")).toEqual({
+      digest: OWN_TASK,
+      camisEmailChangeSweep: {
+        task: expect.any(Function) as unknown,
+        options: { rule: "41 3 * * *" },
+      },
+    });
+  });
+
+  it("deletes each day every change that expired or is no account's, and no other", async () => {
+    const ada = await newUser("ada");
+    const over = new Date(Date.now() - 1);
+    for (let i = 0; i < 230; i += 1)
+      await db.query(CHANGE).create({
+        data: {
+          newEmail: `over${i}@camis.test`,
+          owner: i % 2 === 0 ? ada.id : null,
+          expiresAt: over,
+        },
+      });
+    const later = new Date(Date.now() + 60_000);
+    await db.query(CHANGE).create({ data: { newEmail: "nobody@camis.test", expiresAt: later } });
+    await ask(await newUser("bob"), "bob.new@camis.test");
+    await daily();
+    const left = (await db.query(CHANGE).findMany({})) as Row[];
+    expect(left.map(({ newEmail }) => newEmail)).toEqual(["bob.new@camis.test"]);
+    expect(logged).toEqual([]);
+  });
+
+  it("deletes the others where one cannot be, and says so without failing", async () => {
+    const make = async (newEmail: string): Promise<unknown> =>
+      ((await db.query(CHANGE).create({ data: { newEmail, expiresAt: new Date(0) } })) as Row).id;
+    const [stuck] = [await make("ada.new@camis.test"), await make("bob.new@camis.test")];
+    db.lifecycles.subscribe({
+      models: [CHANGE],
+      beforeDeleteMany: ({ params }: { params: { where?: { id?: unknown } } }) => {
+        if (params.where?.id === stuck) throw new TypeError("ada.new@camis.test");
+      },
+    } as never);
+    await daily();
+    const left = (await db.query(CHANGE).findMany({})) as Row[];
+    expect(left.map(({ id }) => id)).toEqual([stuck]);
+    expect(logged).toEqual([
+      "camis: changes of address that are over were not deleted (TypeError)",
+    ]);
+    onSweep(() => {
+      throw new RangeError("ada.new@camis.test");
+    });
+    await expect(daily()).resolves.toBeUndefined();
+    expect(logged.at(-1)).toContain("(RangeError)");
   });
 
   it("sweeps after a removal once the caller's transaction is committed, not within it", async () => {
