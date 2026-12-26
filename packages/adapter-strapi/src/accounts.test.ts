@@ -68,6 +68,13 @@ describe("an account's sessions, on Strapi", () => {
     expect(content("DEPLOY.md")).toContain("## Filters inside a populate");
   });
 
+  it("tells the operator what an API token needs and what a custom one is refused", () => {
+    const deploy = content("DEPLOY.md");
+    expect(deploy).toContain("## API tokens");
+    expect(deploy).toContain("ENCRYPTION_KEY");
+    expect(deploy).toContain("apiCustomToken");
+  });
+
   it("depends on @strapi/utils, whose errors the runtime throws", () => {
     const pkg = JSON.parse(content("package.json")) as { dependencies: Record<string, string> };
     expect(pkg.dependencies["@strapi/utils"]).toBe(pkg.dependencies["@strapi/strapi"]);

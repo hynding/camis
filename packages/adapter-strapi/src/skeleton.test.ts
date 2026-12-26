@@ -38,6 +38,16 @@ describe("skeletonFiles", () => {
     expect(pkg.dependencies["@strapi/strapi"]).toMatch(/^5\.\d+\.\d+$/);
   });
 
+  // Without it Strapi warns at every boot, and shows no API token again once made.
+  it("reads the key that encrypts API tokens from the environment, a development one seeded", () => {
+    const content = (path: string) => skeletonFiles("blog").find((f) => f.path === path)!;
+    expect(content("config/admin.ts").content).toContain(
+      "  secrets: {\n    encryptionKey: env('ENCRYPTION_KEY'),\n  },\n",
+    );
+    expect(content(".env").content).toMatch(/^ENCRYPTION_KEY=.+$/m);
+    expect(content(".env").mode).toBe("seed");
+  });
+
   // #165: an update beside a deletion of its entry ended the server's process before 5.59.
   // scripts/write-race-smoke.ts sends them.
   it("pins a Strapi that survives an update beside a deletion", () => {
