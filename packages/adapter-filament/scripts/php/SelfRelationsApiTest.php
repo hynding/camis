@@ -259,6 +259,16 @@ class SelfRelationsApiTest extends TestCase
         $this->assertSame('Three', Section::where('title', 'Two')->sole()->follows->title);
     }
 
+    /** What the import of an archive says, which can be read once. */
+    private function import(string $archive): string
+    {
+        $status = Artisan::call('strapi:import', ['--file' => $archive, '--force' => true]);
+        $output = Artisan::output();
+        $this->assertSame(0, $status, $output);
+
+        return $output;
+    }
+
     /**
      * transfer/self-relations-export.tar.gz is Strapi 5.67's own `strapi export` of this model
      * (packages/cli/scripts/self-relations-archive.ts made it): Strapi gives a link from a type to
@@ -269,14 +279,10 @@ class SelfRelationsApiTest extends TestCase
         $archive = base_path('../packages/adapter-filament/src/strapi-api/__fixtures__/transfer/self-relations-export.tar.gz');
         // Twice: the second import first deletes entries that link each other.
         foreach ([1, 2] as $run) {
-            $this->assertSame(0, Artisan::call('strapi:import', ['--file' => $archive, '--force' => true]), Artisan::output());
-            $this->assertStringNotContainsString('Source.', Artisan::output());
-            $this->assertStringNotContainsString('localizations', Artisan::output());
+            $this->assertStringNotContainsString('Not imported: api::', $this->import($archive));
         }
-        foreach ([Source::class => 'sources', Section::class => 'sections', Story::class => 'stories'] as $model => $type) {
-            foreach ($model::query()->whereNull('locale')->orWhere('locale', 'en')->get(['title', 'document_id']) as $row) {
-                $this->ids[$row->title] = $row->document_id;
-            }
+        foreach ([Source::class, Section::class, Story::class] as $model) {
+            $this->ids += $model::query()->pluck('document_id', 'title')->all();
         }
         $this->assertSame(['C', 'B'], $this->linked('sources', 'A', 'kin'));
         $this->assertSame(['D', 'A'], $this->linked('sources', 'B', 'kinOf'));
@@ -290,5 +296,22 @@ class SelfRelationsApiTest extends TestCase
         }
         $folder = UploadFolder::where('name', 'Inner')->sole();
         $this->assertSame('Outer', UploadFolder::findOrFail($folder->parent_id)->name);
+    }
+
+    public function test_a_link_to_itself_the_import_cannot_keep_is_named(): void
+    {
+        $archive = (string) gzdecode((string) file_get_contents(base_path('../packages/adapter-filament/src/strapi-api/__fixtures__/transfer/self-relations-export.tar.gz')));
+        $file = storage_path('app/self-relations-changed.tar.gz');
+        // Each as long as what it replaces, or the archive's sizes would not hold.
+        $changes = ['"field":"peers","ref":1' => '"field":"pairs","ref":1', '"field":"kin","ref":4' => '"field":"kin","ref":9'];
+        file_put_contents($file, gzencode(str_replace(array_keys($changes), array_values($changes), $archive)));
+        try {
+            $output = $this->import($file);
+        } finally {
+            @unlink($file);
+        }
+        $this->assertStringContainsString('Not imported: api::source.source.pairs', $output);
+        $this->assertStringContainsString('Not imported: api::source.source.kin', $output);
+        $this->assertSame(2, DB::table('source_source_kin_lnk')->count());
     }
 }

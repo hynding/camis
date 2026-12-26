@@ -507,34 +507,40 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   grants is seeded again at that start. What Strapi gives by default (`user.me`) or an administrator
   ticked is not: tick it again under Settings, Users & Permissions plugin, Roles.
 - Filament: a many-to-many relation of a type to itself (`Source.kin` to `Source`) made a table with
-  one key column twice, so `php artisan migrate` failed (#170). It has a table of its own now
-  (`source_source_kin_lnk`), whose target's side is `inv_source_id`, as Strapi prefixes it, and is
-  served from both sides, in link order, by the admin and by both API styles.
-- Filament: two many-to-many relations between the same two types (`Post.tags` and `Post.featured`,
-  both to `Tag`) kept their links in one table, `post_tag`, and so read each other's (#170). The
-  first in the document keeps that table, and a project with one such relation its tables and
-  migrations as they were; each other relation has a table of its own (`post_tag_featured_lnk`),
-  which `php artisan migrate` adds. **It starts empty**: a database that had both cannot tell whose
-  a link was, so `camis build` prints the statement that copies them, to run once.
+  one key column twice, so `php artisan migrate` failed (#170). It has a table of its own now, named
+  by its field (`source_source_kin_lnk`), whose target's side is `inv_source_id`, as Strapi prefixes
+  it, and is served from both sides, in link order, by the admin and by both API styles. Another
+  relation beside it, before or after, changes nothing of it; DEPLOY.md says what renaming it does.
+- Two many-to-many relations between the same two types (`Post.tags` and `Post.featured`, both to
+  `Tag`) keep their links in one table, `post_tag`, on Filament and on Express, so each reads and
+  writes the other's (#170). They still do; `camis build` now says so (`sharedLinks`). Where they are
+  two sides of one relation, declare one with an `inverse` and drop the other.
+- `strapi:import` left out, without a word, every link from a type to itself in an archive Strapi
+  exported: a category's parent, a folder's place in another, and now `Source.kin` (#170). It took
+  them for the links Strapi keeps between an entry's locales. They are imported, and one that has no
+  place in the project, or names an entry the archive lacks, is listed under what was not. An app
+  that imported an archive before has to import it again to have them. `strapi:export` gives such a
+  link the kind Strapi does (`relation.circular`).
 - Filament on Strapi's storage layout: a to-one relation of a type to itself was read by one column
   for both sides, so by the entry's own id, and a one-to-one with an inverse by an order column
   Strapi does not make, which `camis:strapi-schema-check` refused. Both are named as Strapi names
   them (`inv_category_id`; no order column).
 - Filament: a one-to-many to the built-in user, whose key no migration made, and one whose key is
-  the column another relation keeps its own in, whose migration failed, are `relationKey` errors (#110).
-  `camis build` stops at them, where it generated an app that could not read the one or migrate the
-  other: declare the first many-to-many, and give the second an inverse of its own.
+  the column another relation keeps its own in, whose migration failed, are `relationKey` errors
+  (#110). `camis build` stops at them, where it generated an app that could not read the one or
+  migrate the other: declare the first many-to-many, and the second from its other side, as a
+  many-to-one with an `inverse`.
 - Express: a many-to-many relation of a type to itself had one key column twice, which does not
   typecheck and, run all the same, kept only one side of each link (#170). It has a table of its own
-  now, named as the Laravel app's is (`source_source_kin_lnk`, with `inv_source_id`). A database that
-  has the old table (`source_source`): `npm run db:push` asks whether the new one is that one
-  renamed. Answer "create table"; the old one held no whole link.
-- Express: two many-to-many relations between the same two types read each other's links (#170). As
-  on Laravel the first keeps `post_tag` and each other has a table of its own, which
-  `npm run db:push` adds, **empty**; `camis build` prints the statement that copies the links.
+  now, named as the Laravel app's is. A database that has the old table (`source_source`):
+  `npm run db:push` asks whether the new one is that one renamed. Answer "create table"; the old one
+  held no whole link.
 - Express: two relations that keep their key in one column of a type are `relationKey` errors (#110),
   at which `camis build` stops. The schema named the column twice: it did not typecheck, and run all
-  the same, both relations read the same links. Give the one-to-many an inverse of its own.
+  the same, both relations read the same links.
+- Filament and Express: a many-to-many relation whose table has the name of another relation's
+  between other types, of a type's or of a component's is an error (`relationTable`). The app did
+  not migrate, or read the wrong links.
 
 ### Security
 

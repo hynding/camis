@@ -5837,30 +5837,34 @@ API style's runtimes read) take them from it, where each had worked them out for
   component's relation to the type holding it has been since Phase 46's link tables: an order column
   is named for the side whose place it keeps, beside that side's key, which is what
   `StrapiLinkPivot` reads. (Strapi swaps the two order columns' names; nothing here reads its own.)
-- **Several between two types.** All shared the types' plain table. The first in the document keeps
-  it, since no database may find a table renamed, and each other gets
-  `<owner>_<target>_<field>_lnk`. A relation to the type itself always has one: none ever migrated,
-  so there is no name to keep. The order of the document decides, so moving or removing the first
-  gives its table to the next, which the build's notice says.
-- **Existing databases.** A create migration's number is its place, and a table more among them
-  would have renumbered the ones after, which `migrate` would then run again. The new tables'
-  migrations are all numbered `0001_01_03_000002`, after the order columns' (which they make
-  themselves), so an app built before finds one new migration and no renamed one. Copying the shared
-  links into the new table is not done for the project: the same migration runs where a relation is
-  added beside one that is there, whose links it must not take. The build prints the statement.
+  No such relation ever migrated, so there was no name to keep: the table is
+  `<type>_<type>_<field>_lnk`, of the field alone, so what is declared beside it, and in which
+  order, changes nothing of it. For the same reason its migration takes no number among the others
+  (`0001_01_03_000002`), which would have moved the ones after it. A field renamed is another field:
+  `migrate` leaves the old table, `camis:schema-sync` drops it and says so, as a renamed column.
+- **Several between two types** share the types' plain table, as they always have, and the gap
+  `sharedLinks` says so. A table for each was tried and taken back: the one that keeps the plain
+  table would be told by the document's order, so adding, moving or removing a relation would hand
+  its links to another, and what an earlier build used is not known where a project is generated
+  afresh for each deployment.
+- **Names that meet.** `relationTable` is an error where two relations' names spell one table, or a
+  type or a component has it.
 - **Strapi's storage layout.** `linkColumns` follows Strapi's `createJoinTable`: `inv_` on the
   target's side, an order column only where the inverse is a list, and on a many-to-many it is that
   column which has the prefix. The cross-check boots Strapi with a type linked to itself three ways
   and reads the rows it wrote by those names.
+- **Strapi's archives.** Strapi exports a link from a type to itself as `relation.circular`, the
+  kind it also gives the links between an entry's locales, which the documentId gives here. The
+  import left out the kind; it leaves out the field `localizations`.
 - **Express.** The tables and keys are Laravel's, without order columns, which Express never kept.
-  The schema is pushed, not migrated, so the new table comes with `npm run db:push` and the notice
-  names that. Drizzle names a key by its table, column and target, which for a table named after its
-  relation can pass MySQL's 64 characters: such a key is named in the table's configuration, on
-  MySQL and PostgreSQL. A plain table's keys keep Drizzle's name, which existing databases have.
+  Drizzle names a key by its table, column and target, which for a table named by its relation can
+  pass MySQL's 64 characters: such a key is named in the table's configuration, on MySQL and
+  PostgreSQL. A plain table's keys keep Drizzle's name, which existing databases have.
 - **One-to-many keys (#110).** `relation-keys.ts` (`adapter-kernel`) reports a key with no place as
   an error: one on a built-in type's table, which the app brings itself (a column there could be
   Strapi's own `document_id`), and one a second relation holds. Express makes the users' table
-  itself, so there only the second is an error.
+  itself, so there only the second is an error. The way out it names is a many-to-one with an
+  inverse, which Strapi boots too; a one-to-many with one it does not (#108).
 - **Checks that read a pipe.** `grep -q` stops at its first match, and under `pipefail` the command
   writing to it then fails or not by timing. The two checks that did so read a file, and
   `shell-pipes.test.ts` refuses the pattern in every workflow and script.
@@ -5868,9 +5872,11 @@ API style's runtimes read) take them from it, where each had worked them out for
 **Tests.** `self-relations.test.ts` on what is generated, both API styles; the `self-relations` job
 on each database: the models, the admin's forms and the rollback round trip on both styles, and on
 Strapi's REST, GraphQL and MCP, link order from both sides, publishing within a locale, a condition
-through the relation, a component's relation to its holder's type, and an exported archive. On
-Express, `self-relations.test.ts` there and the boot job's link smoke, which typechecks and pushes
-the schema and reads links written through it from both sides, on each database.
+through the relation, a component's relation to its holder's type, an exported archive and one
+Strapi 5.67 exported (`self-relations-archive.ts` makes it); then one project whose relations are
+added, moved, removed and renamed with rows in place (`self-relations-steps.sh`), over `migrate` and
+over `camis:schema-sync`. On Express, `self-relations.test.ts` there and the boot job's link smoke,
+which typechecks and pushes the schema and reads links written through it from both sides.
 
 ## Sequencing rationale (quick reference)
 
