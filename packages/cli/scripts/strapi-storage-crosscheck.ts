@@ -22,7 +22,9 @@ import { materialize, mirrorProtected } from "@camis/adapter-kernel";
 import { strapiAdapter } from "@camis/adapter-strapi";
 // The fixture both adapters are golden-tested against. A script may reach across packages for it;
 // shipping code may not.
-import { storageBundle } from "../../adapter-filament/src/strapi-api/storage/__fixtures__/storage";
+import { storageBundle as storageFixture } from "../../adapter-filament/src/strapi-api/storage/__fixtures__/storage";
+import { linkColumns, linkTable } from "../../adapter-filament/src/strapi-api/storage/names";
+import type { ContentType } from "@camis/ir-schema";
 import type { Io } from "../src/io";
 import { scaffoldCommand } from "../src/commands/scaffold";
 
@@ -60,6 +62,43 @@ class CrosscheckError extends Error {
     this.name = "CrosscheckError";
   }
 }
+
+/** A type linked to itself, whose link tables Strapi names the two sides of apart (issue #170). */
+const CHAPTER: ContentType = {
+  name: "Chapter",
+  kind: "collection",
+  fields: [
+    { type: "string", name: "title", required: true },
+    ...(
+      [
+        ["parent", "manyToOne", "sections"],
+        ["follows", "oneToOne", "followedBy"],
+        ["kin", "manyToMany", "kinOf"],
+      ] as const
+    ).map(([name, relationKind, inverse]) => ({
+      type: "relation" as const,
+      name,
+      relationKind,
+      target: "Chapter",
+      inverse,
+    })),
+  ],
+};
+const storageBundle: typeof storageFixture = {
+  ...storageFixture,
+  document: {
+    ...storageFixture.document,
+    contentTypes: [...storageFixture.document.contentTypes, CHAPTER],
+  },
+  roles: storageFixture.roles.map((role) =>
+    role.name === storageFixture.defaultRole
+      ? {
+          ...role,
+          grants: [...role.grants, { contentType: "Chapter", actions: ["create", "read"] }],
+        }
+      : role,
+  ),
+};
 
 const step = (line: string): void => {
   process.stdout.write(`\n=== ${line}\n`);
@@ -572,6 +611,39 @@ const main = async (): Promise<void> => {
     const links = await query(strapiDir, database, "SELECT user_id FROM notes_owner_lnk");
     assertEqual("note owner link written by strapi", userId, links[0]?.user_id);
 
+    step("a chapter linked to others of its type is stored where linkTable and linkColumns say");
+    const chapter = async (title: string, links: Record<string, string>): Promise<string> => {
+      const created = await request(STRAPI_URL, "POST", "/api/chapters", {
+        token: strapiJwt,
+        body: { data: { title, ...links } },
+      });
+      expectStatus(created, 201, `strapi create chapter ${title}`);
+      return (envelope(created, `chapter ${title}`) as { documentId: string }).documentId;
+    };
+    const first = await chapter("first", {});
+    await chapter("second", { parent: first, follows: first, kin: first });
+    const titles = new Map(
+      (await query(strapiDir, database, "SELECT id, title FROM chapters")).map((row) => [
+        Number(row.id),
+        row.title,
+      ]),
+    );
+    for (const field of CHAPTER.fields) {
+      if (field.type !== "relation") continue;
+      const { local, foreign, ord } = linkColumns(CHAPTER, field);
+      const columns = [local, foreign, ...(ord === undefined ? [] : [ord])].join(", ");
+      const rows = await query(
+        strapiDir,
+        database,
+        `SELECT ${columns} FROM ${linkTable(CHAPTER, field.name)}`,
+      );
+      assertEqual(
+        `chapters_${field.name}_lnk (${columns})`,
+        [["second", "first"]],
+        rows.map((row) => [titles.get(Number(row[local])), titles.get(Number(row[foreign]))]),
+      );
+    }
+
     step("Strapi refuses the invalid writes");
     const strapiRefusals: Record<string, { status: number; body: unknown }> = {};
     for (const [name, data] of Object.entries(REFUSED_WRITES)) {
@@ -720,6 +792,23 @@ const main = async (): Promise<void> => {
       phpRows[plural] = envelope(read, `php read ${plural}/${key}`);
       assertSame(`${plural}/${key}`, strapiRows[plural], phpRows[plural]);
     }
+
+    step("the Laravel models read a type's links to itself the way Strapi wrote them");
+    const readLinks = spawnSync(
+      "php",
+      [
+        "artisan",
+        "tinker",
+        "--execute",
+        "$c = App\\Models\\Chapter::where('title', 'second')->first(); echo json_encode([$c->parent->first()?->title, $c->follows->first()?->title]);",
+      ],
+      { cwd: phpDir, env: phpEnv, encoding: "utf8" },
+    );
+    assertEqual(
+      "second's parent and the one it follows",
+      '["first","first"]',
+      readLinks.stdout.trim(),
+    );
 
     // A deep-equal comparison alone cannot catch two backends independently dropping the same
     // key: {} matches {} even though the caller sent 1250. Pin the exact literal `rowPayloads`
