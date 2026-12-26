@@ -23,10 +23,9 @@ const gap = (message: string, contentType?: string): CapabilityGap => ({
   message,
 });
 
-/** The roles the rules restrict that hold one of the type's actions under a condition. */
+/** The roles that hold one of the type's actions under a condition; no admin role does here. */
 const conditionedRoles = (type: ApiTypeRules, actions: readonly TokenAction[]): string[] =>
   Object.keys(type.roles)
-    .filter((role) => !type.admins.includes(role))
     .filter((role) => actions.some((action) => Array.isArray(type.roles[role]![action])))
     .sort();
 

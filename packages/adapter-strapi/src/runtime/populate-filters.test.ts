@@ -11,6 +11,7 @@ const HIDDEN = "api::hidden.hidden";
 const PART = "shared.part";
 const USER = "plugin::users-permissions.user";
 const ROLE = "plugin::users-permissions.role";
+const PERMISSION = "plugin::users-permissions.permission";
 const FILE = "plugin::upload.file";
 
 const relation = (target: string, kind = "manyToOne") => ({
@@ -32,6 +33,7 @@ const models: Record<string, object> = Object.fromEntries(
       title: text,
       writer: relation(USER),
       hidden: relation(HIDDEN),
+      album: relation(ALBUM),
       parts: { type: "component", component: PART, repeatable: true },
       zone: { type: "dynamiczone", components: [PART] },
       subject: { type: "relation", relation: "morphToOne" },
@@ -42,7 +44,12 @@ const models: Record<string, object> = Object.fromEntries(
     model(HIDDEN, { title: text }),
     model(PART, { label: text, hidden: relation(HIDDEN), by: relation(USER) }, "component"),
     model(USER, { username: text, role: relation(ROLE) }),
-    model(ROLE, { type: text, name: text }),
+    model(ROLE, {
+      type: text,
+      name: text,
+      permissions: relation(PERMISSION, "oneToMany"),
+    }),
+    model(PERMISSION, { action: text }),
     model(FILE, { name: text, related: { type: "relation", relation: "morphToMany" } }),
   ].map((m) => [m.uid, m]),
 );
@@ -130,6 +137,11 @@ describe("a filter inside a populate", () => {
       ALBUM,
       { filters: { filters: { writer: role } }, ref: true },
     ],
+    [
+      "a filter on a type with an attribute named after the keyword",
+      ARTICLE,
+      { album: { filters: { ref: { writer: role } } } },
+    ],
   ])("is refused in %s", async (_, uid, populate) => {
     expect(await answer(uid, { populate })).toMatch(/^Invalid key (role|hidden)/);
   });
@@ -141,6 +153,10 @@ describe("a filter inside a populate", () => {
     expect(
       await answer(ALBUM, { populate: { ref: { filters: { writer: { username: "a" } } } } }),
     ).toBe("ok");
+  });
+  it("is not read into the populate of an attribute named after the keyword", async () => {
+    const populate = { filters: { filters: { title: "a" } } };
+    expect(await answer(ALBUM, { populate }, holding(ALBUM))).toBe("ok");
   });
   it("answers 400 naming the query and its populate, as Strapi's own refusals do", async () => {
     await expect(
@@ -203,6 +219,12 @@ describe("a request to a route open to anyone (auth: false)", () => {
       { populate: { parts: { populate: { by: { filters: role } } } } },
     ])
       expect(await anyone(query), JSON.stringify(query)).toMatch(/^Invalid key role/);
+  });
+  it("tells no one what a role permits, by a filter on the role it populates", async () => {
+    const populate = {
+      writer: { populate: { role: { filters: { permissions: { action: "x" } } } } },
+    };
+    expect(await anyone({ populate })).toMatch(/^Invalid key permissions/);
   });
   it("is Strapi's otherwise", async () => {
     expect(await anyone({ filters: { hidden: { title: "x" } }, sort: "title" })).toBe("ok");

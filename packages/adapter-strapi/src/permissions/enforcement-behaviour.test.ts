@@ -472,6 +472,8 @@ const inverseEstatesBundle: IrBundle = {
 
 let dir: string;
 const controllers: Record<string, Controller> = {};
+/** The single type as if its rules opened reading it to a custom API token. */
+let frontOpenToRead: Controller;
 let pinningNotes: Controller;
 
 /** Strapi 5's createCoreController: the core's methods under the given ones, as its prototype. */
@@ -487,7 +489,7 @@ const createCoreController = (uid: string, factory: (p: { strapi: typeof strapi 
 interface Enforcement {
   enforcedController(s: typeof strapi, uid: string, tables: unknown): object;
   checkedSingle(uid: string, tables: unknown): object;
-  TABLES: unknown;
+  TABLES: { rules: Record<string, object> };
 }
 
 /** The enforcement modules a bundle's project is generated with, run from a folder of their own. */
@@ -521,6 +523,10 @@ beforeAll(async () => {
       enforcedController(s, uid, TABLES),
     );
   controllers[FRONT] = createCoreController(FRONT, () => checkedSingle(FRONT, TABLES));
+  const readable = { ...TABLES.rules[FRONT], tokens: ["read"] };
+  frontOpenToRead = createCoreController(FRONT, () =>
+    checkedSingle(FRONT, { ...TABLES, rules: { ...TABLES.rules, [FRONT]: readable } }),
+  );
   // A type with no rules of its own and nothing it reaches, served only so a restricted write's
   // body is checked: members create and update bookmarks, each under a parent bookmark.
   const withBookmarks: IrBundle = {
@@ -1220,6 +1226,19 @@ describe("a single type a restricted role writes, over Strapi's single type cont
       expect(custom.status, method).toBe(403);
     }
     await front().find(context(tokenState("read-only"), { query: { populate: related } }));
+    expect(calls).toEqual([`core.find ${FRONT}`]);
+  });
+  it("lets a custom token do what the rules open to it, and nothing else", async () => {
+    const custom = () =>
+      context(tokenState("custom"), { request: { body: { data: { headline: "x" } } } });
+    for (const method of ["update", "delete"] as const) {
+      const ctx = custom();
+      await frontOpenToRead[method](ctx);
+      expect(ctx.status, method).toBe(403);
+    }
+    const ctx = custom();
+    await frontOpenToRead.find(ctx);
+    expect(ctx.status).toBeUndefined();
     expect(calls).toEqual([`core.find ${FRONT}`]);
   });
   it("leaves an admin role's and an API token's requests, and every delete, to Strapi", async () => {

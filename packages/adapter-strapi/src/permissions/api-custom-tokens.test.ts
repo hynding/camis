@@ -176,6 +176,15 @@ describe("a single type", () => {
     expect(tokens.Home).toEqual(["read", "update", "delete"]);
     expect(about(gaps, "Home")).toEqual([]);
   });
+  it("is not updated by one where a relation moves entries at its other end", () => {
+    const { tokens, gaps } = project(doc(type("Topic", toOne("home", "Home", "topics")), home()), [
+      { name: "editor", grants: [{ contentType: "Home", actions: ["read", "update"] }] },
+    ]);
+    expect(tokens.Home).toEqual(["read", "delete"]);
+    expect(about(gaps, "Home")).toEqual([
+      'a custom API token is refused (403) update of single type "Home": "topics" changes entries at its other end, which Strapi\'s own controller writes unchecked',
+    ]);
+  });
   // Strapi's own single type controller answers, unnarrowed: camis only checks its request.
   it("is refused to it where it reaches a type a role reads under one", () => {
     const { tokens, gaps } = project(
