@@ -8,10 +8,10 @@
 // It runs on SQLite, or on the server CAMIS_SMOKE_POSTGRES_URL or CAMIS_SMOKE_MYSQL_URL names, in
 // an empty database; the project without roles, whose checks no database decides, on SQLite alone.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { materialize } from "@camis/adapter-kernel";
 import type { ContentType, Field } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
@@ -73,9 +73,13 @@ const newsroom: IrBundle = {
         options: { draftPublish: true, localized: true },
       },
       type("Note", toOne("owner", "User")),
-      type("Memo", toOne("owner", "User")),
+      type("Memo", toOne("owner", "User", "memos")),
       type("Mark", toOne("owner", "User"), toOne("story", "Story")),
       { ...type("Home", toOne("topic", "Topic")), kind: "single" },
+      {
+        ...type("Flyer", toOne("writer", "User"), toOne("hidden", "Hidden")),
+        options: { publicApiActions: ["list"] },
+      },
     ],
     components: [
       {
@@ -111,6 +115,25 @@ const newsroom: IrBundle = {
     },
     { name: "editor", grants: [{ contentType: "Memo", actions: ["read", "update"] }] },
   ],
+};
+
+/**
+ * The project's own route to a plugin's action, open to anyone: Strapi hands that action no `auth`
+ * at all, where its core controllers make an empty one of it.
+ */
+const OPEN_USERS = {
+  path: "src/api/open/routes/open.ts",
+  content: `export default {
+  routes: [
+    {
+      method: "GET",
+      path: "/open-users",
+      handler: "plugin::users-permissions.user.find",
+      config: { auth: false },
+    },
+  ],
+};
+`,
 };
 
 /** No role but an admin one and no open route: every request is Strapi's, a custom token's too. */
@@ -244,7 +267,7 @@ const account = async (admin: string, name: string, role?: string) => {
 const tellsNothing = async (
   who: string,
   path: string,
-  token: string,
+  token?: string,
   right: string = SECRET,
   wrong = "nothing",
 ): Promise<void> => {
@@ -463,6 +486,93 @@ const newsroomChecks = async (): Promise<void> => {
     allowed,
   );
 
+  // The same on routes open to anyone, Strapi's own and a plugin's action the project opened.
+  await add("/api/flyers", { title: "f", writer: anna.id, hidden: hidden.id });
+  for (const query of [
+    "filters[writer][role][type]=@",
+    "sort=writer.role.@",
+    "populate[writer][filters][role][type]=@",
+    "populate[writer][sort]=role.@",
+  ])
+    await tellsNothing("anyone", `/api/flyers?${query}`, undefined, "authenticated", "editor");
+  for (const query of ["filters[hidden][title]=@", "populate[writer][filters][username]=@"])
+    statusIs(
+      `anyone's /api/flyers?${query}, through a type no one may find`,
+      await call("GET", `/api/flyers?${query}`),
+      400,
+    );
+  check(
+    "anyone lists the flyers",
+    rows(await call("GET", "/api/flyers?filters[title]=f")).length === 1,
+    null,
+  );
+  for (const query of [
+    "filters[role][type]=@",
+    "populate[memos][filters][owner][role][type]=@",
+    "populate[role][filters][permissions][action]=@",
+  ])
+    await tellsNothing("anyone", `/api/open-users?${query}`, undefined, "authenticated", "editor");
+  statusIs(
+    "a filter Strapi checks for no one there",
+    await call("GET", "/api/open-users?filters[memos][title]=memo"),
+    200,
+  );
+
+  // The owner from the user's side of the relation, by whoever may write a user (issue #136).
+  const people = (
+    await apiToken(admin, "custom", [
+      ...every("memo"),
+      "plugin::users-permissions.user.find",
+      "plugin::users-permissions.user.create",
+      "plugin::users-permissions.user.update",
+    ])
+  ).key;
+  const ownerOfMemo = async (): Promise<unknown> =>
+    (
+      entry(await call("GET", `/api/memos/${memo.documentId}?populate=owner`, full)).owner as {
+        username?: string;
+      } | null
+    )?.username;
+  for (const [who, key] of [
+    ["a custom token", people],
+    ["a full-access token", full],
+  ] as const) {
+    for (const memos of [
+      [memo.id],
+      memo.documentId,
+      { connect: [{ documentId: memo.documentId }] },
+      { set: [memo.id] },
+    ]) {
+      const moved = await call("PUT", `/api/users/${boris.id}`, key, { memos });
+      check(
+        `${who} moves no memo by its new owner's memos (${JSON.stringify(memos).replaceAll(memo.documentId, "…")})`,
+        moved.status === 200 && (await ownerOfMemo()) === "anna",
+        moved,
+      );
+    }
+    for (const memos of [{ disconnect: [memo.id] }, []]) {
+      const freed = await call("PUT", `/api/users/${anna.id}`, key, { memos });
+      check(
+        `${who} takes none from its owner (${JSON.stringify(memos)})`,
+        freed.status === 200 && (await ownerOfMemo()) === "anna",
+        freed,
+      );
+    }
+    const name = `made${who.length}`;
+    const created = await call("POST", "/api/users", key, {
+      username: name,
+      email: `${name}@example.test`,
+      password: PASSWORD,
+      role: 1,
+      memos: [memo.id],
+    });
+    check(
+      `${who} makes no user who has it`,
+      created.status === 201 && (await ownerOfMemo()) === "anna",
+      created,
+    );
+  }
+
   // A role with update over every memo and no assign (issue #136).
   const editor = await account(admin, "editor", "editor");
   const take = await call("PUT", `/api/memos/${memo.documentId}`, editor.jwt, {
@@ -605,6 +715,7 @@ const booted = async (
   name: string,
   bundle: IrBundle,
   database: string | undefined,
+  added: readonly { path: string; content: string }[],
   checks: () => Promise<void>,
 ): Promise<void> => {
   const dir = await mkdtemp(join(tmpdir(), `camis-${name}-`));
@@ -613,6 +724,10 @@ const booted = async (
     const errors = result.gaps.gaps.filter((g) => g.severity === "error");
     if (errors.length > 0) throw new Error(`${name} has error gaps: ${JSON.stringify(errors)}`);
     await materialize(result, dir);
+    for (const { path, content } of added) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), content);
+    }
     if (database !== undefined) useDatabase(dir, database);
     const linked = process.env.CAMIS_STRAPI_NODE_MODULES;
     if (linked !== undefined) symlinkSync(linked, join(dir, "node_modules"));
@@ -642,9 +757,9 @@ const booted = async (
   }
 };
 
-await booted("newsroom", newsroom, POSTGRES ?? MYSQL, newsroomChecks);
+await booted("newsroom", newsroom, POSTGRES ?? MYSQL, [OPEN_USERS], newsroomChecks);
 if (POSTGRES === undefined && MYSQL === undefined)
-  await booted("boards", boards, undefined, boardChecks);
+  await booted("boards", boards, undefined, [], boardChecks);
 if (failures.length > 0) {
   console.error(`API TOKENS SMOKE FAIL:\n${failures.join("\n")}`);
   process.exit(1);

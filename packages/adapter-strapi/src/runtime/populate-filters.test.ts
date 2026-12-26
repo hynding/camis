@@ -69,8 +69,8 @@ beforeAll(() => {
   // Strapi's restricted-relations visitor asks the global instance.
   global.strapi = {
     auth: {
-      verify: async (auth: { scopes: string[] }, { scope }: { scope: string }) => {
-        if (!auth.scopes.includes(scope)) throw new Error("Forbidden");
+      verify: async (auth: { scopes?: string[] }, { scope }: { scope: string }) => {
+        if (!(auth.scopes ?? []).includes(scope)) throw new Error("Forbidden");
       },
     },
   };
@@ -199,8 +199,25 @@ describe("a populate without either", () => {
   });
 });
 
-// Strapi checks nothing against the grants of a caller it did not authenticate.
-describe("a request to a route open to anyone (auth: false)", () => {
+// Strapi's core controllers make an empty `auth` of none, which may find nothing.
+describe("a request to a core route open to anyone (auth: false)", () => {
+  it("filters and sorts through no relation, inside a populate or outside it", async () => {
+    for (const query of [
+      { filters: { writer: { username: "a" } } },
+      { sort: "hidden.title" },
+      { populate: { writer: { filters: role } } },
+      { populate: { parts: { filters: secret } } },
+      { populate: { parts: { sort: "hidden.title" } } },
+    ])
+      expect(await answer(ARTICLE, query, {}), JSON.stringify(query)).toMatch(
+        /^Invalid key (writer|role|hidden)/,
+      );
+    expect(await answer(ARTICLE, { populate: { parts: { sort: "label" } } }, {})).toBe("ok");
+  });
+});
+
+// Strapi checks nothing where its validator is handed no `auth` at all.
+describe("a query validated without an auth, as a plugin's action on an open route does", () => {
   const anyone = async (query: Record<string, unknown>) => {
     try {
       await strapi.contentAPI.validate.query(query, models[ARTICLE] as never, {});
