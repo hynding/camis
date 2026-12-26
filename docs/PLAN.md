@@ -5735,10 +5735,10 @@ migrates one database with both, on each of the three.
 **The cache tables on Strapi's storage** (`cli`, `adapter-filament`). That accidental `migrate` was
 also all that made Laravel's `cache` table there, and only where the environment named Strapi's
 database at that moment. Laravel's default `CACHE_STORE` needs it, so each sign-in answered 503. The
-operator now runs the skeleton's one migration of it (`--path`), on a database known by then: the
-scaffold cannot, and a migration of camis's own would leave a table no Strapi type explains. Strapi
-drops only tables it once kept a type in, so it leaves these. The crosscheck deploys the app by the
-commands of its own `DEPLOY.md`, on each of the three databases, and boots Strapi with a type more after.
+operator now runs the skeleton's one migration of it (`--path`), on a database known by then, as it
+may not have been to the scaffold. Strapi drops only tables it once kept a type in, so it leaves
+these. The crosscheck deploys the app by the commands of its own `DEPLOY.md`, on each of the three
+databases, and boots Strapi with a type more after.
 
 ## Sequencing rationale (quick reference)
 
