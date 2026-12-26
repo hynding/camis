@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -37,7 +38,7 @@ final class MigrationsRollbackRowsTest extends TestCase
             $down();
             $this->fail('an account without a password was given a column that has to have one');
         } catch (RuntimeException $refused) {
-            $this->assertSame('Accounts without a password in the table users: 1, as a sign-in provider makes them. Undone, this migration makes the password required again; it has changed nothing yet. Set a password for each or delete it, and run the same command again.', $refused->getMessage());
+            $this->assertSame('Accounts without a password in the table users: 1, as a sign-in provider makes them. Undone, this migration makes the password required again, so it has changed nothing. The migrations after it that the same rollback undid stay undone: php artisan migrate makes their tables again, empty. To go on with the rollback, set a password for each account or delete it, and run the same command again.', $refused->getMessage());
         }
         $this->assertSame($tables, Schema::getTableListing());
         $this->assertSame(2, DB::table('users')->count());
@@ -57,5 +58,31 @@ final class MigrationsRollbackRowsTest extends TestCase
         $migration->down();
         $migration->up();
         $this->assertSame(['content-api'], DB::table('strapi_api_tokens')->pluck('name')->all());
+    }
+
+    /** SQLite and MySQL keep what a rollback did before it was cut off: run again, it does the rest. */
+    public function test_a_rollback_cut_off_half_way_is_finished_by_the_next(): void
+    {
+        $username = require database_path('migrations/0001_01_02_000000_add_username_to_users_table.php');
+        Schema::table('users', fn (Blueprint $table) => $table->dropUnique(['username']));
+        $username->down();
+        $username->down();
+        $this->assertFalse(Schema::hasColumn('users', 'username'));
+
+        $admin = require database_path('migrations/0001_01_02_000008_add_admin_tokens_to_strapi_api_tokens_table.php');
+        $cuts = [
+            'the key gone' => fn (Blueprint $table) => $table->dropForeign(['admin_user_owner_id']),
+            'the owner gone' => fn (Blueprint $table) => $table->dropConstrainedForeignId('admin_user_owner_id'),
+            'the kind gone too' => function (Blueprint $table): void {
+                $table->dropConstrainedForeignId('admin_user_owner_id');
+                $table->dropColumn('kind');
+            },
+        ];
+        foreach ($cuts as $cut => $undo) {
+            Schema::table('strapi_api_tokens', $undo);
+            $admin->down();
+            $this->assertSame([], array_intersect(['kind', 'admin_user_owner_id', 'admin_permissions'], Schema::getColumnListing('strapi_api_tokens')), $cut);
+            $admin->up();
+        }
     }
 }
