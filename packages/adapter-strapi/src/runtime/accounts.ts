@@ -79,6 +79,7 @@ interface Sessions {
   generateRefreshToken(userId: string, deviceId?: string, options?: Row): Promise<unknown>;
   rotateRefreshToken(refreshToken: string): Promise<unknown>;
   validateAccessToken(token: string): { payload: { sessionId?: string } | null };
+  validateRefreshToken(token: string): Promise<{ isValid: boolean }>;
   invalidateRefreshToken(userId: string, deviceId?: string): Promise<unknown>;
   revokeSessionById(userId: string, sessionId: string): Promise<boolean>;
   isSessionActive(sessionId: string): Promise<boolean>;
@@ -418,38 +419,85 @@ const guardedJwtService = <S extends JwtService>(strapi: AccountsStrapi, jwt: S)
   },
 });
 
+/** The largest id of an account: its column's, past which PostgreSQL refuses the query itself. */
+const MAX_ID = 2_147_483_647;
+
+interface Named {
+  account?: number;
+  sessionId?: string;
+}
+
+/**
+ * The account and the session a refresh token names, unverified: neither for a value that names
+ * none, so that nothing a forged token holds reaches a query.
+ */
+const namedBy = (refreshToken: string): Named => {
+  try {
+    const { userId, sessionId } = JSON.parse(
+      Buffer.from(String(refreshToken).split(".")[1] ?? "", "base64").toString("utf8"),
+    ) as { userId?: unknown; sessionId?: unknown };
+    const known = typeof userId === "string" || typeof userId === "number";
+    const account = known && /^[0-9]+$/.test(String(userId)) ? Number(userId) : undefined;
+    return {
+      ...(account !== undefined && account <= MAX_ID ? { account } : {}),
+      ...(typeof sessionId === "string" ? { sessionId } : {}),
+    };
+  } catch {
+    return {};
+  }
+};
+
+interface LogoutContext {
+  state: { user?: { id: unknown }; session?: { id: string } };
+  request: { body?: Row };
+  cookies: { get(name: string): string | undefined };
+}
+
+/**
+ * Ends the sign-in a logout is sent with, and those of the refresh tokens in its cookie and body.
+ * Strapi ends one session alone, the refresh token's before the access token's, and among the
+ * caller's own: with the cookie of another tab's sign-in the caller stays signed in, and with
+ * another account's nobody is signed out, though the cookie is cleared. One of the caller's own is
+ * ended by a token that is spent or not Strapi's too, as DELETE /auth/sessions/:id would; another
+ * account's by a valid one alone, which is that sign-in's own secret: who holds it could refresh
+ * and sign out of it. A logout of all sessions, or of a device, stays Strapi's.
+ */
+const endNamed = async (strapi: AccountsStrapi, ctx: LogoutContext): Promise<void> => {
+  const { user, session } = ctx.state;
+  const body = ctx.request.body ?? {};
+  const device = typeof body.deviceId === "string" && body.deviceId !== "";
+  if (!refreshes(strapi) || user === undefined || body.scope === "all" || device) return;
+  const sessions = strapi.sessionManager(ORIGIN);
+  const settings = strapi.config.get("plugin::users-permissions.sessions") as
+    | { cookie?: { name?: string } }
+    | undefined;
+  const cookie = ctx.cookies.get(settings?.cookie?.name || "strapi_up_refresh");
+  for (const token of [cookie, body.refreshToken]) {
+    if (typeof token !== "string") continue;
+    const { account, sessionId } = namedBy(token);
+    if (account === undefined || sessionId === undefined) continue;
+    if (String(account) === String(user.id) || (await sessions.validateRefreshToken(token)).isValid)
+      await sessions.revokeSessionById(String(account), sessionId);
+  }
+  // Last: were one before it refused, the caller is signed in still and may ask again.
+  if (session !== undefined) await sessions.revokeSessionById(String(user.id), session.id);
+};
+
 /** The controller, each action marked as acting on the credential it checks. */
-const guardedAuthController = (auth: object): object => {
+const guardedAuthController = (strapi: AccountsStrapi, auth: object): object => {
   const guarded = Object.create(auth) as Row;
   // for...in, so an action on the prototype of a controller another file extended is one too.
   for (const name in auth) {
     const action = (auth as Row)[name];
     if (typeof action === "function")
       guarded[name] = function (this: unknown, ...args: unknown[]) {
-        return authenticating.run(true, () => action.apply(this, args) as unknown);
+        return authenticating.run(true, async () => {
+          if (name === "logout") await endNamed(strapi, args[0] as LogoutContext);
+          return action.apply(this, args) as unknown;
+        });
       };
   }
   return guarded;
-};
-
-/** The largest id of an account: its column's, past which PostgreSQL refuses the query itself. */
-const MAX_ID = 2_147_483_647;
-
-/**
- * The account a refresh token names, unverified: it only says whose row to lock first. Undefined
- * for a value that names none, so that nothing a forged token holds reaches a query.
- */
-const accountOf = (refreshToken: string): number | undefined => {
-  try {
-    const { userId } = JSON.parse(
-      Buffer.from(String(refreshToken).split(".")[1] ?? "", "base64").toString("utf8"),
-    ) as { userId?: unknown };
-    if (typeof userId !== "string" && typeof userId !== "number") return undefined;
-    const id = /^[0-9]+$/.test(String(userId)) ? Number(userId) : undefined;
-    return id !== undefined && id <= MAX_ID ? id : undefined;
-  } catch {
-    return undefined;
-  }
 };
 
 /** The rows of an account's sessions, as they are committed: its own row is held. */
@@ -504,7 +552,8 @@ const guardSessions = (strapi: AccountsStrapi): void => {
   };
   methods.rotateRefreshToken = function (this: { origin?: string }, refreshToken) {
     const rotate = () => rotateRefreshToken.call(this as Sessions, refreshToken);
-    const userId = this.origin === ORIGIN ? accountOf(refreshToken) : undefined;
+    // Unverified, it only says whose row to lock first.
+    const userId = this.origin === ORIGIN ? namedBy(refreshToken).account : undefined;
     if (userId === undefined) return rotate();
     return holding(strapi, userId, async (user) => {
       if (user !== undefined) await touch(strapi, user.id);
@@ -677,7 +726,9 @@ export const guardAccounts = (
   services.extend("plugin::users-permissions.jwt", (jwt) =>
     guardedJwtService(strapi, jwt as unknown as JwtService),
   );
-  strapi.get("controllers").extend("plugin::users-permissions.auth", guardedAuthController);
+  strapi
+    .get("controllers")
+    .extend("plugin::users-permissions.auth", (auth) => guardedAuthController(strapi, auth));
   guardSessions(strapi);
   guardDocuments(strapi);
   watchUsers(strapi, runHooks);

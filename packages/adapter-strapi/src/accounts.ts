@@ -181,7 +181,10 @@ await endSessions(strapi, user.id);
   one with \`DELETE /api/auth/sessions/:id\`; Strapi gives the authenticated role both (\`getSessions\`,
   \`revokeSession\`) in a new database only, so in one an earlier Strapi made an administrator does.
   \`POST /api/auth/logout\` ends the session it is sent with, or every one with the body
-  \`{"scope": "all"}\`. With a \`deviceId\` in the body it ends the sessions of that device instead, the
+  \`{"scope": "all"}\`. It ends the sign-in of the refresh token in its cookie or body as well, as of
+  another tab's: the cookie is cleared, and would leave a session nobody can end. Where that is
+  another account's, the token must still be good; one refreshed at that moment is spent, and ends
+  the caller's session alone. With a \`deviceId\` in the body it ends the sessions of that device instead, the
   one it is sent with only if it is one of them, and none where the account has no such device; the
   answer is 200 all the same, so send one only to sign another device out. However a session is
   ended, its whole sign-in is: every token it was given, before and after each refresh, and that of
