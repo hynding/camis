@@ -45,12 +45,14 @@ import {
   FAILED_QUERIES_DEPLOY,
   failedQueriesFile,
   POPULATE_FILTERS_DEPLOY,
+  ownerInversesFiles,
   populateFiltersFile,
 } from "./accounts";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
 import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique-index";
 import { accountDeletionPlan } from "./permissions/account-deletion";
+import { userInversesOfAssigned } from "./permissions/owner-inverses";
 import { emitPermissions } from "./permissions/emit";
 import {
   enforcingFiles,
@@ -156,6 +158,7 @@ export const strapiAdapter: GenerateAdapter = {
       {},
     );
     const accountDeletion = accountDeletionPlan(doc, ir.roles);
+    const ownerInverses = userInversesOfAssigned(doc, ir.roles);
     const onDelete = hasOnDeleteRules(doc);
     const onDeleteUser = onDelete ? { guardsUser: guardsUserRemoval(doc) } : undefined;
     const endpointGuards = endpointGuardMiddlewares(doc);
@@ -172,6 +175,7 @@ export const strapiAdapter: GenerateAdapter = {
         users: {
           hooked: accountHooks(doc).length > 0,
           emailChange: emailChange !== undefined,
+          ownerInverses,
           attributes: userInverses,
           owned: accountDeletion.owned,
           onDelete: onDeleteUser,
@@ -205,10 +209,12 @@ export const strapiAdapter: GenerateAdapter = {
         onDeleteUser,
         accountHooks(doc).length > 0,
         emailChange !== undefined,
+        ownerInverses,
       ),
       ...accountFiles(emailChange),
       failedQueriesFile(),
       populateFiltersFile(),
+      ...ownerInversesFiles(ownerInverses),
       ...accountHookFiles(doc),
       ...accountDeletion.files,
       ...onDeleteFiles(doc),

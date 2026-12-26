@@ -168,6 +168,12 @@ through a relation needs the \`find\` of the relation's type. On a route open to
 account's role alone.
 `;
 
+/** The runtime that keeps an owner from being written from the user's side, where there is one. */
+export const ownerInversesFiles = (ownerInverses: readonly string[]): GeneratedFile[] =>
+  ownerInverses.length === 0
+    ? []
+    : [runtimeFile("src/accounts/owner-inverses.ts", "owner-inverses.ts")];
+
 /** DEPLOY.md's section on accounts. */
 export const ACCOUNTS_DEPLOY = `## Accounts and their sessions
 

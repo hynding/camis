@@ -121,6 +121,8 @@ export interface Registrations {
     hooked: boolean;
     /** Whether they change their address by a mailed link. */
     emailChange: boolean;
+    /** The user's inverses of the relations grants assign. */
+    ownerInverses: readonly string[];
     attributes: Record<string, unknown>;
     owned: Record<string, readonly string[]> | undefined;
     onDelete: { guardsUser: boolean } | undefined;
@@ -162,11 +164,12 @@ const rolesPart = ({ conditions }: NonNullable<Registrations["roles"]>): Part =>
 const usersPart = ({
   hooked,
   emailChange,
+  ownerInverses,
   attributes,
   owned,
   onDelete,
 }: Registrations["users"]): Part => {
-  const accounts = accountRegistration(hooked, emailChange);
+  const accounts = accountRegistration(hooked, emailChange, ownerInverses);
   return {
     imports: [
       ...accounts.imports,

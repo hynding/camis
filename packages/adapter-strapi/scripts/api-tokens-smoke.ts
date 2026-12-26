@@ -495,7 +495,7 @@ const newsroomChecks = async (): Promise<void> => {
     "populate[writer][sort]=role.@",
   ])
     await tellsNothing("anyone", `/api/flyers?${query}`, undefined, "authenticated", "editor");
-  for (const query of ["filters[hidden][title]=@", "populate[writer][filters][username]=@"])
+  for (const query of ["filters[hidden][title]=@", "populate[writer][filters][memos][title]=@"])
     statusIs(
       `anyone's /api/flyers?${query}, through a type no one may find`,
       await call("GET", `/api/flyers?${query}`),

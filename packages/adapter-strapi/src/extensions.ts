@@ -20,6 +20,8 @@ export const accountRegistration = (
   hooked: boolean,
   /** Whether its accounts change their address by a mailed link. */
   emailChange = false,
+  /** The user's inverses of the relations grants assign, which no request writes. */
+  ownerInverses: readonly string[] = [],
 ): AccountRegistration => ({
   imports: [
     `import { guardAddresses } from "../../accounts/addresses";`,
@@ -27,6 +29,9 @@ export const accountRegistration = (
     ...(hooked ? [`import { accountHooks } from "../../accounts/hooks";`] : []),
     `import { limitAccounts } from "../../accounts/limits";`,
     ...(hooked ? [`import { runAccountHooks } from "../../accounts/run-hooks";`] : []),
+    ...(ownerInverses.length === 0
+      ? []
+      : [`import { dropOwnerInverses } from "../../accounts/owner-inverses";`]),
     `import { guardAccounts } from "../../accounts/sessions";`,
     `import { limitAccountWebhooks } from "../../accounts/webhooks";`,
     `import { guardPopulateFilters } from "../../content-api/populate-filters";`,
@@ -51,6 +56,12 @@ export const accountRegistration = (
     "guardAddresses(strapi);",
     "// What its owner or a guest writes of it is sent to the webhooks that name accounts alone.",
     "limitAccountWebhooks(strapi);",
+    ...(ownerInverses.length === 0
+      ? []
+      : [
+          "// The user API writes no owner a grant assigns, from the user's side of the relation.",
+          `dropOwnerInverses(strapi, ${JSON.stringify(ownerInverses)});`,
+        ]),
   ],
   limits: [
     "// What is asked of one account is limited, where CAMIS_*_PER_HOUR say so.",
@@ -88,8 +99,9 @@ export const usersPermissionsExtensionFile = (
   hooked = false,
   /** Whether its accounts change their address by a mailed link. */
   emailChange = false,
+  ownerInverses: readonly string[] = [],
 ): GeneratedFile => {
-  const accounts = accountRegistration(hooked, emailChange);
+  const accounts = accountRegistration(hooked, emailChange, ownerInverses);
   const lines = [
     // Ahead of the accounts' own middleware, which opens the transaction of a user's delete:
     // guardDeletes starts one that met a deadlock again only while the transaction is its own.
