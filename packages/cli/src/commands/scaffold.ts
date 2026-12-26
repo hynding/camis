@@ -652,6 +652,19 @@ const reproduceHint = (dir: string, laravel: string): string => {
  */
 const NO_DATABASE = { DB_CONNECTION: "sqlite", DB_DATABASE: ":memory:", DB_URL: "" };
 
+/**
+ * What migrates an app's database. Strapi owns its own schema: the app adds Laravel's cache tables
+ * to it alone, which the throttles and locks need with Laravel's default CACHE_STORE. `--force`, as
+ * it asks first in production.
+ */
+export const migrateArgs = (storage: StorageLayout): string[] => [
+  "artisan",
+  "migrate",
+  ...(storage === "strapi"
+    ? ["--force", "--path=database/migrations/0001_01_01_000001_create_cache_table.php"]
+    : []),
+];
+
 export const scaffoldCommand = async (
   target: string,
   dir: string,
@@ -723,9 +736,13 @@ export const scaffoldCommand = async (
   await patchConsole(appDir, io);
   if (options?.appName !== undefined) await nameApp(appDir, io, options.appName);
 
+  const next = (after = ""): void =>
+    io.out(
+      `  next: point a filament target's "out" at ${dir}${after} and run: camis build && (cd ${dir} && php ${migrateArgs(storage).join(" ")})`,
+    );
   if (storage === "strapi") {
     io.out(`✓ scaffolded Laravel 12 (Strapi storage) at ${dir}`);
-    io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
+    next(" and its .env at Strapi's database,");
     io.out(reproduceHint(dir, versions.laravel));
     return 0;
   }
@@ -785,9 +802,7 @@ export const scaffoldCommand = async (
   }
 
   io.out(`✓ scaffolded Laravel 12 + Filament v5 + Spatie at ${dir}`);
-  io.out(
-    `  next: point a filament target's "out" at ${dir} and run: camis build && (cd ${dir} && php artisan migrate)`,
-  );
+  next();
   io.out(reproduceHint(dir, versions.laravel));
   return 0;
 };

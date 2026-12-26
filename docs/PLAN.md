@@ -5695,8 +5695,8 @@ account. The generated migration now passes over a table that exists, and
 database. Rows under the flow's own columns are links good for minutes, and are not carried over: only
 the earlier flow knew which of them a new password had ended. A table of other columns may hold
 anything, an audit say: with a row in it the migration throws before it changes anything, naming the
-rows, the columns that differ and what to do, and runs once the table is emptied. `camis:schema-sync`, which compares columns and
-keeps rows, runs a `replace_` migration that has not run before it compares.
+rows, the columns that differ and what to do, and runs once the table is emptied. `camis:schema-sync`,
+which compares columns and keeps rows, runs a `replace_` migration that has not run before it compares.
 
 **A deadlock** (Laravel). `CamisAccountRow` answers what the database undid for another's work with
 400 `try again`, which whoever follows a link cannot act on. A confirmation, and an ask or resend,
@@ -5716,10 +5716,10 @@ the refresh token's too. Among the caller's own any token names it, spent or not
 end any of them by its id. Another account's is ended by a valid token alone: it is that sign-in's own
 secret, whose holder could refresh and sign out of it anyway, and with the cookie cleared nobody
 would be left to end the session. A token another refresh has spent by then proves nothing, so that
-sign-in goes on. `scope: "all"` and `deviceId` end what Strapi's do. All three are ended before Strapi's
-own action, which logs a failure, clears the cookie and answers 200 with the session alive: here the
-error is the answer. strapi-php ends the access token's own
-alone and keeps the other's cookie, so nothing is left behind there either.
+sign-in goes on. `scope: "all"` and `deviceId` end what Strapi's do. All three are ended before
+Strapi's own action, which logs a failure, clears the cookie and answers 200 with the session alive:
+here the error is the answer. strapi-php ends the access token's own alone and keeps the other's
+cookie, so nothing is left behind there either.
 
 **An app scaffolded anew on each deployment** (`cli`). Sanctum's and Spatie's migrations are published
 under the time they are, and `migrate` knows a migration by its name, so the second deployment created
@@ -5729,8 +5729,16 @@ earlier build migrated has them under that build's time; there they do nothing, 
 migrations table says they ran. Going by that record rather than by the tables tells a finished run
 from one MySQL left half done, and no row of it is rewritten; and undoing the deployment does not drop
 roles an earlier one made. Every command of the scaffold is given a database in memory, as composer's
-`create-project` ends with a `migrate` of the skeleton's own. `rescaffold.sh` scaffolds twice and migrates one database with both, on
-each of the three.
+`create-project` ends with a `migrate` of the skeleton's own. `rescaffold.sh` scaffolds twice and
+migrates one database with both, on each of the three.
+
+**The cache tables on Strapi's storage** (`cli`, `adapter-filament`). That accidental `migrate` was
+also all that made Laravel's `cache` table there, and only where the environment named Strapi's
+database at that moment. Laravel's default `CACHE_STORE` needs it, so each sign-in answered 503. The
+operator now runs the skeleton's one migration of it (`--path`), on a database known by then: the
+scaffold cannot, and a migration of camis's own would leave a table no Strapi type explains. Strapi
+drops only tables it once kept a type in, so it leaves these. The crosscheck deploys the app by the
+commands of its own `DEPLOY.md`, on each of the three databases, and boots Strapi with a type more after.
 
 ## Sequencing rationale (quick reference)
 

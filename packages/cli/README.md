@@ -44,9 +44,9 @@
   the packages a newer scaffold adds, runs `camis build`, and writes `.camis/version.json`. `--dry`
   changes nothing and shows the file-level diff of every patch and the lines each regenerated file
   would change. `--from` names the version an app with no record was built by (an app pinned to a
-  commit: use the tag before that commit). Migrations are printed, not run, unless `--migrate`. If a
-  step fails after files were written it prints the rollback: `git checkout -- . && git clean -fd`,
-  and `php artisan migrate:rollback --step=<n>` when migrations ran.
+  commit: use the tag before that commit). Migrations are printed, not run, unless `--migrate` (on
+  Strapi's storage, the cache tables' alone). If a step fails after files were written it prints the
+  rollback: `git checkout -- . && git clean -fd`, and `php artisan migrate:rollback --step=<n>` when migrations ran.
 
 On the relational targets (Filament, Express), `component` fields generate real structure:
 non-repeatable components flatten into prefixed embedded columns (`amount.minor` →
@@ -56,8 +56,8 @@ components, and repeatables nested inside repeatables, are reported as downgrade
 - `camis scaffold filament <dir>` — create the Laravel 12 + Filament v5 + Spatie host app the
   overlay needs (`composer create-project`, `filament:install --panels`, Spatie install +
   `HasRoles` patch on `app/Models/User.php`). Refuses to run over an existing composer project.
-  It migrates no database, and names the migrations Sanctum and Spatie publish alike each time, so a
-  deployment may scaffold the app anew and migrate the same database.
+  It migrates no database (its closing lines say what to run), and names the migrations Sanctum and
+  Spatie publish alike each time, so a deployment may scaffold the app anew and migrate the same database.
   Requires `composer` and `php` (with Filament's `ext-intl`) on PATH. Point a filament target's
   `out` at the same directory afterwards and run `camis build`.
 - `camis generate [--config camis.config.json]` — dry-run: list the files each target would emit, plus
@@ -539,9 +539,12 @@ middleware trims every string of an API request, though not of the admin form.
   deployment generated before this change serves the new forms after a regeneration.
 - `storageLayout` (filament only): `laravel` (default) or `strapi`; `"strapi"` requires
   `apiStyle: "strapi"` and is rejected otherwise. On this layout Strapi owns the schema: boot
-  Strapi against the database before the first deploy and after every schema change, and the
-  generated app never migrates it. Emitted: models mapped onto Strapi's tables (owning relations
-  through `_lnk` link tables, components through `_cmps` links and component tables), an owned
+  Strapi against the database before the first deploy and after every schema change, and no
+  generated migration touches it. The app adds Laravel's own cache tables alone, which its throttles
+  need with Laravel's default `CACHE_STORE=database`: once its `.env` names Strapi's database, run
+  `php artisan migrate --force --path=database/migrations/0001_01_01_000001_create_cache_table.php`,
+  or use `redis` or `memcached`; without either every sign-in answers 503 (`DEPLOY.md`). Emitted:
+  models mapped onto Strapi's tables (owning relations through `_lnk` link tables, components through `_cmps` links and component tables), an owned
   `app/Models/User.php` and `UpRole` model reading `up_users`/`up_users_role_lnk`, the
   `StrapiRows`/`StrapiComponents`/`StrapiDateTime`/`StrapiJwtGuard` runtime, a JWT-backed
   `AuthController`, controllers/routes/policies, and a regenerated `camis:strapi-schema-check`

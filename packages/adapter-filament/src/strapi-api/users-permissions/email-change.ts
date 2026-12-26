@@ -242,9 +242,10 @@ The first \`php artisan migrate\` of a build with the flow drops a table \`email
 already, such as one of your own flow, and makes it again, if the table is empty or has the very
 columns of this flow. Links waiting in it go, since some that flow had ended could work again:
 whoever had asked asks once more. A table with other columns and rows is refused before anything in
-it is changed, and the error names the rows and the columns that differ. Then copy what you want to
-keep to a table of another name, empty this one (\`DELETE FROM email_changes;\`) and run the same
-command again. \`camis:schema-sync\` does the same. Undoing the migration brings nothing back.
+it is changed, and the error names the rows and the columns that differ (\`migrate --pretend\` does not
+show this). Then copy what you want to keep to a table of another name, empty this one
+(\`DELETE FROM email_changes;\`) and run the same command again. \`camis:schema-sync\` does the same.
+Undoing the migration brings nothing back.
 
 Without \`accounts.emailChange\` again, the table is left as it is and goes on losing the rows of
 accounts deleted, but a change of password no longer ends a waiting change. Before turning it on again,

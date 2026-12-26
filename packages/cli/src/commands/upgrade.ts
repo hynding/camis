@@ -12,6 +12,7 @@ import type { Io } from "../io";
 import { generateCommand } from "./generate";
 import {
   isPatchedUserModel,
+  migrateArgs,
   patchAdminPanelProvider,
   patchBootstrapApp,
   patchBootstrapEarly,
@@ -410,12 +411,14 @@ export const upgradeCommand = async (
       join(app.out, VERSION_RECORD),
       `${JSON.stringify({ camis: version }, null, 2)}\n`,
     );
+    const migrate = migrateArgs(app.storageLayout ?? "laravel");
     if (opts.migrate === true) {
-      if ((await io.exec("php", ["artisan", "migrate", "--force"], app.out)) !== 0) {
+      const args = [...new Set([...migrate, "--force"])];
+      if ((await io.exec("php", args, app.out)) !== 0) {
         wrote = true;
         return fail("✗ php artisan migrate failed");
       }
-    } else io.out(`  next, in ${relative(io.cwd, app.out) || "."}: php artisan migrate`);
+    } else io.out(`  next, in ${relative(io.cwd, app.out) || "."}: php ${migrate.join(" ")}`);
   }
   io.out(
     `✓ upgraded to camis ${version}. Review the diff (git diff), run the app's tests, then commit.`,

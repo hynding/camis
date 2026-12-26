@@ -39,6 +39,14 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   An app scaffolded once and kept is as it was. The scaffold no longer migrates: composer's
   `create-project` and `install:api` did, on whatever database the environment named. Run
   `php artisan migrate` after the build.
+- **Deploying a Laravel app on Strapi's storage (`storageLayout: "strapi"`):** once its `.env` names
+  Strapi's database, run
+  `php artisan migrate --force --path=database/migrations/0001_01_01_000001_create_cache_table.php`,
+  or set `CACHE_STORE` to `redis` or `memcached` (#167). The throttles count in Laravel's cache, by
+  default in tables Strapi does not make, and without them every sign-in answers 503. An app had them
+  only if the environment named that database while it was scaffolded; there the command does nothing.
+  `camis scaffold`, `camis upgrade` (`--migrate` too) and `DEPLOY.md` give it in place of a plain
+  `migrate`, which adds Laravel's other tables to Strapi's database.
 - **Upgrading a Laravel app that has a table `email_changes`:** the first `php artisan migrate` with the
   flow drops it and makes the flow's, if it is empty or has exactly the flow's columns (#167). The
   links waiting in it stop working, so whoever had asked asks once more; this goes for projects
@@ -203,8 +211,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
     logout ends the sign-in of its access token always, and that of the refresh token in its cookie
     or body as well, another account's only by a token still good; Strapi ended the refresh token's
     alone, or neither where it was another account's (#167). One the database refuses, of all
-    sessions or a device's too, answers an error and keeps the cookie, no longer 200. Strapi gives the authenticated role that in a new database only, so an administrator turns it on
-    in an existing one (Users & Permissions, `getSessions` and `revokeSession`).
+    sessions or a device's too, answers an error and keeps the cookie, no longer 200. Strapi gives the
+    authenticated role that in a new database only, so an administrator turns it on in an existing one
+    (Users & Permissions, `getSessions` and `revokeSession`).
   - A project's hook on the built-in User must await its database work: what it leaves for later
     fails, as the change's transaction is over.
   - Deleting only the draft of an entry answers 400 rather than 500. A filter on a boolean by what is
