@@ -1,3 +1,4 @@
+import { basename, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 import { NOTHING_MIRRORED } from "../io";
 import type { Io } from "../io";
@@ -37,9 +38,59 @@ return [
 ];
 `;
 
+const SANCTUM_MIGRATION = `<?php
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        Schema::create('personal_access_tokens', function (Blueprint $table) {
+            $table->id();
+        });
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        Schema::dropIfExists('personal_access_tokens');
+    }
+};
+`;
+// Older releases of the package declare no return type.
+const SPATIE_MIGRATION = `<?php
+
+return new class extends Migration
+{
+    public function up()
+    {
+        Schema::create('roles', static function (Blueprint $table) {});
+    }
+
+    public function down()
+    {
+        Schema::drop('roles');
+    }
+};
+`;
+
+/** The migration an artisan command publishes, named by the time it does. */
+const publishedBy = (args: readonly string[], time: string): [string, string] | undefined =>
+  args.includes("install:api")
+    ? [`${time}_create_personal_access_tokens_table.php`, SANCTUM_MIGRATION]
+    : args.includes("vendor:publish")
+      ? [`${time}_create_permission_tables.php`, SPATIE_MIGRATION]
+      : undefined;
+
 const fakeIo = (opts: {
   files?: Record<string, string>;
   execResults?: number[];
+  /** When the artisan commands run, or null where they publish nothing. */
+  time?: string | null;
 }): {
   io: Io;
   calls: ExecCall[];
@@ -69,8 +120,19 @@ const fakeIo = (opts: {
       madeDirs.push(p);
       return Promise.resolve();
     },
+    list: (dir) =>
+      Promise.resolve(Object.keys(files).flatMap((p) => (dirname(p) === dir ? [basename(p)] : []))),
+    remove: (p) => {
+      delete files[p];
+      delete written[p];
+      return Promise.resolve();
+    },
     exec: (cmd, args, cwd) => {
       calls.push({ cmd, args, cwd });
+      const time = opts.time === undefined ? "2026_12_26_035643" : opts.time;
+      const published = time === null ? undefined : publishedBy(args, time);
+      if (published !== undefined)
+        files[`${cwd}/database/migrations/${published[0]}`] = published[1];
       return Promise.resolve(execResults[calls.length - 1] ?? 0);
     },
     out: (l) => lines.push(l),
@@ -875,13 +937,71 @@ describe("scaffoldCommand", () => {
     expect(calls[1]!.args).toContain("filament/filament:^5.0");
     expect(calls[1]!.cwd).toBe("/proj/app");
     expect(calls[2]!.args).toEqual(["artisan", "filament:install", "--panels", "--no-interaction"]);
-    expect(calls[3]!.args).toEqual(["artisan", "install:api", "--no-interaction"]);
+    expect(calls[3]!.args).toEqual([
+      "artisan",
+      "install:api",
+      "--without-migration-prompt",
+      "--no-interaction",
+    ]);
     expect(calls[4]!.args).toContain("spatie/laravel-permission");
     expect(calls[5]!.args.join(" ")).toContain("vendor:publish");
     expect(written["/proj/app/app/Models/User.php"]).toContain("HasRoles");
     expect(written["/proj/app/app/Providers/Filament/AdminPanelProvider.php"]).toContain(
       "->authGuard('admin')",
     );
+  });
+
+  const STOCK_APP = {
+    "/proj/app/app/Models/User.php": STOCK_USER,
+    "/proj/app/app/Providers/Filament/AdminPanelProvider.php": STOCK_PANEL,
+    "/proj/app/bootstrap/app.php": STOCK_BOOTSTRAP,
+  };
+
+  it("names the published migrations alike whenever it runs, so that a build's database takes the next's", async () => {
+    const builds: Record<string, string>[] = [];
+    for (const time of ["2025_01_02_030405", "2026_12_26_035643"]) {
+      const { io, written } = fakeIo({ files: STOCK_APP, time });
+      expect(await scaffoldCommand("filament", "app", io)).toBe(0);
+      expect((await io.list("/proj/app/database/migrations")).length).toBe(0);
+      builds.push(written);
+    }
+    expect(builds[0]).toEqual(builds[1]);
+    const names = Object.keys(builds[0]!).filter((p) => p.includes("/migrations/"));
+    // After every create migration of camis's (0001_01_02, 0001_01_03), before any of a project's.
+    expect(names.map((p) => basename(p))).toEqual([
+      "0001_01_04_000000_create_personal_access_tokens_table.php",
+      "0001_01_04_000001_create_permission_tables.php",
+    ]);
+  });
+
+  it("passes over a published migration a database has under the name of an earlier build", async () => {
+    const { io, written } = fakeIo({ files: STOCK_APP });
+    await scaffoldCommand("filament", "app", io);
+    for (const [name, creates] of [
+      ["0001_01_04_000000_create_personal_access_tokens_table", "Schema::create('personal_access"],
+      ["0001_01_04_000001_create_permission_tables", "Schema::create('roles'"],
+    ] as const) {
+      const php = written[`/proj/app/database/migrations/${name}.php`]!;
+      const guard = "app('migration.repository')->getRan()";
+      expect(php.split(guard)).toHaveLength(3);
+      expect(php).toContain(`str_ends_with($ran, '${name.slice(17)}')`);
+      expect(php.indexOf(guard)).toBeLessThan(php.indexOf(creates));
+      expect(php.lastIndexOf(guard)).toBeLessThan(php.indexOf("Schema::drop"));
+    }
+  });
+
+  it("fails where a migration to name was not published, or is of a form it does not know", async () => {
+    const none = fakeIo({ files: STOCK_APP, time: null });
+    expect(await scaffoldCommand("filament", "app", none.io)).toBe(1);
+    expect(none.lines.at(-1)).toBe(
+      "✗ expected one published migration create_personal_access_tokens_table in /proj/app/database/migrations, found 0",
+    );
+    const other = fakeIo({ files: STOCK_APP });
+    const read = other.io.readFile;
+    other.io.readFile = async (p) =>
+      (await read(p)).replace("public function down()", "protected function down()");
+    expect(await scaffoldCommand("filament", "app", other.io)).toBe(1);
+    expect(other.lines.at(-1)).toContain("✗ could not patch");
   });
 
   it("fails when the admin panel has no stock ->login() line", async () => {
@@ -1061,7 +1181,7 @@ describe("scaffoldCommand — pinned and locked versions", () => {
       "composer create-project laravel/laravel:^12 /proj/app --no-interaction",
       "composer install --no-interaction",
       "php artisan filament:install --panels --no-interaction",
-      "php artisan install:api --no-interaction",
+      "php artisan install:api --without-migration-prompt --no-interaction",
       "php artisan vendor:publish --provider=Spatie\\Permission\\PermissionServiceProvider --no-interaction",
       "composer install --no-interaction",
     ]);

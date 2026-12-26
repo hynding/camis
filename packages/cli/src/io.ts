@@ -14,6 +14,10 @@ export interface Io {
   protectedFiles?(dir: string): Promise<string[]>;
   /** Create a directory and its parents; an existing directory is not an error. */
   makeDir(path: string): Promise<void>;
+  /** The names in a directory. */
+  list(dir: string): Promise<string[]>;
+  /** Delete a file. */
+  remove(path: string): Promise<void>;
   /** Run a child process (stdio inherited); resolves with its exit code. */
   exec(cmd: string, args: string[], cwd: string): Promise<number>;
   /** Run a child process and keep its standard output; absent where nothing may be run. */

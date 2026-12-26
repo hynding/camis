@@ -741,6 +741,54 @@ jobs:
           cp ../packages/adapter-filament/scripts/php/AccountDeletionTest.php ../packages/adapter-filament/scripts/php/AccountHooksTest.php tests/Feature/
           php artisan test tests/Feature/AccountDeletionTest.php
           php artisan test tests/Feature/AccountHooksTest.php
+  rescaffold:
+    # An account changes its address by a mailed link (issue #162): the answers the Strapi target gives
+    # too (EMAIL_CHANGE_VECTORS), and writes at the same moment, which each database's locks and
+    # unique index decide, so it runs on all three; then real requests in parallel to a served app.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mysql, pgsql]
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_DATABASE: camis
+          MYSQL_ROOT_PASSWORD: camis
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: camis
+          POSTGRES_PASSWORD: camis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: gd
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Migrate one database with one build of the app after another (${{ matrix.db }})
+        env:
+          DB_CONNECTION: ${{ matrix.db }}
+        run: |
+          case "${{ matrix.db }}" in
+            sqlite) export DB_DATABASE="$RUNNER_TEMP/rescaffold.sqlite"; touch "$DB_DATABASE" ;;
+            mysql)  export DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          packages/cli/scripts/rescaffold.sh "$RUNNER_TEMP/builds"
   email-change:
     # An account changes its address by a mailed link (issue #162): the answers the Strapi target gives
     # too (EMAIL_CHANGE_VECTORS), and writes at the same moment, which each database's locks and

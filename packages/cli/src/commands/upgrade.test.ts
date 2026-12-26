@@ -169,6 +169,8 @@ const fakeIo = (files: Record<string, string>, porcelain = "") => {
     materialize: () => Promise.resolve(),
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
     makeDir: () => Promise.resolve(),
+    list: () => Promise.resolve([]),
+    remove: () => Promise.resolve(),
     exec: (cmd, args) => {
       execs.push([cmd, ...args].join(" "));
       return Promise.resolve(0);
