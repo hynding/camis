@@ -224,10 +224,11 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   #111).** `populate[writer][filters][role][type]=x` told which role a user has, and the like
   whether an entry of any type, one the caller may not read included, held a value: for a role and
   for a custom API token, in every project. Each is now 400 `Invalid key`, as Strapi answers one
-  outside a populate. On a route open to anyone every one through a relation is refused, as Strapi
-  refuses those outside a populate there. **Upgrading:** a client that filters a populate through a
-  relation needs the grant to read its type, and the project's own code that validates a query by
-  `strapi.contentAPI` hands it the request's `auth`.
+  outside a populate. On a content type's route open to anyone every one through a relation is
+  refused, as Strapi refuses those outside a populate there; on a users-permissions action the
+  project opens, only those inside a populate are: Strapi holds nothing of it to a grant.
+  **Upgrading:** a client that filters a populate through a relation needs the grant to read its type, and the
+  project's own code that validates a query by `strapi.contentAPI` hands it the request's `auth`.
 - A generated Strapi project reads `ENCRYPTION_KEY` in `config/admin.ts` (`secrets.encryptionKey`),
   and its `.env` is seeded with one (#115). **Upgrading:** camis leaves a `.env` that is there
   alone, so add the line; without it Strapi warns, as before, and shows an API token only when it is

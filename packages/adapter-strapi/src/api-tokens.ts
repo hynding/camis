@@ -12,7 +12,7 @@ condition and on a type from which a file or a polymorphic relation is reached, 
 what it populates or filters the entries a role reads under a condition; the upload API answers it
 403. Everywhere else it reads and writes as far as its scopes go. The gap report lists each, as
 \`apiCustomToken\`. As Strapi has it, an update of one type can move entries of another through a
-relation that shows on both, on the scope of the type written alone: give a token the update of a
-type only where it may move those too. A full-access or read-only token is held to no condition at
-all: give one only to a client that may read every entry.
+relation that shows on both, for a token that holds the update of the type written and the \`find\` of
+the other: give a token both only where it may move those too. A full-access or read-only token is
+held to no condition at all: give one only to a client that may read every entry.
 `;

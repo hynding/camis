@@ -687,10 +687,11 @@ the new key to its client. It exits non-zero with a message on stderr on any pro
 
 A token stands for no role and no user, so it is held to no condition a role's grant carries: a
 custom one too reads and writes every entry of the types its scopes name, where the Strapi target
-refuses it such a type. An update of one type can also move entries of another, through a relation
-that shows on both. A field a grant assigns from the session user stays empty on what a token
-creates. The gap report lists the types (\`apiCustomToken\`); give a client that should see only
-some entries an account with a role.`;
+refuses it such a type. A full-access token's write of one type can also move entries of another,
+through a relation that shows on both; a custom one is refused that (403) whatever its scopes, and
+writes the relation from the side of the entry that moves. A field a grant assigns from the session
+user stays empty on what a token creates. The gap report lists the types (\`apiCustomToken\`); give a
+client that should see only some entries an account with a role.`;
 
 const productionSection = ({
   strapiApi,

@@ -190,6 +190,10 @@ class InverseWritesTest extends TestCase
         $this->assertSame($before, $this->where());
         $this->assertSame([], $agenda->events()->pluck('events.id')->all());
 
+        // From the side that moves it is an update of that entry alone, which its scopes name.
+        $put($custom, 'events/'.$this->doc('none'), ['property' => $this->properties['barn']->document_id])->assertOk();
+        $this->assertSame($this->properties['barn']->id, (int) $this->events['none']->fresh()->property_id);
+
         $put($full, $this->house('alice'), ['events' => ['connect' => [$this->doc('bob')]]])->assertOk();
         $this->assertSame($this->properties['alice']->id, (int) $this->events['bob']->fresh()->property_id);
     }
