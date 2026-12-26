@@ -1178,6 +1178,10 @@ jobs:
             pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
           esac
           ../packages/adapter-filament/scripts/self-relations-steps.sh "$PWD" schema-sync
+          # And with a prefix, which the database's own names carry and the migrations' do not.
+          sed -i "s/'prefix' => '',/'prefix' => env('DB_PREFIX', ''),/" config/database.php
+          php artisan db:wipe --force
+          DB_PREFIX=kin_ ../packages/adapter-filament/scripts/self-relations-steps.sh "$PWD" schema-sync
   on-delete:
     # A relation's onDelete (issue #100): each database applies the foreign key's rule, and a refused
     # delete must roll back the cascade before it whole, so it runs on all three.

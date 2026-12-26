@@ -29,7 +29,7 @@ const gaps = (types: Record<string, Field[]>, host = false) => {
     },
     host
       ? {
-          types: new Set(["User"]),
+          types: new Map([["User", new Set(["id", "document_id"])]]),
           addColumn: (column, holder, names) => `<${column} on ${holder} to ${names}>`,
         }
       : undefined,
@@ -90,6 +90,24 @@ describe("relationKeyGaps", () => {
         severity: "downgrade",
         message: expect.stringMatching(/"note_id".*many-to-many.*<note_id on User to Note>/),
       },
+    ]);
+  });
+
+  // The project cannot add it, and the relation would write over what the app keeps there.
+  it("refuses a key that is a column such a table has already", () => {
+    const refused = [
+      {
+        feature: "relationKey",
+        location: { contentType: "Document", field: "owners" },
+        severity: "error",
+        message: expect.stringMatching(/"document_id" of "User".*already.*inverse.*many-to-many/),
+      },
+    ];
+    const owners = (inverse?: string) => [relation("owners", "oneToMany", "User", inverse)];
+    expect(gaps({ Document: owners(), User: [] }, true)).toEqual(refused);
+    expect(gaps({ Document: owners("document"), User: [] }, true)).toEqual(refused);
+    expect(gaps({ Document: owners("paper"), User: [] }, true)).toMatchObject([
+      { severity: "downgrade" },
     ]);
   });
 

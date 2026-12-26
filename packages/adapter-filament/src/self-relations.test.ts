@@ -1,5 +1,6 @@
 import type { Component, ContentType, Field, IrDocument } from "@camis/ir-schema";
 import { describe, expect, it } from "vitest";
+import { userColumnsOf } from "./builtin-user";
 import { filamentAdapter } from "./generate";
 import { resolveRelations } from "./relations";
 import { selfRelationsBundle } from "./strapi-api/__fixtures__/self-relations";
@@ -264,6 +265,40 @@ describe("a one-to-many whose key has no place (#110)", () => {
       ).toEqual([{ contentType: "Document", field: "a" }]);
     });
   }
+
+  // Strapi's users have a documentId, stock Laravel's none: there the project can add the column.
+  it("refuses one keyed on a column the style's users have, and only that", () => {
+    const severities = (apiStyle: "laravel" | "strapi", name: string, inverse?: string) =>
+      keyGaps(document(user, type(name, [list("owners", "User", inverse)])), apiStyle).map(
+        (g) => g.severity,
+      );
+    expect(severities("strapi", "Document")).toEqual(["error"]);
+    expect(severities("strapi", "Note", "document")).toEqual(["error"]);
+    expect(severities("strapi", "Document", "paper")).toEqual(["downgrade"]);
+    expect(severities("laravel", "Document")).toEqual(["downgrade"]);
+    expect(severities("laravel", "Note", "document")).toEqual(["downgrade"]);
+  });
+
+  it("knows every column the generated migrations give the users", () => {
+    for (const apiStyle of ["laravel", "strapi"] as const) {
+      const { files } = filamentAdapter.generate(selfRelationsBundle, {
+        projectName: "kin",
+        apiStyle,
+      });
+      const added = files
+        .filter((f) => f.path.startsWith("database/migrations/"))
+        .flatMap((f) => f.content.split("Schema::table('users'").slice(1))
+        .flatMap((body) => [
+          ...body
+            .split("public function down")[0]!
+            .matchAll(/\$table->(?!drop|index|unique)\w+\('(\w+)'/g),
+        ])
+        .map((m) => m[1]!);
+      if (apiStyle === "strapi") expect(added).toContain("document_id");
+      for (const column of added) expect(userColumnsOf(apiStyle)).toContain(column);
+    }
+    expect(userColumnsOf("laravel")).toContain("remember_token");
+  });
 
   it("leaves Strapi's own storage alone, which keeps each in a link table", () => {
     const doc = document(user, type("Note", [list("owners", "User")]));
