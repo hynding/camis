@@ -207,6 +207,63 @@ const listsOwnSessions = async (refreshes: boolean): Promise<void> => {
   const fourth = await again();
   await call("POST", "/api/auth/logout", { scope: "all" }, fourth.jwt);
   check("a logout of all ends each", !(await accepted(third.jwt)) && !(await accepted(fourth.jwt)));
+  await endsSignIns(again);
+};
+
+/** A session ended or signed out of ends its sign-in: the tokens before and after each refresh. */
+const endsSignIns = async (again: () => Promise<Required<Session>>): Promise<void> => {
+  const refresh = (refreshToken: string) => call("POST", "/api/auth/refresh", { refreshToken });
+  const revoke = (jwt: string, by: string) => {
+    const { sessionId } = JSON.parse(
+      Buffer.from(jwt.split(".")[1]!, "base64url").toString("utf8"),
+    ) as { sessionId: string };
+    return call("DELETE", `/api/auth/sessions/${sessionId}`, undefined, by);
+  };
+  const owner = await again();
+  const ways: [string, (before: string, after: string) => Promise<Answer>][] = [
+    ["a session listed before a refresh, ended", (before) => revoke(before, owner.jwt)],
+    ["a refreshed session, ended", (_, later) => revoke(later, owner.jwt)],
+    ["a logout with a refreshed token", (_, later) => call("POST", "/api/auth/logout", {}, later)],
+    [
+      "a logout with the token before a refresh",
+      (before) => call("POST", "/api/auth/logout", {}, before),
+    ],
+  ];
+  for (const [what, end] of ways) {
+    const before = await again();
+    const later = session(await refresh(before.refreshToken)) as Required<Session>;
+    const live = (await accepted(before.jwt)) && (await accepted(later.jwt));
+    const { status } = await end(before.jwt, later.jwt);
+    const left = [await accepted(before.jwt), await accepted(later.jwt)];
+    const renewed = (await refresh(later.refreshToken)).status;
+    const ended = live && status === 200 && !left.includes(true) && renewed === 401;
+    check(`${what}, ends the whole sign-in`, ended, { live, status, left, renewed });
+  }
+
+  const outcomes = { refreshed: 0, refused: 0, outlived: 0, failed: 0 };
+  for (let round = 0; round < 60; round += 1) {
+    const { jwt, refreshToken } = await again();
+    const [refreshed, ended] = await Promise.all([
+      new Promise((done) => setTimeout(done, round % 6)).then(() => refresh(refreshToken)),
+      revoke(jwt, owner.jwt),
+    ]);
+    if (ended.status !== 200 || refreshed.status >= 500) outcomes.failed += 1;
+    if (refreshed.status !== 200) {
+      outcomes.refused += 1;
+      continue;
+    }
+    outcomes.refreshed += 1;
+    if (await accepted(session(refreshed).jwt!)) outcomes.outlived += 1;
+  }
+  console.log(`     refreshes racing the end of their session: ${JSON.stringify(outcomes)}`);
+  check(
+    "no refresh outlives the session it races the end of",
+    outcomes.outlived === 0 && outcomes.failed === 0,
+    outcomes,
+  );
+  check("the sign-in that ended them lives", await accepted(owner.jwt));
+  const odd = await call("DELETE", "/api/auth/sessions/%00", undefined, owner.jwt);
+  check("an id no session can have is not found", odd.status === 404, odd);
 };
 
 /** Sign-ins with the old password, and refreshes, sent all around the change. */

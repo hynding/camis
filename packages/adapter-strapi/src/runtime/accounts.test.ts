@@ -67,6 +67,7 @@ const models = [
       userId: { type: "string" },
       sessionId: { type: "string" },
       childId: { type: "string" },
+      deviceId: { type: "string" },
       origin: { type: "string" },
       status: { type: "string" },
     },
@@ -132,11 +133,10 @@ const holdAt = (name: string) => {
 // Core's session manager: its methods on the prototype of what sessionManager(origin) returns.
 class OriginSessionManager {
   constructor(readonly origin: string) {}
-  async generateRefreshToken(userId: string) {
+  async generateRefreshToken(userId: string, deviceId?: string) {
     const sessionId = randomBytes(8).toString("hex");
-    await db.query(SESSION).create({
-      data: { userId, sessionId, origin: this.origin, childId: null, status: "active" },
-    });
+    const data = { userId, sessionId, deviceId, origin: this.origin, childId: null };
+    await db.query(SESSION).create({ data: { ...data, status: "active" } });
     await pause("session created");
     return { token: encode({ userId, sessionId, type: "refresh" }), sessionId };
   }
@@ -152,9 +152,9 @@ class OriginSessionManager {
     if (!current || current.status !== "active") return { error: "invalid_refresh_token" };
     await pause("parent read");
     const childId = randomBytes(8).toString("hex");
-    await db.query(SESSION).create({
-      data: { userId, sessionId: childId, origin: this.origin, childId: null, status: "active" },
-    });
+    const { deviceId } = current;
+    const data = { userId, sessionId: childId, deviceId, origin: this.origin, childId: null };
+    await db.query(SESSION).create({ data: { ...data, status: "active" } });
     await db.query(SESSION).update({ where: { sessionId }, data: { status: "rotated", childId } });
     return { token: encode({ userId, sessionId: childId, type: "refresh" }) };
   }
@@ -164,8 +164,15 @@ class OriginSessionManager {
       ? { isValid: true, payload }
       : { isValid: false, payload: null };
   }
-  async invalidateRefreshToken(userId: string) {
-    await db.query(SESSION).deleteMany({ where: { userId, origin: this.origin } });
+  async invalidateRefreshToken(userId: string, deviceId?: string) {
+    const device = deviceId === undefined ? {} : { deviceId };
+    await db.query(SESSION).deleteMany({ where: { userId, origin: this.origin, ...device } });
+  }
+  async revokeSessionById(userId: string, sessionId: string) {
+    const session = await db.query(SESSION).findOne({ where: { sessionId } });
+    if (session?.userId !== userId || session?.origin !== this.origin) return false;
+    await db.query(SESSION).deleteMany({ where: { sessionId } });
+    return true;
   }
   async isSessionActive(sessionId: string) {
     const session = await db.query(SESSION).findOne({ where: { sessionId } });
@@ -848,6 +855,84 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
         );
       },
     );
+
+    const sessions = () => strapi.sessionManager("users-permissions");
+    /** The session a token is of. */
+    const of = (token: string) => decode(token).sessionId as string;
+    /** A sign-in refreshed twice: the tokens it was given, oldest first. */
+    const refreshed = async (user: { email: string }): Promise<Required<Session>[]> => {
+      const tokens = [(await signIn(user)) as Required<Session>];
+      while (tokens.length < 3) {
+        const { token } = await sessions().rotateRefreshToken(tokens.at(-1)!.refreshToken);
+        const access = await sessions().generateAccessToken(token!);
+        tokens.push({ jwt: access.token!, refreshToken: token! });
+      }
+      return tokens;
+    };
+
+    // A session revoked is the listed one, or, from before the last refresh, one it has left
+    // behind; a logout revokes the one of the access token it is sent with.
+    it.each([
+      ["its first", 0],
+      ["a middle", 1],
+      ["its current", 2],
+    ])("ends the whole sign-in by the session of %s token, and no other", async (_, at) => {
+      const user = await newUser();
+      const other = await refreshed(user);
+      const tokens = await refreshed(user);
+      const { id } = user;
+      expect(await sessions().revokeSessionById(String(id), of(tokens[at]!.jwt))).toBe(true);
+      for (const { jwt, refreshToken } of tokens) {
+        expect(await accepted(jwt)).toBe(false);
+        expect(await sessions().rotateRefreshToken(refreshToken)).toMatchObject({
+          error: "invalid_refresh_token",
+        });
+      }
+      for (const { jwt } of other) expect(await accepted(jwt)).toBe(true);
+      expect(await sessions().rotateRefreshToken(other.at(-1)!.refreshToken)).toHaveProperty(
+        "token",
+      );
+    });
+
+    it("ends no session of another account, of another origin or of no such id", async () => {
+      const user = await newUser();
+      const other = await newUser("grace");
+      const { jwt } = await signIn(user);
+      const admin = await strapi.sessionManager("admin").generateRefreshToken(String(user.id));
+      const id = String(user.id);
+      expect(await sessions().revokeSessionById(String(other.id), of(jwt))).toBe(false);
+      expect(await sessions().revokeSessionById(id, admin.sessionId)).toBe(false);
+      expect(await sessions().revokeSessionById("99999", of(jwt))).toBe(false);
+      // PostgreSQL refuses a query that holds one.
+      expect(await sessions().revokeSessionById(id, "\0")).toBe(false);
+      expect(await db.query(SESSION).count({})).toBe(2);
+      expect(await strapi.sessionManager("admin").revokeSessionById(id, admin.sessionId)).toBe(
+        true,
+      );
+    });
+
+    it.each([
+      [
+        "its session is ended",
+        (id: string, token: string) => sessions().revokeSessionById(id, of(token)),
+      ],
+      ["its device signs out", (id: string) => sessions().invalidateRefreshToken(id, "phone")],
+      ["the account signs out everywhere", (id: string) => sessions().invalidateRefreshToken(id)],
+    ])("leaves no child of a refresh under way as %s", async (_, finish) => {
+      const user = await newUser();
+      const id = String(user.id);
+      const { token } = await sessions().generateRefreshToken(id, "phone");
+      const hold = holdAt("parent read");
+      const refresh = settled(sessions().rotateRefreshToken(token));
+      await hold.reached;
+      const ending = settled(finish(id, token));
+      const waited = await after(ending);
+      hold.release();
+      await refresh;
+      expect(await ending).not.toHaveProperty("failed");
+      expect(await db.query(SESSION).count({})).toBe(0);
+      expect(waited).toBe("waiting");
+    });
 
     // A deployment's transactions may read from a snapshot taken before the sign-in's session is
     // there (PostgreSQL at repeatable read): the document service's do, whatever camis's own do.
