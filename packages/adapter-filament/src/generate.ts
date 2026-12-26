@@ -68,6 +68,8 @@ import { patternGaps } from "./patterns";
 import { emitPermissions } from "./permissions/emit";
 import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
 import { laravelApiConditionGaps } from "./laravel-api-conditions";
+import { sharedTableNotices } from "./many-to-many";
+import { relationKeyGaps } from "./relation-keys";
 import { guardedModel, guardsDependentsFiles, onDeleteGaps, onDeleteNotices } from "./on-delete";
 import {
   emitForeignKeysMigration,
@@ -75,6 +77,7 @@ import {
   emitPivotMigration,
   foreignKeysMigrationFilename,
   migrationFilename,
+  ownPivotMigrationFilename,
   pivotMigrationFilename,
 } from "./migration";
 import { migrationOrder } from "./migration-order";
@@ -204,6 +207,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...(apiStyle === "strapi" && storage !== "strapi"
         ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
         : []),
+      ...relationKeyGaps(doc, storage),
       ...onDeleteGaps(doc, storage, (type) => versioned.has(type) || localized.has(type)),
       ...jsonMaxBytesGaps(
         doc,
@@ -626,7 +630,13 @@ export const filamentAdapter: GenerateAdapter = {
     // Pivot and child tables are Strapi's `_lnk` and component tables on the Strapi layout, so
     // there is nothing here to migrate.
     if (storage !== "strapi") {
-      [...rel.pivots]
+      const plainPivots = rel.pivots.filter((p) => p.own !== true);
+      files.push(
+        ...rel.pivots
+          .filter((p) => p.own === true)
+          .map((p) => ({ path: ownPivotMigrationFilename(p), content: emitPivotMigration(p) })),
+      );
+      plainPivots
         .sort((a, b) => a.table.localeCompare(b.table))
         .forEach((p, j) => {
           files.push({
@@ -639,13 +649,13 @@ export const filamentAdapter: GenerateAdapter = {
         .sort((a, b) => a.child.table.localeCompare(b.child.table))
         .forEach(({ child }, k) => {
           files.push({
-            path: childMigrationFilename(child, emitted.length + rel.pivots.length + 1 + k),
+            path: childMigrationFilename(child, emitted.length + plainPivots.length + 1 + k),
             content: emitChildMigration(child, apiStyle === "strapi"),
           });
         });
 
       // After the child tables, which a link from an item's component names.
-      const afterChildren = emitted.length + rel.pivots.length + children.length;
+      const afterChildren = emitted.length + plainPivots.length + children.length;
       [...componentPivots]
         .sort((a, b) => a.table.localeCompare(b.table))
         .forEach((p, k) => {
@@ -726,7 +736,10 @@ export const filamentAdapter: GenerateAdapter = {
         apiTokens: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
       }),
     ];
-    const notices = onDeleteNotices(doc, storage);
+    const notices = [
+      ...onDeleteNotices(doc, storage),
+      ...sharedTableNotices(doc, storage, apiStyle === "strapi"),
+    ];
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),

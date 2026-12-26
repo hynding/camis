@@ -6,6 +6,7 @@ import {
   type IrDocument,
   type RelationKind,
 } from "@camis/ir-schema";
+import { manyToManyTable, manyToManyTables } from "./many-to-many";
 import { filamentNames, snake, snakeColumn } from "./names";
 
 /** The field types Strapi's Content Manager lets a relation's entries be titled by. */
@@ -64,6 +65,10 @@ export interface PivotTable {
   rightTable: string;
   leftFk: string;
   rightFk: string;
+  /** A table named for its relation, apart from the types' plain one. */
+  own?: true;
+  /** The columns of the link order, where the table's own migration makes them. */
+  orders?: string[];
 }
 /** A foreign key column a relation puts on a content type's table. */
 export interface ForeignKeyColumn {
@@ -277,7 +282,7 @@ export const resolveRelations = (
     inverseHolders: new Set(),
   };
   const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
-  const seenPivot = new Set<string>();
+  const linkTables = manyToManyTables(doc);
   const names = (n: string): ReturnType<typeof filamentNames> =>
     filamentNames(byName.get(n) as ContentType);
   const label = (n: string): string => defaultMainColumn(byName.get(n));
@@ -408,14 +413,10 @@ export const resolveRelations = (
         }
       } else {
         // manyToMany
-        const a = snake(owner);
-        const b = snake(target);
-        const [left, right] = a < b ? [a, b] : [b, a];
-        const pivot = `${left}_${right}`;
-        const ownerFk = `${a}_id`;
-        const targetFk = `${b}_id`;
-        // A relation to its own type keeps no order (Strapi's link table names both sides alike).
-        const chain = linkOrder && a !== b ? LINK_PIVOT : "";
+        const link = manyToManyTable(linkTables, owner, f);
+        const { table: pivot, ownerKey: ownerFk, targetKey: targetFk } = link;
+        const own = link.apartFrom !== undefined;
+        const chain = linkOrder ? LINK_PIVOT : "";
         push(
           out.methods,
           owner,
@@ -472,17 +473,21 @@ export const resolveRelations = (
             scoped: adminScoped.has(owner),
           });
         }
-        if (!seenPivot.has(pivot)) {
-          seenPivot.add(pivot);
-          const leftIsOwner = a < b;
-          out.pivots.push({
-            table: pivot,
-            leftTable: names(leftIsOwner ? owner : target).table,
-            rightTable: names(leftIsOwner ? target : owner).table,
-            leftFk: `${left}_id`,
-            rightFk: `${right}_id`,
-          });
-        }
+        const sides = [
+          { table: ownerN.table, key: ownerFk },
+          { table: targetN.table, key: targetFk },
+        ] as const;
+        // The plain table's sides are in the order of its name.
+        const [left, right] = own || snake(owner) < snake(target) ? sides : [sides[1], sides[0]];
+        out.pivots.push({
+          table: pivot,
+          leftTable: left.table,
+          rightTable: right.table,
+          leftFk: left.key,
+          rightFk: right.key,
+          ...(own ? { own: true as const } : {}),
+          ...(own && linkOrder ? { orders: [link.targetOrder, link.ownerOrder] } : {}),
+        });
       }
     }
   }

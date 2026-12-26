@@ -25,6 +25,7 @@ import { onDeleteBundle } from "../src/strapi-api/__fixtures__/on-delete";
 import { mediaTypesBundle } from "../src/strapi-api/__fixtures__/media-types";
 import { relationConditionsBundle } from "../src/strapi-api/__fixtures__/relation-conditions";
 import { inverseWritesBundle } from "../src/strapi-api/__fixtures__/inverse-writes";
+import { selfRelationsBundle } from "../src/strapi-api/__fixtures__/self-relations";
 import { morphRelationsBundle } from "../src/strapi-api/__fixtures__/morph-relations";
 import { storageBundle } from "../src/strapi-api/storage/__fixtures__/storage";
 import { decimalsBundle } from "../src/__fixtures__/decimals";
@@ -36,7 +37,8 @@ const flag = (name: string): string | undefined => {
 };
 const style = flag("--style");
 const storage = flag("--storage");
-// A fixture of its own for the Strapi API style, in place of the strapi-api one.
+// A fixture of its own for the Strapi API style, in place of the strapi-api one; `anyStyle` says the
+// Laravel API style takes it too, in place of the boot one.
 const BUNDLES = {
   "author-role": { bundle: authorRoleBundle, projectName: "press" },
   "unique-components": { bundle: uniqueComponentsBundle, projectName: "fest" },
@@ -52,6 +54,13 @@ const BUNDLES = {
   "json-objects": { bundle: jsonObjectsBundle, projectName: "boards" },
   "relation-conditions": { bundle: relationConditionsBundle, projectName: "estates" },
   "inverse-writes": { bundle: inverseWritesBundle, projectName: "estates" },
+  // SelfRelationsApiTest links entries over GraphQL as well as REST.
+  "self-relations": {
+    bundle: selfRelationsBundle,
+    projectName: "kin",
+    graphql: true,
+    anyStyle: true,
+  },
   "on-delete": { bundle: onDeleteBundle, projectName: "estates" },
   "media-types": { bundle: mediaTypesBundle, projectName: "claims" },
   // EmailChangeTest asks, resends and confirms over GraphQL as well as REST.
@@ -62,10 +71,11 @@ const own = bundle === undefined ? undefined : BUNDLES[bundle as keyof typeof BU
 if (
   !dest ||
   (storage !== undefined && style !== "strapi") ||
-  (bundle !== undefined && (own === undefined || style !== "strapi" || storage !== undefined))
+  (bundle !== undefined &&
+    (own === undefined || (style !== "strapi" && !("anyStyle" in own)) || storage !== undefined))
 ) {
   console.error(
-    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|trimmed-texts|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|on-delete|media-types|email-change]]",
+    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|trimmed-texts|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|self-relations|on-delete|media-types|email-change] | --bundle self-relations]",
   );
   process.exit(1);
 }
@@ -79,8 +89,8 @@ const result =
     : own !== undefined
       ? filamentAdapter.generate(own.bundle, {
           projectName: own.projectName,
-          apiStyle: "strapi",
-          graphql: "graphql" in own,
+          apiStyle: style === "strapi" ? "strapi" : "laravel",
+          graphql: "graphql" in own && style === "strapi",
         })
       : style === "strapi"
         ? filamentAdapter.generate(strapiApiBundle, {

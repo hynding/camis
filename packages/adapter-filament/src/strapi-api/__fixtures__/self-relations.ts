@@ -8,7 +8,11 @@ const ownsMemo: Expression = {
   right: { kind: "var", name: "user.id" },
 };
 
-const manyToMany = (name: string, target: string, inverse?: string): Field => ({
+const manyToMany = (
+  name: string,
+  target: string,
+  inverse?: string,
+): Extract<Field, { type: "relation" }> => ({
   type: "relation",
   name,
   relationKind: "manyToMany",

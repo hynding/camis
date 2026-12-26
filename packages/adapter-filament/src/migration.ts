@@ -12,6 +12,13 @@ export const migrationFilename = (ct: ContentType, ordinal: number): string => {
 export const foreignKeysMigrationFilename = (ct: ContentType, ordinal: number): string =>
   `database/migrations/0001_01_02_${String(ordinal).padStart(6, "0")}_add_${filamentNames(ct).table}_foreign_keys.php`;
 
+/**
+ * The migration of a many-to-many table named for its relation. It takes no number among the
+ * others: a project that had the relation before runs this one, and no other finds its name changed.
+ */
+export const ownPivotMigrationFilename = (pivot: PivotTable): string =>
+  `database/migrations/0001_01_03_000002_create_${pivot.table}_table.php`;
+
 export const pivotMigrationFilename = (pivot: PivotTable, ordinal: number): string =>
   `database/migrations/0001_01_02_${String(ordinal).padStart(6, "0")}_create_${pivot.table}_table.php`;
 
@@ -111,7 +118,7 @@ return new class extends Migration
     {
         Schema::create('${pivot.table}', function (Blueprint $table): void {
             $table->foreignId('${pivot.leftFk}')${constrainedTo(pivot.table, pivot.leftFk, pivot.leftTable)}->cascadeOnDelete();
-            $table->foreignId('${pivot.rightFk}')${constrainedTo(pivot.table, pivot.rightFk, pivot.rightTable)}->cascadeOnDelete();
+            $table->foreignId('${pivot.rightFk}')${constrainedTo(pivot.table, pivot.rightFk, pivot.rightTable)}->cascadeOnDelete();${(pivot.orders ?? []).map((order) => `\n            $table->double('${order}')->nullable();`).join("")}
         });
     }
 

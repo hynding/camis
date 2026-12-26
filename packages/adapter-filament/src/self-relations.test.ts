@@ -139,6 +139,38 @@ describe("several many-to-many relations between the same two types", () => {
     });
   }
 
+  it("keeps two pairs of types apart whose names join alike", () => {
+    const { files, notices } = generate(
+      document(
+        type("Post", [relation("vaults", "TagVault")]),
+        type("PostTag", [relation("vaults", "Vault")]),
+        type("TagVault", []),
+        type("Vault", []),
+      ),
+      "laravel",
+    );
+    expect(content(files, "app/Models/Post.php")).toContain("'post_tag_vault', 'post_id'");
+    expect(content(files, "app/Models/PostTag.php")).toContain(
+      "'post_tag_vault_vaults_lnk', 'post_tag_id', 'vault_id'",
+    );
+    expect(notices).toBeUndefined();
+  });
+
+  it("orders the plain table's keys as its name does", () => {
+    const { pivots } = resolveRelations(
+      document(type("Post", [relation("notes", "PostArea")]), type("PostArea", [])),
+    );
+    expect(pivots).toEqual([
+      {
+        table: "post_post_area",
+        leftTable: "posts",
+        rightTable: "post_areas",
+        leftFk: "post_id",
+        rightFk: "post_area_id",
+      },
+    ]);
+  });
+
   it("creates the pivot of a single relation as before", () => {
     const { files } = generate(one, "strapi");
     expect(content(files, "_create_post_tag_table.php")).not.toContain("_ord");
