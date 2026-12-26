@@ -940,6 +940,41 @@ describe("a relation write needs update on every entry it changes", () => {
   });
 });
 
+// The member's grant assigns the owner. The reviewer updates its own notes and the manager every
+// note, neither assigning anything: were the owner theirs to write, a note could be taken from
+// its member, and deleting the taker's account would then delete it (issue #136).
+describe("the owner another role's grant assigns", () => {
+  const ownerOf = (documentId: string) => byDocument(NOTE, documentId)!.owner;
+  const update = async (state: unknown, id: string, data: object) => {
+    const ctx = context(state, { params: { id }, request: { body: { data } } });
+    await notes().update(ctx);
+    return ctx.status;
+  };
+  it("is dropped from an update by a role that assigns nothing, the rest written", async () => {
+    for (const value of [10, null, { connect: [{ documentId: "user-10" }] }, { set: [] }]) {
+      expect(await update(asUser(11, "reviewer"), "theirs", { title: "r", owner: value })).toBe(
+        undefined,
+      );
+      expect(ownerOf("theirs"), JSON.stringify(value)).toEqual(owner(11));
+      expect(byDocument(NOTE, "theirs")!.title).toBe("r");
+    }
+  });
+  it("is dropped from an admin role's create and update", async () => {
+    await update(asUser(12, "manager"), "theirs", { title: "m", owner: 12 });
+    expect(ownerOf("theirs")).toEqual(owner(11));
+    const ctx = context(asUser(12, "manager"), {
+      request: { body: { data: { title: "new", owner: 11 } } },
+    });
+    await notes().create(ctx);
+    expect(seenInput).toEqual([{ title: "new" }]);
+  });
+  it("is still the assigning role's own on create", async () => {
+    const ctx = context(member(), { request: { body: { data: { title: "n", owner: 11 } } } });
+    await notes().create(ctx);
+    expect(createdWith).toEqual({ title: "n", owner: { set: [{ documentId: "user-10" }] } });
+  });
+});
+
 describe("a file's related entries", () => {
   it("are refused with 400 under a note's attachment", async () => {
     const ctx = context(member(), {

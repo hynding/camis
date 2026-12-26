@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assignedValues,
   callerOf,
   createVerdict,
   currentLinksQuery,
@@ -420,8 +421,30 @@ describe("createVerdict and assigned fields", () => {
       expect(caller.kind, role).toBe("role");
       expect(createVerdict(note, caller, { title: "x" }), role).toBe("forbidden");
       expect(listFilter(note, caller), role).toEqual(NO_ROWS);
-      expect(withoutAssigned(caller, { owner: 1, title: "x" }), role).toEqual({ title: "x" });
+      expect(withoutAssigned(note, { owner: 1, title: "x" }), role).toEqual({ title: "x" });
     }
+  });
+});
+
+// A grant's assign says the field names who made the row: whoever writes, it is not the client's
+// to set, a role that itself assigns nothing included (issue #136).
+describe("a field any grant on the type assigns", () => {
+  const note = tables.rules[NOTE]!;
+  it("is dropped from every caller's input", () => {
+    expect(withoutAssigned(note, { owner: 1, title: "x" })).toEqual({ title: "x" });
+    expect(withoutAssigned(note, { owner: { connect: [1] } })).toEqual({});
+  });
+  it("is filled from the session only where the caller's own role assigns it", () => {
+    expect(assignedValues(callerOf(note, session("member"), "create"))).toEqual({
+      owner: { set: [{ documentId: "u7" }] },
+    });
+    expect(assignedValues(callerOf(note, session("reviewer"), "create"))).toEqual({});
+  });
+  it("leaves a type no grant assigns on as it is", () => {
+    expect(withoutAssigned(tables.rules[TAG]!, { owner: 1, label: "x" })).toEqual({
+      owner: 1,
+      label: "x",
+    });
   });
 });
 

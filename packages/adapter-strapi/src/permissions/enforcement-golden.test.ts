@@ -91,7 +91,7 @@ describe("content API enforcement golden", () => {
       "../__golden__/ownership/index.ts.txt",
     );
   });
-  it("reports the admin-panel copies' conditions and the user.find of roles that write the owner, and nothing open", () => {
+  it("reports the admin-panel copies' conditions, no user.find for the owner the member's grant assigns, and nothing open", () => {
     expect(
       result.gaps.gaps.map(
         (g) => `${g.severity} ${g.feature} ${g.location.contentType}.${g.location.rule}`,
@@ -105,8 +105,6 @@ describe("content API enforcement golden", () => {
       "downgrade conditionContext Category.reviewer",
       "downgrade unreadableRelationWrite Note.member",
       "downgrade unreadableRelationWrite Note.contributor",
-      "downgrade userRelationWrite Note.reviewer",
-      "downgrade userRelationWrite Note.manager",
       "downgrade unreadableRelationWrite Note.manager",
       "downgrade apiInverseRelationWrite Note.member",
       "downgrade apiInverseRelationWrite Note.contributor",

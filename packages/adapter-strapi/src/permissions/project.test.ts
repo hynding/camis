@@ -392,6 +392,38 @@ describe("projectApiRoles", () => {
     expect(out.roles[0]!.actions).toContain("plugin::users-permissions.user.find");
     expect(out.gaps.map((g) => g.feature)).toContain("userRelationWrite");
   });
+  // A field any grant assigns names who made the row: no role's API writes take it from the
+  // client, so the role that assigns nothing never writes it either (issue #136).
+  it("does not grant user.find to a role that assigns nothing where another role's grant assigns the relation", () => {
+    const owned: IrDocument = {
+      version: 1,
+      contentTypes: [
+        {
+          name: "Note",
+          kind: "collection",
+          fields: [{ type: "relation", name: "owner", relationKind: "manyToOne", target: "User" }],
+        },
+        {
+          name: "User",
+          kind: "collection",
+          builtin: "user",
+          fields: [{ type: "string", name: "username" }],
+        },
+      ],
+      components: [],
+    };
+    const out = projectApiRoles(owned, [
+      {
+        name: "author",
+        grants: [{ contentType: "Note", actions: ["create"], assign: { owner: "user.id" } }],
+      },
+      { name: "editor", grants: [{ contentType: "Note", actions: ["create", "update"] }] },
+      { name: "boss", admin: true, grants: [{ contentType: "Note", actions: ["update"] }] },
+    ]);
+    for (const role of out.roles)
+      expect(role.actions, role.type).not.toContain("plugin::users-permissions.user.find");
+    expect(out.gaps.map((g) => g.feature)).not.toContain("userRelationWrite");
+  });
   // Which plugin actions the bootstrap may revoke is now what it granted itself, kept in Strapi's
   // store (bootstrap-revoke.test.ts), not a list camis declares for every database.
   it("declares no managed plugin actions", () => {
