@@ -20,6 +20,7 @@ import { normalize } from "@camis/ir-core";
 import type { CapabilityGap, Component, ContentType, IrDocument } from "@camis/ir-schema";
 import { aiFieldContentTypes, aiLifecycleFile, aiProviderFile, hasAiField } from "./ai";
 import { apiFactoryFiles } from "./api-files";
+import { API_TOKENS_DEPLOY } from "./api-tokens";
 import { i18nExtensionFile, usersPermissionsExtensionFile } from "./extensions";
 import {
   accountHookFiles,
@@ -264,6 +265,7 @@ export const strapiAdapter: GenerateAdapter = {
         accountHooksDeploy(doc),
         FAILED_QUERIES_DEPLOY,
         POPULATE_FILTERS_DEPLOY,
+        API_TOKENS_DEPLOY,
         endpointGuardsDeploy(doc),
         ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
         onDeleteDeploy(doc),
