@@ -9,6 +9,7 @@ overwrite package.json
 overwrite src/accounts/addresses.ts
 overwrite src/accounts/limits.ts
 overwrite src/accounts/sessions.ts
+overwrite src/accounts/webhooks.ts
 overwrite src/api/article/content-types/article/schema.json
 overwrite src/api/article/controllers/article.ts
 overwrite src/api/article/routes/article.ts

@@ -33,11 +33,8 @@ await endSessions(strapi, user.id);
   (`getSessions`, `revokeSession`) in a new database only, so in one an earlier Strapi made an
   administrator does. `POST /api/auth/logout` ends the session it is sent with, or every one with
   the body `{"scope": "all"}`. Either way the whole sign-in ends: every token it was given, before
-  and after each refresh, and that of a refresh sent at the same moment. The account's other sign-ins
-  go on. A refresh token is good once: sent again after it gave another, it is refused.
-- Strapi writes an account through its document service, so a webhook on `entry.create` or
-  `entry.update` is sent registrations and changes of accounts too, with their address and username
-  (no password, hash or code).
+  and after each refresh, and that of a refresh sent at the same moment. The account's other
+  sign-ins go on. A refresh token is good once: sent again after it gave another, it is refused.
 - A hook on the built-in User awaits its database work: what it leaves for later still runs in the
   change's transaction, which is over by then, and fails.
 - Code issuing a token itself (`strapi.plugin("users-permissions").service("jwt").issue({ id })`)
@@ -94,6 +91,29 @@ set, and a refusal answers 429 with `Retry-After`:
 and a restart begins them afresh. It keeps a digest of each name, of at most 100,000 names a limit;
 past that those asked least go first, so pushing one account's count out takes about 100,000
 requests for every turn it had taken.
+
+## Accounts and webhooks
+
+What an account's owner or a guest does to it (a registration, a forgotten, reset or changed
+password, `PUT /api/users/:id`) is sent to no webhook that listens to `entry.create` or
+`entry.update` of every type, as Strapi before 5.67 sent none. A webhook is sent these writes when
+it names the type: choose the events for User alone in the admin's webhook settings, which keep them
+as `contentTypeEvents`:
+
+```json
+{ "events": [], "contentTypeEvents": { "plugin::users-permissions.user": ["entry.create"] } }
+```
+
+Give accounts a webhook of their own: Strapi drops an event from `contentTypeEvents` where the same
+webhook listens to it for every type. It is sent the account's address and username, never its
+password, hash or codes, and of each related entry (its role, the rows it owns) the `id` and
+`documentId` alone.
+
+An administrator's edit in the Content Manager, and the project's own
+`strapi.documents("plugin::users-permissions.user")`, are sent to every webhook on the event, with
+the account's related entries whole, as before. So is a write by the user service inside a
+transaction of the project's own. `src/accounts/webhooks.ts` does this; the audit log records every
+write whatever the webhooks are.
 
 ## Failed queries in the log
 
