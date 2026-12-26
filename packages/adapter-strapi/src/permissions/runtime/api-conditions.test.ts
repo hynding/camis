@@ -18,6 +18,7 @@ import {
   relationRefs,
   scopeQuery,
   customToken,
+  CUSTOM_TOKEN_REFUSAL,
   withoutAssigned,
   type Tables,
   listFilter,
@@ -1045,6 +1046,12 @@ describe("writeShape: a restricted caller's write names only the type's writable
 // entries passes, at any depth of any type, the built-in user's included: camis does not support it
 // on a route it serves, and refuses it.
 describe("an API token", () => {
+  // Said where one action of a type is closed, and where every one is.
+  it("is told in its refusal of what it asked, not of the whole route", () => {
+    expect(CUSTOM_TOKEN_REFUSAL).toBe(
+      "A custom API token may not do this here, whatever its scopes: use an account whose role may, or a full-access or read-only token",
+    );
+  });
   const poly: Tables = {
     ...tables,
     holders: {
