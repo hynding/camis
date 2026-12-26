@@ -5826,6 +5826,40 @@ words what both targets say of a token (`token-gaps.ts`).
 per type in `api-custom-tokens.test.ts`; `api-tokens-smoke.ts` on a booted project, on each
 database, and `enforcement-smoke.ts` for a manager who tries to take a note and leave with it.
 
+## Phase 123 — many-to-many relations that shared a name (#170, #110) (`adapter-filament`)
+
+`many-to-many.ts` is the one place that names a many-to-many's table, keys and order columns on
+Laravel's storage layout; `relations.ts` (migration, models, forms) and `wire-shape.ts` (what the
+Strapi API style's runtimes read) take them from it, where each had worked them out for itself.
+
+- **A type to itself.** The target's side is `inv_source_id` and its place `inv_source_ord`, as a
+  component's relation to the type holding it has been since Phase 46's link tables: an order column
+  is named for the side whose place it keeps, beside that side's key, which is what
+  `StrapiLinkPivot` reads. (Strapi swaps the two order columns' names; nothing here reads its own.)
+- **Several between two types.** All shared the types' plain table. The first in the document keeps
+  it, since no database may find a table renamed, and each other gets `<owner>_<target>_<field>_lnk`.
+  A relation to the type itself always has one: none ever migrated, so there is no name to keep. The
+  order of the document decides, so moving or removing the first gives its table to the next, which
+  the build's notice says.
+- **Existing databases.** A create migration's number is its place, and a table more among them would
+  have renumbered the ones after, which `migrate` would then run again. The new tables' migrations
+  are all numbered `0001_01_03_000002`, after the order columns' (which they make themselves), so an
+  app built before finds one new migration and no renamed one. Copying the shared links into the new
+  table is not done for the project: the same migration runs where a relation is added beside one
+  that is there, whose links it must not take. The build prints the statement.
+- **Strapi's storage layout.** `linkColumns` follows Strapi's `createJoinTable`: `inv_` on the
+  target's side, an order column only where the inverse is a list, and on a many-to-many it is that
+  column which has the prefix. The cross-check boots Strapi with a type linked to itself three ways
+  and reads the rows it wrote by those names.
+- **One-to-many keys (#110).** `relation-keys.ts` reports a key with no place as an error: one on a
+  built-in type's table, which the app brings itself (a column there could be Strapi's own
+  `document_id`), and one a second relation holds.
+
+**Tests.** `self-relations.test.ts` on what is generated, both API styles; the `self-relations` job
+on each database: the models, the admin's forms and the rollback round trip on both styles, and on
+Strapi's REST, GraphQL and MCP, link order from both sides, publishing within a locale, a condition
+through the relation, a component's relation to its holder's type, and an exported archive.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

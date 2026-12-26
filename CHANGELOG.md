@@ -506,6 +506,24 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   **Upgrading:** run `camis upgrade` and `camis build`, build Strapi and restart it. What the IR
   grants is seeded again at that start. What Strapi gives by default (`user.me`) or an administrator
   ticked is not: tick it again under Settings, Users & Permissions plugin, Roles.
+- Filament: a many-to-many relation of a type to itself (`Source.kin` to `Source`) made a table with
+  one key column twice, so `php artisan migrate` failed (#170). It has a table of its own now
+  (`source_source_kin_lnk`), whose target's side is `inv_source_id`, as Strapi prefixes it, and is
+  served from both sides, in link order, by the admin and by both API styles.
+- Filament: two many-to-many relations between the same two types (`Post.tags` and `Post.featured`,
+  both to `Tag`) kept their links in one table, `post_tag`, and so read each other's (#170). The
+  first in the document keeps that table, and a project with one such relation its tables and
+  migrations as they were; each other relation has a table of its own (`post_tag_featured_lnk`),
+  which `php artisan migrate` adds. **It starts empty**: a database that had both cannot tell whose
+  a link was, so `camis build` prints the statement that copies them, to run once.
+- Filament on Strapi's storage layout: a to-one relation of a type to itself was read by one column
+  for both sides, so by the entry's own id, and a one-to-one with an inverse by an order column
+  Strapi does not make, which `camis:strapi-schema-check` refused. Both are named as Strapi names
+  them (`inv_category_id`; no order column).
+- Filament: a one-to-many to the built-in user, whose key no migration made, and one whose key is the
+  column another relation keeps its own in, whose migration failed, are `relationKey` errors (#110).
+  `camis build` stops at them, where it generated an app that could not read the one or migrate the
+  other: declare the first many-to-many, and give the second an inverse of its own.
 
 ### Security
 
