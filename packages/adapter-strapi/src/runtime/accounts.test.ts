@@ -103,11 +103,13 @@ interface AuthController {
 interface LogoutContext {
   state: { user: { id: number }; session: { id: string } };
   request: { body: Row };
-  cookies: { get(name: string): string | undefined };
+  cookies: { get(name: string): string | undefined; set(name: string, value: string): void };
 }
 
 let db: Database;
 let mode: "legacy-support" | "refresh" = "legacy-support";
+/** The refresh cookie's name, where the project gives it one. */
+let cookieName: string | undefined;
 
 // A salted form of the password, not a hash: nothing here needs one, only that each is new.
 const salted = (password: unknown): string =>
@@ -289,13 +291,17 @@ const plugin = {
       async logout({ state, request: { body }, cookies }) {
         const sessions = strapi.sessionManager("users-permissions");
         const id = String(state.user.id);
-        if (body.scope === "all") return sessions.invalidateRefreshToken(id);
-        if (body.deviceId) return sessions.invalidateRefreshToken(id, String(body.deviceId));
-        const token = cookies.get("strapi_up_refresh") ?? body.refreshToken;
-        const named = token ? await sessions.validateRefreshToken(String(token)) : undefined;
-        const sessionId = named?.isValid ? String(named.sessionId) : state.session.id;
-        // It logs a failure, and answers 200.
-        return sessions.revokeSessionById(id, sessionId).catch(() => false);
+        const revoke = async (): Promise<unknown> => {
+          if (body.scope === "all") return sessions.invalidateRefreshToken(id);
+          if (body.deviceId) return sessions.invalidateRefreshToken(id, String(body.deviceId));
+          const token = cookies.get(cookieName ?? "strapi_up_refresh") ?? body.refreshToken;
+          const named = token ? await sessions.validateRefreshToken(String(token)) : undefined;
+          const sessionId = named?.isValid ? String(named.sessionId) : state.session.id;
+          return sessions.revokeSessionById(id, sessionId);
+        };
+        // It logs a failure, and clears the cookie and answers 200 all the same.
+        await revoke().catch(() => undefined);
+        cookies.set(cookieName ?? "strapi_up_refresh", "");
       },
     }),
   },
@@ -332,7 +338,10 @@ const strapi = {
       ? { add: (model: { uid: string }) => registered.push(model) }
       : registries[name],
   documents: { use: (middleware: DocumentMiddleware) => middlewares.push(middleware) },
-  config: { get: () => mode },
+  config: {
+    get: (key: string) =>
+      key === "plugin::users-permissions.sessions" ? { cookie: { name: cookieName } } : mode,
+  },
   requestContext: { get: () => requests.getStore() },
   sessionManager: Object.assign((origin: string) => new OriginSessionManager(origin), {
     hasOrigin: (origin: string) => origin === "users-permissions",
@@ -526,6 +535,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
   beforeEach(async () => {
     holds.clear();
     afterWrite = undefined;
+    cookieName = undefined;
     warnings.length = 0;
     for (const m of models) await db.query(m.uid).deleteMany({});
   });
@@ -924,12 +934,16 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     });
 
     /** A logout by the access token, with a refresh token in the cookie or the body. */
+    const cleared: string[] = [];
     const logout = (jwt: string, cookie?: string, body: Row = {}) =>
       request(() =>
         auth.logout({
           state: { user: { id: Number(decode(jwt).userId) }, session: { id: of(jwt) } },
           request: { body },
-          cookies: { get: (name) => (name === "strapi_up_refresh" ? cookie : undefined) },
+          cookies: {
+            get: (name) => (name === (cookieName ?? "strapi_up_refresh") ? cookie : undefined),
+            set: (name) => void cleared.push(name),
+          },
         }),
       );
     const live = (...tokens: Session[]) => Promise.all(tokens.map(({ jwt }) => accepted(jwt)));
@@ -974,8 +988,26 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       }
     });
 
-    it("fails where the sign-in could not be ended, so that it is asked again", async () => {
-      const { jwt } = await signIn(await newUser());
+    it("reads the refresh cookie by the name the project gives it", async () => {
+      cookieName = "site_session";
+      const user = await newUser();
+      const grace = await newUser("grace");
+      const [by, own, hers] = [await signIn(user), await signIn(user), await signIn(grace)];
+      await logout(by.jwt, own.refreshToken);
+      const next = await signIn(user);
+      await logout(next.jwt, hers.refreshToken);
+      expect(await live(by, own, next, hers)).toEqual([false, false, false, false]);
+    });
+
+    it.each<[string, Row]>([
+      ["the sign-in", {}],
+      ["every one", { scope: "all" }],
+      ["a device's", { deviceId: "phone" }],
+    ])("fails where %s could not be ended, so that it is asked again", async (_, body) => {
+      const user = await newUser();
+      const { token } = await sessions().generateRefreshToken(String(user.id), "phone");
+      const jwt = (await sessions().generateAccessToken(token)).token!;
+      cleared.length = 0;
       const refused = new Error("the database is away");
       const stop = db.lifecycles.subscribe({
         models: [SESSION],
@@ -984,12 +1016,15 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
         },
       } as never) as unknown as () => void;
       try {
-        await expect(logout(jwt)).rejects.toBe(refused);
+        await expect(logout(jwt, undefined, body)).rejects.toBe(refused);
       } finally {
         stop();
       }
-      await logout(jwt);
+      expect(cleared).toEqual([]);
+      expect(await accepted(jwt)).toBe(true);
+      await logout(jwt, undefined, body);
       expect(await accepted(jwt)).toBe(false);
+      expect(cleared).toHaveLength(1);
     });
 
     it("leaves a logout of all, or of a device, what it was", async () => {
