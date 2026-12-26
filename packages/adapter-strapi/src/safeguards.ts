@@ -232,8 +232,9 @@ const rewiredBootstrap = (index: string): string =>
 
 /**
  * The module holding a project to what its other files cannot: the Content Manager to read-only
- * fields and to what a role may read of another locale, and, for each file of the protected folder that replaces one camis registers something
- * in, that registration. No file for a project that needs none.
+ * fields and to what a role may read of another locale, and, for each file of the protected folder
+ * that replaces one camis registers something in, that registration. No file for a project that
+ * needs none.
  */
 export const safeguardsPlan = (
   doc: IrDocument,

@@ -339,7 +339,6 @@ describe("a protected copy of a file nothing can stand in for", () => {
   });
 });
 
-// Strapi's Content Manager let an editor change a field only the server writes (#160).
 // The Content Manager answers a write with the entry's other locales whole, whatever fields the
 // role may read; so a project whose roles hold a type that keeps locales has them cut (#165).
 describe("a type that keeps locales", () => {
@@ -367,6 +366,7 @@ describe("a type that keeps locales", () => {
   });
 });
 
+// Strapi's Content Manager let an editor change a field only the server writes (#160).
 describe("a read-only field", () => {
   it("is held to by the module, by the attribute the type keeps it in", () => {
     const result = generate(readOnly);
