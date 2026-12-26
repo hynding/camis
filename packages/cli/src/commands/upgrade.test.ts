@@ -290,7 +290,7 @@ describe("upgradeCommand", () => {
       return lines;
     };
     const named = (lines: string[]): string[] =>
-      lines.filter((line) => /own migrations|_audits/.test(line));
+      lines.filter((line) => /own migrations|audits/.test(line));
     const NAMED = [
       "⚠ app: the project's own migrations are not run by this command. Run each that the database has not had, in app:",
       "    php artisan migrate --force --path=database/migrations/2026_02_01_000000_create_audits_table.php",
@@ -304,6 +304,16 @@ describe("upgradeCommand", () => {
         expect(named(await upgrade(files, { migrate }))).toEqual(NAMED);
       },
     );
+    it("are quoted where a shell would read the name as more than one word", async () => {
+      const files = ["2026_01_01_000000_audits (copy).php", "2026_01_02_000000_audits$(id);id.php"];
+      expect(named(await upgrade(files, { migrate: true })).slice(1)).toEqual([
+        '    php artisan migrate --force "--path=database/migrations/2026_01_01_000000_audits (copy).php"',
+        '    php artisan migrate --force "--path=database/migrations/2026_01_02_000000_audits\\$(id);id.php"',
+      ]);
+    });
+    it("leave out a file Laravel does not take for one, which has no underscore", async () => {
+      expect(named(await upgrade([...OWN, "audits.php"], { migrate: true }))).toEqual(NAMED);
+    });
     it("are named where the cache tables' migration fails too", async () => {
       expect(named(await upgrade(OWN, { migrate: true, exit: 1 }))).toEqual(NAMED);
     });

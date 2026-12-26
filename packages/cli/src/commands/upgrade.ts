@@ -29,6 +29,7 @@ import {
   patchUserModel,
   STOCK_MIGRATIONS,
 } from "./scaffold";
+import { shellQuoted } from "../shell-quoted";
 
 export const VERSION_RECORD = ".camis/version.json";
 
@@ -306,14 +307,16 @@ const nameOwnMigrations = async (io: Io, appDir: string): Promise<void> => {
     throw error;
   });
   const own = files
-    .filter((file) => file.endsWith(".php") && !STOCK_MIGRATIONS.includes(file))
+    .filter(
+      (file) => file.includes("_") && file.endsWith(".php") && !STOCK_MIGRATIONS.includes(file),
+    )
     .sort();
   if (own.length === 0) return;
   const name = relative(io.cwd, appDir) || ".";
   io.out(
     `⚠ ${name}: the project's own migrations are not run by this command. Run each that the database has not had, in ${name}:`,
   );
-  for (const file of own) io.out(`    php ${migrateFileArgs(file).join(" ")}`);
+  for (const file of own) io.out(`    php ${migrateFileArgs(file).map(shellQuoted).join(" ")}`);
 };
 
 export const upgradeCommand = async (

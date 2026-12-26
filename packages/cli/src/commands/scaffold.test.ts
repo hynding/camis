@@ -1009,6 +1009,21 @@ describe("scaffoldCommand", () => {
     },
   );
 
+  it("quotes a folder in the command it names where a shell would split it", async () => {
+    const { io, lines } = fakeIo({ files: STOCK_APP });
+    expect(await scaffoldCommand("filament", "app", io)).toBe(0);
+    expect(lines.find((line) => line.startsWith("  next:"))).toContain("(cd app && ");
+    const spaced = Object.fromEntries(
+      Object.entries({
+        ...STOCK_APP,
+        "/proj/app/bootstrap/providers.php": STOCK_PROVIDERS,
+      }).map(([path, text]) => [path.replace("/app/", "/my app/"), text]),
+    );
+    const other = fakeIo({ files: spaced });
+    expect(await scaffoldCommand("filament", "my app", other.io)).toBe(0);
+    expect(other.lines.find((line) => line.startsWith("  next:"))).toContain('(cd "my app" && ');
+  });
+
   it("fails where a migration to name was not published, or is of a form it does not know", async () => {
     const none = fakeIo({ files: STOCK_APP, time: null });
     expect(await scaffoldCommand("filament", "app", none.io)).toBe(1);

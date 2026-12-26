@@ -1,6 +1,7 @@
 import { isAbsolute, dirname, join, resolve } from "node:path";
 import type { GenerationResult, StorageLayout } from "@camis/adapter-kernel";
 import type { Io } from "../io";
+import { shellQuoted } from "../shell-quoted";
 import { fixPublishedMigrations } from "./published-migrations";
 import {
   DEFAULT_FILAMENT,
@@ -751,7 +752,7 @@ export const scaffoldCommand = async (
 
   const next = (after = ""): void =>
     io.out(
-      `  next: point a filament target's "out" at ${dir}${after} and run: camis build && (cd ${dir} && php ${migrateArgs(storage).join(" ")})`,
+      `  next: point a filament target's "out" at ${dir}${after} and run: camis build && (cd ${shellQuoted(dir)} && php ${migrateArgs(storage).join(" ")})`,
     );
   if (storage === "strapi") {
     io.out(`✓ scaffolded Laravel 12 (Strapi storage) at ${dir}`);
