@@ -47,6 +47,10 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   only if the environment named that database while it was scaffolded; there the command does nothing.
   `camis scaffold`, `camis upgrade` (`--migrate` too) and `DEPLOY.md` give it in place of a plain
   `migrate`, which adds Laravel's other tables to Strapi's database.
+- **Changed for a project on Strapi's storage with migrations of its own:** `camis upgrade --migrate`
+  ran them and no longer does (#167). Run each by itself:
+  `php artisan migrate --force --path=database/migrations/<file>`. `camis upgrade`, with `--migrate`
+  or without, names each file with its command.
 - **Upgrading a Laravel app that has a table `email_changes`:** the first `php artisan migrate` with the
   flow drops it and makes the flow's, if it is empty or has exactly the flow's columns (#167). The
   links waiting in it stop working, so whoever had asked asks once more; this goes for projects

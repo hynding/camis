@@ -652,18 +652,31 @@ const reproduceHint = (dir: string, laravel: string): string => {
  */
 const NO_DATABASE = { DB_CONNECTION: "sqlite", DB_DATABASE: ":memory:", DB_URL: "" };
 
+export const MIGRATIONS_DIRECTORY = "database/migrations";
+const CACHE_MIGRATION = "0001_01_01_000001_create_cache_table.php";
+
+/** The migrations the Laravel skeleton comes with. */
+export const STOCK_MIGRATIONS: readonly string[] = [
+  "0001_01_01_000000_create_users_table.php",
+  CACHE_MIGRATION,
+  "0001_01_01_000002_create_jobs_table.php",
+];
+
+/** Runs one migration of the app, and no other. */
+export const migrateFileArgs = (file: string): string[] => [
+  "artisan",
+  "migrate",
+  "--force",
+  `--path=${MIGRATIONS_DIRECTORY}/${file}`,
+];
+
 /**
  * What migrates an app's database. Strapi owns its own schema: the app adds Laravel's cache tables
  * to it alone, which the throttles and locks need with Laravel's default CACHE_STORE. `--force`, as
  * it asks first in production.
  */
-export const migrateArgs = (storage: StorageLayout): string[] => [
-  "artisan",
-  "migrate",
-  ...(storage === "strapi"
-    ? ["--force", "--path=database/migrations/0001_01_01_000001_create_cache_table.php"]
-    : []),
-];
+export const migrateArgs = (storage: StorageLayout): string[] =>
+  storage === "strapi" ? migrateFileArgs(CACHE_MIGRATION) : ["artisan", "migrate"];
 
 export const scaffoldCommand = async (
   target: string,

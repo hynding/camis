@@ -13,6 +13,8 @@ import { generateCommand } from "./generate";
 import {
   isPatchedUserModel,
   migrateArgs,
+  migrateFileArgs,
+  MIGRATIONS_DIRECTORY,
   patchAdminPanelProvider,
   patchBootstrapApp,
   patchBootstrapEarly,
@@ -25,6 +27,7 @@ import {
   patchBootstrapTransfer,
   patchConsoleRoutes,
   patchUserModel,
+  STOCK_MIGRATIONS,
 } from "./scaffold";
 
 export const VERSION_RECORD = ".camis/version.json";
@@ -293,6 +296,26 @@ const previewBuild = (configPath: string, io: Io) => (write: boolean) =>
     },
   });
 
+/**
+ * Name the migrations of the project's own: on Strapi's storage only the cache tables' is run, so
+ * these are left to the operator. Which of them a database has had is not looked up.
+ */
+const nameOwnMigrations = async (io: Io, appDir: string): Promise<void> => {
+  const files = await io.list(join(appDir, MIGRATIONS_DIRECTORY)).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  });
+  const own = files
+    .filter((file) => file.endsWith(".php") && !STOCK_MIGRATIONS.includes(file))
+    .sort();
+  if (own.length === 0) return;
+  const name = relative(io.cwd, appDir) || ".";
+  io.out(
+    `⚠ ${name}: the project's own migrations are not run by this command. Run each that the database has not had, in ${name}:`,
+  );
+  for (const file of own) io.out(`    php ${migrateFileArgs(file).join(" ")}`);
+};
+
 export const upgradeCommand = async (
   configPath: string,
   io: Io,
@@ -411,14 +434,18 @@ export const upgradeCommand = async (
       join(app.out, VERSION_RECORD),
       `${JSON.stringify({ camis: version }, null, 2)}\n`,
     );
-    const migrate = migrateArgs(app.storageLayout ?? "laravel");
+    const storage = app.storageLayout ?? "laravel";
+    const migrate = migrateArgs(storage);
+    let migrated = true;
     if (opts.migrate === true) {
       const args = [...new Set([...migrate, "--force"])];
-      if ((await io.exec("php", args, app.out)) !== 0) {
-        wrote = true;
-        return fail("✗ php artisan migrate failed");
-      }
+      migrated = (await io.exec("php", args, app.out)) === 0;
     } else io.out(`  next, in ${relative(io.cwd, app.out) || "."}: php ${migrate.join(" ")}`);
+    if (storage === "strapi") await nameOwnMigrations(io, app.out);
+    if (!migrated) {
+      wrote = true;
+      return fail("✗ php artisan migrate failed");
+    }
   }
   io.out(
     `✓ upgraded to camis ${version}. Review the diff (git diff), run the app's tests, then commit.`,

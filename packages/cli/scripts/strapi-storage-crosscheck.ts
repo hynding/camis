@@ -4,8 +4,9 @@
 // each in turn against ONE database, and asserts that rows and JWTs written by one are read
 // correctly by the other. The Laravel app is deployed as its own DEPLOY.md says, step by step, so a
 // step missing there fails here. The database is a SQLite file, or the empty one
-// CAMIS_CROSSCHECK_DATABASE_URL names (postgres:// or mysql://). Not a unit test: it needs npm, composer and PHP, so it runs only in the
-// gated `strapi-storage-crosscheck` workflow (and by hand via `pnpm --filter @camis/cli crosscheck`).
+// CAMIS_CROSSCHECK_DATABASE_URL names (postgres:// or mysql://). Not a unit test: it needs npm,
+// composer and PHP, so it runs only in the gated `strapi-storage-crosscheck` workflow (and by hand
+// via `pnpm --filter @camis/cli crosscheck`).
 //
 // Every secret below is a placeholder for a throwaway temp-directory instance; nothing here ever
 // touches a real .env.

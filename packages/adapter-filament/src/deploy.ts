@@ -88,6 +88,13 @@ php artisan camis:strapi-schema-check
 php artisan migrate --force --path=database/migrations/0001_01_01_000001_create_cache_table.php
 php artisan config:cache
 php artisan route:cache
+\`\`\`
+
+These steps run no migration of the project's own. Run each one in \`database/migrations\` that you
+wrote by itself, oldest first; \`camis upgrade\` runs none of them either, and names them:
+
+\`\`\`sh
+php artisan migrate --force --path=database/migrations/<file>
 \`\`\``
     : `The generated JSON API in \`routes/api.php\` requires Laravel's API layer
 (\`php artisan install:api\`) — \`camis scaffold filament\` runs it for you; add it manually on
