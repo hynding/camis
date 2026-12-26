@@ -188,8 +188,16 @@ export interface TypeRules {
   assign: readonly string[];
   /** Roles flagged admin, which no condition restricts. */
   admins: readonly string[];
+  /**
+   * What a custom API token may do here, within its own scopes; absent or empty, nothing. An action
+   * a role holds under a condition is not among them, and a type that reaches entries no rule
+   * narrows (a file's related ones, a polymorphic relation's) names none.
+   */
+  tokens?: readonly TokenAction[];
   roles: Readonly<Record<string, RoleRules>>;
 }
+
+export type TokenAction = "read" | "create" | "update" | "delete";
 
 /**
  * How a type or component reaches a conditioned type: a relation, a component, a zone, or a media
@@ -292,6 +300,8 @@ export type Caller =
       rules: RoleRules | null;
       assign: readonly string[];
     }
+  /** A custom API token: Strapi holds it to its scopes, and camis to what the rules open to it. */
+  | { kind: "token"; user: null; assign: readonly string[]; may: readonly TokenAction[] }
   | { kind: "refused" };
 
 export type RecordAction = "read" | "update" | "delete";
@@ -355,30 +365,33 @@ const tokenType = (state: unknown): unknown =>
   field(field(field(state, "auth"), "credentials"), "type");
 
 /**
- * Whether the request carries a custom API token. Strapi checks one against its own scopes, and its
- * sanitizer keeps a polymorphic list whole when the token may read none of its entries, at any
- * depth of any type (the built-in user's inverses included): camis does not support one on a
- * route it serves.
+ * Whether the request carries a custom API token. Strapi checks one against its own scopes, but it
+ * is no role or user a condition could be decided for: camis serves it only the actions of a type
+ * the rules open to it (`TypeRules.tokens`), and the upload API not at all.
  */
 export const customToken = (state: unknown): boolean =>
   strategyOf(state) === TOKEN_STRATEGY && tokenType(state) === "custom";
 
-/** The 403 message for a custom API token on a route camis serves. */
+/** The 403 message for a custom API token on a route the rules do not open to it. */
 export const CUSTOM_TOKEN_REFUSAL =
   "A custom API token is not supported on this route: use a full-access or read-only token";
 
 /**
  * Who is asking, from Strapi's ctx.state. A route opened with `auth: false` and a content API
  * token that reads every type (full-access, read-only; it stands for no role and no user) read
- * every row, as Strapi's own do; a custom token, or one of a type Strapi does not issue, is
- * refused; a session acts as
- * its users-permissions role, an admin role unrestricted; a request with no session acts as the
- * public role. Anything else — a session whose role was not loaded, an unknown strategy — is
+ * every row, as Strapi's own do; a custom token is held to what the rules open to it, and refused
+ * where that is nothing, as one of a type Strapi does not issue is; a session acts as its
+ * users-permissions role, an admin role unrestricted; a request with no session acts as the public
+ * role. Anything else — a session whose role was not loaded, an unknown strategy — is
  * refused rather than guessed at.
  */
 export const callerOf = (rules: TypeRules, state: unknown, action: string): Caller => {
   if (rules.open.includes(action))
     return { kind: "unrestricted", user: null, assign: rules.assign };
+  if (customToken(state))
+    return (rules.tokens ?? []).length > 0
+      ? { kind: "token", user: null, assign: [], may: rules.tokens! }
+      : { kind: "refused" };
   if (strategyOf(state) === TOKEN_STRATEGY)
     return READING_TOKENS.includes(tokenType(state) as string)
       ? { kind: "unrestricted", user: null, assign: rules.assign }
@@ -476,6 +489,7 @@ const strapiFilter = (
 export const listFilter = (rules: TypeRules, caller: Caller): Record<string, unknown> | null => {
   if (caller.kind === "unrestricted" || !rules.own) return null;
   if (caller.kind === "refused") return NO_ROWS;
+  if (caller.kind === "token") return caller.may.includes("read") ? null : NO_ROWS;
   const holding = caller.rules?.read;
   if (holding === undefined) return NO_ROWS;
   if (holding === true) return null;
@@ -545,6 +559,7 @@ export const recordVerdict = (
   if (caller.kind === "unrestricted" || !rules.own) return "allow";
   if (caller.kind === "refused") return "forbidden";
   if (rows.length === 0) return "notFound";
+  if (caller.kind === "token") return caller.may.includes(action) ? "allow" : "forbidden";
   const user = userData(caller.user);
   const data = rows.map((row) => ({ ...recordData(rules, row), ...user }));
   const read = caller.rules?.read;
@@ -574,6 +589,7 @@ export const createVerdict = (
 ): "allow" | "forbidden" => {
   if (caller.kind === "unrestricted" || !rules.own) return "allow";
   if (caller.kind === "refused") return "forbidden";
+  if (caller.kind === "token") return caller.may.includes("create") ? "allow" : "forbidden";
   const holding = caller.rules?.create;
   if (holding === undefined) return "forbidden";
   if (holding === true) return "allow";
@@ -606,17 +622,23 @@ export const movesPath = (caller: Caller, data: Record<string, unknown>): boolea
   caller.kind === "role" &&
   (caller.rules?.pathRelations ?? []).some((relation) => own(data, relation) !== undefined);
 
-/** Whether the data writes an inverse the caller's role may not write. */
+/**
+ * Whether the data writes an inverse the caller's role may not write; a custom token none that any
+ * role may not, since what it may update at the other end is not read off its scopes here.
+ */
 export const writesRefusedInverse = (
   rules: TypeRules,
   caller: Caller,
   data: Record<string, unknown>,
 ): boolean =>
-  caller.kind === "role" &&
-  Object.entries(rules.relations).some(
-    ([attribute, write]) =>
-      (write.refusedTo ?? []).includes(caller.role) && own(data, attribute) !== undefined,
-  );
+  Object.entries(rules.relations).some(([attribute, write]) => {
+    const refusedTo = write.refusedTo ?? [];
+    const refused =
+      caller.kind === "token"
+        ? refusedTo.length > 0
+        : caller.kind === "role" && refusedTo.includes(caller.role);
+    return refused && own(data, attribute) !== undefined;
+  });
 
 /** Each relation the caller's role assigns set to the session user; left unset when there is none. */
 export const assignedValues = (caller: Caller): Record<string, unknown> => {
@@ -1643,6 +1665,7 @@ const RULES: Record<string, TypeRules> = {
     open: [],
     assign: ["owner"],
     admins: ADMIN_ROLES,
+    tokens: [],
     roles: {
       "contributor": {
         create: [CONDITIONS["api::note.note"]!["camis-cond-59469652"]!],
@@ -1690,6 +1713,7 @@ const RULES: Record<string, TypeRules> = {
     open: [],
     assign: [],
     admins: ADMIN_ROLES,
+    tokens: [],
     roles: {
       "reviewer": {
         read: true,
@@ -1706,6 +1730,7 @@ const RULES: Record<string, TypeRules> = {
     open: [],
     assign: [],
     admins: ADMIN_ROLES,
+    tokens: [],
     roles: {},
   },
   "api::tag.tag": {
@@ -1718,6 +1743,7 @@ const RULES: Record<string, TypeRules> = {
     open: [],
     assign: [],
     admins: ADMIN_ROLES,
+    tokens: [],
     roles: {},
   },
 };

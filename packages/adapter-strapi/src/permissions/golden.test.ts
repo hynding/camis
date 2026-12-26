@@ -54,9 +54,15 @@ describe("permissions golden", () => {
     const apiRoles = result.files.find((f) => f.path === "src/permissions/api-roles.json")!.content;
     await expect(apiRoles).toMatchFileSnapshot("../__golden__/permissions.api-roles.json");
   });
-  // The Editor's condition is enforced by the generated controller, so nothing is reported.
-  it("gap report holds only the account routes': the content API enforces the Editor's condition", () => {
-    expect(result.gaps.gaps.filter((g) => !PROJECT_WIDE_FEATURES.includes(g.feature))).toEqual([]);
+  // The Editor's condition is enforced by the generated controller, so nothing is reported but
+  // what an API token, which has no role to hold it to, is refused or not held to.
+  it("gap report holds only the account routes' and the API tokens': the content API enforces the Editor's condition", () => {
+    const own = result.gaps.gaps.filter((g) => !PROJECT_WIDE_FEATURES.includes(g.feature));
+    expect(own.map((g) => [g.severity, g.feature, g.location.contentType])).toEqual([
+      ["downgrade", "apiCustomToken", "Article"],
+      ["downgrade", "apiCustomToken", "Article"],
+      ["downgrade", "apiCustomToken", undefined],
+    ]);
   });
   it("regeneration is idempotent", () => {
     const again = strapiAdapter.generate(permissionsBundle, { projectName: "blog" });

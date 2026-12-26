@@ -1090,7 +1090,10 @@ describe("writes the users-permissions and upload plugins serve unchecked fail t
       featured: "toOneRelation",
       headline: "scalar",
     });
-    expect(out.gaps.filter((g) => g.location.contentType === "Front")).toEqual([]);
+    // It reaches a file, so a custom API token is refused it; nothing else is said of it.
+    expect(
+      out.gaps.filter((g) => g.location.contentType === "Front").map((g) => g.feature),
+    ).toEqual(["apiCustomToken"]);
     const noWriter = roles.map((r) =>
       r.name === "reviewer"
         ? { ...r, grants: r.grants.filter((g) => g.contentType !== "Front") }

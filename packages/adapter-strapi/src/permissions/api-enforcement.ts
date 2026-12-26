@@ -17,6 +17,7 @@ import {
 } from "@camis/permissions";
 import { strapiNames } from "@camis/strapi-schema";
 import { CORE_ACTIONS } from "../hooks/route-hooks";
+import { customTokenAccess, pluginTokenGaps } from "./api-custom-tokens";
 import { projectReach, typeKey } from "./api-reach";
 import { builtinWriteGaps } from "./api-builtin-writes";
 import { projectUploads, type ApiUploads } from "./api-upload-enforcement";
@@ -28,6 +29,9 @@ import { codePointOrder } from "./code-point-order";
 /** The actions the content API serves an entry through, which a condition may narrow. */
 const ENFORCED_ACTIONS = ["read", "create", "update", "delete"] as const;
 type EnforcedAction = (typeof ENFORCED_ACTIONS)[number];
+
+/** An action a custom API token may be open to: any the content API serves an entry through. */
+export type TokenAction = EnforcedAction;
 
 export interface ApiCondition {
   name: string;
@@ -64,6 +68,8 @@ export interface ApiTypeRules {
   /** Every attribute a grant on the type assigns. */
   assign: string[];
   admins: string[];
+  /** The actions open to a custom API token, within its own scopes. */
+  tokens: TokenAction[];
   roles: Record<string, ApiRoleRules>;
 }
 
@@ -401,6 +407,7 @@ export const projectApiEnforcement = (doc: IrDocument, roles: Role[]): ApiEnforc
         .filter((a): a is string => a !== undefined),
       assign: [...typeAssign].sort(),
       admins,
+      tokens: [],
       roles: ruleSet,
     });
   }
@@ -431,11 +438,13 @@ export const projectApiEnforcement = (doc: IrDocument, roles: Role[]): ApiEnforc
           uploads.served.has(ct.name) ||
           checked.has(ct.name))),
   );
-  return {
-    types: served.map((ct): ApiTypeRules => {
-      const relations = writes.get(ct.name) ?? {};
-      const own = types.find((t) => t.contentType === ct.name);
-      return own !== undefined
+  const names = new Map(doc.contentTypes.map((ct) => [strapiNames(ct).uid, ct.name]));
+  const nameOf = (uid: string): string => names.get(uid) ?? uid;
+  const servedTypes = served.map((ct): ApiTypeRules => {
+    const relations = writes.get(ct.name) ?? {};
+    const own = types.find((t) => t.contentType === ct.name);
+    const rules: ApiTypeRules =
+      own !== undefined
         ? { ...own, relations }
         : {
             contentType: ct.name,
@@ -448,9 +457,16 @@ export const projectApiEnforcement = (doc: IrDocument, roles: Role[]): ApiEnforc
             open: openOf(ct),
             assign: [],
             admins,
+            tokens: [],
             roles: {},
           };
-    }),
+    const access = customTokenAccess(rules, ct.kind === "single", reach.reachedFrom(ct), nameOf);
+    gaps.push(...access.gaps);
+    return { ...rules, tokens: access.tokens };
+  });
+  gaps.push(...pluginTokenGaps(doc, reach, uploads.uploads !== null));
+  return {
+    types: servedTypes,
     holders: reach.holders,
     shapes: projectShapes(doc, served),
     uploads: uploads.uploads,

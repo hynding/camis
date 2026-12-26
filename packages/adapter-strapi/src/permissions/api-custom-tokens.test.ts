@@ -64,7 +64,7 @@ describe("a type no condition touches and nothing polymorphic is reached from", 
     ]);
     expect(tokens).toEqual({ Album: ALL });
     expect(about(gaps, "Album")).toEqual([
-      '"owner" of "Album" is assigned from the session user, and an API token has none: what a token sends for it is ignored, and an entry it creates names no one',
+      '"owner" of "Album" is assigned from the session user, and an API token has none: what a token sends there is ignored, and an entry it creates names no one',
     ]);
   });
 });
