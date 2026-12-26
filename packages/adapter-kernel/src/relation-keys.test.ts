@@ -28,7 +28,10 @@ const gaps = (types: Record<string, Field[]>, host = false) => {
       oneToMany: (type, field) => `${field.inverse ?? type.toLowerCase()}_id`,
     },
     host
-      ? { types: new Set(["User"]), addColumn: (column, to) => `<${column} to ${to}>` }
+      ? {
+          types: new Set(["User"]),
+          addColumn: (column, holder, names) => `<${column} on ${holder} to ${names}>`,
+        }
       : undefined,
   );
 };
@@ -85,7 +88,7 @@ describe("relationKeyGaps", () => {
         feature: "relationKey",
         location: { contentType: "Note", field: "owners" },
         severity: "downgrade",
-        message: expect.stringMatching(/"note_id".*<note_id to Note>.*many-to-many/),
+        message: expect.stringMatching(/"note_id".*many-to-many.*<note_id on User to Note>/),
       },
     ]);
   });

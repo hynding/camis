@@ -5860,11 +5860,19 @@ API style's runtimes read) take them from it, where each had worked them out for
   Drizzle names a key by its table, column and target, which for a table named by its relation can
   pass MySQL's 64 characters: such a key is named in the table's configuration, on MySQL and
   PostgreSQL. A plain table's keys keep Drizzle's name, which existing databases have.
-- **One-to-many keys (#110).** `relation-keys.ts` (`adapter-kernel`) reports a key with no place as
-  an error: one on a built-in type's table, which the app brings itself (a column there could be
-  Strapi's own `document_id`), and one a second relation holds. Express makes the users' table
-  itself, so there only the second is an error. The way out it names is a many-to-one with an
-  inverse, which Strapi boots too; a one-to-many with one it does not (#108).
+- **One-to-many keys (#110).** `relation-keys.ts` (`adapter-kernel`) reports a key with no place.
+  One a second relation holds is an error; the way out it names is a many-to-one with an inverse,
+  which Strapi boots too (a one-to-many with one it does not, #108), or, where the other relation is
+  this one's other side, to declare it there alone. One on a built-in type's table, which the app
+  brings itself, is a downgrade that names the column and the project's own migration for it: a
+  project may have made it already, so it is not stopped, and the generator does not make a column
+  there, which could be Strapi's own `document_id`. Express makes the users' table itself, so there
+  only the first is reported.
+- **`camis:schema-sync` drops in the database's own order.** It went by the order of the
+  `migrations` rows, which a type put before another changes: the renumbered migration is recorded
+  anew, after that of a table naming the type's. `referringFirst` reads the foreign keys instead
+  and, of tables that name each other, drops those to one first. PostgreSQL drops a column's indexes
+  with it, a unique constraint's among them, which it does not let go by itself.
 - **Checks that read a pipe.** `grep -q` stops at its first match, and under `pipefail` the command
   writing to it then fails or not by timing. The two checks that did so read a file, and
   `shell-pipes.test.ts` refuses the pattern in every workflow and script.
@@ -5875,7 +5883,7 @@ Strapi's REST, GraphQL and MCP, link order from both sides, publishing within a 
 through the relation, a component's relation to its holder's type, an exported archive and one
 Strapi 5.67 exported (`self-relations-archive.ts` makes it); then one project whose relations are
 added, moved, removed and renamed with rows in place (`self-relations-steps.sh`), over `migrate` and
-over `camis:schema-sync`. On Express, `self-relations.test.ts` there and the boot job's link smoke,
+over `camis:schema-sync`, which then also gets types put before the others and takes them all away. On Express, `self-relations.test.ts` there and the boot job's link smoke,
 which typechecks and pushes the schema and reads links written through it from both sides.
 
 ## Sequencing rationale (quick reference)

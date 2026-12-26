@@ -185,6 +185,8 @@ export const filamentAdapter: GenerateAdapter = {
             ...emitAdminPickable(adminScoped),
           ];
     const linkTables = manyToManyTables(doc, snake);
+    const tableOf = (type: string): string =>
+      filamentNames(doc.contentTypes.find((ct) => ct.name === type)!).table;
     const gaps: CapabilityGap[] = [
       ...filamentReservedNameGaps(normalized, apiStyle, storage, fileModel !== undefined),
       ...draftPublish.gaps,
@@ -222,7 +224,13 @@ export const filamentAdapter: GenerateAdapter = {
               toOne: (f) => `${snakeColumn(f.name)}_id`,
               oneToMany: oneToManyKeyColumn,
             },
-            new Set(doc.contentTypes.flatMap((ct) => (ct.builtin === undefined ? [] : [ct.name]))),
+            {
+              types: new Set(
+                doc.contentTypes.flatMap((ct) => (ct.builtin === undefined ? [] : [ct.name])),
+              ),
+              addColumn: (column, holder, names) =>
+                `add it in a migration of your own under protected/database/migrations, Schema::table('${tableOf(holder)}', fn (Blueprint $table) => $table->foreignId('${column}')->nullable()->constrained('${tableOf(names)}')->nullOnDelete());`,
+            },
           )
         : []),
       ...(storage === "laravel" ? sharedLinkGaps(linkTables) : []),
