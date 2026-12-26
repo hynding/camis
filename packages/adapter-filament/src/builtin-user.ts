@@ -22,3 +22,34 @@ const STRAPI_STYLE_USER_FIELDS: NativeUserFields = {
 /** The fields of the app's own users, which camis adds no column of the IR's to. */
 export const userFieldsOf = (apiStyle: ApiStyle): NativeUserFields =>
   apiStyle === "strapi" ? STRAPI_STYLE_USER_FIELDS : LARAVEL_USER_FIELDS;
+
+/** The columns of a stock Laravel app's `users`. */
+const LARAVEL_USER_COLUMNS = [
+  "id",
+  "name",
+  "email",
+  "email_verified_at",
+  "password",
+  "remember_token",
+  "created_at",
+  "updated_at",
+];
+
+/** Those the Strapi API style's migrations add to it. */
+const STRAPI_STYLE_USER_COLUMNS = [
+  "username",
+  "document_id",
+  "provider",
+  "reset_password_token",
+  "confirmation_token",
+  "confirmed",
+  "blocked",
+];
+
+/** The columns the app's `users` has, which no relation's key may be. */
+export const userColumnsOf = (apiStyle: ApiStyle): ReadonlySet<string> =>
+  new Set(
+    apiStyle === "strapi"
+      ? [...LARAVEL_USER_COLUMNS, ...STRAPI_STYLE_USER_COLUMNS]
+      : LARAVEL_USER_COLUMNS,
+  );

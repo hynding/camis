@@ -3,7 +3,7 @@ import type { ContentType } from "@camis/ir-schema";
 import type { ResolvedRelations } from "./relations";
 import { emitSchemaFile } from "./schema";
 
-const empty: ResolvedRelations = { fkColumns: new Map(), relationBlocks: new Map() };
+const empty: ResolvedRelations = { fkColumns: new Map(), relationBlocks: new Map(), pivots: [] };
 
 const article: ContentType = {
   name: "Article",

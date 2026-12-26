@@ -18,6 +18,10 @@ import {
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
+  manyToManyTables,
+  relationKeyGaps,
+  sharedLinkGaps,
+  tableClashGaps,
 } from "@camis/adapter-kernel";
 import { normalize } from "@camis/ir-core";
 import { strapiNames } from "@camis/strapi-schema";
@@ -63,7 +67,7 @@ import { failedQueriesFile } from "./failed-queries";
 import { emitHookFiles, hasAccountHooks } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
-import { userFieldsOf } from "./builtin-user";
+import { userColumnsOf, userFieldsOf } from "./builtin-user";
 import { patternGaps } from "./patterns";
 import { emitPermissions } from "./permissions/emit";
 import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
@@ -75,12 +79,18 @@ import {
   emitPivotMigration,
   foreignKeysMigrationFilename,
   migrationFilename,
+  ownPivotMigrationFilename,
   pivotMigrationFilename,
 } from "./migration";
 import { migrationOrder } from "./migration-order";
 import { emitModel } from "./model";
 import { filamentNames, snake, snakeColumn } from "./names";
-import { constrainedColumn, resolveRelations, type ForeignKeyColumn } from "./relations";
+import {
+  constrainedColumn,
+  oneToManyKeyColumn,
+  resolveRelations,
+  type ForeignKeyColumn,
+} from "./relations";
 import { filamentReservedNameGaps } from "./reserved-names";
 import { decimalDigitsFiles, filamentDecimalGaps } from "./decimals";
 import { emitResourceFiles } from "./resource";
@@ -174,6 +184,9 @@ export const filamentAdapter: GenerateAdapter = {
             ...emitInverseLinks(rel.inverseHolders.size > 0),
             ...emitAdminPickable(adminScoped),
           ];
+    const linkTables = manyToManyTables(doc, snake);
+    const tableOf = (type: string): string =>
+      filamentNames(doc.contentTypes.find((ct) => ct.name === type)!).table;
     const gaps: CapabilityGap[] = [
       ...filamentReservedNameGaps(normalized, apiStyle, storage, fileModel !== undefined),
       ...draftPublish.gaps,
@@ -204,6 +217,26 @@ export const filamentAdapter: GenerateAdapter = {
       ...(apiStyle === "strapi" && storage !== "strapi"
         ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
         : []),
+      ...(storage === "laravel"
+        ? relationKeyGaps(
+            doc,
+            {
+              toOne: (f) => `${snakeColumn(f.name)}_id`,
+              oneToMany: oneToManyKeyColumn,
+            },
+            {
+              // The IR lets no relation name the other built-in type, the media library's files.
+              types: new Map(
+                doc.contentTypes.flatMap((ct) =>
+                  ct.builtin === "user" ? [[ct.name, userColumnsOf(apiStyle)] as const] : [],
+                ),
+              ),
+              addColumn: (column, holder, names) =>
+                `add it in a migration of your own under protected/database/migrations, Schema::table('${tableOf(holder)}', fn (Blueprint $table) => $table->foreignId('${column}')->nullable()->constrained('${tableOf(names)}')->nullOnDelete());`,
+            },
+          )
+        : []),
+      ...(storage === "laravel" ? sharedLinkGaps(linkTables) : []),
       ...onDeleteGaps(doc, storage, (type) => versioned.has(type) || localized.has(type)),
       ...jsonMaxBytesGaps(
         doc,
@@ -626,7 +659,23 @@ export const filamentAdapter: GenerateAdapter = {
     // Pivot and child tables are Strapi's `_lnk` and component tables on the Strapi layout, so
     // there is nothing here to migrate.
     if (storage !== "strapi") {
-      [...rel.pivots]
+      gaps.push(
+        ...tableClashGaps(
+          linkTables,
+          new Map([
+            ...doc.contentTypes.map((ct) => [filamentNames(ct).table, `"${ct.name}"`] as const),
+            ...children.map(({ child }) => [child.table, "a component"] as const),
+            ...componentPivots.map((p) => [p.table, "a component's relation"] as const),
+          ]),
+        ),
+      );
+      const plainPivots = rel.pivots.filter((p) => p.own !== true);
+      files.push(
+        ...rel.pivots
+          .filter((p) => p.own === true)
+          .map((p) => ({ path: ownPivotMigrationFilename(p), content: emitPivotMigration(p) })),
+      );
+      plainPivots
         .sort((a, b) => a.table.localeCompare(b.table))
         .forEach((p, j) => {
           files.push({
@@ -639,13 +688,13 @@ export const filamentAdapter: GenerateAdapter = {
         .sort((a, b) => a.child.table.localeCompare(b.child.table))
         .forEach(({ child }, k) => {
           files.push({
-            path: childMigrationFilename(child, emitted.length + rel.pivots.length + 1 + k),
+            path: childMigrationFilename(child, emitted.length + plainPivots.length + 1 + k),
             content: emitChildMigration(child, apiStyle === "strapi"),
           });
         });
 
       // After the child tables, which a link from an item's component names.
-      const afterChildren = emitted.length + rel.pivots.length + children.length;
+      const afterChildren = emitted.length + plainPivots.length + children.length;
       [...componentPivots]
         .sort((a, b) => a.table.localeCompare(b.table))
         .forEach((p, k) => {
@@ -724,6 +773,12 @@ export const filamentAdapter: GenerateAdapter = {
           apiStyle === "strapi" &&
           doc.contentTypes.some((ct) => ct.options?.upsertBy !== undefined),
         apiTokens: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
+        selfRelations:
+          storage === "strapi"
+            ? []
+            : [...linkTables].flatMap(([name, link]) =>
+                link.own ? [[name, link.table] as const] : [],
+              ),
       }),
     ];
     const notices = onDeleteNotices(doc, storage);

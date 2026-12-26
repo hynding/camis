@@ -66,6 +66,37 @@ describe("linkColumns", () => {
   });
 });
 
+// Strapi's createJoinTable (@strapi/database, metadata/relations): the names it gives each relation.
+describe("linkColumns as Strapi's own metadata names them", () => {
+  const category: ContentType = { name: "Category", kind: "collection", fields: [] };
+  const of = (relationKind: RelationField["relationKind"], target: string, inverse?: string) =>
+    linkColumns(category, {
+      type: "relation",
+      name: "link",
+      relationKind,
+      target,
+      ...(inverse === undefined ? {} : { inverse }),
+    });
+  it("prefixes the target's side of a relation of a type to itself with inv_", () => {
+    expect(of("manyToOne", "Category")).toEqual({
+      local: "category_id",
+      foreign: "inv_category_id",
+    });
+    expect(of("oneToOne", "Category")).toEqual({
+      local: "category_id",
+      foreign: "inv_category_id",
+    });
+  });
+  it("orders the inverse's list by the type's own name, prefixed only on a many-to-many", () => {
+    expect(of("manyToOne", "Category", "children").ord).toBe("category_ord");
+    expect(of("manyToMany", "Category", "children").ord).toBe("inv_category_ord");
+    expect(of("manyToMany", "Note", "categories").ord).toBe("category_ord");
+  });
+  it("orders nothing where the inverse is no list", () => {
+    expect("ord" in of("oneToOne", "Note", "category")).toBe(false);
+  });
+});
+
 describe("cmpsTable", () => {
   it("appends _cmps to a table name", () => {
     expect(cmpsTable("consumables")).toBe("consumables_cmps");

@@ -582,7 +582,8 @@ final class CamisSchemaSync
         $schema = $this->connection->getSchemaBuilder();
         $touches = fn (array $keyColumns): bool => array_intersect($keyColumns, $columns) !== [];
         $foreignKeys = array_values(array_filter($schema->getForeignKeys($table), fn (array $key): bool => $touches($key['columns'])));
-        $indexes = array_values(array_filter($schema->getIndexes($table), fn (array $index): bool => ! $index['primary'] && $touches($index['columns'])));
+        // PostgreSQL drops a column's indexes with it, and refuses to drop a unique constraint's by itself.
+        $indexes = $this->connection->getDriverName() === 'pgsql' ? [] : array_values(array_filter($schema->getIndexes($table), fn (array $index): bool => ! $index['primary'] && $touches($index['columns'])));
         $schema->table($table, function (Blueprint $blueprint) use ($foreignKeys, $indexes, $columns): void {
             foreach ($foreignKeys as $key) {
                 $blueprint->dropForeign($key['name'] ?? $key['columns']);
@@ -614,9 +615,64 @@ final class CamisSchemaSync
             return;
         }
         $schema->withoutForeignKeyConstraints(function () use ($schema, $abandoned): void {
-            foreach (array_reverse($abandoned) as $table) {
+            foreach ($this->referringFirst(array_values(array_unique(array_reverse($abandoned)))) as $table) {
                 $schema->drop($table);
                 $this->report[] = "dropped table {$table}";
+            }
+        });
+    }
+
+    /**
+     * Tables in an order PostgreSQL drops them in, each after those whose foreign keys name it: the
+     * order their migrations ran in says nothing of it once one of them has another number. Where
+     * they name each other, the foreign keys to one of them go first; SQLite, whose keys have no name
+     * to drop them by, is not checking them here.
+     *
+     * @param  list<string>  $tables
+     * @return list<string>
+     */
+    private function referringFirst(array $tables): array
+    {
+        $schema = $this->connection->getSchemaBuilder();
+        // The database's names carry the connection's prefix, the migrations' do not.
+        $prefix = $this->connection->getTablePrefix();
+        $ordered = [];
+        while ($tables !== []) {
+            $named = [];
+            foreach ($tables as $table) {
+                foreach ($schema->getForeignKeys($table) as $key) {
+                    if ($key['foreign_table'] !== $prefix.$table) {
+                        $named[$key['foreign_table']] = true;
+                    }
+                }
+            }
+            $free = array_values(array_filter($tables, fn (string $table): bool => ! isset($named[$prefix.$table])));
+            if ($free === []) {
+                $free = [$tables[0]];
+                if ($this->connection->getDriverName() !== 'sqlite') {
+                    foreach ($tables as $table) {
+                        $this->dropForeignKeysTo($prefix.$free[0], $table);
+                    }
+                }
+            }
+            $ordered = [...$ordered, ...$free];
+            $tables = array_values(array_diff($tables, $free));
+        }
+
+        return $ordered;
+    }
+
+    /** @param string $target as the database names it, prefix included */
+    private function dropForeignKeysTo(string $target, string $table): void
+    {
+        $schema = $this->connection->getSchemaBuilder();
+        $keys = array_values(array_filter($schema->getForeignKeys($table), fn (array $key): bool => $key['foreign_table'] === $target));
+        if ($keys === []) {
+            return;
+        }
+        $schema->table($table, function (Blueprint $blueprint) use ($keys): void {
+            foreach ($keys as $key) {
+                $blueprint->dropForeign($key['name'] ?? $key['columns']);
             }
         });
     }

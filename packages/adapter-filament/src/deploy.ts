@@ -781,10 +781,25 @@ export interface DeployExtras {
   upserts?: boolean;
   /** API tokens and camis:token: the Strapi API style over Laravel storage, with roles. */
   apiTokens?: boolean;
+  /** Each many-to-many relation of a type to itself, by its name, and its table. */
+  selfRelations?: readonly (readonly [string, string])[];
 }
 
 // Where Laravel serves routes/api.php, which camis writes the endpoints into.
 const LARAVEL_API_PREFIX = "/api";
+
+/** What a type's many-to-many relations to itself keep, and lose; `tables` by relation. */
+const selfRelationsParagraph = (tables: readonly (readonly [string, string])[]): string => `
+A many-to-many relation of a type to itself has a table of its own, named by its field:
+
+${tables.map(([name, table]) => `- \`${name}\`: \`${table}\``).join("\n")}
+
+Each stands alone: two sides declared as two fields do not follow each other. Where they are one
+relation, declare one field and name the other side as its \`inverse\`. Renaming the field starts an
+empty table, as renaming any field starts an empty column. \`php artisan migrate\` leaves the old table,
+whose links \`INSERT INTO <new table> SELECT * FROM <old table>;\` then copies;
+\`php artisan camis:schema-sync\`, which the Strapi API style has, drops it and says so.
+`;
 
 /** The IR endpoints' declared guards, checked at their routes before their handlers run. */
 const endpointGuardsSection = (guarded: Endpoint[]): string => `
@@ -914,6 +929,7 @@ export const deployFile = (
     endpoints = [],
     upserts = false,
     apiTokens = false,
+    selfRelations = [],
   }: DeployExtras = {},
 ): GeneratedFile => ({
   path: "DEPLOY.md",
@@ -953,7 +969,7 @@ A relation's \`onDelete\` is stated on the foreign key its table's create migrat
 database an earlier build migrated keeps the constraint it had when \`onDelete\` is set or
 changed later: \`camis build\` prints, for each such relation, the migration of your own (under
 \`protected/database/migrations\`) that drops the foreign key and adds it again.
-
+${selfRelations.length === 0 ? "" : selfRelationsParagraph(selfRelations)}
 ## First deploy
 
 ${firstDeploy(layout)}

@@ -506,6 +506,53 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   **Upgrading:** run `camis upgrade` and `camis build`, build Strapi and restart it. What the IR
   grants is seeded again at that start. What Strapi gives by default (`user.me`) or an administrator
   ticked is not: tick it again under Settings, Users & Permissions plugin, Roles.
+- Filament: a many-to-many relation of a type to itself (`Source.kin` to `Source`) made a table with
+  one key column twice, so `php artisan migrate` failed (#170). It has a table of its own now, named
+  by its field (`source_source_kin_lnk`), whose target's side is `inv_source_id`, as Strapi prefixes
+  it, and is served from both sides, in link order, by the admin and by both API styles. Another
+  relation beside it, before or after, changes nothing of it; DEPLOY.md says what renaming it does.
+- Two many-to-many relations between the same two types (`Post.tags` and `Post.featured`, both to
+  `Tag`) keep their links in one table, `post_tag`, on Filament and on Express, so each reads and
+  writes the other's (#170). They still do; `camis build` now says so (`sharedLinks`). Where they are
+  two sides of one relation, declare one with an `inverse` and drop the other.
+- `strapi:import` left out, without a word, every link from a type to itself in an archive Strapi
+  exported: a category's parent, a folder's place in another, and now `Source.kin` (#170). It took
+  them for the links Strapi keeps between an entry's locales. They are imported, and one that has no
+  place in the project is listed under what was not. Where a link names an entry the archive lacks,
+  a many-to-many one is listed too; a to-one (a parent), whose key is on the row, stops the import,
+  which then changes nothing, as such a link to another type did. An app that imported an archive
+  before has to import it again to have them. `strapi:export` gives such a link the kind Strapi does
+  (`relation.circular`).
+- `camis:schema-sync` on PostgreSQL stopped at a type or a relation taken out of the model: at a
+  table another one to be dropped still named, where a type had been put before it since, and at the
+  column of a one-to-one relation, whose unique constraint it tried to drop as an index (#170). It
+  drops the tables that refer to others first, by the database's own foreign keys.
+- Filament on Strapi's storage layout: a to-one relation of a type to itself was read by one column
+  for both sides, so by the entry's own id, and a one-to-one with an inverse by an order column
+  Strapi does not make, which `camis:strapi-schema-check` refused. Both are named as Strapi names
+  them (`inv_category_id`; no order column).
+- Filament: a one-to-many whose key is the column another relation keeps its own in, whose migration
+  failed, is a `relationKey` error (#110), at which `camis build` stops. Declare it from its other
+  side, as a many-to-one with an `inverse`; where the other relation is that side already
+  (`Author.posts` and `Post.author`), drop the first and give the second the inverse.
+- Filament: `camis build` reports a one-to-many to the built-in user, whose key no generated
+  migration makes (#110). It names the column and the migration to add under
+  `protected/database/migrations`; many-to-many needs none. A project that has made the column
+  itself builds as before. It is an error where the users have that column already: on the Strapi API
+  style a type named `Document`, or an inverse `document`, whose key would be the users'
+  `document_id`, which each link wrote over. Give it an inverse of another name.
+- Express: a many-to-many relation of a type to itself had one key column twice, which does not
+  typecheck and, run all the same, kept only one side of each link (#170). It has a table of its own
+  now, named as the Laravel app's is. A database that has the old table (`source_source`):
+  `npm run db:push` asks whether the new one is that one renamed. Answer "create table"; the old one
+  held no whole link. If it has rows, a second question asks whether to remove it, with "No, abort"
+  chosen: answer yes. Both need a terminal: without one, `--force` too, nothing is changed.
+- Express: two relations that keep their key in one column of a type are `relationKey` errors (#110),
+  at which `camis build` stops. The schema named the column twice: it did not typecheck, and run all
+  the same, both relations read the same links.
+- Filament and Express: a many-to-many relation whose table has the name of another relation's
+  between other types, of a type's or of a component's is an error (`relationTable`). The app did
+  not migrate, or read the wrong links.
 
 ### Security
 
