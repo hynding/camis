@@ -66,6 +66,13 @@ describe("filamentAdapter storageLayout strapi — file set", () => {
     expect(deploy).toContain("## Writes that create their entry");
     expect(deploy).toMatch(/StrapiUpserts[\s\S]*`CACHE_STORE`[\s\S]*`array`/);
   });
+  // Laravel's default CACHE_STORE keeps the throttles' counts in a table Strapi does not make.
+  it("DEPLOY.md makes Laravel's cache tables, and no other, on the first deploy", () => {
+    const steps = content("DEPLOY.md").split("## First deploy")[1]!.split("```sh")[1]!;
+    expect(steps.split("```")[0]!.match(/^php artisan migrate.*$/gm)).toEqual([
+      "php artisan migrate --force --path=database/migrations/0001_01_01_000001_create_cache_table.php",
+    ]);
+  });
 
   // Strapi owns the schema, the admin panel and the Spatie-free authorization model, so every
   // Laravel-layout artifact that would fight it must be absent — not merely unused.

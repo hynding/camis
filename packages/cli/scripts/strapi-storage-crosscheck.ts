@@ -1,8 +1,10 @@
 // Cross-backend executable oracle for the Strapi storage layout (Phase 17).
 //
 // Generates a Strapi project and the storage-layout Laravel app from the same IR fixture, boots
-// each in turn against ONE SQLite file, and asserts that rows and JWTs written by one are read
-// correctly by the other. Not a unit test: it needs npm, composer and PHP, so it runs only in the
+// each in turn against ONE database, and asserts that rows and JWTs written by one are read
+// correctly by the other. The Laravel app is deployed as its own DEPLOY.md says, step by step, so a
+// step missing there fails here. The database is a SQLite file, or the empty one
+// CAMIS_CROSSCHECK_DATABASE_URL names (postgres:// or mysql://). Not a unit test: it needs npm, composer and PHP, so it runs only in the
 // gated `strapi-storage-crosscheck` workflow (and by hand via `pnpm --filter @camis/cli crosscheck`).
 //
 // Every secret below is a placeholder for a throwaway temp-directory instance; nothing here ever
@@ -11,9 +13,9 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { filamentAdapter } from "@camis/adapter-filament";
 import { materialize, mirrorProtected } from "@camis/adapter-kernel";
 import { strapiAdapter } from "@camis/adapter-strapi";
@@ -32,6 +34,7 @@ const PHP_URL = `http://127.0.0.1:${PHP_PORT}`;
 // PHP side alone with an undifferentiated 401.
 const JWT_SECRET = "crosscheck-shared-hs256-placeholder";
 const PASSWORD = "crosscheck-password";
+const DATABASE_URL = process.env.CAMIS_CROSSCHECK_DATABASE_URL;
 const STRAPI_BOOT_TIMEOUT_MS = 600_000;
 const PHP_BOOT_TIMEOUT_MS = 60_000;
 
@@ -351,9 +354,106 @@ const PHP_CONSUMABLE_C1_REVISED = {
   },
 };
 
+// ── the shared database ───────────────────────────────────────────────────────────────────────
+interface Knex {
+  raw(sql: string): Promise<unknown>;
+  destroy(): Promise<void>;
+}
+
+/** How each side, and this script, reach the one database. */
+interface SharedDatabase {
+  /** The npm package of Strapi's driver, beside the one the project has. */
+  driver?: string;
+  /** Knex's configuration, for Strapi's config/database.ts and for this script. */
+  knex: { client: string; connection: unknown; useNullAsDefault?: boolean };
+  /** The app's .env. */
+  laravel: Record<string, string>;
+  /** Lists the tables, as rows of one column `name`. */
+  tables: string;
+}
+
+const sharedDatabase = (file: string): SharedDatabase => {
+  if (DATABASE_URL === undefined) {
+    return {
+      knex: { client: "better-sqlite3", connection: { filename: file }, useNullAsDefault: true },
+      laravel: { DB_CONNECTION: "sqlite", DB_DATABASE: file },
+      tables: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    };
+  }
+  const url = new URL(DATABASE_URL);
+  const postgres = url.protocol === "postgres:";
+  const [user, password] = [decodeURIComponent(url.username), decodeURIComponent(url.password)];
+  const database = url.pathname.slice(1);
+  const schema = postgres ? "current_schema()" : "database()";
+  return {
+    driver: postgres ? "pg@^8" : "mysql2@^3",
+    knex: {
+      client: postgres ? "postgres" : "mysql",
+      connection: { host: url.hostname, port: Number(url.port), database, user, password },
+    },
+    laravel: {
+      DB_CONNECTION: postgres ? "pgsql" : "mysql",
+      DB_HOST: url.hostname,
+      DB_PORT: url.port,
+      DB_DATABASE: database,
+      DB_USERNAME: user,
+      DB_PASSWORD: password,
+    },
+    tables: `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = ${schema}`,
+  };
+};
+
+/** The rows of a query, by the knex and the driver the Strapi project has. */
+const query = async (
+  strapiDir: string,
+  { knex: config }: SharedDatabase,
+  sql: string,
+): Promise<Record<string, unknown>[]> => {
+  const project = createRequire(join(strapiDir, "package.json"));
+  const knex = createRequire(project.resolve("@strapi/database"))("knex") as (c: unknown) => Knex;
+  const client = { mysql: "mysql2", postgres: "pg" }[config.client] ?? config.client;
+  const db = knex({ ...config, client });
+  try {
+    const result = await db.raw(sql);
+    // SQLite answers the rows, mysql2 [rows, fields], pg { rows }.
+    if (!Array.isArray(result)) return (result as { rows: Record<string, unknown>[] }).rows;
+    return (client === "mysql2" ? result[0] : result) as Record<string, unknown>[];
+  } finally {
+    await db.destroy();
+  }
+};
+
+// ── the documented deployment ─────────────────────────────────────────────────────────────────
+/** The commands DEPLOY.md gives for the first deploy, in order. */
+const deploySteps = (deploy: string): string[] => {
+  const block = /^## First deploy$[\s\S]*?^```sh\n([\s\S]*?)^```$/m.exec(deploy)?.[1];
+  if (block === undefined) throw new CrosscheckError("DEPLOY.md has no steps for the first deploy");
+  return block.split("\n").filter((line) => line !== "" && !line.startsWith("#"));
+};
+
+/** A .env with each of the values set in place of what it had. */
+const withEnv = (source: string, values: Record<string, string>): string =>
+  [
+    ...source.split("\n").filter((line) => !(line.split("=")[0]! in values)),
+    ...Object.entries(values).map(([key, value]) => `${key}=${value}`),
+    "",
+  ].join("\n");
+
+// Strapi compares the tables with its types only once those have changed: a type more, on its last boot.
+const withOneMoreType: typeof storageBundle = {
+  ...storageBundle,
+  document: {
+    ...storageBundle.document,
+    contentTypes: [
+      ...storageBundle.document.contentTypes,
+      { name: "Reminder", kind: "collection", fields: [{ type: "string", name: "title" }] },
+    ],
+  },
+};
+
 const main = async (): Promise<void> => {
   const root = await mkdtemp(join(tmpdir(), "camis-crosscheck-"));
-  const dbPath = join(root, "shared.db");
+  const database = sharedDatabase(join(root, "shared.db"));
   const strapiDir = join(root, "strapi");
   const phpDir = join(root, "php");
   let strapi: ChildProcess | undefined;
@@ -364,8 +464,6 @@ const main = async (): Promise<void> => {
     ...process.env,
     NODE_ENV: "test",
     BROWSER: "none",
-    DATABASE_CLIENT: "sqlite",
-    DATABASE_FILENAME: dbPath,
     APP_KEYS: "k1aaaaaaaaaaaaaaaaaaaa==,k2aaaaaaaaaaaaaaaaaaaa==",
     JWT_SECRET,
     ADMIN_JWT_SECRET: JWT_SECRET,
@@ -384,14 +482,22 @@ const main = async (): Promise<void> => {
 
   try {
     step(`workspace: ${root}`);
+    const tables = async (): Promise<string[]> =>
+      (await query(strapiDir, database, database.tables)).map(({ name }) => String(name)).sort();
 
     // ── Strapi phase ──────────────────────────────────────────────────────────────────────────
     step("generating the Strapi project");
-    await materialize(
-      strapiAdapter.generate(storageBundle, { projectName: "crosscheck" }),
-      strapiDir,
-    );
+    const generateStrapi = async (bundle: typeof storageBundle): Promise<void> => {
+      await materialize(strapiAdapter.generate(bundle, { projectName: "crosscheck" }), strapiDir);
+      await writeFile(
+        join(strapiDir, "config/database.ts"),
+        `export default () => (${JSON.stringify({ connection: database.knex })});\n`,
+      );
+    };
+    await generateStrapi(storageBundle);
     exec("npm", ["install", "--no-audit", "--no-fund"], strapiDir);
+    if (database.driver !== undefined)
+      exec("npm", ["install", "--no-audit", "--no-fund", database.driver], strapiDir);
 
     step("booting Strapi on the shared database");
     strapi = await bootStrapi("strapi");
@@ -455,13 +561,9 @@ const main = async (): Promise<void> => {
 
     // The PHP side reads every row through an owner scope; if Strapi did not write the link row
     // the later 404 would look like a serializer fault, so prove the link exists here instead. It
-    // is read from the shared file, not over HTTP: the authenticated role holds no user.find, so
+    // is read from the database, not over HTTP: the authenticated role holds no user.find, so
     // Strapi's sanitizer drops a populated owner from the caller's own response.
-    const linkDb = new DatabaseSync(dbPath, { readOnly: true });
-    const links = linkDb.prepare("SELECT user_id FROM notes_owner_lnk").all() as {
-      user_id: number;
-    }[];
-    linkDb.close();
+    const links = await query(strapiDir, database, "SELECT user_id FROM notes_owner_lnk");
     assertEqual("note owner link written by strapi", userId, links[0]?.user_id);
 
     step("Strapi refuses the invalid writes");
@@ -517,33 +619,25 @@ const main = async (): Promise<void> => {
       phpDir,
     );
 
+    // The scaffold's own .env, with what DEPLOY.md has an operator set. Its database was not known
+    // to the scaffold, and Laravel's default CACHE_STORE, named here, is what DEPLOY.md recommends.
+    const envPath = join(phpDir, ".env");
     await writeFile(
-      join(phpDir, ".env"),
-      [
-        "APP_NAME=crosscheck",
-        "APP_ENV=testing",
-        "APP_KEY=",
-        "APP_DEBUG=true",
-        `APP_URL=${PHP_URL}`,
-        "LOG_CHANNEL=stderr",
-        "DB_CONNECTION=sqlite",
-        `DB_DATABASE=${dbPath}`,
-        `JWT_SECRET=${JWT_SECRET}`,
-        "CAMIS_AUTH_THROTTLE_PER_MINUTE=1000",
-        "CACHE_STORE=file",
-        "SESSION_DRIVER=file",
-        "",
-      ].join("\n"),
+      envPath,
+      withEnv(await readFile(envPath, "utf8"), {
+        APP_ENV: "production",
+        APP_DEBUG: "false",
+        APP_URL: PHP_URL,
+        LOG_CHANNEL: "stderr",
+        ...database.laravel,
+        CACHE_STORE: "database",
+        JWT_SECRET,
+        CAMIS_AUTH_THROTTLE_PER_MINUTE: "1000",
+      }),
     );
-    exec("php", ["artisan", "key:generate", "--force"], phpDir);
-
-    step("php artisan camis:strapi-schema-check");
-    exec("php", ["artisan", "camis:strapi-schema-check"], phpDir);
-
-    step("booting the PHP app on the same database file");
     // Deliberately not `{ ...process.env }`: Laravel's dotenv only fills in what a real
     // environment variable doesn't already override, so a stray DB_*/JWT_SECRET/APP_* in this
-    // process's own environment could silently replace the .env this script just wrote. PATH is
+    // process's own environment could silently replace the .env above. PATH is
     // needed to find `php` (and anything it shells out to), HOME because PHP/Composer-installed
     // tooling expects it, TMPDIR (when set) for the same reason PHP itself may consult it.
     const phpEnv: NodeJS.ProcessEnv = {
@@ -551,13 +645,49 @@ const main = async (): Promise<void> => {
       HOME: process.env.HOME ?? "",
     };
     if (process.env.TMPDIR !== undefined) phpEnv.TMPDIR = process.env.TMPDIR;
-    php = start(
-      "php",
-      ["artisan", "serve", "--host=127.0.0.1", `--port=${PHP_PORT}`],
-      phpDir,
-      phpEnv,
+    // Composer refuses its plugins to root without the last.
+    phpEnv.COMPOSER_ALLOW_SUPERUSER = "1";
+    const deploy = async (): Promise<void> => {
+      for (const command of deploySteps(await readFile(join(phpDir, "DEPLOY.md"), "utf8")))
+        exec("bash", ["-c", command], phpDir, phpEnv);
+    };
+
+    step("deploying it as DEPLOY.md says");
+    const strapiTables = await tables();
+    await deploy();
+    const added = async (): Promise<string[]> =>
+      (await tables()).filter((name) => !strapiTables.includes(name));
+    const laravelTables = await added();
+
+    step("booting the PHP app on the same database");
+    const servePhp = async (): Promise<ChildProcess> => {
+      const child = start(
+        "php",
+        ["artisan", "serve", "--host=127.0.0.1", `--port=${PHP_PORT}`],
+        phpDir,
+        phpEnv,
+      );
+      await waitForHealth(`${PHP_URL}/api/_health`, child, PHP_BOOT_TIMEOUT_MS, "php");
+      return child;
+    };
+    const refusesWrongSignIn = async (): Promise<void> => {
+      const refused = await request(PHP_URL, "POST", "/api/auth/local", {
+        body: { identifier: "nobody", password: PASSWORD },
+      });
+      expectStatus(refused, 400, "php sign-in with a wrong identifier");
+      note("php answers a wrong identifier 400 ✓");
+    };
+    php = await servePhp();
+
+    step("a sign-in is counted in the database's cache");
+    await refusesWrongSignIn();
+    assertEqual(
+      "the deployment made Laravel's cache tables alone",
+      ["cache", "cache_locks", "migrations"],
+      laravelTables,
     );
-    await waitForHealth(`${PHP_URL}/api/_health`, php, PHP_BOOT_TIMEOUT_MS, "php");
+    const cached = () => query(strapiDir, database, "SELECT * FROM cache");
+    assertEqual("the sign-in is counted there", true, (await cached()).length > 0);
 
     step("the Strapi JWT authenticates against the PHP app");
     const me = expectStatus(
@@ -681,12 +811,21 @@ const main = async (): Promise<void> => {
     await stop(php);
     php = undefined;
     note("php stopped");
+    const counts = await cached();
 
     // ── Strapi again, on the same file ────────────────────────────────────────────────────────
-    step("re-booting Strapi on the same database file");
+    step("re-booting Strapi on the same database, with one more type");
+    await generateStrapi(withOneMoreType);
     strapi = await bootStrapi("strapi (second boot)");
+    assertEqual("strapi made the new type's table", true, (await tables()).includes("reminders"));
+    assertEqual(
+      "strapi left Laravel's tables",
+      laravelTables,
+      (await added()).filter((name) => name !== "reminders"),
+    );
+    assertEqual("and what is in them", counts, await cached());
 
-    step("Strapi reads back everything PHP wrote, on the same file");
+    step("Strapi reads back everything PHP wrote");
     const strapiList = async (plural: string): Promise<Record<string, unknown>[]> => {
       const res = expectStatus(
         await request(STRAPI_URL, "GET", `/api/${plural}${LIST_QUERY[plural] ?? ""}`, {
@@ -757,6 +896,18 @@ const main = async (): Promise<void> => {
 
     await stop(strapi);
     strapi = undefined;
+
+    step("the next deployment of the PHP app, after the same steps");
+    await deploy();
+    php = await servePhp();
+    await refusesWrongSignIn();
+    expectStatus(
+      await request(PHP_URL, "GET", "/api/users/me", { token: phpJwt }),
+      200,
+      "php /api/users/me after the next deployment",
+    );
+    await stop(php);
+    php = undefined;
 
     ok = true;
     process.stdout.write("\nCROSSCHECK OK\n");

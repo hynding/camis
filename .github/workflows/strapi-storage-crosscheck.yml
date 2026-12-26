@@ -5,8 +5,31 @@ on:
     - cron: "30 4 * * *"
 jobs:
   crosscheck:
+    # The Laravel app is deployed by the steps of its own DEPLOY.md, whose cache table and what
+    # Strapi leaves of it are each database's own, so it runs on all three.
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mysql, pgsql]
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_DATABASE: camis
+          MYSQL_ROOT_PASSWORD: camis
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: camis
+          POSTGRES_PASSWORD: camis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -17,7 +40,13 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
-          extensions: pdo_sqlite, sqlite3, mbstring
+          extensions: pdo_sqlite, sqlite3, pdo_mysql, pdo_pgsql, mbstring
           tools: composer
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @camis/cli crosscheck
+      - name: One database, served by Strapi and by the Laravel app in turn (${{ matrix.db }})
+        run: |
+          case "${{ matrix.db }}" in
+            mysql) export CAMIS_CROSSCHECK_DATABASE_URL=mysql://root:camis@127.0.0.1:3306/camis ;;
+            pgsql) export CAMIS_CROSSCHECK_DATABASE_URL=postgres://postgres:camis@127.0.0.1:5432/camis ;;
+          esac
+          pnpm --filter @camis/cli crosscheck

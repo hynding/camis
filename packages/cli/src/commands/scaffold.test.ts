@@ -993,15 +993,19 @@ describe("scaffoldCommand", () => {
 
   // composer create-project ends with an `artisan migrate` of its own.
   it.each(["laravel", "strapi"] as const)(
-    "runs nothing on the database the environment names (%s storage), and says to migrate",
+    "runs nothing on the database the environment names (%s storage), and says what to migrate",
     async (storage) => {
       const { io, calls, lines } = fakeIo({ files: STOCK_APP });
       expect(await scaffoldCommand("filament", "app", io, { storage })).toBe(0);
       expect(calls.length).toBeGreaterThan(1);
       for (const { env } of calls)
         expect(env).toEqual({ DB_CONNECTION: "sqlite", DB_DATABASE: ":memory:", DB_URL: "" });
-      // Strapi owns its database's schema: no app migrates it.
-      expect(lines.join("\n").includes("php artisan migrate")).toBe(storage === "laravel");
+      // Strapi owns its database's schema: the app adds Laravel's cache tables to it alone.
+      const cacheOnly =
+        " --force --path=database/migrations/0001_01_01_000001_create_cache_table.php";
+      expect(lines.find((line) => line.startsWith("  next:"))).toMatch(
+        new RegExp(`php artisan migrate${storage === "laravel" ? "" : cacheOnly}\\)$`),
+      );
     },
   );
 
