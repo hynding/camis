@@ -42,6 +42,7 @@ const NEW = "An0ther!camis";
 interface Answer {
   status: number;
   body: unknown;
+  cookies: string[];
 }
 interface Session {
   jwt?: string;
@@ -65,18 +66,26 @@ const call = async (
   path: string,
   data?: unknown,
   token?: string,
+  cookie?: string,
 ): Promise<Answer> => {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: {
       "content-type": "application/json",
+      ...(cookie === undefined ? {} : { cookie: `${COOKIE_NAME}=${cookie}`, ...COOKIES }),
       ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
     },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   });
   const text = await res.text();
-  return { status: res.status, body: text === "" ? null : (JSON.parse(text) as unknown) };
+  const body = text === "" ? null : (JSON.parse(text) as unknown);
+  return { status: res.status, body, cookies: res.headers.getSetCookie() };
 };
+
+/** The refresh cookie, by a name of the project's own. */
+const COOKIE_NAME = "site_session";
+/** Asks for the refresh token as a cookie, which a logout then clears. */
+const COOKIES = { "x-strapi-refresh-cookie": "httpOnly" };
 
 const session = (answer: Answer): Session => (answer.body ?? {}) as Session;
 const accepted = async (jwt: string): Promise<boolean> =>
@@ -170,7 +179,7 @@ const endsSessions = async (db: Knex, admin: string): Promise<void> => {
  * and no other's, a session ended there is refused at once, and a logout ends the session it is
  * sent with, or every one when asked.
  */
-const listsOwnSessions = async (refreshes: boolean): Promise<void> => {
+const listsOwnSessions = async (db: Knex, refreshes: boolean): Promise<void> => {
   const account = await register("lister");
   const list = async (jwt: string): Promise<{ status: number; ids: string[]; text: string }> => {
     const answer = await call("GET", "/api/auth/sessions", undefined, jwt);
@@ -209,7 +218,98 @@ const listsOwnSessions = async (refreshes: boolean): Promise<void> => {
   const fourth = await again();
   await call("POST", "/api/auth/logout", { scope: "all" }, fourth.jwt);
   check("a logout of all ends each", !(await accepted(third.jwt)) && !(await accepted(fourth.jwt)));
+  await signsOutBoth(again);
+  await failsWhole(db);
   await endsSignIns(again);
+};
+
+/** A logout the database refuses says so: no session it left alive is answered as ended. */
+const failsWhole = async (db: Knex): Promise<void> => {
+  const refusing =
+    POSTGRES === undefined
+      ? [
+          "CREATE TRIGGER refuse BEFORE DELETE ON strapi_sessions BEGIN SELECT RAISE(ABORT, 'away'); END",
+        ]
+      : [
+          "CREATE FUNCTION refuse() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'away'; END $$ LANGUAGE plpgsql",
+          "CREATE TRIGGER refuse BEFORE DELETE ON strapi_sessions FOR EACH ROW EXECUTE FUNCTION refuse()",
+        ];
+  const allowing =
+    POSTGRES === undefined ? "DROP TRIGGER refuse" : "DROP FUNCTION refuse() CASCADE";
+  for (const [what, body] of [
+    ["a logout", {}],
+    ["a logout of all", { scope: "all" }],
+    ["a logout of a device", { deviceId: "phone" }],
+  ] as const) {
+    const { user } = await register("failing");
+    const phone = { identifier: user.email, password: OLD, deviceId: "phone" };
+    const { jwt, refreshToken } = session(
+      await call("POST", "/api/auth/local", phone),
+    ) as Required<Session>;
+    const logout = () => call("POST", "/api/auth/logout", body, jwt, refreshToken);
+    for (const sql of refusing) await db.raw(sql);
+    const failed = await logout();
+    await db.raw(allowing);
+    const lives = await accepted(jwt);
+    check(
+      `${what} the database refuses answers an error, its cookie kept`,
+      failed.status >= 500 && failed.cookies.length === 0 && lives,
+      { failed, lives },
+    );
+    const ended = await logout();
+    check(
+      `${what} sent again ends the session`,
+      ended.status === 200 && ended.cookies.length > 0 && !(await accepted(jwt)),
+      ended,
+    );
+  }
+};
+
+/** A logout sent with another sign-in's cookie, as of another tab: neither sign-in is left. */
+const signsOutBoth = async (again: () => Promise<Required<Session>>): Promise<void> => {
+  const stranger = await register("cookie");
+  const theirs = async () => session(await signIn(stranger.user.email, OLD)) as Required<Session>;
+  const refresh = (refreshToken: string) => call("POST", "/api/auth/refresh", { refreshToken });
+  const forge = (token: string) => `${token.slice(0, -6)}AAAAAA`;
+  const kept = await again();
+  for (const [whose, other] of [
+    ["the account's own", again],
+    ["another account's", theirs],
+  ] as const) {
+    const [by, named] = [await again(), await other()];
+    const { status } = await call("POST", "/api/auth/logout", {}, by.jwt, named.refreshToken);
+    const left = [await accepted(by.jwt), await accepted(named.jwt)];
+    check(`a logout with ${whose} cookie ends both`, status === 200 && !left.includes(true), left);
+
+    const outcomes = { refreshed: 0, refused: 0, outlived: 0, failed: 0 };
+    for (let round = 0; round < 40; round += 1) {
+      const [owner, raced] = [await again(), await other()];
+      const [refreshed, ended] = await Promise.all([
+        new Promise((done) => setTimeout(done, round % 20)).then(() => refresh(raced.refreshToken)),
+        call("POST", "/api/auth/logout", {}, owner.jwt, raced.refreshToken),
+      ]);
+      if (ended.status !== 200 || refreshed.status >= 500) outcomes.failed += 1;
+      if (await accepted(owner.jwt)) outcomes.outlived += 1;
+      if (refreshed.status !== 200) outcomes.refused += 1;
+      else {
+        outcomes.refreshed += 1;
+        // A token spent before the logout read it proves nothing of another account's.
+        if (whose === "the account's own" && (await accepted(session(refreshed).jwt!)))
+          outcomes.outlived += 1;
+      }
+    }
+    console.log(`     refreshes racing a logout with ${whose} cookie: ${JSON.stringify(outcomes)}`);
+    check(
+      `no session outlives a logout with ${whose} cookie`,
+      outcomes.outlived === 0 && outcomes.failed === 0,
+      outcomes,
+    );
+  }
+  const [by, named] = [await again(), await theirs()];
+  await call("POST", "/api/auth/logout", {}, by.jwt, forge(named.refreshToken));
+  const left = [await accepted(by.jwt), await accepted(named.jwt)];
+  check("a forged cookie ends no other account's session", !left[0] && left[1] === true, left);
+  check("nor does any of them end the account's others", await accepted(kept.jwt));
 };
 
 /** A session ended or signed out of ends its sign-in: the tokens before and after each refresh. */
@@ -788,6 +888,9 @@ try {
         dir,
         {
           CAMIS_JWT_MANAGEMENT: mode,
+          CAMIS_SESSIONS_COOKIE_NAME: COOKIE_NAME,
+          // Served over http here, where koa sends no secure cookie.
+          CAMIS_SESSIONS_COOKIE_SECURE: "false",
           CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR: String(SIGN_INS_AN_HOUR),
         },
         async () => {
@@ -804,7 +907,7 @@ try {
           const { refreshToken } = session(await signIn((await register("mode")).user.email, OLD));
           check(`the project issues ${mode} tokens`, (refreshToken !== undefined) === !first);
           await endsSessions(db, admin);
-          await listsOwnSessions(!first);
+          await listsOwnSessions(db, !first);
           if (!first) await tellsWebhooks(db, admin);
           await runsHooks(dir, admin);
           await keepsValuesOut(dir, db);

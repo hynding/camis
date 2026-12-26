@@ -8,6 +8,8 @@ const ioWith = (content: string, lines: string[]): Io => ({
   writeFile: () => Promise.resolve(),
   materialize: () => Promise.resolve(),
   makeDir: () => Promise.resolve(),
+  list: () => Promise.resolve([]),
+  remove: () => Promise.resolve(),
   mirror: () => Promise.resolve(NOTHING_MIRRORED),
   exec: () => Promise.resolve(0),
   out: (l) => lines.push(l),

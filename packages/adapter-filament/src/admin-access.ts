@@ -80,6 +80,8 @@ const noAdminRole = (roles: readonly Role[]): CapabilityGap[] =>
 
 export const emitAdminAccessFiles = (
   roles: readonly Role[],
+  /** What the project's accounts add to the provider that watches them. */
+  provided: (provider: string) => string = (provider) => provider,
 ): { files: GeneratedFile[]; gaps: CapabilityGap[] } => ({
   files: [
     { path: ADMIN_ACCESS_PATH, content: emitAdminAccess(roles.length === 0, adminRoles(roles)) },
@@ -91,7 +93,7 @@ export const emitAdminAccessFiles = (
     { path: ADMIN_LOCALE_PATH, content: adminPhp(ADMIN_LOCALE_PATH) },
     { path: ADMIN_LOCALES_CONFIG_PATH, content: adminPhp(ADMIN_LOCALES_CONFIG_PATH) },
     { path: ADMIN_USER_PROVIDER_PATH, content: adminPhp(ADMIN_USER_PROVIDER_PATH) },
-    { path: AUTH_SERVICE_PROVIDER_PATH, content: adminPhp(AUTH_SERVICE_PROVIDER_PATH) },
+    { path: AUTH_SERVICE_PROVIDER_PATH, content: provided(adminPhp(AUTH_SERVICE_PROVIDER_PATH)) },
     // The admin guard and Strapi's admin and users sign-ins share it: emitted with the guard.
     { path: HASHES_PATH, content: emitStrapiHashes() },
   ],

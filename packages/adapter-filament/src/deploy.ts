@@ -10,8 +10,8 @@ import type { Endpoint } from "@camis/ir-schema";
  * The paragraphs that differ per storage layout: what the overlay contains, who owns the database
  * it points at, and what the first deploy actually runs. On the Strapi layout camis emits no
  * migrations and no seeder at all — Strapi's own boot creates and alters every table — so the
- * guide has to say where the schema comes from and how to check it, or an operator would look for
- * a `php artisan migrate` step that does not exist.
+ * guide has to say where the schema comes from and how to check it. The one migration to run there
+ * is the Laravel skeleton's own, of the cache tables.
  */
 const intro = (layout: StorageLayout): string =>
   layout === "strapi"
@@ -68,17 +68,43 @@ name as well, from any address, counted apart from the Strapi instance's. The th
 it re-run \`php artisan config:cache\`, and \`php artisan route:cache\` too if routes are cached —
 the rate is baked into the cached route definition.
 
+The throttles, and the lock of a write that may create its entry, are kept in Laravel's cache. Its
+default \`CACHE_STORE\`, \`database\`, needs the tables \`cache\` and \`cache_locks\`, which neither
+Strapi nor \`camis scaffold\` makes: without them every sign-in answers 503. Once \`.env\` names
+Strapi's database, the \`migrate\` below adds the two and Laravel's own \`migrations\`, and nothing
+else; run again, it does nothing. Strapi leaves the three alone (its own are \`strapi_migrations\` and
+\`strapi_migrations_internal\`). Leave the line out with \`CACHE_STORE\` \`redis\` or \`memcached\`, as
+you must where a content type is stored in a table of one of those three names: the \`migrate\` then
+fails, and changes no table of Strapi's. A plain \`php artisan migrate\` would add Laravel's \`users\`,
+\`sessions\` and \`jobs\` tables too. The API needs none, but a page of your own (Laravel's \`/\` too)
+needs \`SESSION_DRIVER=file\` without them.
+
 \`\`\`sh
 composer install --no-dev --optimize-autoloader
 php artisan key:generate
 # Strapi created the schema; verify this app's view of it before serving traffic:
 php artisan camis:strapi-schema-check
+# only with CACHE_STORE=database (Laravel's default):
+php artisan migrate --force --path=database/migrations/0001_01_01_000001_create_cache_table.php
 php artisan config:cache
 php artisan route:cache
+\`\`\`
+
+These steps run no migration of the project's own. Run each one in \`database/migrations\` that you
+wrote by itself, oldest first; \`camis upgrade\` runs none of them either, and names them:
+
+\`\`\`sh
+php artisan migrate --force --path=database/migrations/<file>
 \`\`\``
     : `The generated JSON API in \`routes/api.php\` requires Laravel's API layer
 (\`php artisan install:api\`) — \`camis scaffold filament\` runs it for you; add it manually on
 an existing app. Custom endpoints belong in \`routes/api-custom.php\` (never overwritten).
+
+A deployment may scaffold the app anew each time: the migrations Sanctum and Spatie publish have the
+same names in every scaffold (\`0001_01_04_000000_create_personal_access_tokens_table\`,
+\`0001_01_04_000001_create_permission_tables\`), so \`php artisan migrate\` runs them once. A database an
+earlier camis deployed to has them under the time of that build: they are recorded once more under
+these names, and the tables and their rows stay. Nothing is to be done by hand.
 
 With the Strapi API style, \`camis scaffold filament\` also prepends the generated
 \`StrapiErrors\` middleware to the \`api\` group in \`bootstrap/app.php\`; on an existing app add
@@ -665,12 +691,14 @@ const productionSection = ({
   tokens,
   graphql,
   adminPanel,
+  layout,
 }: {
   strapiApi: boolean;
   restThrottle: boolean;
   tokens: boolean;
   graphql: boolean;
   adminPanel: boolean;
+  layout: StorageLayout;
 }): string => `## Production settings
 
 Set these in the production \`.env\` before the app takes public traffic, then run
@@ -682,7 +710,7 @@ Set these in the production \`.env\` before the app takes public traffic, then r
 | \`APP_DEBUG\` | \`false\` | With \`true\` an error answers with its stack trace, the environment and the queries${strapiApi ? "; `CamisBootstrap` keeps it off outside `local`, `development` and `testing` whatever it says" : ""} |
 | \`APP_KEY\` | \`php artisan key:generate\` once, then kept | ${tokens ? "It encrypts sessions and cookies and the copy of each API token's key; a new one signs the admin panel out, loses those copies and, while `API_TOKEN_SALT` / `TRANSFER_TOKEN_SALT` are unset, makes every API and transfer token stop verifying, since the app key salts their hashes." : adminPanel ? "It encrypts sessions and cookies; a new one signs the admin panel out." : "It encrypts sessions and cookies; a new one makes those already set unreadable."} |${tokens ? "\n| `API_TOKEN_SALT` | a long random value: set once and keep (`TRANSFER_TOKEN_SALT` too) | It salts each API token's hash in place of the app key; a new one makes every API token stop verifying |" : ""}
 | \`APP_URL\` | \`https://\` and the site's own address | Links, mails and redirects are built from it |
-| \`CACHE_STORE\` | \`database\` (Laravel's default), \`redis\` or \`memcached\` | Throttles count in the cache and must count atomically for parallel requests: not \`file\`, which does not, nor \`array\`, which keeps nothing between requests |${strapiApi ? "\n| `CAMIS_CORS_ORIGIN` | the frontends' origins, never `*` | `*` lets any site's pages call the API from a visitor's browser (see CORS) |" : ""}${restThrottle ? "\n| `CAMIS_JWT_LIFESPAN` | seconds a sign-in's token lasts | The Strapi API style signs its own tokens; Sanctum's expiry is not what bounds them |" : ""}
+| \`CACHE_STORE\` | \`database\` (Laravel's default), \`redis\` or \`memcached\` | Throttles count in the cache and must count atomically for parallel requests: not \`file\`, which does not, nor \`array\`, which keeps nothing between requests${layout === "strapi" ? "; `database` needs its tables, which First deploy makes" : ""} |${strapiApi ? "\n| `CAMIS_CORS_ORIGIN` | the frontends' origins, never `*` | `*` lets any site's pages call the API from a visitor's browser (see CORS) |" : ""}${restThrottle ? "\n| `CAMIS_JWT_LIFESPAN` | seconds a sign-in's token lasts | The Strapi API style signs its own tokens; Sanctum's expiry is not what bounds them |" : ""}
 
 The web server's user must be able to write \`storage/\` and \`bootstrap/cache\` (Laravel's logs,
 sessions, compiled views and caches${graphql ? ", and GraphQL's parsed schema" : ""}), and nothing else in the app:
@@ -922,7 +950,7 @@ changed later: \`camis build\` prints, for each such relation, the migration of 
 
 ${firstDeploy(layout)}
 
-${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${accountHooks ? accountHooksSection.slice(2) + "\n\n" : ""}${emailChange === undefined ? "" : emailChange + "\n"}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Failed queries in the log
+${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi", layout })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${accountHooks ? accountHooksSection.slice(2) + "\n\n" : ""}${emailChange === undefined ? "" : emailChange + "\n"}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Failed queries in the log
 
 Laravel writes a failed query's values into the exception it reports, and MySQL and PostgreSQL quote
 the one they refused: an address or a password's hash in the log. \`CamisFailedQueries\` takes them

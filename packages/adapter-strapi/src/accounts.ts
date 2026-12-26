@@ -114,8 +114,12 @@ goes on and the log says so.
 The server alone writes a waiting change: the Content Manager shows and deletes one, and answers
 403 to anything else, whatever the role. The type lists people's addresses, so the stock Editor and
 Author are given no permission on it, as they are given none on the users; give a role its own where
-it needs one. Changes that expired are deleted by the next ask. Without \`accounts.emailChange\`
-again, Strapi drops the table as it starts.
+it needs one. Without \`accounts.emailChange\` again, Strapi drops the table as it starts.
+
+Changes that expired are deleted by the next ask, and each day at 03:41 (the server's time), since
+each holds an address nobody proved. The daily sweep is the task \`camisEmailChangeSweep\` of Strapi's
+cron, as Strapi's own daily tasks are: each server runs it, whatever \`cron\` in \`config/server.ts\`
+says, and the tasks named there run as before. One that fails is logged, and stops no other task.
 
 An account written at the same moment by two requests may answer one of them 400 \`try again\`. Code
 of your own that deletes users by \`strapi.db.query\`, on PostgreSQL at \`repeatable read\`, gets the
@@ -177,12 +181,15 @@ await endSessions(strapi, user.id);
   one with \`DELETE /api/auth/sessions/:id\`; Strapi gives the authenticated role both (\`getSessions\`,
   \`revokeSession\`) in a new database only, so in one an earlier Strapi made an administrator does.
   \`POST /api/auth/logout\` ends the session it is sent with, or every one with the body
-  \`{"scope": "all"}\`. With a \`deviceId\` in the body it ends the sessions of that device instead, the
-  one it is sent with only if it is one of them, and none where the account has no such device; the
-  answer is 200 all the same, so send one only to sign another device out. However a session is
-  ended, its whole sign-in is: every token it was given, before and after each refresh, and that of
-  a refresh sent at the same moment. The account's other sign-ins go on. A refresh token is good
-  once: sent again after it gave another, it is refused.
+  \`{"scope": "all"}\`. It ends the sign-in of the refresh token in its cookie or body as well, as of
+  another tab's: the cookie is cleared, and would leave a session nobody can end. Where that is
+  another account's, the token must still be good; one refreshed at that moment is spent, and ends
+  the caller's session alone. With a \`deviceId\` in the body it ends the sessions of that device
+  instead, the one it is sent with only if it is one of them, and none where the account has no such
+  device; the answer is 200 all the same, so send one only to sign another device out. However a
+  session is ended, its whole sign-in is: every token it was given, before and after each refresh,
+  and that of a refresh sent at the same moment. The account's other sign-ins go on. A refresh token
+  is good once: sent again after it gave another, it is refused.
 - A hook on the built-in User awaits its database work: what it leaves for later still runs in the
   change's transaction, which is over by then, and fails.
 - Code issuing a token itself (\`strapi.plugin("users-permissions").service("jwt").issue({ id })\`)

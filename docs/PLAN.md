@@ -5497,7 +5497,7 @@ targets' jobs run over HTTP.
 | a code used, replaced, expired, guessed, malformed, or whose address was taken since | 400 `This link is not valid, or has expired` |
 | no link URL, or a failed query or mail to the new address | 503, nothing kept, logged by its reason alone |
 | a failed notice to the old address | as if it was sent, logged by its reason alone |
-| a deadlock or serialization failure with a write of the same account (Strapi) | 400 `The account was changed at the same time: try again` |
+| a deadlock or serialization failure with a write of the same account, after the last of 8 tries | 503, the link good still (Laravel); 400 `The account was changed at the same time: try again` (Strapi) |
 
 An address another account has, as its address or its username, is answered as a free one and a row
 kept for it; it is sent a notice in place of the link, so no code exists that would confirm it. All
@@ -5527,7 +5527,7 @@ for an address in use. It runs before the account's row is held; confirming asks
 With any credential change, whoever makes it, in the same transaction. Asking stores its row
 holding the account's row, and only while the credentials are those it checked. The order of the
 locks is everywhere the account's row, then its change's. An expired row is deleted by the next ask
-of any account, a hundred at most each time.
+of any account, a hundred at most each time, and each day by a sweep (phase 120).
 
 Deleting an account on Strapi (`DELETE /api/users/me`) begins again, up to five times, when the
 database gives it up over a lock. The project's delete hooks run again with each attempt, so one that
@@ -5671,6 +5671,74 @@ and works as an administrator of each role; `accounts-smoke.ts` has the sign-ins
 **Next.** 5.68.0 was two days old. It hardens what a project stands on (a component's items sent as
 JSON strings, keys of raw database queries, the Content Manager's output), so the pins are to move to
 it once it has been out a week or two, with the comparison above made again.
+
+## Phase 120 — what a waiting change of address leaves behind (#167) (`adapter-strapi`, `adapter-filament`)
+
+**A daily sweep.** A waiting change holds an address nobody proved, and only an ask deleted the
+expired ones: in an app nobody asks in, they stayed. Each target now deletes them at 03:41 too, by
+its own scheduler: every row whose time is past, each by itself, so that the sweep waits for no two
+rows at once. A row that cannot be deleted is left for the next sweep, the others go, and the log says
+so without the address; the task itself never fails, so the scheduler's others run.
+
+- **Strapi**: `strapi.get("cron").add(...)` from the register, as Strapi's own daily tasks. Not
+  `cron.tasks` of `config/server`: it is run only where the project set `cron.enabled` (off by
+  default), and the file may be the project's own.
+- **Laravel**: `CamisAuthServiceProvider` adds the task to the `Schedule` as it is resolved. Not
+  `routes/schedule.php`, which a project may have written. As the IR's schedules, it needs
+  `schedule:run` called every minute (DEPLOY.md).
+
+**A table `email_changes` that was there before** (Laravel). A project whose own flow kept a type of
+the same name has the table, often by a migration of the very same file name, so the generated one
+never ran: each ask answered 503 for a column nothing writes, and no cascade deleted the row with its
+account. The generated migration now passes over a table that exists, and
+`9999_12_31_000002_replace_earlier_email_changes_table` drops it and makes it anew, once per
+database. Rows under the flow's own columns are links good for minutes, and are not carried over: only
+the earlier flow knew which of them a new password had ended. A table of other columns may hold
+anything, an audit say: with a row in it the migration throws before it changes anything, naming the
+rows, the columns that differ and what to do, and runs once the table is emptied. `camis:schema-sync`,
+which compares columns and keeps rows, runs a `replace_` migration that has not run before it compares.
+
+**A deadlock** (Laravel). `CamisAccountRow` answers what the database undid for another's work with
+400 `try again`, which whoever follows a link cannot act on. A confirmation, and an ask or resend,
+now begins again, up to 8 times as Strapi's does, after a short random wait, and for ten seconds at
+most since each wait for a lock may be long. The locks are taken in the same order. After the last
+try the answer is 503: nothing was written, so the link is good.
+
+**Tests.** `EmailChangeTest.php` (the sweep) and `EmailChangeDatabaseTest.php` (the table, the
+retries, a deadlock with another process) run in the email-change job on each database; Strapi's
+sweep in `runtime/email-change.test.ts` on each, and by Strapi's own cron in `email-change-smoke.ts`.
+
+**A logout with another sign-in's cookie** (Strapi, refresh mode). Strapi 5.67 ends the session of the
+refresh token sent along rather than the access token's, and looks for it among the caller's: with
+another tab's cookie the caller stayed signed in, with another account's nobody was signed out, while
+the cookie was cleared. The guarded auth controller now ends the access token's sign-in always, and
+the refresh token's too. Among the caller's own any token names it, spent or not, as the caller may
+end any of them by its id. Another account's is ended by a valid token alone: it is that sign-in's own
+secret, whose holder could refresh and sign out of it anyway, and with the cookie cleared nobody
+would be left to end the session. A token another refresh has spent by then proves nothing, so that
+sign-in goes on. `scope: "all"` and `deviceId` end what Strapi's do. All three are ended before
+Strapi's own action, which logs a failure, clears the cookie and answers 200 with the session alive:
+here the error is the answer. strapi-php ends the access token's own alone and keeps the other's
+cookie, so nothing is left behind there either.
+
+**An app scaffolded anew on each deployment** (`cli`). Sanctum's and Spatie's migrations are published
+under the time they are, and `migrate` knows a migration by its name, so the second deployment created
+their tables again and failed. `camis scaffold filament` now renames both (`published-migrations.ts`):
+after camis's create migrations, which do not need them, and before any a project dates. A database an
+earlier build migrated has them under that build's time; there they do nothing, up or down, as the
+migrations table says they ran. Going by that record rather than by the tables tells a finished run
+from one MySQL left half done, and no row of it is rewritten; and undoing the deployment does not drop
+roles an earlier one made. Every command of the scaffold is given a database in memory, as composer's
+`create-project` ends with a `migrate` of the skeleton's own. `rescaffold.sh` scaffolds twice and
+migrates one database with both, on each of the three.
+
+**The cache tables on Strapi's storage** (`cli`, `adapter-filament`). That accidental `migrate` was
+also all that made Laravel's `cache` table there, and only where the environment named Strapi's
+database at that moment. Laravel's default `CACHE_STORE` needs it, so each sign-in answered 503. The
+operator now runs the skeleton's one migration of it (`--path`), on a database known by then, as it
+may not have been to the scaffold. Strapi drops only tables it once kept a type in, so it leaves
+these. The crosscheck deploys the app by the commands of its own `DEPLOY.md`, on each of the three
+databases, and boots Strapi with a type more after.
 
 ## Sequencing rationale (quick reference)
 

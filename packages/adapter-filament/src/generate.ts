@@ -97,7 +97,12 @@ import {
 } from "./strapi-api/upload/media";
 import { mediaRelationMethod } from "./strapi-api/upload/media-runtime";
 import { contentManagerSorts, USER_DISPLAY_NAME } from "./strapi-api/admin/admin-navigation";
-import { emailChangeDeploy, goingWithAccount } from "./strapi-api/users-permissions/email-change";
+import {
+  authServiceProvider,
+  emailChangeDeploy,
+  emailChangeMigrations,
+  goingWithAccount,
+} from "./strapi-api/users-permissions/email-change";
 import { adminScopedTypes, emitStrapiApi } from "./strapi-api/emit";
 import { emitAdminPickable } from "./strapi-api/core/admin-pickable";
 import { emitMorphTableMigration, morphColumns, morphPlan } from "./strapi-api/core/morphs";
@@ -452,7 +457,7 @@ export const filamentAdapter: GenerateAdapter = {
           ],
         ),
       });
-      files.push({
+      const migration: GeneratedFile = {
         path: migrationFilename(ct, migrationOrdinal.get(ct.name)!),
         content: emitMigration(
           columns,
@@ -473,7 +478,12 @@ export const filamentAdapter: GenerateAdapter = {
             milliseconds: apiStyle === "strapi",
           },
         ),
-      });
+      };
+      files.push(
+        ...(emailChange !== undefined && ct.name === EMAIL_CHANGE_TYPE
+          ? emailChangeMigrations(migration)
+          : [migration]),
+      );
       files.push(
         ...emitResourceFiles(
           columns,
@@ -605,7 +615,10 @@ export const filamentAdapter: GenerateAdapter = {
     if (storage !== "strapi" && hasJsonFields(doc)) files.push(...emitJsonEditorFiles());
     files.push(...jsonCastFiles(doc), ...trimmedTextFiles(doc));
     if (storage !== "strapi") {
-      const admin = emitAdminAccessFiles(ir.roles);
+      const admin = emitAdminAccessFiles(
+        ir.roles,
+        emailChange === undefined ? undefined : authServiceProvider,
+      );
       files.push(...admin.files);
       gaps.push(...admin.gaps);
     }

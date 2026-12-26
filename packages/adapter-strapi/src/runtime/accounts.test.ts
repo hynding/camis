@@ -98,10 +98,18 @@ interface AuthController {
   forgotPassword(body: Row): Promise<void>;
   resetPassword(body: Row): Promise<Session>;
   emailConfirmation(query: Row): Promise<Session>;
+  logout(ctx: LogoutContext): Promise<unknown>;
+}
+interface LogoutContext {
+  state: { user: { id: number }; session: { id: string } };
+  request: { body: Row };
+  cookies: { get(name: string): string | undefined; set(name: string, value: string): void };
 }
 
 let db: Database;
 let mode: "legacy-support" | "refresh" = "legacy-support";
+/** The refresh cookie's name, where the project gives it one. */
+let cookieName: string | undefined;
 
 // A salted form of the password, not a hash: nothing here needs one, only that each is new.
 const salted = (password: unknown): string =>
@@ -163,6 +171,17 @@ class OriginSessionManager {
     return payload.type === "access"
       ? { isValid: true, payload }
       : { isValid: false, payload: null };
+  }
+  async validateRefreshToken(
+    refreshToken: string,
+  ): Promise<{ isValid: boolean; userId?: unknown; sessionId?: unknown }> {
+    if (!refreshToken.startsWith("x.")) return { isValid: false };
+    const { sessionId, userId, type } = decode(refreshToken);
+    if (type !== "refresh") return { isValid: false };
+    const session = await db.query(SESSION).findOne({ where: { sessionId } });
+    return refreshToken.endsWith(".x") && session?.status === "active" && session.userId === userId
+      ? { isValid: true, userId, sessionId }
+      : { isValid: false };
   }
   async invalidateRefreshToken(userId: string, deviceId?: string) {
     const device = deviceId === undefined ? {} : { deviceId };
@@ -268,6 +287,22 @@ const plugin = {
         await services.user.edit(user.id, { confirmed: true, confirmationToken: null });
         return this.answer(user.id);
       },
+      // As Strapi 5.67 chooses the session: the refresh token's before the access token's.
+      async logout({ state, request: { body }, cookies }) {
+        const sessions = strapi.sessionManager("users-permissions");
+        const id = String(state.user.id);
+        const revoke = async (): Promise<unknown> => {
+          if (body.scope === "all") return sessions.invalidateRefreshToken(id);
+          if (body.deviceId) return sessions.invalidateRefreshToken(id, String(body.deviceId));
+          const token = cookies.get(cookieName ?? "strapi_up_refresh") ?? body.refreshToken;
+          const named = token ? await sessions.validateRefreshToken(String(token)) : undefined;
+          const sessionId = named?.isValid ? String(named.sessionId) : state.session.id;
+          return sessions.revokeSessionById(id, sessionId);
+        };
+        // It logs a failure, and clears the cookie and answers 200 all the same.
+        await revoke().catch(() => undefined);
+        cookies.set(cookieName ?? "strapi_up_refresh", "");
+      },
     }),
   },
 };
@@ -303,7 +338,10 @@ const strapi = {
       ? { add: (model: { uid: string }) => registered.push(model) }
       : registries[name],
   documents: { use: (middleware: DocumentMiddleware) => middlewares.push(middleware) },
-  config: { get: () => mode },
+  config: {
+    get: (key: string) =>
+      key === "plugin::users-permissions.sessions" ? { cookie: { name: cookieName } } : mode,
+  },
   requestContext: { get: () => requests.getStore() },
   sessionManager: Object.assign((origin: string) => new OriginSessionManager(origin), {
     hasOrigin: (origin: string) => origin === "users-permissions",
@@ -497,6 +535,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
   beforeEach(async () => {
     holds.clear();
     afterWrite = undefined;
+    cookieName = undefined;
     warnings.length = 0;
     for (const m of models) await db.query(m.uid).deleteMany({});
   });
@@ -893,6 +932,136 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
         "token",
       );
     });
+
+    /** A logout by the access token, with a refresh token in the cookie or the body. */
+    const cleared: string[] = [];
+    const logout = (jwt: string, cookie?: string, body: Row = {}) =>
+      request(() =>
+        auth.logout({
+          state: { user: { id: Number(decode(jwt).userId) }, session: { id: of(jwt) } },
+          request: { body },
+          cookies: {
+            get: (name) => (name === (cookieName ?? "strapi_up_refresh") ? cookie : undefined),
+            set: (name) => void cleared.push(name),
+          },
+        }),
+      );
+    const live = (...tokens: Session[]) => Promise.all(tokens.map(({ jwt }) => accepted(jwt)));
+
+    it.each(["cookie", "body"])(
+      "signs out of the access token's sign-in and of the one the %s names, and no other",
+      async (where) => {
+        const user = await newUser();
+        const grace = await newUser("grace");
+        const send = (jwt: string, token: string) =>
+          where === "cookie" ? logout(jwt, token) : logout(jwt, undefined, { refreshToken: token });
+        const [first, second, third] = [
+          await signIn(user),
+          await refreshed(user),
+          await refreshed(user),
+        ];
+        await send(third[0]!.jwt, second[2]!.refreshToken);
+        expect(await live(first, ...second, ...third)).toEqual([true, ...Array(6).fill(false)]);
+        // Another account's: whoever holds its refresh token could sign it out as well.
+        const [hers, herOther] = [await refreshed(grace), await signIn(grace)];
+        await send(first.jwt, hers[2]!.refreshToken);
+        expect(await live(first, ...hers, herOther)).toEqual([false, false, false, false, true]);
+      },
+    );
+
+    it("signs out of a sign-in of the account's by a refresh token spent already", async () => {
+      const user = await newUser();
+      const [by, spent] = [await signIn(user), await refreshed(user)];
+      await logout(by.jwt, spent[0]!.refreshToken);
+      expect(await live(by, ...spent)).toEqual([false, false, false, false]);
+    });
+
+    it("ends no other account's sign-in by a token that is forged, spent or none", async () => {
+      const grace = await refreshed(await newUser("grace"));
+      const user = await newUser();
+      const forged = grace[2]!.refreshToken.replace(/x$/, "forged");
+      for (const token of [forged, grace[0]!.refreshToken, grace[2]!.jwt, "", "abc", encode({})]) {
+        const by = await signIn(user);
+        const other = await signIn(user);
+        await logout(by.jwt, token);
+        expect(await live(by, other, grace[2]!)).toEqual([false, true, true]);
+      }
+    });
+
+    it("reads the refresh cookie by the name the project gives it", async () => {
+      cookieName = "site_session";
+      const user = await newUser();
+      const grace = await newUser("grace");
+      const [by, own, hers] = [await signIn(user), await signIn(user), await signIn(grace)];
+      await logout(by.jwt, own.refreshToken);
+      const next = await signIn(user);
+      await logout(next.jwt, hers.refreshToken);
+      expect(await live(by, own, next, hers)).toEqual([false, false, false, false]);
+    });
+
+    it.each<[string, Row]>([
+      ["the sign-in", {}],
+      ["every one", { scope: "all" }],
+      ["a device's", { deviceId: "phone" }],
+    ])("fails where %s could not be ended, so that it is asked again", async (_, body) => {
+      const user = await newUser();
+      const { token } = await sessions().generateRefreshToken(String(user.id), "phone");
+      const jwt = (await sessions().generateAccessToken(token)).token!;
+      cleared.length = 0;
+      const refused = new Error("the database is away");
+      const stop = db.lifecycles.subscribe({
+        models: [SESSION],
+        beforeDeleteMany: () => {
+          throw refused;
+        },
+      } as never) as unknown as () => void;
+      try {
+        await expect(logout(jwt, undefined, body)).rejects.toBe(refused);
+      } finally {
+        stop();
+      }
+      expect(cleared).toEqual([]);
+      expect(await accepted(jwt)).toBe(true);
+      await logout(jwt, undefined, body);
+      expect(await accepted(jwt)).toBe(false);
+      expect(cleared).toHaveLength(1);
+    });
+
+    it("leaves a logout of all, or of a device, what it was", async () => {
+      const user = await newUser();
+      const grace = await refreshed(await newUser("grace"));
+      const [by, other] = [await signIn(user), await signIn(user)];
+      const phone = await sessions().generateRefreshToken(String(user.id), "phone");
+      await logout(by.jwt, grace[2]!.refreshToken, { deviceId: "phone" });
+      expect(await live(by, other, grace[2]!)).toEqual([true, true, true]);
+      expect(await sessions().isSessionActive(phone.sessionId)).toBe(false);
+      await logout(by.jwt, grace[2]!.refreshToken, { scope: "all" });
+      expect(await live(by, other, grace[2]!)).toEqual([false, false, true]);
+    });
+
+    it.each(["the account's own", "another account's"])(
+      "leaves no child of a refresh under way as %s sign-in is signed out of by its cookie",
+      async (whose) => {
+        const user = await newUser();
+        const by = await signIn(user);
+        const { refreshToken } = await signIn(
+          whose === "the account's own" ? user : await newUser("grace"),
+        );
+        const hold = holdAt("parent read");
+        const refresh = settled(sessions().rotateRefreshToken(refreshToken!));
+        await hold.reached;
+        const ending = settled(logout(by.jwt, refreshToken));
+        const waited = await after(ending);
+        hold.release();
+        await refresh;
+        expect(await ending).not.toHaveProperty("failed");
+        // SQLite runs one of the two at a time: the token is spent before the logout reads whether
+        // it is good, so another account's sign-in goes on.
+        const spent = server.client === "sqlite" && whose !== "the account's own";
+        expect(await db.query(SESSION).count({})).toBe(spent ? 2 : 0);
+        expect(waited).toBe("waiting");
+      },
+    );
 
     it("ends no session of another account, of another origin or of no such id", async () => {
       const user = await newUser();

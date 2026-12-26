@@ -1,6 +1,8 @@
 import { isAbsolute, dirname, join, resolve } from "node:path";
 import type { GenerationResult, StorageLayout } from "@camis/adapter-kernel";
 import type { Io } from "../io";
+import { shellQuoted } from "../shell-quoted";
+import { fixPublishedMigrations } from "./published-migrations";
 import {
   DEFAULT_FILAMENT,
   DEFAULT_LARAVEL,
@@ -578,7 +580,12 @@ const steps = (
       args: ["artisan", "filament:install", "--panels", "--no-interaction"],
       cwd: appDir,
     },
-    { cmd: "php", args: ["artisan", "install:api", "--no-interaction"], cwd: appDir },
+    {
+      cmd: "php",
+      // Left alone it runs the migrations: for nothing, on the database in memory.
+      args: ["artisan", "install:api", "--without-migration-prompt", "--no-interaction"],
+      cwd: appDir,
+    },
     ...require("spatie/laravel-permission"),
     {
       cmd: "php",
@@ -637,6 +644,40 @@ const reproduceHint = (dir: string, laravel: string): string => {
     ? `  keep ${lock}: camis scaffold filament <dir> --laravel ${laravel} --lock ${lock} installs the same versions again`
     : `  keep ${lock} and the Laravel skeleton's version (composer create-project took the newest of ${laravel}): camis scaffold filament <dir> --laravel <that exact version> --lock ${lock} installs the same versions again`;
 };
+
+/**
+ * What the scaffold's commands are given for a database, whatever this environment names: one in
+ * memory. composer create-project ends with the skeleton's own `artisan migrate`, which would make
+ * Laravel's tables in the database of a deployment that has its variables set, or in Strapi's. Its
+ * other scripts (the .env, the key, the package discovery) need none.
+ */
+const NO_DATABASE = { DB_CONNECTION: "sqlite", DB_DATABASE: ":memory:", DB_URL: "" };
+
+export const MIGRATIONS_DIRECTORY = "database/migrations";
+const CACHE_MIGRATION = "0001_01_01_000001_create_cache_table.php";
+
+/** The migrations the Laravel skeleton comes with. */
+export const STOCK_MIGRATIONS: readonly string[] = [
+  "0001_01_01_000000_create_users_table.php",
+  CACHE_MIGRATION,
+  "0001_01_01_000002_create_jobs_table.php",
+];
+
+/** Runs one migration of the app, and no other. */
+export const migrateFileArgs = (file: string): string[] => [
+  "artisan",
+  "migrate",
+  "--force",
+  `--path=${MIGRATIONS_DIRECTORY}/${file}`,
+];
+
+/**
+ * What migrates an app's database. Strapi owns its own schema: the app adds Laravel's cache tables
+ * to it alone, which the throttles and locks need with Laravel's default CACHE_STORE. `--force`, as
+ * it asks first in production.
+ */
+export const migrateArgs = (storage: StorageLayout): string[] =>
+  storage === "strapi" ? migrateFileArgs(CACHE_MIGRATION) : ["artisan", "migrate"];
 
 export const scaffoldCommand = async (
   target: string,
@@ -697,7 +738,7 @@ export const scaffoldCommand = async (
       continue;
     }
     io.out(`→ ${step.cmd} ${step.args.join(" ")}`);
-    const code = await io.exec(step.cmd, step.args, step.cwd);
+    const code = await io.exec(step.cmd, step.args, step.cwd, NO_DATABASE);
     if (code !== 0) {
       io.out(`✗ ${step.cmd} ${step.args.join(" ")} exited ${code}`);
       return 1;
@@ -709,12 +750,23 @@ export const scaffoldCommand = async (
   await patchConsole(appDir, io);
   if (options?.appName !== undefined) await nameApp(appDir, io, options.appName);
 
+  const next = (after = ""): void =>
+    io.out(
+      `  next: point a filament target's "out" at ${dir}${after} and run: camis build && (cd ${shellQuoted(dir)} && php ${migrateArgs(storage).join(" ")})`,
+    );
   if (storage === "strapi") {
     io.out(`✓ scaffolded Laravel 12 (Strapi storage) at ${dir}`);
-    io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
+    next(" and its .env at Strapi's database,");
     io.out(reproduceHint(dir, versions.laravel));
     return 0;
   }
+
+  const wrong = await fixPublishedMigrations(appDir, io);
+  if (wrong !== undefined) {
+    io.out(`✗ ${wrong}`);
+    return 1;
+  }
+  io.out("✓ gave the published migrations names that stay the same from one scaffold to the next");
 
   const userModelPath = join(appDir, "app/Models/User.php");
   try {
@@ -764,7 +816,7 @@ export const scaffoldCommand = async (
   }
 
   io.out(`✓ scaffolded Laravel 12 + Filament v5 + Spatie at ${dir}`);
-  io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
+  next();
   io.out(reproduceHint(dir, versions.laravel));
   return 0;
 };

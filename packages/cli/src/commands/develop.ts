@@ -2,6 +2,7 @@ import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Io } from "../io";
 import { loadConfig } from "../config";
 import { generateCommand } from "./generate";
+import { shellQuoted } from "../shell-quoted";
 
 export interface DevelopOptions {
   /** The Node binary the app runs `camis build` with. */
@@ -13,10 +14,6 @@ export interface DevelopOptions {
   /** The out of the Strapi-style Filament target to serve; the first one by default. */
   target?: string;
 }
-
-// Bare when it can be: phpdotenv reads a value holding single quotes in ways a shell would not.
-const shellQuoted = (value: string): string =>
-  /^[A-Za-z0-9_./:@%+=,-]+$/.test(value) ? value : `"${value.replace(/["$`\\]/g, "\\$&")}"`;
 
 /**
  * The `.env` lines that let the admin's Content-Type Builder edit: where the project config is

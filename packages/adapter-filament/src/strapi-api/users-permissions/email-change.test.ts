@@ -36,6 +36,7 @@ const plain: IrBundle = { ...EMAIL_CHANGE_VECTORS_BUNDLE, document: plainDocumen
 const on = generate(EMAIL_CHANGE_VECTORS_BUNDLE);
 const RUNTIME = "app/Support/CamisEmailChanges.php";
 const CONFIG = "config/camis-email-change.php";
+const REPLACING = "database/migrations/9999_12_31_000002_replace_earlier_email_changes_table.php";
 
 describe("a project that does not ask for it", () => {
   it.each<[string, Parameters<typeof generate>[1]]>([
@@ -151,6 +152,29 @@ describe("a project that asks for it", () => {
     );
     const without = generate(EMAIL_CHANGE_VECTORS_BUNDLE, { graphql: false });
     expect(without.paths.filter((path) => path.startsWith("app/GraphQL/"))).toEqual([]);
+  });
+
+  it("deletes each day those that expired, whatever routes/schedule.php holds", () => {
+    const provider = "app/Providers/CamisAuthServiceProvider.php";
+    expect(on.at(provider)).toContain(
+      "        \\App\\Support\\CamisEmailChanges::schedule($this->app);\n",
+    );
+    expect(on.paths).not.toContain("routes/schedule.php");
+    expect(on.at("DEPLOY.md")).toContain("php artisan schedule:run");
+  });
+
+  it("replaces a table of the same name that another migration made", () => {
+    const [created] = on.files.filter((f) => f.path.endsWith("_create_email_changes_table.php"));
+    const replacing = on.at(REPLACING);
+    expect(created!.content).toContain("if (Schema::hasTable('email_changes')) {");
+    expect(created!.path).toMatch(/\/0001_01_02_\d{6}_create_email_changes_table\.php$/);
+    expect(replacing).toContain("glob(__DIR__.'/0001_01_02_*_create_email_changes_table.php')");
+    // The columns it takes for the flow's own are the ones the flow's migration makes.
+    const made = [...created!.content.matchAll(/\$table->\w+\('(\w+)'/g)].map(([, name]) => name!);
+    const own = /const COLUMNS = \[(.*)\];/.exec(replacing)![1]!.match(/\w+/g);
+    expect(own).toEqual([...new Set([...made, "id", "created_at", "updated_at"])].sort());
+    expect(on.at("DEPLOY.md")).toContain("drops a table `email_changes`");
+    expect(on.at("DEPLOY.md")).toContain("DELETE FROM email_changes;");
   });
 
   it("tells who deploys it of its settings", () => {
