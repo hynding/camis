@@ -5844,9 +5844,9 @@ Strapi API style's runtimes read) take them from it, where each had worked them 
 - **Existing databases.** A create migration's number is its place, and a table more among them
   would have renumbered the ones after, which `migrate` would then run again. The new tables'
   migrations are all numbered `0001_01_03_000002`, after the order columns' (which they make
-  themselves), so an app built before finds one new migration and no renamed one. Copying the shared links into the new
-  table is not done for the project: the same migration runs where a relation is added beside one
-  that is there, whose links it must not take. The build prints the statement.
+  themselves), so an app built before finds one new migration and no renamed one. Copying the shared
+  links into the new table is not done for the project: the same migration runs where a relation is
+  added beside one that is there, whose links it must not take. The build prints the statement.
 - **Strapi's storage layout.** `linkColumns` follows Strapi's `createJoinTable`: `inv_` on the
   target's side, an order column only where the inverse is a list, and on a many-to-many it is that
   column which has the prefix. The cross-check boots Strapi with a type linked to itself three ways
