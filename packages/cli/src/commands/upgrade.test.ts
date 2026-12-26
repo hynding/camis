@@ -194,6 +194,15 @@ const APP_FILES = {
   "/proj/app/composer.json": JSON.stringify({ require: {} }),
 };
 
+/** What an app on Laravel storage has besides. */
+const LARAVEL_FILES = {
+  "/proj/app/app/Models/User.php":
+    "<?php\nclass User extends Authenticatable\n{\n    use HasFactory, Notifiable;\n}\n",
+  "/proj/app/app/Providers/Filament/AdminPanelProvider.php": "<?php\n            ->login()\n",
+  "/proj/app/bootstrap/providers.php":
+    "<?php\n\nreturn [\n    App\\Providers\\Filament\\AdminPanelProvider::class,\n];\n",
+};
+
 describe("upgradeCommand", () => {
   const build = () => Promise.resolve(0);
 
@@ -270,7 +279,11 @@ describe("upgradeCommand", () => {
       files: string[],
       { migrate, exit = 0, config = CONFIG }: { migrate: boolean; exit?: number; config?: string },
     ): Promise<string[]> => {
-      const { io, lines } = fakeIo({ ...APP_FILES, "/proj/camis.config.json": config });
+      const { io, lines } = fakeIo({
+        ...APP_FILES,
+        ...LARAVEL_FILES,
+        "/proj/camis.config.json": config,
+      });
       io.list = (dir) => Promise.resolve(dir === "/proj/app/database/migrations" ? files : []);
       io.exec = (cmd) => Promise.resolve(cmd === "php" ? exit : 0);
       await upgradeCommand("camis.config.json", io, { version: "0.2.0", build, migrate });
@@ -304,7 +317,9 @@ describe("upgradeCommand", () => {
     it("are not mentioned on Laravel storage, whose migrate runs them", async () => {
       const config = CONFIG.replace('storageLayout":"strapi"', 'storageLayout":"laravel"');
       expect(config).not.toBe(CONFIG);
-      expect(named(await upgrade(OWN, { migrate: false, config }))).toEqual([]);
+      const lines = await upgrade(OWN, { migrate: false, config });
+      expect(lines).toContain("  next, in app: php artisan migrate");
+      expect(named(lines)).toEqual([]);
     });
   });
 
