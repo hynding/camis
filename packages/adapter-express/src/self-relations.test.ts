@@ -75,6 +75,21 @@ describe("a many-to-many relation of a type to itself on the Express target", ()
     expect(schema).toMatch(/^import \{[^}]*\bforeignKey\b/m);
     expect(generate(session).schema).not.toContain("foreignKey");
   });
+
+  // PostgreSQL cut such a name short in the databases there are: another would change their key.
+  it("leaves the keys of two types' plain table to Drizzle, however long their names", () => {
+    const { schema, table } = generate(
+      [
+        type("ActivitySession", [relation("guides", "manyToMany", "CertifiedMountainGuide")]),
+        type("CertifiedMountainGuide", [{ type: "string", name: "title" }]),
+      ],
+      "pgsql",
+    );
+    expect(table("activity_session_certified_mountain_guide")).toContain(
+      "certified_mountain_guide_id: integer('certified_mountain_guide_id').references(() => certified_mountain_guides.id),",
+    );
+    expect(schema).not.toContain("foreignKey");
+  });
 });
 
 describe("several many-to-many relations between two types on the Express target", () => {
