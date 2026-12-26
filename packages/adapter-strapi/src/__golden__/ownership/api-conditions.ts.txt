@@ -372,9 +372,9 @@ const tokenType = (state: unknown): unknown =>
 export const customToken = (state: unknown): boolean =>
   strategyOf(state) === TOKEN_STRATEGY && tokenType(state) === "custom";
 
-/** The 403 message for a custom API token on a route the rules do not open to it. */
+/** The 403 message for a custom API token whose action the rules do not open to it, or whose type. */
 export const CUSTOM_TOKEN_REFUSAL =
-  "A custom API token is not supported on this route: use a full-access or read-only token";
+  "A custom API token may not do this here, whatever its scopes: use an account whose role may, or a full-access or read-only token";
 
 /**
  * Who is asking, from Strapi's ctx.state. A route opened with `auth: false` and a content API

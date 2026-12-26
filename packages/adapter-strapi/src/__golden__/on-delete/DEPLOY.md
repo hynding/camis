@@ -138,9 +138,11 @@ Strapi refuses a filter or a sort through a relation to a type the caller may no
 any caller who may read the writer which role that account has.
 `src/content-api/populate-filters.ts`, which the users-permissions extension registers, refuses
 those the same way, for every role and custom API token. A client that filters or sorts a populate
-through a relation needs the `find` of the relation's type. On a route open to anyone
-(`auth: false`), where Strapi checks no grant at all, it refuses a filter or a sort through an
-account's role alone.
+through a relation needs the `find` of the relation's type. On a route open to anyone (`auth:
+false`) no type is one the caller may `find`, so Strapi refuses every filter and sort through a
+relation, and this every one inside a populate. The project's own code that calls
+`strapi.contentAPI.validate.query` without an `auth` is held to that inside a populate too: hand it
+the request's (`ctx.state.auth`).
 
 ## API tokens
 
@@ -154,8 +156,10 @@ roles restrict anyone, the generated controllers answer it 403 on an action some
 condition and on a type from which a file or a polymorphic relation is reached, and leave out of
 what it populates or filters the entries a role reads under a condition; the upload API answers it
 403. Everywhere else it reads and writes as far as its scopes go. The gap report lists each, as
-`apiCustomToken`. A full-access or read-only token is held to no condition at all: give one only to
-a client that may read every entry.
+`apiCustomToken`. As Strapi has it, an update of one type can move entries of another through a
+relation that shows on both, on the scope of the type written alone: give a token the update of a
+type only where it may move those too. A full-access or read-only token is held to no condition at
+all: give one only to a client that may read every entry.
 
 ## Admin roles
 

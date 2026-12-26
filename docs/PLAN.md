@@ -2949,13 +2949,13 @@ relation write, and a database seeded once kept it.
     `documentId`, `createdAt`, `publishedAt` included) and on known relations, components and media
     pass, under `$or`, `$and` and `$not` too. These refusals hold on the paths the generated
     controllers walk: a served type's own query and its populates through graph links. Two paths
-    stayed Strapi's own behaviour until Phase 121 (issue #113), which refuses them everywhere: a type that links to the user but that camis
-    does not serve, and a populatable relation that is not a graph link
-    (`populate[ref][filters][writer][role][type]`, where `ref` leads to no conditioned type). On
-    those, a populate's filter or sort through the user's `role` (or an admin's
-    `createdBy`/`updatedBy`) reaches Strapi unchecked; what it exposes is which role a user has (or
-    which admin created or last updated an entry), not an entry the caller may not read. At top
-    level Strapi's validator already refuses a filter through `role` (400 "Invalid key role at
+    stayed Strapi's own behaviour until Phase 121 (issue #113), which refuses them everywhere: a
+    type that links to the user but that camis does not serve, and a populatable relation that is
+    not a graph link (`populate[ref][filters][writer][role][type]`, where `ref` leads to no
+    conditioned type). On those, a populate's filter or sort through the user's `role` (or an
+    admin's `createdBy`/`updatedBy`) reaches Strapi unchecked; what it exposes is which role a user
+    has (or which admin created or last updated an entry), not an entry the caller may not read. At
+    top level Strapi's validator already refuses a filter through `role` (400 "Invalid key role at
     writer.role"). Live on 5.48 with two built-in user types:
     - `GET /api/posts?populate[writer][filters][role][name][$eq]=viewer` and
       `[writer][sort]=role.name` are 400 for a role, and the same through an open route's `[owner]`
@@ -2965,17 +2965,18 @@ relation write, and a database seeded once kept it.
     - `populate[writer][populate][albums][populate]=art`, through the first user type's inverse, is
       200.
   - **API tokens.** (Phase 121 changes this: a custom token acts on a served route no rule is
-    bypassed on, and Strapi 5.67 no longer keeps such a list whole.) Strapi 5.48 authenticates a content API token with the strategy
-    `content-api-token` (`@strapi/admin` `strategies/content-api-token.js`) and leaves
-    `ctx.state.auth` as `{ strategy, credentials, ability }`, `credentials` the stored token, its
-    `type` `full-access`, `read-only` or `custom` (only a custom token carries an ability). camis
-    recognises exactly that (`TOKEN_STRATEGY`); `api-token` (the name older Strapi releases used;
-    the release camis pins does not) and a type Strapi does not issue are refused (403), as an
-    unknown strategy is. A full-access token and a read-only token pass unchanged: no row condition
-    applies (a token stands for no role and no user) and either reads every type, so Strapi's
-    sanitizer never meets a polymorphic list none of whose entries it may read (seen live: a
-    read-only token's `GET /api/boards?populate=subjects` returns the Secret it may read through
-    `/api/secrets` anyway, and its create is 403, Strapi's). **Custom tokens are not supported on
+    bypassed on, and Strapi 5.67 no longer keeps such a list whole.) Strapi 5.48 authenticates a
+    content API token with the strategy `content-api-token` (`@strapi/admin`
+    `strategies/content-api-token.js`) and leaves `ctx.state.auth` as `{ strategy, credentials,
+    ability }`, `credentials` the stored token, its `type` `full-access`, `read-only` or `custom`
+    (only a custom token carries an ability). camis recognises exactly that (`TOKEN_STRATEGY`);
+    `api-token` (the name older Strapi releases used; the release camis pins does not) and a type
+    Strapi does not issue are refused (403), as an unknown strategy is. A full-access token and a
+    read-only token pass unchanged: no row condition applies (a token stands for no role and no
+    user) and either reads every type, so Strapi's sanitizer never meets a polymorphic list none of
+    whose entries it may read (seen live: a read-only token's `GET /api/boards?populate=subjects`
+    returns the Secret it may read through `/api/secrets` anyway, and its create is 403, Strapi's).
+    **Custom tokens are not supported on
     enforced routes.** Strapi checks one against its own scopes, but its `handleMorphElements`
     checks each polymorphic entry against the token's ability and keeps the list whole when none
     passes, at any depth of any type: a populate check on served types alone was shown not to hold
@@ -3052,12 +3053,12 @@ relation write, and a database seeded once kept it.
   role cannot read `record.*`, so its condition there denies every entry: `conditionContext`
   (downgrade) says so, as the adapter already projects every role onto an admin role.
 - **users-permissions.** A role whose grants on a type assign every user relation of it (since Phase
-  121, whichever role's do) no longer
-  gets `user.find` (nor the `userRelationWrite` gap). The bootstrap revokes every `api::` action it
-  no longer grants and a `plugin::` action only when an earlier boot of it created that action for
-  that role, as recorded in Strapi's core store (`strapi.store({ type: "plugin", name: "camis" })`,
-  key `granted-plugin-actions`); an action Strapi or an administrator granted is never touched,
-  even one camis also grants. The public role's registration actions and its IR grants are granted
+  121, whichever role's do) no longer gets `user.find` (nor the `userRelationWrite` gap). The
+  bootstrap revokes every `api::` action it no longer grants and a `plugin::` action only when an
+  earlier boot of it created that action for that role, as recorded in Strapi's core store
+  (`strapi.store({ type: "plugin", name: "camis" })`, key `granted-plugin-actions`); an action
+  Strapi or an administrator granted is never touched, even one camis also grants.
+  The public role's registration actions and its IR grants are granted
   in one pass, so neither revokes the other. A role type the IR no longer has, found among those
   the record names, has every action camis granted it revoked and is dropped from the record; the
   role itself stays (users may hold it), and one already deleted is not created again.
@@ -5759,8 +5760,12 @@ and not only for a user's role. `runtime/populate-filters.ts`, in every project 
 safeguards module, where that extension is protected), has Strapi's own `throwRestrictedRelations`
 visit them, after `contentAPI.validate.query`: one place, which the core controllers,
 users-permissions' and upload's all call. No router changes, so an import of the project reads the
-same IR. Where Strapi authenticated no one (`auth: false`) it checks no filter against anything;
-there only an account's role is refused, inside a populate or outside it.
+same IR. On a route open to anyone (`auth: false`) Strapi's core controllers hand the validator an
+empty `auth`, which may `find` nothing: Strapi refuses every filter through a relation there, and
+this every one inside a populate. A query validated without an `auth` (a plugin's action on a route
+the project opens, its own code) is held to the same inside a populate; its own filters Strapi
+checks for no one, and a booted `user.find` opened so answers a populate of `role` outright, so what
+it tells is its opener's choice.
 
 **Custom API tokens (#115).** `api-custom-tokens.ts` opens a served type's actions to them:
 
@@ -5782,7 +5787,21 @@ token is held to no condition are in the report, one `apiCustomToken` entry each
 
 **The owner (#136).** `withoutAssigned` drops what any grant on the type assigns, whoever writes,
 and a role creating a row fills only what its own grant assigns. `writesUserRelation` leaves those
-relations out, so `user.find` goes to no role on their account; the bootstrap's record revokes it.
+relations out, so `user.find` goes to no role on their account; the bootstrap's record revokes it,
+and its log names the role and what was taken. The record holds actions and no rows, so an
+administrator's tick made in place of camis's own is taken once too, and kept when made again.
+
+The relation has another side: users-permissions' `POST` and `PUT /api/users` write any attribute of
+the user's, an inverse too, for whoever may write users (an admin role, a token).
+`runtime/owner-inverses.ts`, in a project where an assigned relation has an inverse, drops it from
+both bodies, and from a registration's where the project's `allowedFields` lets it through. An
+assigned relation is a to-one one to the built-in user, so no other type, component or route holds
+its other side; the Content Manager is an administrator's, and stays. The Laravel targets'
+`UserController` writes named columns alone.
+
+**The Strapi API style of the Laravel target (#115)** acts for a token's scopes with no user, and so
+past every condition, a custom token's request included. That stays, and is reported: `permissions`
+words what both targets say of a token (`token-gaps.ts`).
 
 **Tests.** The runtimes on Strapi's own validators and on the fake core controller; the decisions
 per type in `api-custom-tokens.test.ts`; `api-tokens-smoke.ts` on a booted project, on each

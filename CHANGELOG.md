@@ -204,21 +204,30 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   a populate of the owner is empty, unless another grant asks for them; the first boot takes the
   permission back where a boot of camis recorded giving it. **Upgrading:** a client that set or
   moved an owner through the API does it in the admin panel or by a hook; the request is still
-  answered 200, with the owner as it was.
+  answered 200, with the owner as it was. The boot's log names each permission it takes back, and the
+  role: one an administrator ticked for a role camis had given it to is ticked again there.
+- **Nor is it written from the user's side of the relation (#136).** `POST` and `PUT /api/users` took
+  the user's inverse of an assigned relation, `{"memos": [7]}`, and made memo 7 that user's, for a
+  role, an administrator's included, or an API token that may write users. It is dropped there too,
+  from every caller, and from a registration whose `allowedFields` names it. The Content Manager
+  writes it as before.
 - **On Strapi a custom API token now acts on the routes camis serves, as far as its scopes go
   (#115).** Each answered it 403. It stays refused an action some role holds under a condition, any
   type from which a file or a polymorphic relation is reached, and the upload API; entries a role
   reads under a condition stay out of what it populates and filters, and the owner a grant assigns
   is not its to write. The build reports each as `apiCustomToken` (downgrade), with what a
-  full-access or read-only token is not held to. **Upgrading:** review the scopes of the custom
-  tokens a project has: one that was refused may now read and write what they name.
+  full-access or read-only token is not held to. The Strapi API style of the Laravel target holds no
+  token to a condition, a custom one included, and its build now reports that by the same name; it
+  serves them as before. **Upgrading:** review the scopes of the custom tokens a project has: one
+  that was refused may now read and write what they name.
 - **On Strapi a filter or a sort inside a populate needs the `find` of what it goes through (#113,
   #111).** `populate[writer][filters][role][type]=x` told which role a user has, and the like
   whether an entry of any type, one the caller may not read included, held a value: for a role and
   for a custom API token, in every project. Each is now 400 `Invalid key`, as Strapi answers one
-  outside a populate. On a route open to anyone, one through an account's role is refused.
-  **Upgrading:** a client that filters a populate through a relation needs the grant to read its
-  type.
+  outside a populate. On a route open to anyone every one through a relation is refused, as Strapi
+  refuses those outside a populate there. **Upgrading:** a client that filters a populate through a
+  relation needs the grant to read its type, and the project's own code that validates a query by
+  `strapi.contentAPI` hands it the request's `auth`.
 - A generated Strapi project reads `ENCRYPTION_KEY` in `config/admin.ts` (`secrets.encryptionKey`),
   and its `.env` is seeded with one (#115). **Upgrading:** camis leaves a `.env` that is there
   alone, so add the line; without it Strapi warns, as before, and shows an API token only when it is

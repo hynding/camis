@@ -385,7 +385,8 @@ middleware trims every string of an API request, though not of the admin form.
     which a file or a polymorphic relation is reached, and the upload API. The entries a role reads
     under a condition are left out of what it populates or filters elsewhere, a sort through them is
     400 and a link to one 403; its body and query are checked as a role's are. What a grant assigns
-    is not its to write. The gap report lists each as `apiCustomToken` (downgrade). Where the rules
+    is not its to write, nor anyone's through `/api/users` from the user's side of the relation.
+    The gap report lists each as `apiCustomToken` (downgrade). Where the rules
     restrict no one, and on users-permissions' own `/api/users*`, a custom token is held to its scopes
     by Strapi alone. A populate through the built-in user is walked like any other (every
     built-in user type of the IR is one user), and on the paths the generated controllers walk (a
@@ -520,6 +521,8 @@ middleware trims every string of an API request, though not of the admin form.
   `CAMIS_REST_THROTTLE_PER_MINUTE` (off by default) bounds the content API per client address,
   GraphQL included, and `CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE` (off by default) each API token,
   whose requests the address's bucket does not count; a 429 carries `Retry-After`.
+  A token there is held to no row condition, a custom one included (`apiCustomToken` in the report,
+  per type).
   `php artisan camis:token <name> --type=read-only|full-access|custom --permissions=<JSON file>
   --lifespan=7|30|90|unlimited [--description=] [--regenerate]` makes or rotates an API token as
   the admin does and prints its key alone on stdout. The Strapi target sets

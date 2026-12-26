@@ -163,9 +163,11 @@ Strapi refuses a filter or a sort through a relation to a type the caller may no
 any caller who may read the writer which role that account has.
 \`src/content-api/populate-filters.ts\`, which the users-permissions extension registers, refuses
 those the same way, for every role and custom API token. A client that filters or sorts a populate
-through a relation needs the \`find\` of the relation's type. On a route open to anyone
-(\`auth: false\`), where Strapi checks no grant at all, it refuses a filter or a sort through an
-account's role alone.
+through a relation needs the \`find\` of the relation's type. On a route open to anyone (\`auth:
+false\`) no type is one the caller may \`find\`, so Strapi refuses every filter and sort through a
+relation, and this every one inside a populate. The project's own code that calls
+\`strapi.contentAPI.validate.query\` without an \`auth\` is held to that inside a populate too: hand it
+the request's (\`ctx.state.auth\`).
 `;
 
 /** The runtime that keeps an owner from being written from the user's side, where there is one. */
