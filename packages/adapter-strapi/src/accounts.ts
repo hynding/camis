@@ -174,8 +174,9 @@ await endSessions(strapi, user.id);
   one with \`DELETE /api/auth/sessions/:id\`; Strapi gives the authenticated role both
   (\`getSessions\`, \`revokeSession\`) in a new database only, so in one an earlier Strapi made an
   administrator does. \`POST /api/auth/logout\` ends the session it is sent with, or every one with
-  the body \`{"scope": "all"}\`. A refresh token is good once: sent again after it gave another, it
-  is refused.
+  the body \`{"scope": "all"}\`. Either way the whole sign-in ends: every token it was given, before
+  and after each refresh, and that of a refresh sent at the same moment. The account's other sign-ins
+  go on. A refresh token is good once: sent again after it gave another, it is refused.
 - Strapi writes an account through its document service, so a webhook on \`entry.create\` or
   \`entry.update\` is sent registrations and changes of accounts too, with their address and username
   (no password, hash or code).

@@ -9,6 +9,8 @@
 // without one takes tokens that carry none, so those issued before this code ran go on working
 // until the first change. No clock is compared. With jwtManagement "refresh" Strapi keeps a row a
 // session: the change deletes them, and an access token is accepted only while its session's exists.
+// A refresh leaves its session's row, naming the one that follows it, so a sign-in is a chain of
+// them; ending any one of them, as a logout does, ends the chain.
 //
 // A request that signs in learns its account's stamp along with the row whose password it checks:
 // the stamp is read after the row, and then the row again, so the two belong together if the row
@@ -32,6 +34,7 @@ import { randomBytes } from "node:crypto";
 import { errors } from "@strapi/utils";
 
 const USER_UID = "plugin::users-permissions.user";
+const SESSION_UID = "admin::session";
 const ORIGIN = "users-permissions";
 
 /** The stamps' table, one row per account whose credentials have changed. */
@@ -77,6 +80,7 @@ interface Sessions {
   rotateRefreshToken(refreshToken: string): Promise<unknown>;
   validateAccessToken(token: string): { payload: { sessionId?: string } | null };
   invalidateRefreshToken(userId: string, deviceId?: string): Promise<unknown>;
+  revokeSessionById(userId: string, sessionId: string): Promise<boolean>;
   isSessionActive(sessionId: string): Promise<boolean>;
 }
 
@@ -283,8 +287,12 @@ const renew = async (strapi: AccountsStrapi, id: unknown, stamp: string): Promis
 const end = async (strapi: AccountsStrapi, id: unknown): Promise<void> => {
   const stamp = randomBytes(16).toString("base64url");
   await orConflict(renew(strapi, id, stamp));
+  // The rows themselves, not through the session manager's own method: that one writes the
+  // account's row again, and a call on one of several its filter finds would then write another.
   if (strapi.sessionManager.hasOrigin(ORIGIN))
-    await strapi.sessionManager(ORIGIN).invalidateRefreshToken(String(id));
+    await strapi.db
+      .query(SESSION_UID)
+      .deleteMany({ where: { userId: String(id), origin: ORIGIN } });
   // The request that made the change goes on with the account as it now is.
   learned(strapi)?.set(String(id), stamp);
 };
@@ -444,16 +452,45 @@ const accountOf = (refreshToken: string): number | undefined => {
   }
 };
 
+/** The rows of an account's sessions, as they are committed: its own row is held. */
+const sessionsOf = (strapi: AccountsStrapi, userId: string, joined: boolean): Promise<Row[]> => {
+  const query = strapi.db
+    .queryBuilder(SESSION_UID)
+    .select(["id", "sessionId", "childId"])
+    .where({ userId, origin: ORIGIN });
+  // As in holding: in a transaction begun before, MySQL shows a plain read what was there then.
+  return orConflict(
+    (joined && strapi.db.dialect.client === "mysql" ? query.forUpdate() : query).execute(),
+  );
+};
+
+/** The sign-in a session is of: it, those refreshed into it and those it was refreshed into. */
+const signInOf = (sessions: readonly Row[], sessionId: string): Row[] => {
+  const byId = new Map(sessions.map((session) => [session.sessionId, session]));
+  const byChild = new Map(sessions.map((session) => [session.childId, session]));
+  const chain = new Set<Row>();
+  const follow = (from: Row | undefined, next: (session: Row) => Row | undefined): void => {
+    for (let at = from; at !== undefined && !chain.has(at); at = next(at)) chain.add(at);
+  };
+  const session = byId.get(sessionId);
+  if (session === undefined) return [];
+  follow(session, ({ childId }) => byId.get(childId));
+  follow(byChild.get(sessionId), (at) => byChild.get(at.sessionId));
+  return [...chain];
+};
+
 /**
  * Core's session manager, for this plugin's accounts: a session row is created only while the
  * account's row is held and its stamp is the one the request learned, so a change either finds
- * the row and deletes it, or is seen here first.
+ * the row and deletes it, or is seen here first. What ends a session holds the account's row too,
+ * so that no refresh under way leaves a child beside it.
  */
 const guardSessions = (strapi: AccountsStrapi): void => {
   const methods = Object.getPrototypeOf(strapi.sessionManager(ORIGIN)) as Sessions & {
     origin?: string;
   };
-  const { generateRefreshToken, rotateRefreshToken } = methods;
+  const { generateRefreshToken, rotateRefreshToken, invalidateRefreshToken, revokeSessionById } =
+    methods;
   methods.generateRefreshToken = function (this: { origin?: string }, userId, ...rest) {
     const generate = () => generateRefreshToken.call(this as Sessions, userId, ...rest);
     if (this.origin !== ORIGIN) return generate();
@@ -472,6 +509,28 @@ const guardSessions = (strapi: AccountsStrapi): void => {
     return holding(strapi, userId, async (user) => {
       if (user !== undefined) await touch(strapi, user.id);
       return rotate();
+    });
+  };
+  methods.invalidateRefreshToken = function (this: { origin?: string }, userId, ...rest) {
+    const invalidate = () => invalidateRefreshToken.call(this as Sessions, userId, ...rest);
+    if (this.origin !== ORIGIN) return invalidate();
+    return holding(strapi, userId, async (user) => {
+      if (user !== undefined) await touch(strapi, user.id);
+      return invalidate();
+    });
+  };
+  methods.revokeSessionById = function (this: { origin?: string }, userId, sessionId) {
+    if (this.origin !== ORIGIN) return revokeSessionById.call(this as Sessions, userId, sessionId);
+    const joined = strapi.db.inTransaction();
+    return holding(strapi, userId, async (user) => {
+      if (user === undefined) return false;
+      await touch(strapi, user.id);
+      const ended = signInOf(await sessionsOf(strapi, userId, joined), sessionId);
+      if (ended.length === 0) return false;
+      await strapi.db
+        .query(SESSION_UID)
+        .deleteMany({ where: { id: { $in: ended.map(({ id }) => id) } } });
+      return true;
     });
   };
 };

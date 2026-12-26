@@ -244,7 +244,7 @@ const endsSignIns = async (again: () => Promise<Required<Session>>): Promise<voi
   for (let round = 0; round < 60; round += 1) {
     const { jwt, refreshToken } = await again();
     const [refreshed, ended] = await Promise.all([
-      new Promise((done) => setTimeout(done, round % 6)).then(() => refresh(refreshToken)),
+      new Promise((done) => setTimeout(done, round % 30)).then(() => refresh(refreshToken)),
       revoke(jwt, owner.jwt),
     ]);
     if (ended.status !== 200 || refreshed.status >= 500) outcomes.failed += 1;
