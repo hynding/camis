@@ -196,6 +196,33 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Changed
 
+- **A field a grant assigns from the session user is no role's to write on Strapi, as on the Laravel
+  targets (#136).** A role that may update a type without assigning its owner named itself the owner
+  of another's row, and deleted it with its own account. What any caller sends there is now dropped,
+  an administrator role's and a token's too; the role whose grant assigns it still owns what it
+  creates. Such a role is no longer given `user.find` for it, so `GET /api/users` answers it 403 and
+  a populate of the owner is empty, unless another grant asks for them; the first boot takes the
+  permission back where a boot of camis recorded giving it. **Upgrading:** a client that set or
+  moved an owner through the API does it in the admin panel or by a hook; the request is still
+  answered 200, with the owner as it was.
+- **On Strapi a custom API token now acts on the routes camis serves, as far as its scopes go
+  (#115).** Each answered it 403. It stays refused an action some role holds under a condition, any
+  type from which a file or a polymorphic relation is reached, and the upload API; entries a role
+  reads under a condition stay out of what it populates and filters, and the owner a grant assigns
+  is not its to write. The build reports each as `apiCustomToken` (downgrade), with what a
+  full-access or read-only token is not held to. **Upgrading:** review the scopes of the custom
+  tokens a project has: one that was refused may now read and write what they name.
+- **On Strapi a filter or a sort inside a populate needs the `find` of what it goes through (#113,
+  #111).** `populate[writer][filters][role][type]=x` told which role a user has, and the like
+  whether an entry of any type, one the caller may not read included, held a value: for a role and
+  for a custom API token, in every project. Each is now 400 `Invalid key`, as Strapi answers one
+  outside a populate. On a route open to anyone, one through an account's role is refused.
+  **Upgrading:** a client that filters a populate through a relation needs the grant to read its
+  type.
+- A generated Strapi project reads `ENCRYPTION_KEY` in `config/admin.ts` (`secrets.encryptionKey`),
+  and its `.env` is seeded with one (#115). **Upgrading:** camis leaves a `.env` that is there
+  alone, so add the line; without it Strapi warns, as before, and shows an API token only when it is
+  made.
 - **Generated Strapi projects run on Strapi 5.67.0, from 5.48.0 (#165).** On PostgreSQL, updates of
   an entry sent together with its deletion ended the 5.48 server's process; the update now answers
   404 and the server goes on. `package.json` also pins `@strapi/admin` and `@strapi/data-transfer`:

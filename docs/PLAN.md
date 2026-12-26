@@ -2949,7 +2949,7 @@ relation write, and a database seeded once kept it.
     `documentId`, `createdAt`, `publishedAt` included) and on known relations, components and media
     pass, under `$or`, `$and` and `$not` too. These refusals hold on the paths the generated
     controllers walk: a served type's own query and its populates through graph links. Two paths
-    stay Strapi's own behaviour, tracked in issue #113: a type that links to the user but that camis
+    stayed Strapi's own behaviour until Phase 121 (issue #113), which refuses them everywhere: a type that links to the user but that camis
     does not serve, and a populatable relation that is not a graph link
     (`populate[ref][filters][writer][role][type]`, where `ref` leads to no conditioned type). On
     those, a populate's filter or sort through the user's `role` (or an admin's
@@ -2964,7 +2964,8 @@ relation write, and a database seeded once kept it.
       200.
     - `populate[writer][populate][albums][populate]=art`, through the first user type's inverse, is
       200.
-  - **API tokens.** Strapi 5.48 authenticates a content API token with the strategy
+  - **API tokens.** (Phase 121 changes this: a custom token acts on a served route no rule is
+    bypassed on, and Strapi 5.67 no longer keeps such a list whole.) Strapi 5.48 authenticates a content API token with the strategy
     `content-api-token` (`@strapi/admin` `strategies/content-api-token.js`) and leaves
     `ctx.state.auth` as `{ strategy, credentials, ability }`, `credentials` the stored token, its
     `type` `full-access`, `read-only` or `custom` (only a custom token carries an ability). camis
@@ -3050,7 +3051,8 @@ relation write, and a database seeded once kept it.
   admin role's condition stays a downgrade (admin panel only). The admin-panel copy of a non-admin
   role cannot read `record.*`, so its condition there denies every entry: `conditionContext`
   (downgrade) says so, as the adapter already projects every role onto an admin role.
-- **users-permissions.** A role whose grants on a type assign every user relation of it no longer
+- **users-permissions.** A role whose grants on a type assign every user relation of it (since Phase
+  121, whichever role's do) no longer
   gets `user.find` (nor the `userRelationWrite` gap). The bootstrap revokes every `api::` action it
   no longer grants and a `plugin::` action only when an earlier boot of it created that action for
   that role, as recorded in Strapi's core store (`strapi.store({ type: "plugin", name: "camis" })`,
@@ -4539,12 +4541,10 @@ without an owner.
   IR does not declare `authenticated`, the role users-permissions gives a new account: no grant
   gives it the action, so its users cannot delete their accounts until an administrator grants it.
   The Strapi storage layout of strapi-php adds account deletion to its users-permissions gap.
-- **Known limit (Strapi), issue #136.** A role that may update rows it does not own and whose own
-  grants do not assign the owner relation writes that relation itself on the Strapi target (the
-  `userRelationWrite` downgrade), so it can name itself the owner of such a row and then delete
-  the document with its account. The Strapi API style of strapi-php drops every assigned field
-  from every API write, so it cannot there. Until the Strapi target does the same, give such a
-  role no update over others' owned rows, or an assign of its own.
+- **The owner is no role's to write (issue #136).** A role that may update rows it does not own could
+  name itself the owner of one on the Strapi target, and then delete it with its account. Since
+  Phase 121 that target drops every assigned field from every API write, as the Strapi API style of
+  strapi-php does.
 
 **Tests:** `ownedRelations` in `permissions`; on strapi-php, the routes, `UserController`,
 `StrapiOwnedRows`, `StrapiAccounts`, the rate limit group, `config/camis.php` and DEPLOY.md pinned
@@ -5739,6 +5739,54 @@ operator now runs the skeleton's one migration of it (`--path`), on a database k
 may not have been to the scaffold. Strapi drops only tables it once kept a type in, so it leaves
 these. The crosscheck deploys the app by the commands of its own `DEPLOY.md`, on each of the three
 databases, and boots Strapi with a type more after.
+
+## Phase 121 — what a role or a token reaches past its grants (#111, #113, #115, #136) (`adapter-strapi`)
+
+Each was reproduced on a booted project first, on Strapi 5.67.
+
+**A polymorphic populate (#111)** no longer leaks. Since the issue was written against 5.48,
+Strapi's sanitizer rewrites a populate of a polymorphic relation to the types its caller may `find`,
+and drops a list it can read none of: 145 forms of the request (a file's `related`, zones,
+components, a single type, `/api/users`, the upload API, the answers of writes) showed a token
+scoped to one type nothing of another. `api-tokens-smoke.ts` asks a project without roles for a
+dozen of them, so a Strapi that goes back on it is noticed. What is left of the issue is the next one.
+
+**A filter inside a populate (#113)** told more than the issue says. Strapi checks the query's own
+filters and sorts against the caller's grants, and those inside a populate against none: any caller
+who may read an entry could ask, guess by guess, for a value of an entry of any type it links to,
+and not only for a user's role. `runtime/populate-filters.ts`, in every project as
+`src/content-api/populate-filters.ts` and registered by the users-permissions extension (or the
+safeguards module, where that extension is protected), has Strapi's own `throwRestrictedRelations`
+visit them, after `contentAPI.validate.query`: one place, which the core controllers,
+users-permissions' and upload's all call. No router changes, so an import of the project reads the
+same IR. Where Strapi authenticated no one (`auth: false`) it checks no filter against anything;
+there only an account's role is refused, inside a populate or outside it.
+
+**Custom API tokens (#115).** `api-custom-tokens.ts` opens a served type's actions to them:
+
+- none where the reach graph leads to a file or a polymorphic relation. Strapi 5.67 narrows those,
+  but camis's own rules do not, and they are what says so for the roles too;
+- otherwise each action no restricted role holds under a condition, and no update or delete of an
+  entry read under one. A token is no user, so no condition can be decided for it, and a role's
+  condition that a token went past would be one in name only;
+- on a single type, which Strapi's own controller answers, nothing if it reaches a type read under a
+  condition, and no update if a relation of it shows at the other end.
+
+At run time the token is a caller of its own kind, neither a role nor unrestricted: its query and
+body are checked as a role's are, a type closed to it is empty in a populate, a filter or a write's
+answer, a sort through it is 400 and a link to it 403, whether the entry exists or not. It writes no
+inverse any role is refused. Strapi has checked its scopes before, and checks its populate, filters
+and links against them, so it never gets more than Strapi alone would give. What it is refused, what
+it cannot be held to (`GET /api/users` is the plugin's own) and that a full-access or read-only
+token is held to no condition are in the report, one `apiCustomToken` entry each.
+
+**The owner (#136).** `withoutAssigned` drops what any grant on the type assigns, whoever writes,
+and a role creating a row fills only what its own grant assigns. `writesUserRelation` leaves those
+relations out, so `user.find` goes to no role on their account; the bootstrap's record revokes it.
+
+**Tests.** The runtimes on Strapi's own validators and on the fake core controller; the decisions
+per type in `api-custom-tokens.test.ts`; `api-tokens-smoke.ts` on a booted project, on each
+database, and `enforcement-smoke.ts` for a manager who tries to take a note and leave with it.
 
 ## Sequencing rationale (quick reference)
 
