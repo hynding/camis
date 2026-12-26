@@ -472,6 +472,8 @@ const inverseEstatesBundle: IrBundle = {
 
 let dir: string;
 const controllers: Record<string, Controller> = {};
+/** The single type as if its rules opened reading it to a custom API token. */
+let frontOpenToRead: Controller;
 let pinningNotes: Controller;
 
 /** Strapi 5's createCoreController: the core's methods under the given ones, as its prototype. */
@@ -487,7 +489,7 @@ const createCoreController = (uid: string, factory: (p: { strapi: typeof strapi 
 interface Enforcement {
   enforcedController(s: typeof strapi, uid: string, tables: unknown): object;
   checkedSingle(uid: string, tables: unknown): object;
-  TABLES: unknown;
+  TABLES: { rules: Record<string, object> };
 }
 
 /** The enforcement modules a bundle's project is generated with, run from a folder of their own. */
@@ -521,6 +523,10 @@ beforeAll(async () => {
       enforcedController(s, uid, TABLES),
     );
   controllers[FRONT] = createCoreController(FRONT, () => checkedSingle(FRONT, TABLES));
+  const readable = { ...TABLES.rules[FRONT], tokens: ["read"] };
+  frontOpenToRead = createCoreController(FRONT, () =>
+    checkedSingle(FRONT, { ...TABLES, rules: { ...TABLES.rules, [FRONT]: readable } }),
+  );
   // A type with no rules of its own and nothing it reaches, served only so a restricted write's
   // body is checked: members create and update bookmarks, each under a parent bookmark.
   const withBookmarks: IrBundle = {
@@ -940,6 +946,41 @@ describe("a relation write needs update on every entry it changes", () => {
   });
 });
 
+// The member's grant assigns the owner. The reviewer updates its own notes and the manager every
+// note, neither assigning anything: were the owner theirs to write, a note could be taken from
+// its member, and deleting the taker's account would then delete it (issue #136).
+describe("the owner another role's grant assigns", () => {
+  const ownerOf = (documentId: string) => byDocument(NOTE, documentId)!.owner;
+  const update = async (state: unknown, id: string, data: object) => {
+    const ctx = context(state, { params: { id }, request: { body: { data } } });
+    await notes().update(ctx);
+    return ctx.status;
+  };
+  it("is dropped from an update by a role that assigns nothing, the rest written", async () => {
+    for (const value of [10, null, { connect: [{ documentId: "user-10" }] }, { set: [] }]) {
+      expect(await update(asUser(11, "reviewer"), "theirs", { title: "r", owner: value })).toBe(
+        undefined,
+      );
+      expect(ownerOf("theirs"), JSON.stringify(value)).toEqual(owner(11));
+      expect(byDocument(NOTE, "theirs")!.title).toBe("r");
+    }
+  });
+  it("is dropped from an admin role's create and update", async () => {
+    await update(asUser(12, "manager"), "theirs", { title: "m", owner: 12 });
+    expect(ownerOf("theirs")).toEqual(owner(11));
+    const ctx = context(asUser(12, "manager"), {
+      request: { body: { data: { title: "new", owner: 11 } } },
+    });
+    await notes().create(ctx);
+    expect(seenInput).toEqual([{ title: "new" }]);
+  });
+  it("is still the assigning role's own on create", async () => {
+    const ctx = context(member(), { request: { body: { data: { title: "n", owner: 11 } } } });
+    await notes().create(ctx);
+    expect(createdWith).toEqual({ title: "n", owner: { set: [{ documentId: "user-10" }] } });
+  });
+});
+
 describe("a file's related entries", () => {
   it("are refused with 400 under a note's attachment", async () => {
     const ctx = context(member(), {
@@ -973,10 +1014,10 @@ describe("callers no role restricts", () => {
 });
 
 // A content API token stands for no role: a full-access or read-only one reads every type, so its
-// requests are Strapi's as they come. A custom one is checked against its own scopes by Strapi,
-// whose sanitizer keeps a polymorphic list whole when the token may read none of its entries, at
-// any depth (the built-in user's inverses included): camis does not support it on a route it
-// serves, and refuses every action before Strapi reads anything.
+// requests are Strapi's as they come. A custom one is checked against its own scopes by Strapi: on
+// a type that reaches entries no rule narrows (a file's related ones, at any depth, the built-in
+// user's inverses included) camis refuses every action before Strapi reads anything, and an action
+// a role holds under a condition wherever it is.
 describe("API tokens, by their type", () => {
   const related = { attachment: { populate: { related: true } } };
   it("passes a full-access or read-only token's request to Strapi, related entries included", async () => {
@@ -987,9 +1028,9 @@ describe("API tokens, by their type", () => {
     }
     expect(calls).toEqual([`core.find ${NOTE}`, `core.find ${NOTE}`]);
   });
-  it("refuses a custom token every action on every served type, before Strapi", async () => {
+  it("refuses a custom token every action on a type that reaches a file, before Strapi", async () => {
     const custom = tokenState("custom");
-    for (const controller of [notes(), tags(), controllers[BOOKMARK]!] as const)
+    for (const controller of [notes(), tags()] as const)
       for (const method of ["find", "findOne", "create", "update", "delete"] as const) {
         const ctx = context(custom, {
           params: { id: "mine" },
@@ -999,6 +1040,50 @@ describe("API tokens, by their type", () => {
         expect(ctx.status, method).toBe(403);
       }
     expect(calls).toEqual([]);
+  });
+});
+
+// The estates reach no file: a custom token is refused only what a condition is on (issue #115).
+describe("a custom API token where nothing polymorphic is reached", () => {
+  const custom = tokenState("custom");
+  const as = async (uid: string, method: keyof Controller, extra: Partial<Context> = {}) => {
+    const ctx = context(custom, extra);
+    const body = await controllers[uid]![method](ctx);
+    return { status: ctx.status, body };
+  };
+  const write = (data: object, id?: string): Partial<Context> => ({
+    ...(id === undefined ? {} : { params: { id } }),
+    request: { body: { data } },
+  });
+  it("is Strapi's on a type with no rules and no reach", async () => {
+    expect((await as(BOOKMARK, "find")).status).toBeUndefined();
+    expect((await as(BOOKMARK, "create", write({ label: "by token" }))).status).toBe(201);
+    expect((await as(BOOKMARK, "delete", { params: { id: "b1" } })).status).toBeUndefined();
+    expect(calls).toEqual([`core.find ${BOOKMARK}`, `core.delete ${BOOKMARK}`]);
+  });
+  it("is refused what a role holds under a condition, reading and writing nothing", async () => {
+    for (const [uid, id] of [
+      [EVENT, "e1"],
+      [TASK, "k1"],
+    ] as const)
+      for (const method of ["find", "findOne", "update", "delete"] as const)
+        expect((await as(uid, method, write({ title: "t" }, id))).status, method).toBe(403);
+    expect(calls).toEqual([]);
+    expect(byDocument(EVENT, "e1")!.title).toBe("at home");
+  });
+  // No role creates an event: no rule is on it, and Strapi asks the token's own scope.
+  it("creates where no condition is on creating, linking only what it may see", async () => {
+    const made = await as(EVENT, "create", write({ title: "by token", property: "p2" }));
+    expect(made.status).toBe(201);
+    expect(byDocument(EVENT, "new-4")).toMatchObject({ title: "by token" });
+    const task = await as(TASK, "create", write({ title: "by token", parent: "k1" }));
+    expect(task.status).toBe(403);
+    expect(rowsOf(TASK)).toHaveLength(3);
+  });
+  it("sends no key Strapi reads and camis does not decide on", async () => {
+    const pivot = { connect: [{ id: 1, __pivot: { event_id: 1 } }] };
+    expect((await as(EVENT, "create", write({ title: "x", property: pivot }))).status).toBe(400);
+    expect((await as(EVENT, "create", write({ title: "x", documentId: "e1" }))).status).toBe(400);
   });
 });
 
@@ -1141,6 +1226,19 @@ describe("a single type a restricted role writes, over Strapi's single type cont
       expect(custom.status, method).toBe(403);
     }
     await front().find(context(tokenState("read-only"), { query: { populate: related } }));
+    expect(calls).toEqual([`core.find ${FRONT}`]);
+  });
+  it("lets a custom token do what the rules open to it, and nothing else", async () => {
+    const custom = () =>
+      context(tokenState("custom"), { request: { body: { data: { headline: "x" } } } });
+    for (const method of ["update", "delete"] as const) {
+      const ctx = custom();
+      await frontOpenToRead[method](ctx);
+      expect(ctx.status, method).toBe(403);
+    }
+    const ctx = custom();
+    await frontOpenToRead.find(ctx);
+    expect(ctx.status).toBeUndefined();
     expect(calls).toEqual([`core.find ${FRONT}`]);
   });
   it("leaves an admin role's and an API token's requests, and every delete, to Strapi", async () => {

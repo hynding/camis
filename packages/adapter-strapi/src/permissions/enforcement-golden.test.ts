@@ -91,11 +91,26 @@ describe("content API enforcement golden", () => {
       "../__golden__/ownership/index.ts.txt",
     );
   });
-  it("reports the admin-panel copies' conditions and the user.find of roles that write the owner, and nothing open", () => {
+  it("reports the admin-panel copies' conditions, no user.find for the owner the member's grant assigns, and nothing open", () => {
+    // What an API token is refused is api-custom-tokens.test.ts's; each type here reaches a file.
     expect(
-      result.gaps.gaps.map(
-        (g) => `${g.severity} ${g.feature} ${g.location.contentType}.${g.location.rule}`,
-      ),
+      result.gaps.gaps
+        .filter((g) => g.feature === "apiCustomToken")
+        .map((g) => [g.severity, g.location.contentType]),
+    ).toEqual([
+      ["downgrade", "Note"],
+      ["downgrade", "Note"],
+      ["downgrade", "Note"],
+      ["downgrade", "Category"],
+      ["downgrade", "Category"],
+      ["downgrade", "Front"],
+      ["downgrade", "Tag"],
+      ["downgrade", undefined],
+    ]);
+    expect(
+      result.gaps.gaps
+        .filter((g) => g.feature !== "apiCustomToken")
+        .map((g) => `${g.severity} ${g.feature} ${g.location.contentType}.${g.location.rule}`),
     ).toEqual([
       "downgrade conditionContext Note.public",
       "downgrade conditionContext Note.member",
@@ -105,8 +120,6 @@ describe("content API enforcement golden", () => {
       "downgrade conditionContext Category.reviewer",
       "downgrade unreadableRelationWrite Note.member",
       "downgrade unreadableRelationWrite Note.contributor",
-      "downgrade userRelationWrite Note.reviewer",
-      "downgrade userRelationWrite Note.manager",
       "downgrade unreadableRelationWrite Note.manager",
       "downgrade apiInverseRelationWrite Note.member",
       "downgrade apiInverseRelationWrite Note.contributor",

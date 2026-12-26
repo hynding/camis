@@ -193,6 +193,7 @@ import {
   TRANSFER_ROUTES_PATH,
   TRANSFER_TOKENS_MIGRATION_PATH,
 } from "./admin/transfer-tokens";
+import { apiTokenGaps } from "./admin/api-token-gaps";
 import {
   DATA_TRANSFER_PAGE_PATH,
   emitDataTransferPage,
@@ -739,6 +740,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       content: emitMediaLibrarySettingsPage(secured),
     });
   gaps.push(remoteTransferGap);
+  if (secured) gaps.push(...apiTokenGaps(doc, bundle.roles));
   return { files, gaps, scopeMethods, adminScoped, linkOrders };
 };
 

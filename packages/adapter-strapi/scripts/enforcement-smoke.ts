@@ -1,10 +1,13 @@
 // Generates the ownership fixture's Strapi project, boots it on sqlite and checks over HTTP that
 // the generated controllers enforce the IR's row conditions, assigned owner and relation reach
 // against a real Strapi 5 (the unit tests run them against a fake of its surface only).
-// Runs in the gated CI job; cannot run in the restricted dev sandbox (npm denied).
+//
+// CI installs the project with npm. Offline, CAMIS_STRAPI_NODE_MODULES names an installed
+// node_modules (Strapi 5.67 with users-permissions and better-sqlite3) to link instead, and
+// CAMIS_SMOKE_PORT the port to serve on (1337 by default).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
-import { copyFileSync, readFileSync } from "node:fs";
+import { copyFileSync, readFileSync, symlinkSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -15,7 +18,8 @@ import { ownershipBundle } from "../src/__fixtures__/ownership";
 import { routeProblems, type Granted, type ListedRoute } from "./route-guard";
 import { stopProcessGroup } from "./stop-process-group";
 
-const BASE = "http://127.0.0.1:1337";
+const PORT = process.env.CAMIS_SMOKE_PORT ?? "1337";
+const BASE = `http://127.0.0.1:${PORT}`;
 
 interface Response {
   status: number;
@@ -489,7 +493,50 @@ const scenario = async (dir: string): Promise<void> => {
     after,
   );
 
+  await ownerStays(alice, bobNoteId ?? "", dir);
   await accountDeletion(dir, alice, bob, bobNoteId ?? "");
+};
+
+/**
+ * The manager updates every note and assigns nothing: were the owner in its hands, it could take a
+ * member's note and delete it with its own account (issue #136).
+ */
+const ownerStays = async (alice: Account, bobNote: string, dir: string): Promise<void> => {
+  const manager = await member(dir, "mona", "manager");
+  const ownersOf = (documentId: string): number[] =>
+    select(
+      dir,
+      "SELECT DISTINCT l.user_id FROM notes n JOIN notes_owner_lnk l ON l.note_id = n.id WHERE n.document_id = ?",
+      documentId,
+    ).map((row) => Number(row.user_id));
+  const owners = ownersOf(bobNote);
+  check("bob's note has one owner", owners.length === 1, owners);
+  const forms = [manager.id, { connect: [{ id: manager.id }] }, { set: [manager.id] }, null];
+  for (const owner of forms) {
+    const take = await call("PUT", `/api/notes/${bobNote}`, manager.jwt, { data: { owner } });
+    check(
+      `a manager's update leaves bob's note his (owner: ${JSON.stringify(owner)})`,
+      take.status === 200 && JSON.stringify(ownersOf(bobNote)) === JSON.stringify(owners),
+      { take, owners: ownersOf(bobNote) },
+    );
+  }
+  const given = await call("POST", "/api/notes", manager.jwt, {
+    data: { title: "for alice", owner: alice.id },
+  });
+  check(
+    "a note a manager makes names no owner",
+    given.status === 201 && ownersOf(idOf(given)).length === 0,
+    { given, owners: ownersOf(idOf(given)) },
+  );
+  const users = await call("GET", "/api/users", manager.jwt);
+  check("a manager's GET /api/users is 403", users.status === 403, users.status);
+  const gone = await call("DELETE", "/api/users/me", manager.jwt, { password: "Passw0rd!camis" });
+  check("the manager deletes its own account", gone.status === 200, gone);
+  check(
+    "bob's note outlives it",
+    JSON.stringify(ownersOf(bobNote)) === JSON.stringify(owners),
+    ownersOf(bobNote),
+  );
 };
 
 interface Account {
@@ -865,7 +912,8 @@ const token = (dir: string, type: string, actions: string[] = []): string => {
 /**
  * Content API tokens, created in the booted project. The strategy name camis recognises is the one
  * the installed Strapi registers, so a rename fails here rather than in production. A full-access
- * or read-only token reads every type as Strapi serves it; a custom token is refused.
+ * or read-only token reads every type as Strapi serves it; a custom token is refused, since every
+ * type here reaches a file (scripts/api-tokens-smoke.ts asks for those it is served).
  */
 const tokens = async (dir: string): Promise<void> => {
   const require = createRequire(join(dir, "package.json"));
@@ -909,9 +957,8 @@ const tokens = async (dir: string): Promise<void> => {
   }
   const readOnlyWrite = await call("POST", "/api/tags", readOnly, { data: { label: "ro" } });
   check("a read-only token's create is refused", readOnlyWrite.status === 403, readOnlyWrite);
-  // A custom token is checked against its own scopes by Strapi, whose sanitizer keeps a polymorphic
-  // list whole when the token may read none of its entries: camis refuses it on every route it
-  // serves, whatever it holds.
+  // A file's related entries may be of any type, and each type here leads to one: a custom token
+  // is refused, whatever it holds.
   const custom = token(dir, "custom", [
     "api::note.note.find",
     "api::front.front.find",
@@ -1090,21 +1137,25 @@ unconditionedGaps();
 const dir = await mkdtemp(join(tmpdir(), "camis-enforcement-"));
 try {
   await materialize(strapiAdapter.generate(ownershipBundle, { projectName: "notes" }), dir);
-  const install = spawnSync("npm", ["install", "--no-audit", "--no-fund"], {
-    cwd: dir,
-    stdio: "inherit",
-  });
-  if (install.status !== 0) {
-    console.error(`npm install failed with exit code ${install.status}`);
-    process.exit(1);
+  const linked = process.env.CAMIS_STRAPI_NODE_MODULES;
+  if (linked !== undefined) symlinkSync(linked, join(dir, "node_modules"));
+  else {
+    const install = spawnSync("npm", ["install", "--no-audit", "--no-fund"], {
+      cwd: dir,
+      stdio: "inherit",
+    });
+    if (install.status !== 0) {
+      console.error(`npm install failed with exit code ${install.status}`);
+      process.exit(1);
+    }
+    oneRelease(dir);
   }
-  oneRelease(dir);
   // Its own process group, so teardown reaches Strapi's forked worker and Vite.
   const proc: ChildProcess = spawn("npm", ["run", "develop"], {
     cwd: dir,
     stdio: "inherit",
     detached: true,
-    env: { ...process.env, BROWSER: "none" },
+    env: { ...process.env, PORT, BROWSER: "none" },
   });
   try {
     if (!(await pollUntilUp(180_000))) failures.push("Strapi did not answer GET /api/notes");

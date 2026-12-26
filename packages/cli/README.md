@@ -278,7 +278,7 @@ middleware trims every string of an API request, though not of the admin form.
   target, the generated bootstrap (`src/index.ts`) also grants users-permissions API actions per
   role from `src/permissions/api-roles.json`: the `public` role always gets
   `users-permissions.auth.register` and `.auth.callback`, and a role that creates or updates a
-  content type owning a relation to the built-in user its grants do not `assign` additionally gets
+  content type owning a relation to the built-in user that no role's grant `assign`s additionally gets
   `users-permissions.user.find` — Strapi validates a relation write against the target's `find`
   scope, so without it the write is rejected; this is reported as a `userRelationWrite` gap
   because it also exposes `GET /api/users`. The bootstrap revokes what camis no longer grants: its
@@ -379,24 +379,24 @@ middleware trims every string of an API request, though not of the admin form.
     type's rows to anyone, but its reach into a conditioned type is the public role's.
   - API tokens are known as Strapi 5.67 authenticates them (strategy `content-api-token`, the
     token's `type` in `ctx.state.auth.credentials`; anything else is 403). A full-access or
-    read-only token passes unchanged: no row condition applies and it reads every type. Custom
-    tokens are not supported on enforced routes: Strapi returns a polymorphic list whole when the
-    token may read none of its entries, at any depth, so every route camis serves (entry
-    controllers, single types, the upload API) refuses a custom token with 403. camis leaves some
-    routes to Strapi, each for a reason: on `/api/users*` a custom token is subject to Strapi's
-    polymorphic sanitizer behaviour (issue #111); a type camis does not serve where the rules
-    restrict someone (a plain type with no link, media or polymorphic reach) is safe, as nothing
-    polymorphic can be populated from it; `/api/i18n/locales` and the auth routes are safe, as they
-    populate nothing polymorphic; and every route where the rules restrict no one gets no
-    enforcement (issue #111). A populate through the built-in user is walked like any other (every
+    read-only token passes unchanged: no row condition applies and it reads every type. A custom
+    token acts within its scopes, but is refused (403) an action some non-admin role holds under a
+    condition (and an update or delete of what one reads under one), every action on a type from
+    which a file or a polymorphic relation is reached, and the upload API. The entries a role reads
+    under a condition are left out of what it populates or filters elsewhere, a sort through them is
+    400 and a link to one 403; its body and query are checked as a role's are. What a grant assigns
+    is not its to write, nor anyone's through `/api/users` from the user's side of the relation.
+    The gap report lists each as `apiCustomToken` (downgrade). Where the rules
+    restrict no one, and on users-permissions' own `/api/users*`, a custom token is held to its scopes
+    by Strapi alone. A populate through the built-in user is walked like any other (every
     built-in user type of the IR is one user), and on the paths the generated controllers walk (a
     served type's query and its populates through links of the reach graph) a nested populate, a
     sort through, or any filter on a relation Strapi adds that camis does not walk (the user's
     `role`, an admin's `createdBy` and `updatedBy`, named in the generated holders) is 400 for a
     restricted caller, whatever the filter's value (`role=3` and `role[$in]` included); filters on
-    the entry's own fields and on known relations pass. Two paths stay Strapi's own behaviour (issue
-    #113): a type linking to the user that camis does not serve, and a populatable relation that is
-    no link of the graph; there a populate's filter through `role` can tell which role a user has.
+    the entry's own fields and on known relations pass. In every project, served type or not, a
+    filter or a sort inside a populate through a relation to a type the caller may not `find` is 400
+    (`src/content-api/populate-filters.ts`), as Strapi answers one outside it.
     `*` beneath the user populates its inverses only, not `role`.
 
   The build fails (`error`) where it cannot enforce: `apiGrantCondition` for a read condition
@@ -521,6 +521,8 @@ middleware trims every string of an API request, though not of the admin form.
   `CAMIS_REST_THROTTLE_PER_MINUTE` (off by default) bounds the content API per client address,
   GraphQL included, and `CAMIS_REST_TOKEN_THROTTLE_PER_MINUTE` (off by default) each API token,
   whose requests the address's bucket does not count; a 429 carries `Retry-After`.
+  A token there is held to no row condition, a custom one included (`apiCustomToken` in the report,
+  per type).
   `php artisan camis:token <name> --type=read-only|full-access|custom --permissions=<JSON file>
   --lifespan=7|30|90|unlimited [--description=] [--regenerate]` makes or rotates an API token as
   the admin does and prints its key alone on stdout. The Strapi target sets

@@ -57,6 +57,24 @@ describe("an account's sessions, on Strapi", () => {
     expect(content("DEPLOY.md")).toContain("## Failed queries in the log");
   });
 
+  // In every project, whatever its roles: a custom API token is held to its scopes too.
+  it("holds a populate's filters and sorts to what the caller may find", () => {
+    expect(content("src/content-api/populate-filters.ts")).toContain(
+      "export const guardPopulateFilters",
+    );
+    expect(content(USERS_PERMISSIONS_EXTENSION_PATH)).toContain(
+      "  guardPopulateFilters(strapi);\n",
+    );
+    expect(content("DEPLOY.md")).toContain("## Filters inside a populate");
+  });
+
+  it("tells the operator what an API token needs and what a custom one is refused", () => {
+    const deploy = content("DEPLOY.md");
+    expect(deploy).toContain("## API tokens");
+    expect(deploy).toContain("ENCRYPTION_KEY");
+    expect(deploy).toContain("apiCustomToken");
+  });
+
   it("depends on @strapi/utils, whose errors the runtime throws", () => {
     const pkg = JSON.parse(content("package.json")) as { dependencies: Record<string, string> };
     expect(pkg.dependencies["@strapi/utils"]).toBe(pkg.dependencies["@strapi/strapi"]);

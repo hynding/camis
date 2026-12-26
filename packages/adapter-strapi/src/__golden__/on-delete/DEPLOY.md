@@ -131,6 +131,39 @@ The error of a query read as a stream (knex's `.stream()`, which Strapi does not
 the driver wrote: do not log one as it is. To see the values, repeat the query in
 development with knex's `debug`.
 
+## Filters inside a populate
+
+Strapi refuses a filter or a sort through a relation to a type the caller may not `find` (400
+`Invalid key`), but not one inside a populate, where `populate[writer][filters][role][type]=x` told
+any caller who may read the writer which role that account has.
+`src/content-api/populate-filters.ts`, which the users-permissions extension registers, refuses
+those the same way, for every role and custom API token. A client that filters or sorts a populate
+through a relation needs the `find` of the relation's type. On a content type's route open to anyone
+(`auth: false`) no type is one the caller may `find`, so Strapi refuses every filter and sort
+through a relation, and this every one inside a populate. A query validated without an `auth` (by a
+users-permissions action on a route the project opens, such as `user.find`, or by the project's own
+code calling `strapi.contentAPI.validate.query`) is held to that inside a populate alone: Strapi
+checks its own filters and what it populates for no one, an account's role included, so open such an
+action only where anyone may read all of that. The project's own code hands over the request's
+`auth` (`ctx.state.auth`).
+
+## API tokens
+
+`config/admin.ts` reads `ENCRYPTION_KEY`, any secret string, with which Strapi encrypts an API token
+so the admin panel can show it again. Set one of your own in production, and keep it: under another,
+the tokens made before still work and are no longer shown. Without one Strapi warns, and shows a
+token only once, when it is made.
+
+A custom API token is held to its own scopes, and stands for no role or user. Where the project's
+roles restrict anyone, the generated controllers answer it 403 on an action some role holds under a
+condition and on a type from which a file or a polymorphic relation is reached, and leave out of
+what it populates or filters the entries a role reads under a condition; the upload API answers it
+403. Everywhere else it reads and writes as far as its scopes go. The gap report lists each, as
+`apiCustomToken`. As Strapi has it, an update of one type can move entries of another through a
+relation that shows on both, for a token that holds the update of the type written and the `find` of
+the other: give a token both only where it may move those too. A full-access or read-only token is
+held to no condition at all: give one only to a client that may read every entry.
+
 ## Admin roles
 
 On every boot, `src/index.ts` seeds each role of the IR as an admin role (Strapi's admin keeps a

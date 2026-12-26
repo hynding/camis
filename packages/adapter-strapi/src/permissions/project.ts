@@ -1,7 +1,7 @@
 import type { Expression } from "@camis/expr";
 import { freeVars } from "@camis/expr";
 import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
-import type { Action, Role } from "@camis/permissions";
+import { ownedRelations, type Action, type Role } from "@camis/permissions";
 import { SERVICE_ACTIONS, strapiNames } from "@camis/strapi-schema";
 import {
   API_ACTION_SUFFIXES,
@@ -186,13 +186,10 @@ export const projectApiRoles = (doc: IrDocument, roles: Role[]): ApiRoleProjecti
     (byName.get(name)?.fields ?? [])
       .filter((f) => f.type === "relation" && builtinUsers.has(f.target))
       .map((f) => f.name);
-  /** The client writes a user relation: one no grant of the role on the type assigns. */
-  const writesUserRelation = (role: Role, name: string): boolean => {
-    const assigned = new Set(
-      role.grants.filter((g) => g.contentType === name).flatMap((g) => Object.keys(g.assign ?? {})),
-    );
-    return userRelations(name).some((f) => !assigned.has(f));
-  };
+  const assignedRelations = ownedRelations(doc, roles);
+  /** The client writes a user relation: one no role's grant on the type assigns. */
+  const writesUserRelation = (name: string): boolean =>
+    userRelations(name).some((f) => !(assignedRelations.get(name) ?? []).includes(f));
   const WRITE_ACTIONS: Action[] = ["create", "update"];
   const reads = (role: Role, name: string): boolean =>
     role.grants.some((g) => g.contentType === name && g.actions.includes("read"));
@@ -236,7 +233,7 @@ export const projectApiRoles = (doc: IrDocument, roles: Role[]): ApiRoleProjecti
         });
       }
       if (
-        writesUserRelation(role, grant.contentType) &&
+        writesUserRelation(grant.contentType) &&
         grant.actions.some((act) => WRITE_ACTIONS.includes(act))
       ) {
         actions.add(USER_RELATION_WRITE_ACTION);

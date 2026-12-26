@@ -20,7 +20,7 @@ import {
   I18N_EXTENSION_PATH,
   USERS_PERMISSIONS_EXTENSION_PATH,
 } from "./extensions";
-import { FAILED_QUERIES_PATH } from "./accounts";
+import { FAILED_QUERIES_PATH, POPULATE_FILTERS_PATH } from "./accounts";
 import type { EndpointGuardMiddlewares } from "./hooks/endpoint-guards";
 
 /** An API module of no content type: Strapi runs its register whatever else a project replaces. */
@@ -121,6 +121,8 @@ export interface Registrations {
     hooked: boolean;
     /** Whether they change their address by a mailed link. */
     emailChange: boolean;
+    /** The user's inverses of the relations grants assign. */
+    ownerInverses: readonly string[];
     attributes: Record<string, unknown>;
     owned: Record<string, readonly string[]> | undefined;
     onDelete: { guardsUser: boolean } | undefined;
@@ -162,11 +164,12 @@ const rolesPart = ({ conditions }: NonNullable<Registrations["roles"]>): Part =>
 const usersPart = ({
   hooked,
   emailChange,
+  ownerInverses,
   attributes,
   owned,
   onDelete,
 }: Registrations["users"]): Part => {
-  const accounts = accountRegistration(hooked, emailChange);
+  const accounts = accountRegistration(hooked, emailChange, ownerInverses);
   return {
     imports: [
       ...accounts.imports,
@@ -401,6 +404,8 @@ export const enforcingFiles = (
     if (path.startsWith("src/on-delete/")) return "applies the relations' onDelete";
     if (path.startsWith("src/accounts/")) return "holds the project's accounts to camis's rules";
     if (path === FAILED_QUERIES_PATH) return "keeps a failed query's values out of its error";
+    if (path === POPULATE_FILTERS_PATH)
+      return "holds a populate's filters to what its caller may find";
     if (path.startsWith("src/permissions/")) return "holds and enforces the roles' grants";
     if (path === "src/extensions/upload/strapi-server.ts")
       return "enforces the roles' grants on uploads";

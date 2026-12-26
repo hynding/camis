@@ -102,6 +102,9 @@ export const ADMIN_TS = `export default ({ env }) => ({
       salt: env('TRANSFER_TOKEN_SALT'),
     },
   },
+  secrets: {
+    encryptionKey: env('ENCRYPTION_KEY'),
+  },
   flags: {
     nps: env.bool('FLAG_NPS', true),
     promoteEE: env.bool('FLAG_PROMOTE_EE', true),
@@ -311,6 +314,7 @@ API_TOKEN_SALT=camisDevApiTokenSalt
 ADMIN_JWT_SECRET=camisDevAdminJwtSecret
 TRANSFER_TOKEN_SALT=camisDevTransferTokenSalt
 JWT_SECRET=camisDevJwtSecret
+ENCRYPTION_KEY=camisDevEncryptionKey
 `;
 
 const CONDITIONS_IMPORT = `import { conditions } from "./permissions/conditions";\n`;
@@ -447,13 +451,18 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       // any database an earlier generation already seeded. Every "api::" row is camis's; a
       // "plugin::" row only when this bootstrap created it.
       const owned = await strapi.query("plugin::users-permissions.permission").findMany({ where: { role: role.id } });
+      const taken: string[] = [];
       for (const p of owned) {
         if (typeof p.action !== "string") continue;
         if (!p.action.startsWith("api::") && !mine.has(p.action)) continue;
         if (actions.includes(p.action)) continue;
         await strapi.query("plugin::users-permissions.permission").delete({ where: { id: p.id } });
-        mine.delete(p.action);
+        if (mine.delete(p.action)) taken.push(p.action);
       }
+      if (taken.length > 0)
+        strapi.log.warn(
+          \`camis: took from the API role "\${type}" what the IR no longer grants it: \${taken.sort().join(" ")}. If an administrator gave the role one of these, give it again in the Users & Permissions settings: camis then leaves it.\`,
+        );
       granted[type] = [...mine].sort();
     };
     // The public role in one pass: its registration actions beside its own grants, so neither

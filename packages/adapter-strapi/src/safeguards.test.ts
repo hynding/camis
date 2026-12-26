@@ -5,6 +5,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { customCodeDoc } from "./__fixtures__/custom-code";
 import { onDeleteBundle } from "./__fixtures__/on-delete";
+import { QUERY_CHECKS_STUB } from "./__fixtures__/query-checks-stub";
 import { ownershipBundle } from "./__fixtures__/ownership";
 import { strapiAdapter } from "./generate";
 
@@ -72,7 +73,7 @@ const typeErrors = (files: readonly { path: string; content: string }[]): string
   const sources = new Map([
     [
       "/project/stubs.d.ts",
-      `declare module "@strapi/utils" { export const errors: any; }
+      `declare module "@strapi/utils" { export const errors: any; ${QUERY_CHECKS_STUB} }
 declare module "node:async_hooks" { export class AsyncLocalStorage<T> { getStore(): T | undefined; run<R>(store: T, fn: () => R): R; } }
 declare module "node:crypto" { export const createHmac: any; export const randomBytes: any; }
 declare module "@strapi/strapi" { export namespace Core { type Strapi = any; } }
@@ -210,6 +211,7 @@ describe("a protected copy of a file camis registers something in", () => {
     const module = protects(guardedEndpoints, USERS_EXTENSION).at(MODULE)!;
     for (const kept of [
       "hideQueryValues(strapi);",
+      "guardPopulateFilters(strapi);",
       "guardAccounts(strapi);",
       "guardAddresses(strapi);",
       "limitAccounts(strapi);",
@@ -308,6 +310,7 @@ describe("a protected copy of a file nothing can stand in for", () => {
     [guardedEndpoints, "src/accounts/sessions.ts", "accounts"],
     [guardedEndpoints, "src/accounts/limits.js", "accounts"],
     [guardedEndpoints, "src/database/failed-queries.ts", "failed query"],
+    [guardedEndpoints, "src/content-api/populate-filters.ts", "populate"],
   ] as const)("is an error naming the file and what it does: %#", (bundle, path, does) => {
     const { errors } = generate(bundle, { protectedPaths: [path] });
     expect(errors).toMatchObject([

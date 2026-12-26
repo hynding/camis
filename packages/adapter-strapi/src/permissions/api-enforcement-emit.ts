@@ -81,6 +81,7 @@ const typeRules = (t: ApiTypeRules): string => {
     open: ${list(t.open)},
     assign: ${list(t.assign)},
     admins: ADMIN_ROLES,
+    tokens: ${list(t.tokens)},
     roles: {${roles === "" ? "" : `\n${roles}\n    `}},
   },`;
 };

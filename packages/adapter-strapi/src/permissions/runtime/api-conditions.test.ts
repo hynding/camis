@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assignedValues,
   callerOf,
   createVerdict,
   currentLinksQuery,
@@ -12,10 +13,12 @@ import {
   withDocuments,
   relationChange,
   writePlan,
+  writesRefusedInverse,
   writeShape,
   relationRefs,
   scopeQuery,
   customToken,
+  CUSTOM_TOKEN_REFUSAL,
   withoutAssigned,
   type Tables,
   listFilter,
@@ -420,8 +423,30 @@ describe("createVerdict and assigned fields", () => {
       expect(caller.kind, role).toBe("role");
       expect(createVerdict(note, caller, { title: "x" }), role).toBe("forbidden");
       expect(listFilter(note, caller), role).toEqual(NO_ROWS);
-      expect(withoutAssigned(caller, { owner: 1, title: "x" }), role).toEqual({ title: "x" });
+      expect(withoutAssigned(note, { owner: 1, title: "x" }), role).toEqual({ title: "x" });
     }
+  });
+});
+
+// A grant's assign says the field names who made the row: whoever writes, it is not the client's
+// to set, a role that itself assigns nothing included (issue #136).
+describe("a field any grant on the type assigns", () => {
+  const note = tables.rules[NOTE]!;
+  it("is dropped from every caller's input", () => {
+    expect(withoutAssigned(note, { owner: 1, title: "x" })).toEqual({ title: "x" });
+    expect(withoutAssigned(note, { owner: { connect: [1] } })).toEqual({});
+  });
+  it("is filled from the session only where the caller's own role assigns it", () => {
+    expect(assignedValues(callerOf(note, session("member"), "create"))).toEqual({
+      owner: { set: [{ documentId: "u7" }] },
+    });
+    expect(assignedValues(callerOf(note, session("reviewer"), "create"))).toEqual({});
+  });
+  it("leaves a type no grant assigns on as it is", () => {
+    expect(withoutAssigned(tables.rules[TAG]!, { owner: 1, label: "x" })).toEqual({
+      owner: 1,
+      label: "x",
+    });
   });
 });
 
@@ -1021,6 +1046,12 @@ describe("writeShape: a restricted caller's write names only the type's writable
 // entries passes, at any depth of any type, the built-in user's included: camis does not support it
 // on a route it serves, and refuses it.
 describe("an API token", () => {
+  // Said where one action of a type is closed, and where every one is.
+  it("is told in its refusal of what it asked, not of the whole route", () => {
+    expect(CUSTOM_TOKEN_REFUSAL).toBe(
+      "A custom API token may not do this here, whatever its scopes: use an account whose role may, or a full-access token (or a read-only one, to read)",
+    );
+  });
   const poly: Tables = {
     ...tables,
     holders: {
@@ -1255,5 +1286,79 @@ describe("a relation path", () => {
     expect(recordVerdict(events, caller, "update", row({ id: 3, owner: { id: 7 } }))).toBe("allow");
     for (const property of [{ id: 4, owner: { id: 8 } }, { id: 5, owner: null }, null])
       expect(recordVerdict(events, caller, "update", row(property))).toBe("notFound");
+  });
+});
+
+// Strapi checks a custom token against its own scopes; camis opens a type's actions to it where no
+// role holds them under a condition, and holds what it reaches from there to the same (issue #115).
+describe("a custom API token on a type open to it", () => {
+  const custom = tokenState("custom");
+  const note = tables.rules[NOTE]!;
+  const tag = tables.rules[TAG]!;
+  const openTo = (...tokens: TypeRules["tokens"] & object): Tables => ({
+    ...tables,
+    rules: {
+      ...tables.rules,
+      [NOTE]: { ...note, tokens },
+      [TAG]: { ...tag, tokens: ["read", "create", "update", "delete"] },
+    },
+  });
+  const closed = openTo();
+  const reading = openTo("read", "create");
+  it("acts as no role and no user, held to the actions open to it", () => {
+    const caller = callerOf(reading.rules[NOTE]!, custom, "find");
+    expect(caller).toEqual({ kind: "token", user: null, assign: [], may: ["read", "create"] });
+    expect(callerOf(closed.rules[NOTE]!, custom, "find").kind).toBe("refused");
+    expect(listFilter(note, caller)).toBeNull();
+    expect(recordVerdict(note, caller, "read", [{ owner: { id: 1 } }])).toBe("allow");
+    expect(recordVerdict(note, caller, "update", [{ owner: { id: 1 } }])).toBe("forbidden");
+    expect(recordVerdict(note, caller, "read", [])).toBe("notFound");
+    expect(createVerdict(note, caller, { title: "x" })).toBe("allow");
+    const updating = callerOf(openTo("update").rules[NOTE]!, custom, "update");
+    expect(createVerdict(note, updating, { title: "x" })).toBe("forbidden");
+    expect(listFilter(note, updating)).toEqual(NO_ROWS);
+    expect(assignedValues(caller)).toEqual({});
+  });
+  const query = (of: Tables, q: Record<string, unknown>) => scopeQuery(of, TAG, custom, q);
+  it("finds no entry of a type closed to it through one it reads, in a populate or a filter", () => {
+    expect(query(closed, { populate: "note" }).value).toEqual({
+      populate: { note: { filters: NO_ROWS } },
+    });
+    expect(query(closed, { populate: { refs: { populate: "*" } } }).value).toEqual({
+      populate: { refs: { populate: { note: { filters: NO_ROWS } } } },
+    });
+    expect(query(closed, { filters: { note: { title: "x" } } }).value).toEqual({
+      filters: { $and: [{ note: { $and: [{ title: "x" }, ENTRY, NO_ROWS] } }] },
+    });
+    expect(query(closed, { sort: "note.title" }).ok).toBe(false);
+    expect(query(closed, { filters: { $not: { note: { title: "x" } } } }).ok).toBe(false);
+    expect(query(closed, { publicationFilter: "x" }).ok).toBe(false);
+  });
+  it("finds those of a type open to it", () => {
+    expect(query(reading, { populate: { note: true } }).value).toEqual({
+      populate: { note: true },
+    });
+    expect(query(reading, { sort: "note.title" }).ok).toBe(true);
+  });
+  it("links an entry of a type closed to it no more than one that does not exist", () => {
+    const ref = { target: NOTE, documentIds: ["d1"], ids: [] };
+    const rows = [{ id: 1, documentId: "d1", owner: null }];
+    expect(refsVerdict(closed, custom, ref, rows)).toBe("forbidden");
+    expect(refsVerdict(reading, custom, ref, rows)).toBe("allow");
+    expect(refsVerdict(reading, custom, ref, [])).toBe("forbidden");
+    expect(refsVerdict(reading, custom, ref, rows, "update")).toBe("forbidden");
+    const plan = writePlan(closed, TAG, custom, { note: "d1" });
+    expect(plan.value?.refs).toEqual([{ ...ref, action: "read" }]);
+  });
+  it("writes no inverse any role is refused: whose entries it moves is not known", () => {
+    const refusing = {
+      ...tag,
+      tokens: ["update"] as const,
+      relations: { pinnedOn: { ...tag.relations.pinnedOn!, refusedTo: ["member"] } },
+    };
+    const caller = callerOf(refusing, custom, "update");
+    expect(writesRefusedInverse(refusing, caller, { pinnedOn: "d1" })).toBe(true);
+    expect(writesRefusedInverse(refusing, caller, { label: "x" })).toBe(false);
+    expect(writesRefusedInverse(tag, caller, { pinnedOn: "d1" })).toBe(false);
   });
 });

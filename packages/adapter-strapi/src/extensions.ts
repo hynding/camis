@@ -20,6 +20,8 @@ export const accountRegistration = (
   hooked: boolean,
   /** Whether its accounts change their address by a mailed link. */
   emailChange = false,
+  /** The user's inverses of the relations grants assign, which no request writes. */
+  ownerInverses: readonly string[] = [],
 ): AccountRegistration => ({
   imports: [
     `import { guardAddresses } from "../../accounts/addresses";`,
@@ -27,13 +29,19 @@ export const accountRegistration = (
     ...(hooked ? [`import { accountHooks } from "../../accounts/hooks";`] : []),
     `import { limitAccounts } from "../../accounts/limits";`,
     ...(hooked ? [`import { runAccountHooks } from "../../accounts/run-hooks";`] : []),
+    ...(ownerInverses.length === 0
+      ? []
+      : [`import { dropOwnerInverses } from "../../accounts/owner-inverses";`]),
     `import { guardAccounts } from "../../accounts/sessions";`,
     `import { limitAccountWebhooks } from "../../accounts/webhooks";`,
+    `import { guardPopulateFilters } from "../../content-api/populate-filters";`,
     `import { hideQueryValues } from "../../database/failed-queries";`,
   ],
   register: [
     "// A failed query's error holds none of its values, whoever logs or answers it.",
     "hideQueryValues(strapi);",
+    "// A populate filters and sorts only through what its caller may find.",
+    "guardPopulateFilters(strapi);",
     "// A change of an account's password or address ends its sessions.",
     hooked
       ? "guardAccounts(strapi, () => runAccountHooks(strapi, accountHooks));"
@@ -48,6 +56,12 @@ export const accountRegistration = (
     "guardAddresses(strapi);",
     "// What its owner or a guest writes of it is sent to the webhooks that name accounts alone.",
     "limitAccountWebhooks(strapi);",
+    ...(ownerInverses.length === 0
+      ? []
+      : [
+          "// The user API writes no owner a grant assigns, from the user's side of the relation.",
+          `dropOwnerInverses(strapi, ${JSON.stringify(ownerInverses)});`,
+        ]),
   ],
   limits: [
     "// What is asked of one account is limited, where CAMIS_*_PER_HOUR say so.",
@@ -65,7 +79,8 @@ const indented = (json: string): string =>
 
 /**
  * The users-permissions extension every project has: it ends an account's sessions with a change
- * of its credentials and keeps a failed query's values out of its error (./accounts.ts), and gives
+ * of its credentials, keeps a failed query's values out of its error and holds a populate's filters
+ * to the caller's grants (./accounts.ts), and gives
  * the plugin's `user` content type the inverse attributes an IR relation names on it.
  *
  * That content type belongs to a plugin, so this generator writes no schema.json for it and has
@@ -84,8 +99,9 @@ export const usersPermissionsExtensionFile = (
   hooked = false,
   /** Whether its accounts change their address by a mailed link. */
   emailChange = false,
+  ownerInverses: readonly string[] = [],
 ): GeneratedFile => {
-  const accounts = accountRegistration(hooked, emailChange);
+  const accounts = accountRegistration(hooked, emailChange, ownerInverses);
   const lines = [
     // Ahead of the accounts' own middleware, which opens the transaction of a user's delete:
     // guardDeletes starts one that met a deadlock again only while the transaction is its own.

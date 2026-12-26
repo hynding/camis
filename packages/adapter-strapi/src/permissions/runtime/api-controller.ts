@@ -28,6 +28,8 @@ import {
   type RecordAction,
   type RelationRef,
   type Tables,
+  type TokenAction,
+  type TypeRules,
 } from "./api-conditions";
 import { loadFile } from "./api-upload-controller";
 import { attachVerdict, mediaFileIds } from "./api-uploads";
@@ -98,18 +100,31 @@ const replaceData = (ctx: RequestContext, data: Record<string, unknown>): void =
 
 type Method = (this: CoreController, ctx: RequestContext) => Promise<unknown>;
 
+/** The action of the rules each core method takes. */
+const METHOD_ACTION: Record<"find" | "findOne" | "create" | "update" | "delete", TokenAction> = {
+  find: "read",
+  findOne: "read",
+  create: "create",
+  update: "update",
+  delete: "delete",
+};
+
 /**
- * The methods, each refusing a custom API token (403) before anything else: Strapi checks one
- * against its own scopes, and its sanitizer keeps a polymorphic list whole when the token may read
- * none of its entries, at any depth of any type. Wrapped in place, since each method's `super` is
- * the object Strapi puts its core controller under.
+ * The methods, each refusing (403) a custom API token whose action the rules do not open to it,
+ * before anything else. Wrapped in place, since each method's `super` is the object Strapi puts its
+ * core controller under.
  */
-const refusingCustomTokens = <T extends Record<string, Method>>(methods: T): T => {
-  for (const name of Object.keys(methods) as (keyof T)[]) {
-    const method = methods[name] as Method;
-    methods[name] = async function (this: CoreController, ctx: RequestContext) {
+const refusingClosedTokens = <T extends Partial<Record<keyof typeof METHOD_ACTION, Method>>>(
+  rules: TypeRules,
+  methods: T,
+): T => {
+  const wrapped: Partial<Record<keyof typeof METHOD_ACTION, Method>> = methods;
+  for (const name of Object.keys(METHOD_ACTION) as (keyof typeof METHOD_ACTION)[]) {
+    const method = wrapped[name];
+    if (method === undefined || (rules.tokens ?? []).includes(METHOD_ACTION[name])) continue;
+    wrapped[name] = async function (ctx) {
       return customToken(ctx.state) ? ctx.forbidden(CUSTOM_TOKEN_REFUSAL) : method.call(this, ctx);
-    } as T[keyof T];
+    };
   }
   return methods;
 };
@@ -140,11 +155,12 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
 
   /**
    * The state a request's reach (populate, relation filters and writes) is decided for: the
-   * session's, or the public role's on an `auth: false` route; null for a caller no role
-   * restricts (an admin role, an API token), whose request Strapi's own methods serve.
+   * session's, a custom token's, or the public role's on an `auth: false` route; null for a caller
+   * no rule restricts (an admin role, a token that reads every type), whose request Strapi's own
+   * methods serve.
    */
   const reachOf = (caller: Caller, ctx: RequestContext, action: string): unknown =>
-    caller.kind === "role"
+    caller.kind === "role" || caller.kind === "token"
       ? ctx.state
       : rules.open.includes(action)
         ? reachState(rules, ctx.state, action)
@@ -235,7 +251,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
     return false;
   };
 
-  return refusingCustomTokens({
+  return refusingClosedTokens(rules, {
     async find(this: CoreController, ctx: RequestContext) {
       if (bodyOnly) return super.find(ctx);
       const caller = callerOf(rules, ctx.state, "find");
@@ -284,7 +300,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
         const shape = writeShape(tables, uid, sent);
         if (!shape.ok) return ctx.badRequest(shape.message);
       }
-      const data = withoutAssigned(caller, sent);
+      const data = withoutAssigned(rules, sent);
       if (createVerdict(rules, caller, data) === "forbidden") return ctx.forbidden();
       if (writesRefusedInverse(rules, caller, data)) return ctx.forbidden();
       if (reach !== null && (await writeRefused(ctx, reach, data, null))) return undefined;
@@ -311,7 +327,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
       const reach = reachOf(caller, ctx, "update");
       const sent = requestData(ctx);
       if (reach === null) {
-        if (sent !== undefined) replaceData(ctx, withoutAssigned(caller, sent));
+        if (sent !== undefined) replaceData(ctx, withoutAssigned(rules, sent));
         return super.update(ctx);
       }
       if (sent === undefined) return ctx.badRequest("Missing or invalid data");
@@ -324,7 +340,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
       if (answer === "notFound") return ctx.notFound();
       if (answer === "forbidden") return ctx.forbidden();
       const documentId = String(ctx.params?.id ?? "");
-      const data = withoutAssigned(caller, sent);
+      const data = withoutAssigned(rules, sent);
       if (movesPath(caller, data) || writesRefusedInverse(rules, caller, data))
         return ctx.forbidden();
       if (await writeRefused(ctx, reach, data, documentId)) return undefined;
@@ -357,11 +373,11 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
 
 /**
  * A single type's controller methods over Strapi's single type controller: for a restricted
- * caller (a session's role, the public role, or anyone on an `auth: false` route) the query is
+ * caller (a session's role, the public role, a custom token, or anyone on an `auth: false` route) the query is
  * checked by `scopeQuery` (a populate of a file's related entries, or a parameter Strapi has not
  * documented, is a 400) and an update's body by `writeShape`; the request then goes to Strapi's
- * own method as it came. Every other request and action is Strapi's, but a custom API token's,
- * which is refused.
+ * own method as it came. Every other request and action is Strapi's, but a custom API token's
+ * where the rules do not open the action to it, which is refused.
  */
 export const checkedSingle = (uid: string, tables: Tables) => {
   const rules = tables.rules[uid]!;
@@ -376,7 +392,7 @@ export const checkedSingle = (uid: string, tables: Tables) => {
     const scoped = scopeQuery(tables, uid, state, ctx.query ?? {});
     return scoped.ok ? undefined : scoped.message;
   };
-  return refusingCustomTokens({
+  return refusingClosedTokens(rules, {
     async find(this: CoreController, ctx: RequestContext) {
       const state = checkedAs(ctx, "find");
       const refused = state === null ? undefined : refusedQuery(ctx, state);

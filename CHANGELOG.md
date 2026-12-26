@@ -196,6 +196,43 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Changed
 
+- **A field a grant assigns from the session user is no role's to write on Strapi, as on the Laravel
+  targets (#136).** A role that may update a type without assigning its owner named itself the owner
+  of another's row, and deleted it with its own account. What any caller sends there is now dropped,
+  an administrator role's and a token's too; the role whose grant assigns it still owns what it
+  creates. Such a role is no longer given `user.find` for it, so `GET /api/users` answers it 403 and
+  a populate of the owner is empty, unless another grant asks for them; the first boot takes the
+  permission back where a boot of camis recorded giving it. **Upgrading:** a client that set or
+  moved an owner through the API does it in the admin panel or by a hook; the request is still
+  answered 200, with the owner as it was. The boot's log names each permission it takes back, and the
+  role: one an administrator ticked for a role camis had given it to is ticked again there.
+- **Nor is it written from the user's side of the relation (#136).** `POST` and `PUT /api/users` took
+  the user's inverse of an assigned relation, `{"memos": [7]}`, and made memo 7 that user's, for a
+  role, an administrator's included, or an API token that may write users. It is dropped there too,
+  from every caller, and from a registration whose `allowedFields` names it. The Content Manager
+  writes it as before.
+- **On Strapi a custom API token now acts on the routes camis serves, as far as its scopes go
+  (#115).** Each answered it 403. It stays refused an action some role holds under a condition, any
+  type from which a file or a polymorphic relation is reached, and the upload API; entries a role
+  reads under a condition stay out of what it populates and filters, and the owner a grant assigns
+  is not its to write. The build reports each as `apiCustomToken` (downgrade), with what a
+  full-access or read-only token is not held to. The Strapi API style of the Laravel target holds no
+  token to a condition, a custom one included, and its build now reports that by the same name; it
+  serves them as before. **Upgrading:** review the scopes of the custom tokens a project has: one
+  that was refused may now read and write what they name.
+- **On Strapi a filter or a sort inside a populate needs the `find` of what it goes through (#113,
+  #111).** `populate[writer][filters][role][type]=x` told which role a user has, and the like
+  whether an entry of any type, one the caller may not read included, held a value: for a role and
+  for a custom API token, in every project. Each is now 400 `Invalid key`, as Strapi answers one
+  outside a populate. On a content type's route open to anyone every one through a relation is
+  refused, as Strapi refuses those outside a populate there; on a users-permissions action the
+  project opens, only those inside a populate are: Strapi holds nothing of it to a grant.
+  **Upgrading:** a client that filters a populate through a relation needs the grant to read its type, and the
+  project's own code that validates a query by `strapi.contentAPI` hands it the request's `auth`.
+- A generated Strapi project reads `ENCRYPTION_KEY` in `config/admin.ts` (`secrets.encryptionKey`),
+  and its `.env` is seeded with one (#115). **Upgrading:** camis leaves a `.env` that is there
+  alone, so add the line; without it Strapi warns, as before, and shows an API token only when it is
+  made.
 - **Generated Strapi projects run on Strapi 5.67.0, from 5.48.0 (#165).** On PostgreSQL, updates of
   an entry sent together with its deletion ended the 5.48 server's process; the update now answers
   404 and the server goes on. `package.json` also pins `@strapi/admin` and `@strapi/data-transfer`:
@@ -440,6 +477,19 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Fixed
 
+- `php artisan migrate:rollback` works on SQLite in the Strapi API style (#169): undoing
+  `add_username_to_users_table` failed there, as the column went before its unique index. Rebuild the
+  app before rolling one back. Two rollbacks mind the rows now:
+  - `allow_users_without_password` refuses while an account has no password (made by a sign-in
+    provider), and changes nothing itself. In a full rollback the migrations after it are undone by
+    then: `php artisan migrate` makes their tables again, empty.
+  - `add_admin_tokens_to_strapi_api_tokens_table` deletes the admin tokens, which stayed as read-only
+    tokens of the content API.
+
+  A SQLite database on which an earlier build failed at such an account keeps a table
+  `__temp__users`: drop it (`DROP TABLE __temp__users;`), then roll back again. Undoing
+  `add_users_permissions_to_users_table` and `add_username_to_users_table` and migrating again leaves
+  every account confirmed and unblocked, and without a username.
 - On Strapi, `DELETE /api/users/me` that the database gives up for another write of the same rows
   begins again, up to five times, then answers 400 to try again, no longer 500 (#159). The project's
   delete hooks run again with each attempt.

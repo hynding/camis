@@ -8,6 +8,7 @@ import type { IrBundle } from "@camis/permissions";
 import { strapiAdapter } from "./generate";
 import { onDeleteBundle } from "./__fixtures__/on-delete";
 import { ownershipBundle } from "./__fixtures__/ownership";
+import { QUERY_CHECKS_STUB } from "./__fixtures__/query-checks-stub";
 import { ON_DELETE_GUARD_PATH, ON_DELETE_RULES_PATH } from "./on-delete";
 import { I18N_EXTENSION_PATH, USERS_PERMISSIONS_EXTENSION_PATH } from "./extensions";
 import { SRC_INDEX_TS } from "./skeleton/templates";
@@ -316,6 +317,7 @@ describe("a relation's onDelete, on Strapi", () => {
 
 const STUBS = `declare module "@strapi/utils" {
   export const errors: { HttpError: { prototype: Error }; ValidationError: new (message: string, details?: unknown) => Error; ApplicationError: new (message: string) => Error; RateLimitError: new (message?: string) => Error; UnauthorizedError: new (message: string) => Error };
+  ${QUERY_CHECKS_STUB}
 }
 declare const process: { env: Record<string, string | undefined> };
 declare function setTimeout(callback: () => void, ms: number): unknown;
@@ -334,7 +336,7 @@ const compileErrors = (files: readonly { path: string; content: string }[]): str
     if (
       f.path === "src/index.ts" ||
       extension.test(f.path) ||
-      /^src\/(accounts|database|permissions|on-delete)\//.test(f.path)
+      /^src\/(accounts|content-api|database|permissions|on-delete)\//.test(f.path)
     )
       sources.set(`/project/${f.path}`, f.content);
   const roots = [

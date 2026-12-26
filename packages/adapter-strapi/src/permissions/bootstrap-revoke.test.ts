@@ -24,6 +24,8 @@ interface Database {
   store: Map<string, unknown>;
   /** What the bootstrap hands Strapi's query engine for each admin-panel permission. */
   adminPermissions?: Record<string, unknown>[];
+  /** What the bootstrap logged as a warning. */
+  warnings?: string[];
 }
 
 /** The generated bootstrap, run against an in-memory users-permissions database. */
@@ -107,6 +109,7 @@ const runBootstrap = async (
     admin: { services: { ...admin.services, permission } },
     query,
     store,
+    log: { warn: (message: string) => (db.warnings ??= []).push(message) },
   };
   await module([], adminRoles, { session: [], ...apiRoles }, adminPermissionForms).bootstrap({
     strapi,
@@ -157,6 +160,33 @@ describe("the generated bootstrap's revoke", () => {
       db,
     );
     expect(actionsOf(db, 2)).toEqual(["api::note.note.find", USER_ME]);
+    // Told once, by role: an administrator who ticked the same box since is to tick it again.
+    const told = [
+      'camis: took from the API role "member" what the IR no longer grants it: plugin::users-permissions.user.find. If an administrator gave the role one of these, give it again in the Users & Permissions settings: camis then leaves it.',
+    ];
+    expect(db.warnings).toEqual(told);
+    await runBootstrap(
+      { roles: [{ type: "member", actions: ["api::note.note.find"] }], public: [] },
+      db,
+    );
+    expect(db.warnings).toEqual(told);
+    // And given again, it stays.
+    db.permissions.push({ id: 900, action: USER_FIND, role: 2 });
+    await runBootstrap(
+      { roles: [{ type: "member", actions: ["api::note.note.find"] }], public: [] },
+      db,
+    );
+    expect(actionsOf(db, 2)).toContain(USER_FIND);
+    expect(db.warnings).toEqual(told);
+  });
+  // Every "api::" row is camis's, given by an administrator or not: none is told to be given again.
+  it("says nothing of a content type's action it takes back", async () => {
+    const db: Database = { permissions: [], store: new Map() };
+    const member = (actions: string[]) => ({ roles: [{ type: "member", actions }], public: [] });
+    await runBootstrap(member(["api::note.note.find"]), db);
+    await runBootstrap(member([]), db);
+    expect(actionsOf(db, 2)).toEqual([]);
+    expect(db.warnings).toBeUndefined();
   });
   it("keeps a plugin action an administrator granted by hand, even one camis also granted", async () => {
     const db: Database = { permissions: [{ id: 1, action: USER_FIND, role: 2 }], store: new Map() };
