@@ -5624,12 +5624,14 @@ enforcement smoke reads the lockfile it made.
   entry through an inverse relation. The default stays 5.48's (`runtime/account-webhooks.ts`): a write
   by the user service is sent only to a webhook naming the type in its `contentTypeEvents`, its related
   entries cut to their ids. The webhook runner is wrapped, not the event hub, which the audit log
-  listens to; a Content Manager edit goes out as it did.
+  listens to; a Content Manager edit goes out as it did. Strapi sends the event after the outermost
+  transaction commits, outside the service's call, so what the write leaves for then is marked too.
 - *Sessions.* `generateRefreshToken`, `rotateRefreshToken` and the rows are as they were. Each refresh
   leaves its row, `rotated`, naming the next; the new routes and the logout end one row, which leaves
   the tokens before it and after it. So `invalidateRefreshToken` and `revokeSessionById` are wrapped
-  too: they hold the account's row, as a refresh does, and end every row of the sign-in. `GET /api/auth/sessions` and `DELETE /api/auth/sessions/:id` reach the caller's own
-  only (`accounts-smoke.ts`), and a session ended there is refused at once.
+  too: they hold the account's row, as a refresh does, and end every row of the sign-in.
+  `GET /api/auth/sessions` and `DELETE /api/auth/sessions/:id` reach the caller's own only
+  (`accounts-smoke.ts`), and a session ended there is refused at once.
 - *Uploads.* `GET /api/upload/files/page` populates as the list does, so it is guarded alike. No grant
   gives it, nor the two folder routes. `folder` in an upload's body stays refused.
 - *Content Manager.* Every write, its MCP tools' too, still goes through the document-manager service
@@ -5640,6 +5642,12 @@ enforcement smoke reads the lockfile it made.
   admin does, and names a component's fields within it, as the boot rewrites them. A row is still known
   as camis's in the forms Strapi leaves it in: rewritten fields, or the default locale given to the
   rows of a type that began to keep locales.
+- *Other locales.* The permissions manager takes out of an answer what a role may not read, except in
+  `localizations`, which the Content Manager loads whole after each write and for a single type. With
+  its permissions kept, a role that may read one field would read the other locales' rest.
+  `runtime/localizations.ts` cuts them to where they are, in the manager itself, which every route of
+  the Content Manager, its MCP tools and the releases answer through. It is in a project whose roles
+  are seeded and which has a type that keeps locales, and it is the same for every administrator.
 - *Unchanged:* the API tokens' strategies and types, the parameters the content API takes, the
   options of a populate, the rate limit's key, the users-permissions sync.
 

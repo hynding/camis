@@ -186,7 +186,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   - Deleting only the draft of an entry answers 400 rather than 500. A filter on a boolean by what is
     none answers 400, where it read as `false`, and one Strapi would have dropped (an object where a
     value goes) 400, where it gave every row. Other values PostgreSQL cannot read still answer 500: a
-    filter on `id` by `abc` or `99999999999`, a NUL character, `$startsWith` on a boolean. A sign-in provider's callback works only in the browser session that began it.
+    filter on `id` by `abc` or `99999999999`, a NUL character, `$startsWith` on a boolean.
+  - A sign-in provider's callback works only in the browser session that began it.
   - Several files that are none read `[]`, not `null`; `populate=genres,price` is taken as a list,
     and `populate=true` is refused with 400.
   - A `string` over 255 characters is refused with 400 on SQLite too, which stored it.
@@ -206,6 +207,10 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
     administrators therefore gain, in every locale, what the IR grants their role on these types**;
     take out of the IR, before the first start, what one should not have. A locale added later is
     theirs after the next start.
+  - The Content Manager answers a write of an entry, and any read of a single type, with the entry's
+    other locales whole, so such a role would read there the fields it may not read. In a project
+    whose roles are seeded, the admin's answers tell of the other locales of a type of the project's
+    by their ids, locale, status and dates alone, as its list does.
 - A change of an account's password, or of its address, ends every session and token the account
   has, whoever makes it (its owner, a reset, an administrator's edit, the project's code), on both
   targets, and no sign-in, refresh or second change that began before it outlives it (#159). The
