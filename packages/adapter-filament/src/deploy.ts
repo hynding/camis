@@ -80,6 +80,12 @@ php artisan route:cache
 (\`php artisan install:api\`) — \`camis scaffold filament\` runs it for you; add it manually on
 an existing app. Custom endpoints belong in \`routes/api-custom.php\` (never overwritten).
 
+A deployment may scaffold the app anew each time: the migrations Sanctum and Spatie publish have the
+same names in every scaffold (\`0001_01_04_000000_create_personal_access_tokens_table\`,
+\`0001_01_04_000001_create_permission_tables\`), so \`php artisan migrate\` runs them once. A database an
+earlier camis deployed to has them under the time of that build: they are recorded once more under
+these names, and the tables and their rows stay. Nothing is to be done by hand.
+
 With the Strapi API style, \`camis scaffold filament\` also prepends the generated
 \`StrapiErrors\` middleware to the \`api\` group in \`bootstrap/app.php\`; on an existing app add
 \`$middleware->prependToGroup('api', \\App\\Http\\Middleware\\StrapiErrors::class);\` inside

@@ -31,6 +31,13 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   has the line). The project's own tasks run as before, also when the sweep fails.
 - The Laravel app begins a confirmation, an ask or a resend again when the database ended it for a
   deadlock, up to 8 times; if it stays so the answer is 503 and the link still works (#167).
+- `camis scaffold filament` gives the migrations Sanctum and Spatie publish the same names each time
+  (`0001_01_04_000000_create_personal_access_tokens_table`, `0001_01_04_000001_create_permission_tables`),
+  where they had the build's time (#167): a project whose deployment scaffolds the app anew failed at
+  `php artisan migrate` from the second one on, the tables being there already. A database deployed to
+  before needs no step: the next `migrate` records the two under their new names and changes no table.
+  An app scaffolded once and kept is as it was. The scaffold no longer runs the migrations itself
+  (`install:api` did, on whatever database the environment named).
 - **Upgrading a Laravel app that has a table `email_changes` of its own:** the first
   `php artisan migrate` with the flow drops it and makes the flow's, and the links waiting in it stop
   working (#167). If you keep anything else in a table of that name, copy it first.

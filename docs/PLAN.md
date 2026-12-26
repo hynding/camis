@@ -5706,6 +5706,16 @@ try the answer is 503: nothing was written, so the link is good.
 retries, a deadlock with another process) run in the email-change job on each database; Strapi's
 sweep in `runtime/email-change.test.ts` on each, and by Strapi's own cron in `email-change-smoke.ts`.
 
+**An app scaffolded anew on each deployment** (`cli`). Sanctum's and Spatie's migrations are published
+under the time they are, and `migrate` knows a migration by its name, so the second deployment created
+their tables again and failed. `camis scaffold filament` now renames both (`published-migrations.ts`):
+after camis's create migrations, which do not need them, and before any a project dates. A database an
+earlier build migrated has them under that build's time; there they do nothing, up or down, as the
+migrations table says they ran. Going by that record rather than by the tables tells a finished run
+from one MySQL left half done, and no row of it is rewritten; and undoing the deployment does not drop
+roles an earlier one made. `rescaffold.sh` scaffolds twice and migrates one database with both, on
+each of the three.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
