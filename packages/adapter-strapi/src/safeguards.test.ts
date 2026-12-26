@@ -210,6 +210,7 @@ describe("a protected copy of a file camis registers something in", () => {
     const module = protects(guardedEndpoints, USERS_EXTENSION).at(MODULE)!;
     for (const kept of [
       "hideQueryValues(strapi);",
+      "guardPopulateFilters(strapi);",
       "guardAccounts(strapi);",
       "guardAddresses(strapi);",
       "limitAccounts(strapi);",
@@ -308,6 +309,7 @@ describe("a protected copy of a file nothing can stand in for", () => {
     [guardedEndpoints, "src/accounts/sessions.ts", "accounts"],
     [guardedEndpoints, "src/accounts/limits.js", "accounts"],
     [guardedEndpoints, "src/database/failed-queries.ts", "failed query"],
+    [guardedEndpoints, "src/content-api/populate-filters.ts", "populate"],
   ] as const)("is an error naming the file and what it does: %#", (bundle, path, does) => {
     const { errors } = generate(bundle, { protectedPaths: [path] });
     expect(errors).toMatchObject([
