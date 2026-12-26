@@ -169,21 +169,7 @@ describe("a project that asks for it", () => {
     expect(created!.content).toContain("if (Schema::hasTable('email_changes')) {");
     expect(created!.path).toMatch(/\/0001_01_02_\d{6}_create_email_changes_table\.php$/);
     expect(replacing).toContain("glob(__DIR__.'/0001_01_02_*_create_email_changes_table.php')");
-    // The columns it takes for the flow's own are the ones the flow's migration makes.
-    const made = [
-      ...created!.content.matchAll(/\$table->\w+\('(\w+)'(?:, \d+)?\)(->nullable\(\))?/g),
-    ].map(([, name, nullable]) => [name!, nullable !== undefined] as const);
-    const own = Object.fromEntries<boolean>([
-      ["id", false],
-      ...made,
-      ["created_at", true],
-      ["updated_at", true],
-    ]);
-    const known = [...replacing.matchAll(/'(\w+)' => (true|false),/g)].map(
-      ([, name, nullable]) => [name!, nullable === "true"] as const,
-    );
-    expect(Object.fromEntries(known)).toEqual(own);
-    expect(on.at("DEPLOY.md")).toContain("table `email_changes` of its own");
+    expect(on.at("DEPLOY.md")).toContain("drops a table `email_changes`");
   });
 
   it("tells who deploys it of its settings", () => {

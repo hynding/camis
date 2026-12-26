@@ -5497,7 +5497,7 @@ targets' jobs run over HTTP.
 | a code used, replaced, expired, guessed, malformed, or whose address was taken since | 400 `This link is not valid, or has expired` |
 | no link URL, or a failed query or mail to the new address | 503, nothing kept, logged by its reason alone |
 | a failed notice to the old address | as if it was sent, logged by its reason alone |
-| a deadlock or serialization failure with a write of the same account (Strapi) | 400 `The account was changed at the same time: try again` |
+| a deadlock or serialization failure with a write of the same account, after the last of 8 tries | 503, the link good still (Laravel); 400 `The account was changed at the same time: try again` (Strapi) |
 
 An address another account has, as its address or its username, is answered as a free one and a row
 kept for it; it is sent a notice in place of the link, so no code exists that would confirm it. All
@@ -5527,7 +5527,7 @@ for an address in use. It runs before the account's row is held; confirming asks
 With any credential change, whoever makes it, in the same transaction. Asking stores its row
 holding the account's row, and only while the credentials are those it checked. The order of the
 locks is everywhere the account's row, then its change's. An expired row is deleted by the next ask
-of any account, a hundred at most each time.
+of any account, a hundred at most each time, and each day by a sweep (phase 120).
 
 Deleting an account on Strapi (`DELETE /api/users/me`) begins again, up to five times, when the
 database gives it up over a lock. The project's delete hooks run again with each attempt, so one that
@@ -5671,6 +5671,40 @@ and works as an administrator of each role; `accounts-smoke.ts` has the sign-ins
 **Next.** 5.68.0 was two days old. It hardens what a project stands on (a component's items sent as
 JSON strings, keys of raw database queries, the Content Manager's output), so the pins are to move to
 it once it has been out a week or two, with the comparison above made again.
+
+## Phase 120 — what a waiting change of address leaves behind (#167) (`adapter-strapi`, `adapter-filament`)
+
+**A daily sweep.** A waiting change holds an address nobody proved, and only an ask deleted the
+expired ones: in an app nobody asks in, they stayed. Each target now deletes them at 03:41 too, by
+its own scheduler: every row whose time is past, each by itself, so that the sweep waits for no two
+rows at once. A row that cannot be deleted is left for the next sweep, the others go, and the log says
+so without the address; the task itself never fails, so the scheduler's others run.
+
+- **Strapi**: `strapi.get("cron").add(...)` from the register, as Strapi's own daily tasks. Not
+  `cron.tasks` of `config/server`: it is run only where the project set `cron.enabled` (off by
+  default), and the file may be the project's own.
+- **Laravel**: `CamisAuthServiceProvider` adds the task to the `Schedule` as it is resolved. Not
+  `routes/schedule.php`, which a project may have written. As the IR's schedules, it needs
+  `schedule:run` called every minute (DEPLOY.md).
+
+**A table `email_changes` that was there before** (Laravel). A project whose own flow kept a type of
+the same name has the table, often by a migration of the very same file name, so the generated one
+never ran: each ask answered 503 for a column nothing writes, and no cascade deleted the row with its
+account. The generated migration now passes over a table that exists, and
+`9999_12_31_000002_replace_earlier_email_changes_table` drops it and makes it anew, once per
+database. The rows are not carried over, and no shape is kept as good enough: only the earlier flow
+knew which of its links a new password had ended. `camis:schema-sync`, which compares columns and
+keeps rows, runs a `replace_` migration that has not run before it compares.
+
+**A deadlock** (Laravel). `CamisAccountRow` answers what the database undid for another's work with
+400 `try again`, which whoever follows a link cannot act on. A confirmation, and an ask or resend,
+now begins again, up to 8 times as Strapi's does, after a short random wait, and for ten seconds at
+most since each wait for a lock may be long. The locks are taken in the same order. After the last
+try the answer is 503: nothing was written, so the link is good.
+
+**Tests.** `EmailChangeTest.php` (the sweep) and `EmailChangeDatabaseTest.php` (the table, the
+retries, a deadlock with another process) run in the email-change job on each database; Strapi's
+sweep in `runtime/email-change.test.ts` on each, and by Strapi's own cron in `email-change-smoke.ts`.
 
 ## Sequencing rationale (quick reference)
 

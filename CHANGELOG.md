@@ -25,6 +25,15 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   Express report `emailChange`; the Strapi storage layout
   leaves the routes to the Strapi app (`endpoint`). A project that does not ask for it is
   generated as before.
+- Expired changes of address are deleted each day at 03:41 too, not only by the next ask (#167). The
+  Strapi target adds the task to Strapi's cron, whatever the project's `cron` settings; the Laravel
+  app to Laravel's scheduler, which needs `php artisan schedule:run` called every minute (DEPLOY.md
+  has the line). The project's own tasks run as before, also when the sweep fails.
+- The Laravel app begins a confirmation, an ask or a resend again when the database ended it for a
+  deadlock, up to 8 times; if it stays so the answer is 503 and the link still works (#167).
+- **Upgrading a Laravel app that has a table `email_changes` of its own:** the first
+  `php artisan migrate` with the flow drops it and makes the flow's, and the links waiting in it stop
+  working (#167). If you keep anything else in a table of that name, copy it first.
 - Ending an account's sessions from a project's own code, on both targets (#159):
   `endSessions(strapi, userId)` from `src/accounts/sessions`, and
   `\App\Support\StrapiSessions::end($user)`.
