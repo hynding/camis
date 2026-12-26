@@ -581,7 +581,7 @@ const steps = (
     },
     {
       cmd: "php",
-      // Left alone it runs the migrations, on whatever database the environment names.
+      // Left alone it runs the migrations: for nothing, on the database in memory.
       args: ["artisan", "install:api", "--without-migration-prompt", "--no-interaction"],
       cwd: appDir,
     },
@@ -644,6 +644,14 @@ const reproduceHint = (dir: string, laravel: string): string => {
     : `  keep ${lock} and the Laravel skeleton's version (composer create-project took the newest of ${laravel}): camis scaffold filament <dir> --laravel <that exact version> --lock ${lock} installs the same versions again`;
 };
 
+/**
+ * What the scaffold's commands are given for a database, whatever this environment names: one in
+ * memory. composer create-project ends with the skeleton's own `artisan migrate`, which would make
+ * Laravel's tables in the database of a deployment that has its variables set, or in Strapi's. Its
+ * other scripts (the .env, the key, the package discovery) need none.
+ */
+const NO_DATABASE = { DB_CONNECTION: "sqlite", DB_DATABASE: ":memory:", DB_URL: "" };
+
 export const scaffoldCommand = async (
   target: string,
   dir: string,
@@ -703,7 +711,7 @@ export const scaffoldCommand = async (
       continue;
     }
     io.out(`→ ${step.cmd} ${step.args.join(" ")}`);
-    const code = await io.exec(step.cmd, step.args, step.cwd);
+    const code = await io.exec(step.cmd, step.args, step.cwd, NO_DATABASE);
     if (code !== 0) {
       io.out(`✗ ${step.cmd} ${step.args.join(" ")} exited ${code}`);
       return 1;
@@ -777,7 +785,9 @@ export const scaffoldCommand = async (
   }
 
   io.out(`✓ scaffolded Laravel 12 + Filament v5 + Spatie at ${dir}`);
-  io.out(`  next: point a filament target's "out" at ${dir} and run: camis build`);
+  io.out(
+    `  next: point a filament target's "out" at ${dir} and run: camis build && (cd ${dir} && php artisan migrate)`,
+  );
   io.out(reproduceHint(dir, versions.laravel));
   return 0;
 };

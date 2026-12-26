@@ -5728,7 +5728,8 @@ after camis's create migrations, which do not need them, and before any a projec
 earlier build migrated has them under that build's time; there they do nothing, up or down, as the
 migrations table says they ran. Going by that record rather than by the tables tells a finished run
 from one MySQL left half done, and no row of it is rewritten; and undoing the deployment does not drop
-roles an earlier one made. `rescaffold.sh` scaffolds twice and migrates one database with both, on
+roles an earlier one made. Every command of the scaffold is given a database in memory, as composer's
+`create-project` ends with a `migrate` of the skeleton's own. `rescaffold.sh` scaffolds twice and migrates one database with both, on
 each of the three.
 
 ## Sequencing rationale (quick reference)

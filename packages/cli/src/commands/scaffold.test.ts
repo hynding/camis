@@ -1088,7 +1088,7 @@ describe("scaffoldCommand — storage strapi", () => {
     const code = await scaffoldCommand("filament", "app", io, { storage: "strapi" });
     expect(code).toBe(0);
     expect(written["/proj/app/bootstrap/app.php"]).toContain("prependToGroup('api'");
-    expect(calls).toEqual([
+    expect(calls).toMatchObject([
       {
         cmd: "composer",
         args: ["create-project", "laravel/laravel:^12", "/proj/app", "--no-interaction"],

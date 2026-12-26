@@ -492,9 +492,13 @@ const main = async (): Promise<void> => {
       list: (dir) => readdir(dir),
       remove: (p) => rm(p),
       mirror: mirrorProtected,
-      exec: (cmd, args, cwd) =>
+      exec: (cmd, args, cwd, env) =>
         new Promise((resolvePromise, rejectPromise) => {
-          const child = spawn(cmd, args, { cwd, stdio: "inherit" });
+          const child = spawn(cmd, args, {
+            cwd,
+            stdio: "inherit",
+            env: { ...process.env, ...env },
+          });
           child.on("error", rejectPromise);
           child.on("close", (code) => resolvePromise(code ?? 1));
         }),

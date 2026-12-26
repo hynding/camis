@@ -36,8 +36,9 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   where they had the build's time (#167): a project whose deployment scaffolds the app anew failed at
   `php artisan migrate` from the second one on, the tables being there already. A database deployed to
   before needs no step: the next `migrate` records the two under their new names and changes no table.
-  An app scaffolded once and kept is as it was. The scaffold no longer runs the migrations itself
-  (`install:api` did, on whatever database the environment named).
+  An app scaffolded once and kept is as it was. The scaffold no longer migrates: composer's
+  `create-project` and `install:api` did, on whatever database the environment named. Run
+  `php artisan migrate` after the build.
 - **Upgrading a Laravel app that has a table `email_changes`:** the first `php artisan migrate` with the
   flow drops it and makes the flow's, if it is empty or has exactly the flow's columns (#167). The
   links waiting in it stop working, so whoever had asked asks once more; this goes for projects
