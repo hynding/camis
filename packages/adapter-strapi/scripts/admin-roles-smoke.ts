@@ -337,7 +337,7 @@ const tellsOfLocales = async (admin: string): Promise<void> => {
         !JSON.stringify(answer.body).includes(SECRET) &&
         others.every((other) => Object.keys(other).every((key) => PLACE.includes(key))) &&
         (of === undefined ||
-          (others.length === 1 && others[0]!.locale === of && typeof others[0]!.id === "number")),
+          others.some((other) => other.locale === of && typeof other.id === "number")),
       answer,
     );
     return answer;
@@ -359,6 +359,8 @@ const tellsOfLocales = async (admin: string): Promise<void> => {
       const asked = (path: string, body: unknown = {}) =>
         call("POST", `${at}/actions/${path}?locale=${locale}`, captioner, body);
       const told = { of: other };
+      // An answer about a published entry tells of its published locales.
+      await call("POST", `${at}/actions/publish?locale=${other}`, admin, guarded);
       const read = call("GET", `${at}?locale=${locale}`, captioner);
       await answers(`a read of ${type} in ${locale}`, read, told);
       const written = call(save, `${at}?locale=${locale}`, captioner, { title: "mine" });
