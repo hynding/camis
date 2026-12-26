@@ -8,8 +8,10 @@ use App\Filament\Resources\Sources\Pages\EditSource;
 use App\Models\AdminUser;
 use App\Models\Locale;
 use App\Models\Memo;
+use App\Models\Section;
 use App\Models\Source;
 use App\Models\Story;
+use App\Models\UploadFolder;
 use App\Models\User;
 use App\Support\StrapiAdminTokens;
 use App\Support\StrapiMcpServer;
@@ -233,10 +235,11 @@ class SelfRelationsApiTest extends TestCase
         }
         $this->change('sources', 'A', ['kin' => [$this->ids['C'], $this->ids['B']], 'peers' => [$this->ids['B']]])->assertOk();
         $this->change('sources', 'B', ['kinOf' => ['connect' => [['documentId' => $this->ids['C'], 'position' => ['start' => true]]]]])->assertOk();
-        foreach (['Red', 'Blue'] as $title) {
-            $this->make('tags', $title);
+        foreach (['One', 'Two', 'Three'] as $title) {
+            $this->make('sections', $title);
         }
-        $this->make('posts', 'Post', ['tags' => [$this->ids['Red']], 'featured' => [$this->ids['Blue']]]);
+        $this->change('sections', 'One', ['children' => [$this->ids['Three'], $this->ids['Two']]])->assertOk();
+        $this->change('sections', 'Two', ['follows' => $this->ids['Three']])->assertOk();
         $file = storage_path('app/self-relations-export');
         try {
             $this->assertSame(0, Artisan::call('strapi:export', ['--file' => $file, '--no-encrypt' => true]), Artisan::output());
@@ -252,7 +255,40 @@ class SelfRelationsApiTest extends TestCase
             ->orderBy('t.title')->orderBy('f.title')->get(['f.title as from', 't.title as to', 'inv_source_ord', 'source_ord'])
             ->map(fn (object $r): array => [$r->from, $r->to, (int) $r->inv_source_ord, (int) $r->source_ord])->all();
         $this->assertSame([['A', 'B', 2, 2], ['C', 'B', 1, 1], ['A', 'C', 1, 1]], $places);
-        $tag = \App\Models\Tag::where('title', 'Blue')->sole();
-        $this->assertSame([0, 1], [$tag->posts()->count(), $tag->featuredIn()->count()]);
+        $this->assertSame(['Three', 'Two'], $this->linked('sections', 'One', 'children'));
+        $this->assertSame('Three', Section::where('title', 'Two')->sole()->follows->title);
+    }
+
+    /**
+     * transfer/self-relations-export.tar.gz is Strapi 5.67's own `strapi export` of this model
+     * (packages/cli/scripts/self-relations-archive.ts made it): Strapi gives a link from a type to
+     * itself a kind of its own.
+     */
+    public function test_strapis_own_archive_brings_the_links_of_a_type_to_itself(): void
+    {
+        $archive = base_path('../packages/adapter-filament/src/strapi-api/__fixtures__/transfer/self-relations-export.tar.gz');
+        // Twice: the second import first deletes entries that link each other.
+        foreach ([1, 2] as $run) {
+            $this->assertSame(0, Artisan::call('strapi:import', ['--file' => $archive, '--force' => true]), Artisan::output());
+            $this->assertStringNotContainsString('Source.', Artisan::output());
+            $this->assertStringNotContainsString('localizations', Artisan::output());
+        }
+        foreach ([Source::class => 'sources', Section::class => 'sections', Story::class => 'stories'] as $model => $type) {
+            foreach ($model::query()->whereNull('locale')->orWhere('locale', 'en')->get(['title', 'document_id']) as $row) {
+                $this->ids[$row->title] = $row->document_id;
+            }
+        }
+        $this->assertSame(['C', 'B'], $this->linked('sources', 'A', 'kin'));
+        $this->assertSame(['D', 'A'], $this->linked('sources', 'B', 'kinOf'));
+        $this->assertSame(['A', 'C'], $this->linked('sources', 'A', 'peers'));
+        $this->assertSame(['Three', 'Two'], $this->linked('sections', 'One', 'children'));
+        $this->assertSame('One', Section::where('title', 'Two')->sole()->parent->title);
+        $this->assertSame('Three', Section::where('title', 'Two')->sole()->follows->title);
+        foreach (['published', 'draft'] as $status) {
+            $this->assertSame(['Last', 'Middle'], $this->linked('stories', 'Opening', 'sequels', "&status={$status}"));
+            $this->assertSame(['Opening'], $this->linked('stories', 'Last', 'prequels', "&status={$status}"));
+        }
+        $folder = UploadFolder::where('name', 'Inner')->sole();
+        $this->assertSame('Outer', UploadFolder::findOrFail($folder->parent_id)->name);
     }
 }

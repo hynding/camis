@@ -1,7 +1,7 @@
 import type { ContentType, Field, IrDocument } from "@camis/ir-schema";
 import { describe, expect, it } from "vitest";
 import { fitIdentifier } from "./identifiers";
-import { manyToManyTable, manyToManyTables, sharedTableNotices } from "./many-to-many";
+import { manyToManyTable, manyToManyTables, sharedLinkGaps, tableClashGaps } from "./many-to-many";
 
 // #170: the names every relational target gives a many-to-many relation's table and keys.
 const relation = (name: string, target: string): Field => ({
@@ -23,21 +23,38 @@ const document = (...contentTypes: ContentType[]): IrDocument => ({
 const snake = (name: string): string => name.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
 
 describe("manyToManyTables", () => {
-  it("keeps the plain table for the first relation between two types, whichever declares it", () => {
+  const tablesOf = (...types: ContentType[]) =>
+    Object.fromEntries(
+      [...manyToManyTables(document(...types), snake)].map(([name, t]) => [name, t.table]),
+    );
+
+  it("gives every relation between two types their one table, in any order", () => {
     const post = type("Post", relation("tags", "Tag"), relation("topTags", "Tag"));
     const tag = type("Tag", relation("pinned", "Post"));
-    const tables = (doc: IrDocument) =>
-      Object.fromEntries([...manyToManyTables(doc, snake)].map(([name, t]) => [name, t.table]));
-    expect(tables(document(post, tag))).toEqual({
+    const shared = {
       "Post.tags": "post_tag",
-      "Post.topTags": "post_tag_top_tags_lnk",
-      "Tag.pinned": "tag_post_pinned_lnk",
-    });
-    expect(tables(document(tag, post))).toEqual({
+      "Post.topTags": "post_tag",
       "Tag.pinned": "post_tag",
-      "Post.tags": "post_tag_tags_lnk",
-      "Post.topTags": "post_tag_top_tags_lnk",
-    });
+    };
+    expect(tablesOf(post, tag)).toEqual(shared);
+    expect(tablesOf(tag, post)).toEqual(shared);
+  });
+
+  it("names a relation of a type to itself by its own field, whatever stands beside it", () => {
+    const [kin, peers, tags] = [
+      relation("kin", "Source"),
+      relation("peers", "Source"),
+      relation("tags", "Tag"),
+    ];
+    const alone = tablesOf(type("Source", kin));
+    expect(alone).toEqual({ "Source.kin": "source_source_kin_lnk" });
+    for (const fields of [
+      [peers, kin],
+      [kin, peers],
+      [tags, peers, kin],
+      [kin, tags],
+    ])
+      expect(tablesOf(type("Source", ...fields), type("Tag"))).toMatchObject(alone);
   });
 
   it("tells the two sides of a type's relation to itself apart", () => {
@@ -50,7 +67,7 @@ describe("manyToManyTables", () => {
       targetKey: "inv_source_id",
       targetOrder: "inv_source_ord",
       ownerOrder: "source_ord",
-      apartFrom: "own",
+      own: true,
     });
   });
 
@@ -61,20 +78,58 @@ describe("manyToManyTables", () => {
   });
 });
 
-describe("sharedTableNotices", () => {
-  it("names the step before the statement and the columns the target keeps", () => {
-    const doc = document(
-      type("Post", relation("tags", "Tag"), relation("top", "Tag")),
-      type("Tag"),
-    );
-    const [notice, ...more] = sharedTableNotices(manyToManyTables(doc, snake), {
-      after: "npm run db:push",
-      columns: (own) => [own.ownerKey, own.targetKey],
-    });
-    expect(more).toEqual([]);
-    expect(notice).toContain(
-      "once, after npm run db:push, INSERT INTO post_tag_top_lnk (post_id, tag_id) SELECT post_id, tag_id FROM post_tag;",
-    );
+describe("sharedLinkGaps", () => {
+  const gaps = (...types: ContentType[]) =>
+    sharedLinkGaps(manyToManyTables(document(...types), snake));
+
+  it("names each relation that reads another's links, that other and the table", () => {
+    const post = type("Post", relation("tags", "Tag"), relation("top", "Tag"));
+    const found = gaps(post, type("Tag", relation("pinned", "Post")));
+    expect(found.map((g) => g.location)).toEqual([
+      { contentType: "Post", field: "top" },
+      { contentType: "Tag", field: "pinned" },
+    ]);
+    expect(found[0]).toMatchObject({ feature: "sharedLinks", severity: "downgrade" });
+    expect(found[0]!.message).toMatch(/"Post\.tags" and "Post\.top" .*"post_tag".*"inverse"/);
+  });
+
+  it("says nothing of one relation, nor of a type's relations to itself", () => {
+    const source = type("Source", relation("kin", "Source"), relation("peers", "Source"));
+    expect(gaps(source, type("Post", relation("tags", "Tag")), type("Tag"))).toEqual([]);
+  });
+});
+
+describe("tableClashGaps", () => {
+  const clashes = (types: ContentType[], others: [string, string][] = []) =>
+    tableClashGaps(manyToManyTables(document(...types), snake), new Map(others));
+
+  it("refuses two relations whose names spell one table", () => {
+    const a = type("A", relation("aA", "A"), relation("a_a", "A"));
+    expect(clashes([a])).toEqual([
+      {
+        feature: "relationTable",
+        location: { contentType: "A", field: "a_a" },
+        severity: "error",
+        message: expect.stringMatching(/"A\.aA" and "A\.a_a".*"a_a_a_a_lnk"/),
+      },
+    ]);
+  });
+
+  it("refuses two pairs of types whose names join alike", () => {
+    const post = type("Post", relation("vaults", "TagVault"));
+    const postTag = type("PostTag", relation("vaults", "Vault"));
+    expect(clashes([post, postTag, type("TagVault"), type("Vault")])).toMatchObject([
+      { severity: "error", location: { contentType: "PostTag", field: "vaults" } },
+    ]);
+  });
+
+  it("refuses a table that is something else's, and leaves shared links to their own gap", () => {
+    const post = type("Post", relation("tags", "Tag"), relation("top", "Tag"));
+    expect(clashes([post, type("Tag")])).toEqual([]);
+    expect(clashes([post, type("Tag")], [["post_tag", '"PostTag"']])).toMatchObject([
+      { message: expect.stringContaining('"PostTag"') },
+      { location: { contentType: "Post", field: "top" } },
+    ]);
   });
 });
 

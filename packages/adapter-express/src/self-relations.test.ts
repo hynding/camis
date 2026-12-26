@@ -97,24 +97,36 @@ describe("several many-to-many relations between two types on the Express target
   const featured = relation("featured", "manyToMany", "Tag", "featuredIn");
   const tag = type("Tag", [{ type: "string", name: "title" }]);
 
-  it("keeps the first one's table as it was and gives the other its own", () => {
+  it("keep their links in the one table they had, and the build says so", () => {
     const one = generate([type("Post", [tags]), tag]);
     const two = generate([type("Post", [tags, featured]), tag]);
     expect(two.table("post_tag")).toBe(one.table("post_tag"));
-    expect(two.table("post_tag_featured_lnk")).toContain("post_id: integer('post_id')");
     expect(two.table("postsRelations")).toContain("  tags: many(post_tag),");
-    expect(two.table("postsRelations")).toContain("  featured: many(post_tag_featured_lnk),");
-    expect(two.table("tagsRelations")).toContain("  posts: many(post_tag),");
-    expect(two.table("tagsRelations")).toContain("  featuredIn: many(post_tag_featured_lnk),");
+    expect(two.table("postsRelations")).toContain("  featured: many(post_tag),");
+    expect(two.schema.match(/sqliteTable\("post_tag/g)).toHaveLength(1);
+    expect(two.notices).toBeUndefined();
+    const shared = ({ gaps }: typeof one) => gaps.gaps.filter((g) => g.feature === "sharedLinks");
+    expect(shared(one)).toEqual([]);
+    expect(shared(two)).toEqual([
+      {
+        feature: "sharedLinks",
+        location: { contentType: "Post", field: "featured" },
+        severity: "downgrade",
+        message: expect.stringMatching(/"Post\.tags" and "Post\.featured" .*"post_tag"/),
+      },
+    ]);
   });
 
-  it("says how an existing database's links are told apart, and nothing of a single relation", () => {
-    expect(generate([type("Post", [tags, featured]), tag]).notices).toEqual([
-      expect.stringContaining(
-        "once, after npm run db:push, INSERT INTO post_tag_featured_lnk (post_id, tag_id) SELECT post_id, tag_id FROM post_tag;",
-      ),
+  it("refuses a relation's table that is another's, a type's or a component's", () => {
+    const clashes = (types: ContentType[]) =>
+      generate(types).gaps.gaps.filter((g) => g.feature === "relationTable");
+    const kin = type("A", [relation("kin", "manyToMany", "A")]);
+    expect(clashes([kin])).toEqual([]);
+    expect(clashes([kin, type("B", [], { names: { plural: "a_a_kin_lnk" } })])).toMatchObject([
+      { severity: "error", location: { contentType: "A", field: "kin" } },
     ]);
-    expect(generate([type("Post", [tags]), tag]).notices).toBeUndefined();
+    const both = [relation("aA", "manyToMany", "A"), relation("a_a", "manyToMany", "A")];
+    expect(clashes([type("A", both)])).toHaveLength(1);
   });
 });
 

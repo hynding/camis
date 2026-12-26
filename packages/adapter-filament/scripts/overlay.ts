@@ -25,7 +25,10 @@ import { onDeleteBundle } from "../src/strapi-api/__fixtures__/on-delete";
 import { mediaTypesBundle } from "../src/strapi-api/__fixtures__/media-types";
 import { relationConditionsBundle } from "../src/strapi-api/__fixtures__/relation-conditions";
 import { inverseWritesBundle } from "../src/strapi-api/__fixtures__/inverse-writes";
-import { selfRelationsBundle } from "../src/strapi-api/__fixtures__/self-relations";
+import {
+  selfRelationsBundle,
+  selfRelationsStep,
+} from "../src/strapi-api/__fixtures__/self-relations";
 import { morphRelationsBundle } from "../src/strapi-api/__fixtures__/morph-relations";
 import { storageBundle } from "../src/strapi-api/storage/__fixtures__/storage";
 import { decimalsBundle } from "../src/__fixtures__/decimals";
@@ -61,6 +64,32 @@ const BUNDLES = {
     graphql: true,
     anyStyle: true,
   },
+  // What scripts/self-relations-steps.sh builds one over the other.
+  "self-relations-first": {
+    bundle: selfRelationsStep("first"),
+    projectName: "kin",
+    anyStyle: true,
+  },
+  "self-relations-inserted": {
+    bundle: selfRelationsStep("inserted"),
+    projectName: "kin",
+    anyStyle: true,
+  },
+  "self-relations-swapped": {
+    bundle: selfRelationsStep("swapped"),
+    projectName: "kin",
+    anyStyle: true,
+  },
+  "self-relations-removed": {
+    bundle: selfRelationsStep("removed"),
+    projectName: "kin",
+    anyStyle: true,
+  },
+  "self-relations-renamed": {
+    bundle: selfRelationsStep("renamed"),
+    projectName: "kin",
+    anyStyle: true,
+  },
   "on-delete": { bundle: onDeleteBundle, projectName: "estates" },
   "media-types": { bundle: mediaTypesBundle, projectName: "claims" },
   // EmailChangeTest asks, resends and confirms over GraphQL as well as REST.
@@ -75,7 +104,7 @@ if (
     (own === undefined || (style !== "strapi" && !("anyStyle" in own)) || storage !== undefined))
 ) {
   console.error(
-    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|trimmed-texts|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|self-relations|on-delete|media-types|email-change] | --bundle self-relations]",
+    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|trimmed-texts|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|self-relations[-first|-inserted|-swapped|-removed|-renamed]|on-delete|media-types|email-change] | --bundle self-relations[-first|-inserted|-swapped|-removed|-renamed]]",
   );
   process.exit(1);
 }

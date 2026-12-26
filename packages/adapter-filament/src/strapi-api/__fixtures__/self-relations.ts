@@ -20,14 +20,22 @@ const manyToMany = (
   ...(inverse === undefined ? {} : { inverse }),
 });
 
+const toOne = (name: string, relationKind: "manyToOne" | "oneToOne", inverse: string): Field => ({
+  type: "relation",
+  name,
+  relationKind,
+  target: "Section",
+  inverse,
+});
+
 /**
  * Many-to-many relations whose two sides, or whose tables, would share a name (issue #170). A
  * source is linked to its own type with an inverse (`kin`) and without one (`peers`), and through
  * components of its own; a story keeps versions and locales, so publishing one copies its links; a
- * memo is read and written by its owner alone, so a link to another's is hidden and refused. A post
- * has two relations to tags and a tag one to posts: three relations between the same two types,
- * each with links of its own. The first keeps the table a single one always had. CI's
- * self-relations job overlays it (scripts/overlay.ts --bundle self-relations) on both API styles
+ * memo is read and written by its owner alone, so a link to another's is hidden and refused; a section
+ * has a parent and the one it follows of its own type too, and a picture in the media library's
+ * folders. `transfer/self-relations-export.tar.gz` is what Strapi itself exports of this model
+ * (packages/cli/scripts/self-relations-archive.ts). CI's self-relations job overlays it (scripts/overlay.ts --bundle self-relations) on both API styles
  * and runs SelfRelationsTest and SelfRelationsApiTest.
  */
 export const selfRelationsBundle: IrBundle = {
@@ -76,13 +84,22 @@ export const selfRelationsBundle: IrBundle = {
         fields: [
           { type: "string", name: "title", required: true },
           manyToMany("tags", "Tag", "posts"),
-          manyToMany("featured", "Tag", "featuredIn"),
         ],
       },
       {
         name: "Tag",
         kind: "collection",
-        fields: [{ type: "string", name: "title", required: true }, manyToMany("pinned", "Post")],
+        fields: [{ type: "string", name: "title", required: true }],
+      },
+      {
+        name: "Section",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title", required: true },
+          toOne("parent", "manyToOne", "children"),
+          toOne("follows", "oneToOne", "followedBy"),
+          { type: "media", name: "picture", multiple: false },
+        ],
       },
     ],
     components: [
@@ -96,7 +113,7 @@ export const selfRelationsBundle: IrBundle = {
     {
       name: "authenticated",
       grants: [
-        ...["Source", "Story", "Post", "Tag"].map((contentType) => ({
+        ...["Source", "Story", "Post", "Tag", "Section"].map((contentType) => ({
           contentType,
           actions: ["create" as const, "read" as const, "update" as const, "delete" as const],
         })),
@@ -112,10 +129,52 @@ export const selfRelationsBundle: IrBundle = {
     {
       name: "Editor",
       admin: true,
-      grants: ["Source", "Story", "Memo", "Post", "Tag"].map((contentType) => ({
+      grants: ["Source", "Story", "Memo", "Post", "Tag", "Section"].map((contentType) => ({
         contentType,
         actions: ["create" as const, "read" as const, "update" as const, "delete" as const],
       })),
     },
   ],
 };
+
+/**
+ * One project as its author changes it: a source's relation to its own type (`kin`), then another
+ * before it with a relation to tags, the three in another order, the two others gone, and `kin`
+ * under another name. scripts/self-relations-steps.sh builds each over the one before, on a
+ * database with rows.
+ */
+export const selfRelationsSteps = {
+  first: [manyToMany("kin", "Source", "kinOf")],
+  inserted: [
+    manyToMany("tags", "Tag", "sources"),
+    manyToMany("echoes", "Source"),
+    manyToMany("kin", "Source", "kinOf"),
+  ],
+  swapped: [
+    manyToMany("kin", "Source", "kinOf"),
+    manyToMany("tags", "Tag", "sources"),
+    manyToMany("echoes", "Source"),
+  ],
+  removed: [manyToMany("kin", "Source", "kinOf")],
+  renamed: [manyToMany("relatives", "Source", "kinOf")],
+} as const;
+
+export const selfRelationsStep = (step: keyof typeof selfRelationsSteps): IrBundle => ({
+  document: {
+    version: 1,
+    components: [],
+    contentTypes: [
+      {
+        name: "Source",
+        kind: "collection",
+        fields: [{ type: "string", name: "title", required: true }, ...selfRelationsSteps[step]],
+      },
+      {
+        name: "Tag",
+        kind: "collection",
+        fields: [{ type: "string", name: "title", required: true }],
+      },
+    ],
+  },
+  roles: [],
+});

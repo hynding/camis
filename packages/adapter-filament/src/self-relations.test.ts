@@ -94,66 +94,35 @@ describe("a many-to-many relation of a type to itself", () => {
 });
 
 describe("several many-to-many relations between the same two types", () => {
-  const tag = type("Tag", [relation("pinned", "Post")]);
   const first = relation("tags", "Tag", { inverse: "posts" });
   const second = relation("featured", "Tag", { inverse: "featuredIn" });
-  const several = document(type("Post", [first, second]), tag);
+  const several = document(type("Post", [first, second]), type("Tag", []));
   const one = document(type("Post", [first]), type("Tag", []));
 
   for (const apiStyle of ["laravel", "strapi"] as const) {
-    const { files, notices } = generate(several, apiStyle);
-    it(`keeps the first one's table and gives each other its own (${apiStyle})`, () => {
+    it(`keep their links in the one table they had, and the build says so (${apiStyle})`, () => {
+      const { files, gaps, notices } = generate(several, apiStyle);
       const post = content(files, "app/Models/Post.php");
-      expect(post).toContain("belongsToMany(Tag::class, 'post_tag', 'post_id', 'tag_id')");
-      expect(post).toContain(
-        "belongsToMany(Tag::class, 'post_tag_featured_lnk', 'post_id', 'tag_id')",
-      );
-      const model = content(files, "app/Models/Tag.php");
-      expect(model).toContain("belongsToMany(Post::class, 'post_tag', 'tag_id', 'post_id')");
-      expect(model).toContain(
-        "belongsToMany(Post::class, 'post_tag_featured_lnk', 'tag_id', 'post_id')",
-      );
-      expect(model).toContain(
-        "belongsToMany(Post::class, 'tag_post_pinned_lnk', 'tag_id', 'post_id')",
-      );
-    });
-
-    // A database an earlier build migrated has run every migration of the single relation: one
-    // renumbered would run again, and fail on the table that is there.
-    it(`renames no migration of the project with one (${apiStyle})`, () => {
-      const names = migrations(files);
-      for (const name of migrations(generate(one, apiStyle).files)) expect(names).toContain(name);
-      const before = names.filter((name) => !name.endsWith("_lnk_table.php"));
-      expect(before).toEqual(migrations(generate(one, apiStyle).files));
-    });
-
-    it(`says how an existing database's links are told apart (${apiStyle})`, () => {
-      const columns =
-        apiStyle === "strapi" ? "post_id, tag_id, post_ord, tag_ord" : "post_id, tag_id";
-      expect(notices).toContainEqual(
-        expect.stringContaining(
-          `INSERT INTO post_tag_featured_lnk (${columns}) SELECT ${columns} FROM post_tag;`,
-        ),
-      );
-      expect(generate(one, apiStyle).notices).toBeUndefined();
+      expect(
+        post.match(/belongsToMany\(Tag::class, 'post_tag', 'post_id', 'tag_id'\)/g),
+      ).toHaveLength(2);
+      expect(migrations(files)).toEqual(migrations(generate(one, apiStyle).files));
+      expect(notices).toBeUndefined();
+      expect(gaps.gaps.filter((g) => g.feature === "sharedLinks")).toEqual([
+        {
+          feature: "sharedLinks",
+          location: { contentType: "Post", field: "featured" },
+          severity: "downgrade",
+          message: expect.stringMatching(/"Post\.tags" and "Post\.featured" .*"post_tag"/),
+        },
+      ]);
+      expect(generate(one, apiStyle).gaps.gaps.map((g) => g.feature)).not.toContain("sharedLinks");
     });
   }
 
-  it("keeps two pairs of types apart whose names join alike", () => {
-    const { files, notices } = generate(
-      document(
-        type("Post", [relation("vaults", "TagVault")]),
-        type("PostTag", [relation("vaults", "Vault")]),
-        type("TagVault", []),
-        type("Vault", []),
-      ),
-      "laravel",
-    );
-    expect(content(files, "app/Models/Post.php")).toContain("'post_tag_vault', 'post_id'");
-    expect(content(files, "app/Models/PostTag.php")).toContain(
-      "'post_tag_vault_vaults_lnk', 'post_tag_id', 'vault_id'",
-    );
-    expect(notices).toBeUndefined();
+  it("keep links of their own on Strapi's storage", () => {
+    const features = generate(several, "strapi", "strapi").gaps.gaps.map((g) => g.feature);
+    expect(features).not.toContain("sharedLinks");
   });
 
   it("orders the plain table's keys as its name does", () => {
@@ -215,6 +184,8 @@ describe("a one-to-many whose key has no place (#110)", () => {
       expect(gaps[0]!.message).toContain('"Document.a"');
       expect(gaps[0]!.message).toContain('"Document.b"');
       expect(gaps[0]!.message).toContain('"document_id"');
+      // Strapi takes this one too: a one-to-many with an inverse it does not (issue #108).
+      expect(gaps[0]!.message).toContain('many-to-one on "Tag" with the inverse "b"');
       expect(
         keyGaps(
           document(type("Document", [list("a", "Tag", "of"), list("b", "Tag")]), tag),
@@ -257,5 +228,50 @@ describe("the self-relations fixture", () => {
         }
       }
     }
+  });
+});
+
+describe("a relation table's name that is taken", () => {
+  const clashes = (doc: IrDocument): string[] =>
+    generate(doc, "strapi")
+      .gaps.gaps.filter((g) => g.feature === "relationTable")
+      .map((g) => `${g.severity} ${g.location.contentType}.${g.location.field}: ${g.message}`);
+
+  it("is an error by another relation, a type's table or a component's", () => {
+    const a = (...fields: Field[]) => type("A", fields);
+    expect(clashes(document(a(relation("aA", "A"), relation("a_a", "A"))))).toHaveLength(1);
+    const kin = a(relation("kin", "A"));
+    expect(clashes(document(kin, type("B", [], { names: { plural: "a_a_kin_lnk" } })))).toEqual([
+      expect.stringContaining("error A.kin: "),
+    ]);
+    expect(clashes(document(kin))).toEqual([]);
+  });
+
+  it("is an error by a component's own link table", () => {
+    const doc: IrDocument = {
+      version: 1,
+      components: [{ name: "Kin", fields: [relation("x", "B")] }],
+      contentTypes: [
+        type("A", [relation("kin_x", "A")]),
+        type("Ab", [{ type: "component", name: "kin", component: "Kin", repeatable: false }], {
+          names: { plural: "a_a" },
+        }),
+        type("B", []),
+      ],
+    };
+    expect(clashes(doc)).toHaveLength(1);
+  });
+});
+
+describe("DEPLOY.md on a type's relations to itself", () => {
+  it("says that two sides declared apart are two relations, and what renaming one loses", () => {
+    const deploy = (doc: IrDocument) => content(generate(doc, "laravel").files, "DEPLOY.md");
+    const itself = deploy(document(type("Source", [relation("kin", "Source")])));
+    expect(itself).toContain("`source_source_kin_lnk`");
+    expect(itself).toMatch(/`inverse`/);
+    expect(itself).toMatch(/[Rr]enam/);
+    expect(
+      deploy(document(type("Post", [relation("tags", "Tag")]), type("Tag", []))),
+    ).not.toContain("to itself");
   });
 });

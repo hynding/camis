@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
-use App\Filament\Resources\Posts\Pages\EditPost;
 use App\Filament\Resources\Sources\Pages\CreateSource;
 use App\Filament\Resources\Sources\Pages\EditSource;
 use App\Models\AdminUser;
-use App\Models\Post;
 use App\Models\Source;
-use App\Models\Tag;
 use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -20,8 +17,7 @@ use Tests\TestCase;
 
 /**
  * The self-relations fixture (scripts/overlay.ts --bundle self-relations) on either API style: the
- * models and the admin's forms link an entry to others of its own type, from both sides, and keep
- * each of several relations between the same two types to its own links (issue #170).
+ * models and the admin's forms link an entry to others of its own type, from both sides (issue #170).
  */
 class SelfRelationsTest extends TestCase
 {
@@ -72,22 +68,6 @@ class SelfRelationsTest extends TestCase
         $this->assertSame(1, DB::table('source_source_kin_lnk')->count());
     }
 
-    public function test_several_relations_between_two_types_keep_their_own_links(): void
-    {
-        $post = Post::create(['title' => 'Post']);
-        [$red, $blue, $green] = array_map(fn (string $title): Tag => Tag::create(['title' => $title]), ['Red', 'Blue', 'Green']);
-        $post->tags()->sync([$red->getKey()]);
-        $post->featured()->sync([$blue->getKey()]);
-        $green->pinned()->sync([$post->getKey()]);
-
-        $this->assertSame(['Red'], self::titles($post, 'tags'));
-        $this->assertSame(['Blue'], self::titles($post, 'featured'));
-        $this->assertSame(['Post'], self::titles($red, 'posts'));
-        $this->assertSame([], self::titles($red, 'featuredIn'));
-        $this->assertSame([], self::titles($red, 'pinned'));
-        $this->assertSame(['Post'], self::titles($green, 'pinned'));
-    }
-
     public function test_the_admin_form_picks_both_sides(): void
     {
         [$a, $b, $c] = self::sources('A', 'B', 'C');
@@ -107,17 +87,5 @@ class SelfRelationsTest extends TestCase
         $this->assertSame(['A'], self::titles($d, 'kin'));
         $this->assertSame([], self::titles($d, 'kinOf'));
         $this->assertSame(['C'], self::titles($d, 'peers'));
-    }
-
-    public function test_the_admin_form_saves_each_relation_between_two_types_apart(): void
-    {
-        $post = Post::create(['title' => 'Post']);
-        [$red, $blue] = array_map(fn (string $title): Tag => Tag::create(['title' => $title]), ['Red', 'Blue']);
-        Livewire::test(EditPost::class, ['record' => $post->getRouteKey()])
-            ->fillForm(['tags' => [$red->getKey()], 'featured' => [$blue->getKey()]])
-            ->call('save')
-            ->assertHasNoFormErrors();
-        $this->assertSame(['Red'], self::titles($post, 'tags'));
-        $this->assertSame(['Blue'], self::titles($post, 'featured'));
     }
 }
