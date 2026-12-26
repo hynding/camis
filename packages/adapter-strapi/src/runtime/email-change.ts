@@ -61,7 +61,7 @@ export interface EmailChangeSettings {
 
 interface Query {
   findOne(params: { where: Row; populate?: Row }): Promise<Row | null>;
-  findMany(params: { where: Row; limit?: number }): Promise<Row[]>;
+  findMany(params: { where: Row; orderBy?: Row; limit?: number }): Promise<Row[]>;
   create(params: { data: Row }): Promise<Row>;
   update(params: { where: Row; data: Row }): Promise<unknown>;
   deleteMany(params: { where: Row }): Promise<{ count: number }>;
@@ -75,8 +75,13 @@ interface Lookup {
   count(columns: { found: string }): PromiseLike<{ found: unknown }[]>;
 }
 
+interface Cron {
+  add(tasks: Record<string, { task(): Promise<void>; options: { rule: string } }>): unknown;
+}
+
 /** The parts of Strapi a change of address reaches, beside those the accounts' sessions do. */
-export interface EmailChangeStrapi extends Omit<AccountsStrapi, "db" | "log"> {
+export interface EmailChangeStrapi extends Omit<AccountsStrapi, "db" | "get" | "log"> {
+  get: AccountsStrapi["get"] & ((name: "cron") => Cron);
   db: Omit<AccountsStrapi["db"], "query" | "transaction"> & {
     query(uid: string): Query & ReturnType<AccountsStrapi["db"]["query"]>;
     transaction<T>(
@@ -225,25 +230,58 @@ const accountOf = (ctx: EmailChangeContext): unknown => {
 
 const bodyOf = (ctx: EmailChangeContext): Row => (ctx.request.body ?? {}) as Row;
 
-/** The rows a sweep takes at once. */
+/** The rows a sweep reads at once, and the most one ask clears away. */
 const SWEPT = 100;
 
 /**
- * Deletes the changes that have expired, and those of no account: an account removed as it asks may
- * leave one. Outside any transaction, and one at a time, so that it waits for no two rows at once.
+ * Deletes changes that have expired, and those of no account: an account removed as it asks may
+ * leave one. Of those after the id `after`, and answers the last it saw, or undefined once there
+ * are no more. Outside any transaction, and one at a time, so that it waits for no two rows at
+ * once; one that fails is the next sweep's. By their ids, as no change is given a new expiry: an
+ * account that asks again has a new one.
  */
-const swept = async (strapi: EmailChangeStrapi): Promise<void> => {
+const swept = async (strapi: EmailChangeStrapi, after = 0): Promise<number | undefined> => {
   const changes = strapi.db.query(CHANGE_UID);
+  const failed: unknown[] = [];
+  let last: number | undefined;
   try {
     const dead = await changes.findMany({
-      where: { $or: [{ expiresAt: { $lt: new Date() } }, { owner: { id: { $null: true } } }] },
+      where: {
+        id: { $gt: after },
+        $or: [{ expiresAt: { $lt: new Date() } }, { owner: { id: { $null: true } } }],
+      },
+      orderBy: { id: "asc" },
       limit: SWEPT,
     });
-    for (const { id } of dead) await changes.deleteMany({ where: { id } });
+    for (const { id } of dead) {
+      last = Number(id);
+      await changes.deleteMany({ where: { id } }).catch((error: unknown) => failed.push(error));
+    }
   } catch (error) {
-    // The next one takes them.
-    strapi.log.warn(`camis: changes of address that are over were not deleted (${nameOf(error)})`);
+    failed.push(error);
   }
+  if (failed.length > 0)
+    strapi.log.warn(
+      `camis: changes of address that are over were not deleted (${nameOf(failed.at(-1))})`,
+    );
+  return last;
+};
+
+/** Each day, at a minute few other tasks begin at. */
+const DAILY = "41 3 * * *";
+
+/**
+ * Gives Strapi's cron the daily sweep of every change that is over, as Strapi gives it its own
+ * daily tasks: not as one of `cron.tasks` in the project's config/server, which run only where the
+ * project turned them on, and which it may have written itself. A failure is logged, and stops no
+ * other task.
+ */
+const sweepDaily = (strapi: EmailChangeStrapi): void => {
+  const task = async (): Promise<void> => {
+    let last: number | undefined = 0;
+    while (last !== undefined) last = await swept(strapi, last);
+  };
+  strapi.get("cron").add({ camisEmailChangeSweep: { task, options: { rule: DAILY } } });
 };
 
 type Handler = (ctx: EmailChangeContext) => Promise<Row>;
@@ -585,6 +623,7 @@ export const guardEmailChanges = (strapi: EmailChangeStrapi): void => {
   watched.add(strapi);
   guardWrites(strapi);
   guardEvents(strapi);
+  sweepDaily(strapi);
   const forget = async (owner: unknown): Promise<void> => {
     await strapi.db.query(CHANGE_UID).deleteMany({ where: { owner } });
   };
@@ -611,7 +650,7 @@ export const guardEmailChanges = (strapi: EmailChangeStrapi): void => {
     });
   /** What an account asked meanwhile is left without it, and is seen once the removal is committed. */
   const removed = async (): Promise<void> => {
-    if (!strapi.db.inTransaction()) return swept(strapi);
+    if (!strapi.db.inTransaction()) return void (await swept(strapi));
     await strapi.db.transaction(async ({ onCommit }) => onCommit(() => void swept(strapi)));
   };
   strapi.db.lifecycles.subscribe({

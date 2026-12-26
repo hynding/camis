@@ -114,8 +114,12 @@ goes on and the log says so.
 The server alone writes a waiting change: the Content Manager shows and deletes one, and answers
 403 to anything else, whatever the role. The type lists people's addresses, so the stock Editor and
 Author are given no permission on it, as they are given none on the users; give a role its own where
-it needs one. Changes that expired are deleted by the next ask. Without \`accounts.emailChange\`
-again, Strapi drops the table as it starts.
+it needs one. Without \`accounts.emailChange\` again, Strapi drops the table as it starts.
+
+Changes that expired are deleted by the next ask, and each day at 03:41 (the server's time), since
+each holds an address nobody proved. The daily sweep is the task \`camisEmailChangeSweep\` of Strapi's
+cron, as Strapi's own daily tasks are: each server runs it, whatever \`cron\` in \`config/server.ts\`
+says, and the tasks named there run as before. One that fails is logged, and stops no other task.
 
 An account written at the same moment by two requests may answer one of them 400 \`try again\`. Code
 of your own that deletes users by \`strapi.db.query\`, on PostgreSQL at \`repeatable read\`, gets the
