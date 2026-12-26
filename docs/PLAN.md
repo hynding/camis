@@ -5857,10 +5857,10 @@ API style's runtimes read) take them from it, where each had worked them out for
   names that. Drizzle names a key by its table, column and target, which for a table named after its
   relation can pass MySQL's 64 characters: such a key is named in the table's configuration, on
   MySQL and PostgreSQL. A plain table's keys keep Drizzle's name, which existing databases have.
-- **One-to-many keys (#110).** `relation-keys.ts` (`adapter-kernel`) reports a key with no place as an error:
-  one on a built-in type's table, which the app brings itself (a column there could be Strapi's own
-  `document_id`), and one a second relation holds. Express makes the users' table itself, so there
-  only the second is an error.
+- **One-to-many keys (#110).** `relation-keys.ts` (`adapter-kernel`) reports a key with no place as
+  an error: one on a built-in type's table, which the app brings itself (a column there could be
+  Strapi's own `document_id`), and one a second relation holds. Express makes the users' table
+  itself, so there only the second is an error.
 - **Checks that read a pipe.** `grep -q` stops at its first match, and under `pipefail` the command
   writing to it then fails or not by timing. The two checks that did so read a file, and
   `shell-pipes.test.ts` refuses the pattern in every workflow and script.
