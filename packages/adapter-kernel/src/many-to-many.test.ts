@@ -68,6 +68,7 @@ describe("manyToManyTables", () => {
       targetOrder: "inv_source_ord",
       ownerOrder: "source_ord",
       own: true,
+      location: { contentType: "Source", field: "kin" },
     });
   });
 
@@ -127,8 +128,10 @@ describe("tableClashGaps", () => {
     const post = type("Post", relation("tags", "Tag"), relation("top", "Tag"));
     expect(clashes([post, type("Tag")])).toEqual([]);
     expect(clashes([post, type("Tag")], [["post_tag", '"PostTag"']])).toMatchObject([
-      { message: expect.stringContaining('"PostTag"') },
-      { location: { contentType: "Post", field: "top" } },
+      {
+        location: { contentType: "Post", field: "tags" },
+        message: expect.stringContaining('"PostTag"'),
+      },
     ]);
   });
 });

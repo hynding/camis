@@ -1,4 +1,4 @@
-import type { Field, IrDocument } from "@camis/ir-schema";
+import type { CapabilityGap, Field, IrDocument } from "@camis/ir-schema";
 import { fitIdentifier } from "./identifiers";
 
 /** Where a many-to-many relation keeps its links on a relational target. */
@@ -13,54 +13,48 @@ export interface ManyToManyTable {
    */
   targetOrder: string;
   ownerOrder: string;
-  /**
-   * The relation that keeps the two types' plain table (`post_tag`), where this one, between the
-   * same two, has a table of its own; "own" for a type's relation to itself, which always has one.
-   */
-  apartFrom?: string;
+  /** The relation's own table, of a type to itself; the others' is their two types'. */
+  own: boolean;
+  /** The relation, as a gap names it. */
+  location: { contentType: string; field: string };
 }
 
 const relationName = (type: string, field: Field): string => `${type}.${field.name}`;
 
 /**
  * Each many-to-many relation's table, by its name (`Post.tags`): the types' singulars, as the
- * target spells them (`snake`), in alphabetical order for the first relation between the two in the
- * document. Any other between them has a table named for it, or the two would hold each other's
- * links, and so has a relation of a type to itself, whose target's key Strapi's `inv_` tells from
- * the holder's. An order column is named for the side whose place it keeps, beside that side's key.
+ * target spells them (`snake`), in alphabetical order. A relation of a type to itself has a table
+ * named by its own field, never by what is declared beside it, or a change there would hand its
+ * links to another; its target's key Strapi's `inv_` tells from the holder's. An order column is
+ * named for the side whose place it keeps, beside that side's key.
  */
 export const manyToManyTables = (
   doc: IrDocument,
   snake: (name: string) => string,
-): Map<string, ManyToManyTable> => {
-  const tables = new Map<string, ManyToManyTable>();
-  const plain = new Map<string, string>();
-  for (const type of doc.contentTypes) {
-    for (const field of type.fields) {
-      if (field.type !== "relation" || field.relationKind !== "manyToMany") continue;
-      const name = relationName(type.name, field);
-      const owner = snake(type.name);
-      const other = snake(field.target);
-      const self = owner === other;
-      const target = self ? `inv_${other}` : other;
-      const shared = [owner, other].sort().join("_");
-      const first = self ? "own" : plain.get(shared);
-      if (first === undefined) plain.set(shared, name);
-      tables.set(name, {
-        table:
-          first === undefined
-            ? shared
-            : fitIdentifier(`${owner}_${other}_${snake(field.name)}_lnk`),
-        ownerKey: `${owner}_id`,
-        targetKey: `${target}_id`,
-        targetOrder: `${target}_ord`,
-        ownerOrder: `${owner}_ord`,
-        ...(first === undefined ? {} : { apartFrom: first }),
-      });
-    }
-  }
-  return tables;
-};
+): Map<string, ManyToManyTable> =>
+  new Map(
+    doc.contentTypes.flatMap((type) =>
+      type.fields.flatMap((field): [string, ManyToManyTable][] => {
+        if (field.type !== "relation" || field.relationKind !== "manyToMany") return [];
+        const owner = snake(type.name);
+        const other = snake(field.target);
+        const own = owner === other;
+        const target = own ? `inv_${other}` : other;
+        const table = {
+          table: own
+            ? fitIdentifier(`${owner}_${other}_${snake(field.name)}_lnk`)
+            : [owner, other].sort().join("_"),
+          ownerKey: `${owner}_id`,
+          targetKey: `${target}_id`,
+          targetOrder: `${target}_ord`,
+          ownerOrder: `${owner}_ord`,
+          own,
+          location: { contentType: type.name, field: field.name },
+        };
+        return [[relationName(type.name, field), table]];
+      }),
+    ),
+  );
 
 /** The table of one relation of `manyToManyTables`. */
 export const manyToManyTable = (
@@ -74,29 +68,66 @@ export const manyToManyTable = (
   return table;
 };
 
-/**
- * What a project does whose database an earlier build migrated: that build kept every relation
- * between the same two types in one table, so its links cannot be told apart, and a relation that
- * has a table of its own now finds it empty. Only the project knows whether it had both.
- */
-export const sharedTableNotices = (
+const keysOf = (table: ManyToManyTable): string => [table.ownerKey, table.targetKey].sort().join();
+
+/** Each relation with the first one before it that has the same table. */
+const sharing = (
   tables: ReadonlyMap<string, ManyToManyTable>,
-  target: {
-    /** What makes the new table in an existing database. */
-    after: string;
-    /** The columns the target gives such a table. */
-    columns: (own: ManyToManyTable) => readonly string[];
-  },
-): string[] =>
-  [...tables].flatMap(([name, own]) => {
-    if (own.apartFrom === undefined || own.apartFrom === "own") return [];
-    const first = own.apartFrom;
-    const { table: shared, ...kept } = tables.get(first)!;
-    // Two other types' names may join to the same table's (a post tag's and a post's tag_x).
-    if (![kept.ownerKey, kept.targetKey].includes(own.ownerKey)) return [];
-    if (![kept.ownerKey, kept.targetKey].includes(own.targetKey)) return [];
-    const columns = target.columns(own).join(", ");
-    return [
-      `"${name}" links the same two types as "${first}", which keeps the table ${shared} as the first of them in the document (moving or removing it there gives ${shared}, and its links, to the next); "${name}" keeps its links in ${own.table}. An earlier build kept both in ${shared}: a database that build migrated with both relations has to be given "${name}"'s links once, after ${target.after}, INSERT INTO ${own.table} (${columns}) SELECT ${columns} FROM ${shared}; then unlink from each what belongs to the other. Without it "${name}" starts empty.`,
-    ];
+): { name: string; table: ManyToManyTable; first: string; same: boolean }[] => {
+  const firsts = new Map<string, [string, ManyToManyTable]>();
+  return [...tables].flatMap(([name, table]) => {
+    const first = firsts.get(table.table);
+    if (first === undefined) {
+      firsts.set(table.table, [name, table]);
+      return [];
+    }
+    const same = !table.own && keysOf(first[1]) === keysOf(table);
+    return [{ name, table, first: first[0], same }];
   });
+};
+
+/** The relations between two types that read and write the links of another between the same two. */
+export const sharedLinkGaps = (tables: ReadonlyMap<string, ManyToManyTable>): CapabilityGap[] =>
+  sharing(tables)
+    .filter(({ same }) => same)
+    .map(({ name, table, first }) => ({
+      feature: "sharedLinks",
+      location: table.location,
+      severity: "downgrade",
+      message: `"${first}" and "${name}" link the same two types and keep their links in one table, "${table.table}": each reads and writes the other's links. If they are two sides of one relation, declare one with an "inverse" and drop the other`,
+    }));
+
+/**
+ * The relations whose table's name is taken: by a relation whose names spell the same one, or by
+ * another of the app's tables (`others`, each with what it is).
+ */
+export const tableClashGaps = (
+  tables: ReadonlyMap<string, ManyToManyTable>,
+  others: ReadonlyMap<string, string>,
+): CapabilityGap[] => {
+  const gap = (table: ManyToManyTable, message: string): CapabilityGap => ({
+    feature: "relationTable",
+    location: table.location,
+    severity: "error",
+    message: `${message}: rename a relation or a type`,
+  });
+  const repeated = new Set(sharing(tables).map(({ name }) => name));
+  return [
+    ...[...tables].flatMap(([name, table]) => {
+      const other = repeated.has(name) ? undefined : others.get(table.table);
+      return other === undefined
+        ? []
+        : [
+            gap(
+              table,
+              `"${name}" keeps its links in the table "${table.table}", which is ${other}'s`,
+            ),
+          ];
+    }),
+    ...sharing(tables)
+      .filter(({ same }) => !same)
+      .map(({ name, table, first }) =>
+        gap(table, `"${first}" and "${name}" would both keep their links in "${table.table}"`),
+      ),
+  ];
+};

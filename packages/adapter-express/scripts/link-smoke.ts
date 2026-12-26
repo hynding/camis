@@ -1,6 +1,6 @@
-// Many-to-many relations whose table, or whose keys, had another's name (issue #170), on the given
-// dialect: the generated schema typechecks and is pushed, and links written through its tables are
-// each relation's own, from both sides of a type linked to itself. CI's adapter-express-boot
+// Many-to-many relations of a type to itself (issue #170) on the given dialect: the generated schema
+// typechecks and is pushed, and the links written through its tables are each relation's own, read
+// from both sides, beside a relation between two types. CI's adapter-express-boot
 // workflow runs it as a step of its own on every leg:
 // `pnpm --filter @camis/adapter-express smoke:links <dialect>`.
 import { spawnSync } from "node:child_process";
@@ -28,16 +28,16 @@ const bundle: IrBundle = {
         // A name whose keys Drizzle would give names MySQL refuses.
         name: "ActivitySession",
         kind: "collection",
-        fields: [title, manyToMany("related", "ActivitySession", "relatedTo")],
+        fields: [
+          title,
+          manyToMany("related", "ActivitySession", "relatedTo"),
+          manyToMany("follows", "ActivitySession", "followedBy"),
+        ],
       },
       {
         name: "Post",
         kind: "collection",
-        fields: [
-          title,
-          manyToMany("tags", "Tag", "posts"),
-          manyToMany("featured", "Tag", "featuredIn"),
-        ],
+        fields: [title, manyToMany("tags", "Tag", "posts")],
       },
       { name: "Tag", kind: "collection", fields: [title] },
     ],
@@ -51,7 +51,7 @@ import { db } from "./src/db/client";
 import * as schema from "./src/db/schema";
 
 const { activity_sessions: sessions, activity_session_activity_session_related_lnk: related } = schema;
-const { posts, tags, post_tag, post_tag_featured_lnk } = schema;
+const { activity_session_activity_session_follows_lnk: follows, posts, tags, post_tag } = schema;
 await db.insert(sessions).values([{ title: "a" }, { title: "b" }, { title: "c" }]);
 const id = Object.fromEntries((await db.select().from(sessions)).map((row) => [row.title, row.id]));
 await db.insert(related).values([
@@ -68,9 +68,10 @@ await db.insert(tags).values([{ title: "red" }, { title: "blue" }]);
 const post = (await db.select().from(posts))[0].id;
 const tag = Object.fromEntries((await db.select().from(tags)).map((row) => [row.title, row.id]));
 await db.insert(post_tag).values({ post_id: post, tag_id: tag.red });
-await db.insert(post_tag_featured_lnk).values({ post_id: post, tag_id: tag.blue });
-const names = async (table) => (await db.select({ title: tags.title }).from(table)
-  .innerJoin(tags, eq(tags.id, table.tag_id))).map((row) => row.title);
+await db.insert(follows).values({ activity_session_id: id.c, inv_activity_session_id: id.a });
+const followed = await db.select({ title: sessions.title }).from(follows)
+  .innerJoin(sessions, eq(sessions.id, follows.inv_activity_session_id));
+const tagged = await db.select({ title: tags.title }).from(post_tag).innerJoin(tags, eq(tags.id, post_tag.tag_id));
 
 let refused = false;
 try {
@@ -78,8 +79,8 @@ try {
 } catch {
   refused = true;
 }
-const answers = { linked, linking, tags: await names(post_tag), featured: await names(post_tag_featured_lnk), refused };
-const expected = { linked: [{ title: "c" }], linking: [{ title: "a" }], tags: ["red"], featured: ["blue"], refused: true };
+const answers = { linked, linking, followed, tagged, refused };
+const expected = { linked: [{ title: "c" }], linking: [{ title: "a" }], followed: [{ title: "a" }], tagged: [{ title: "red" }], refused: true };
 if (JSON.stringify(answers) !== JSON.stringify(expected)) {
   console.error("links read", JSON.stringify(answers));
   process.exit(1);

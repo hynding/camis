@@ -64,7 +64,7 @@ export const toOneKeyColumn = (field: string): string => `${snakeColumn(field)}_
 
 /**
  * A relation's table of links. Drizzle names a key by its table, column and target, which for a
- * table named after its relation can be longer than MySQL allows and than PostgreSQL keeps, so
+ * table named by its relation can be longer than MySQL allows and than PostgreSQL keeps, so
  * such a key is named here. A plain table's keys stay as existing databases have them, and SQLite
  * has no limit.
  */
@@ -81,7 +81,7 @@ const pivotOf = (
   ] as const) {
     const drizzleName = `${own.table}_${column}_${table}_id_fk`;
     const name = fitIdentifier(drizzleName);
-    if (dialect === "sqlite" || own.apartFrom === undefined || name === drizzleName) {
+    if (dialect === "sqlite" || !own.own || name === drizzleName) {
       pivot.columns.push(`  ${column}: ${fkType(dialect, column)}.references(() => ${table}.id),`);
     } else {
       pivot.columns.push(`  ${column}: ${fkType(dialect, column)},`);
@@ -151,7 +151,9 @@ export const resolveRelations = (doc: IrDocument, dialect: Dialect): ResolvedRel
         const own = manyToManyTable(tables, owner, f);
         push(out.relationBlocks, owner, `  ${f.name}: many(${own.table}),`);
         if (inverse) push(out.relationBlocks, target, `  ${inverse}: many(${own.table}),`);
-        out.pivots.push(pivotOf(dialect, own, ownerT, targetT));
+        // Another relation between the two types has the table already (sharedLinkGaps).
+        if (!out.pivots.some((p) => p.table === own.table))
+          out.pivots.push(pivotOf(dialect, own, ownerT, targetT));
       }
     }
   }

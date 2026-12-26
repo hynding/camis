@@ -101,7 +101,7 @@ export {
 } from "./email-change-vectors";
 export type { EmailChangeScenario, EmailChangeStep } from "./email-change-vectors";
 export { fitIdentifier } from "./identifiers";
-export { manyToManyTable, manyToManyTables, sharedTableNotices } from "./many-to-many";
+export { manyToManyTable, manyToManyTables, sharedLinkGaps, tableClashGaps } from "./many-to-many";
 export type { ManyToManyTable } from "./many-to-many";
 export { relationKeyGaps } from "./relation-keys";
 export type { RelationKeyColumns } from "./relation-keys";

@@ -20,7 +20,8 @@ import {
   type GenerationResult,
   manyToManyTables,
   relationKeyGaps,
-  sharedTableNotices,
+  sharedLinkGaps,
+  tableClashGaps,
 } from "@camis/adapter-kernel";
 import { normalize } from "@camis/ir-core";
 import { strapiNames } from "@camis/strapi-schema";
@@ -183,6 +184,7 @@ export const filamentAdapter: GenerateAdapter = {
             ...emitInverseLinks(rel.inverseHolders.size > 0),
             ...emitAdminPickable(adminScoped),
           ];
+    const linkTables = manyToManyTables(doc, snake);
     const gaps: CapabilityGap[] = [
       ...filamentReservedNameGaps(normalized, apiStyle, storage, fileModel !== undefined),
       ...draftPublish.gaps,
@@ -223,6 +225,7 @@ export const filamentAdapter: GenerateAdapter = {
             new Set(doc.contentTypes.flatMap((ct) => (ct.builtin === undefined ? [] : [ct.name]))),
           )
         : []),
+      ...(storage === "laravel" ? sharedLinkGaps(linkTables) : []),
       ...onDeleteGaps(doc, storage, (type) => versioned.has(type) || localized.has(type)),
       ...jsonMaxBytesGaps(
         doc,
@@ -645,6 +648,16 @@ export const filamentAdapter: GenerateAdapter = {
     // Pivot and child tables are Strapi's `_lnk` and component tables on the Strapi layout, so
     // there is nothing here to migrate.
     if (storage !== "strapi") {
+      gaps.push(
+        ...tableClashGaps(
+          linkTables,
+          new Map([
+            ...doc.contentTypes.map((ct) => [filamentNames(ct).table, `"${ct.name}"`] as const),
+            ...children.map(({ child }) => [child.table, "a component"] as const),
+            ...componentPivots.map((p) => [p.table, "a component's relation"] as const),
+          ]),
+        ),
+      );
       const plainPivots = rel.pivots.filter((p) => p.own !== true);
       files.push(
         ...rel.pivots
@@ -749,21 +762,15 @@ export const filamentAdapter: GenerateAdapter = {
           apiStyle === "strapi" &&
           doc.contentTypes.some((ct) => ct.options?.upsertBy !== undefined),
         apiTokens: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
+        selfRelations:
+          storage === "strapi"
+            ? []
+            : [...linkTables].flatMap(([name, link]) =>
+                link.own ? [[name, link.table] as const] : [],
+              ),
       }),
     ];
-    const notices = [
-      ...onDeleteNotices(doc, storage),
-      ...(storage === "laravel"
-        ? sharedTableNotices(manyToManyTables(doc, snake), {
-            after: "php artisan migrate",
-            columns: (own) => [
-              own.ownerKey,
-              own.targetKey,
-              ...(apiStyle === "strapi" ? [own.ownerOrder, own.targetOrder] : []),
-            ],
-          })
-        : []),
-    ];
+    const notices = onDeleteNotices(doc, storage);
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),

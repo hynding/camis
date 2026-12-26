@@ -13,8 +13,8 @@ export const foreignKeysMigrationFilename = (ct: ContentType, ordinal: number): 
   `database/migrations/0001_01_02_${String(ordinal).padStart(6, "0")}_add_${filamentNames(ct).table}_foreign_keys.php`;
 
 /**
- * The migration of a many-to-many table named for its relation. It takes no number among the
- * others: a project that had the relation before runs this one, and no other finds its name changed.
+ * The migration of the table of a type's relation to itself. It takes no number among the others,
+ * so one more such relation, or one fewer, changes no other migration's name.
  */
 export const ownPivotMigrationFilename = (pivot: PivotTable): string =>
   `database/migrations/0001_01_03_000002_create_${pivot.table}_table.php`;

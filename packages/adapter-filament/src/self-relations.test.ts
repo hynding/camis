@@ -1,4 +1,4 @@
-import type { ContentType, Field, IrDocument } from "@camis/ir-schema";
+import type { Component, ContentType, Field, IrDocument } from "@camis/ir-schema";
 import { describe, expect, it } from "vitest";
 import { filamentAdapter } from "./generate";
 import { resolveRelations } from "./relations";
@@ -250,12 +250,16 @@ describe("a relation table's name that is taken", () => {
   it("is an error by a component's own link table", () => {
     const doc: IrDocument = {
       version: 1,
-      components: [{ name: "Kin", fields: [relation("x", "B")] }],
+      components: [{ name: "Kin", fields: [relation("x", "B")] as Component["fields"] }],
       contentTypes: [
         type("A", [relation("kin_x", "A")]),
-        type("Ab", [{ type: "component", name: "kin", component: "Kin", repeatable: false }], {
-          names: { plural: "a_a" },
-        }),
+        type(
+          "Ab",
+          [{ type: "component", name: "kin", component: "Kin", repeatable: false } as Field],
+          {
+            names: { plural: "a_a" },
+          },
+        ),
         type("B", []),
       ],
     };

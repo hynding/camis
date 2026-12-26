@@ -1064,8 +1064,8 @@ jobs:
           cp ../packages/adapter-filament/scripts/php/InverseWritesTest.php tests/Feature/
           php artisan test tests/Feature/InverseWritesTest.php
   self-relations:
-    # Many-to-many relations of a type to itself, and several between the same two types (issue #170),
-    # on both API styles: what a second column or table of one name answers is each database's own.
+    # Many-to-many relations of a type to itself (issue #170) on both API styles: what a second column
+    # or table of one name answers is each database's own.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -1126,7 +1126,7 @@ jobs:
           # An app is of one style: the other's routes would stay behind.
           cp -a app app-laravel
           pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app-laravel" --bundle self-relations
-      - name: The models and the admin's forms link an entry to its own type from both sides, and each relation keeps its own links (${{ matrix.db }})
+      - name: The models and the admin's forms link an entry to its own type from both sides (${{ matrix.db }})
         run: |
           cd app-laravel
           # phpunit.xml names an in-memory sqlite database; the environment's database wins over it.
@@ -1137,6 +1137,16 @@ jobs:
           esac
           cp ../packages/adapter-filament/scripts/php/SelfRelationsTest.php ../packages/adapter-filament/scripts/php/MigrationsRoundTripTest.php tests/Feature/
           php artisan test tests/Feature/SelfRelationsTest.php tests/Feature/MigrationsRoundTripTest.php
+      - name: Relations added, moved, removed and renamed beside one keep its links over migrate (${{ matrix.db }})
+        run: |
+          cd app-laravel
+          # Each step is served, as a deployed app is: not phpunit's database in memory.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          ../packages/adapter-filament/scripts/self-relations-steps.sh "$PWD" migrate
       - name: Overlay (apiStyle strapi, the self-relations fixture)
         run: pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app" --style strapi --bundle self-relations
       - name: Patch bootstrap/app.php as camis scaffold does
@@ -1147,7 +1157,7 @@ jobs:
           const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
           if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
           writeFileSync(f, patched.source);"
-      - name: REST, GraphQL, MCP and the admin keep both sides' order, publishing copies the links, conditions hold through them and an archive carries them (${{ matrix.db }})
+      - name: REST, GraphQL, MCP and the admin keep both sides' order, publishing copies the links, conditions hold through them, and an archive, Strapi's own too, carries them (${{ matrix.db }})
         run: |
           cd app
           # phpunit.xml names an in-memory sqlite database; the environment's database wins over it.
@@ -1158,6 +1168,16 @@ jobs:
           esac
           for t in SelfRelationsTest SelfRelationsApiTest MigrationsRoundTripTest; do cp ../packages/adapter-filament/scripts/php/$t.php tests/Feature/; done
           php artisan test tests/Feature/SelfRelationsTest.php tests/Feature/SelfRelationsApiTest.php tests/Feature/MigrationsRoundTripTest.php
+      - name: The same over camis:schema-sync (${{ matrix.db }})
+        run: |
+          cd app
+          # Each step is served, as a deployed app is: not phpunit's database in memory.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          ../packages/adapter-filament/scripts/self-relations-steps.sh "$PWD" schema-sync
   on-delete:
     # A relation's onDelete (issue #100): each database applies the foreign key's rule, and a refused
     # delete must roll back the cascade before it whole, so it runs on all three.

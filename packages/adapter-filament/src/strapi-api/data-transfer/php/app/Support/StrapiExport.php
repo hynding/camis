@@ -209,6 +209,8 @@ final class StrapiExport
      */
     private function link(string $kind, string $relation, array $left, array $right): void
     {
+        // Strapi's own name for a link from a type to itself.
+        $kind = $kind === 'relation.basic' && $left['type'] === ($right['type'] ?? null) ? 'relation.circular' : $kind;
         $this->line('links', ['kind' => $kind, 'relation' => $relation, 'left' => array_filter($left, fn ($v) => $v !== null), 'right' => array_filter($right, fn ($v) => $v !== null)]);
         $this->counts['links'] = ($this->counts['links'] ?? 0) + 1;
     }

@@ -94,7 +94,8 @@ const read = (path) => {
   }
   const links = [];
   for (const link of stage("links")) {
-    if (link.kind === "relation.circular") continue;
+    // Strapi's own link between an entry's locales, which its documentId gives.
+    if (link.left.field === "localizations") continue;
     const left = names.get(`${link.left.type}|${link.left.ref}`);
     const right = names.get(`${link.right.type}|${link.right.ref}`);
     if (left === undefined || right === undefined) continue;

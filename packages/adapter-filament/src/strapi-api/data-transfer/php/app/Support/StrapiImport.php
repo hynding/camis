@@ -377,7 +377,15 @@ final class StrapiImport
                 $this->drafts[$entity['type']][$entity['id']] = ($entity['data']['publishedAt'] ?? null) === null;
             }
         }
-        $links = array_values(array_filter($this->lines('links'), fn (array $l): bool => ($l['kind'] ?? '') !== 'relation.circular'));
+        // Strapi links each entry to its own locales, which its documentId gives here. Any other link
+        // from a type to itself, "relation.circular" in an archive, is a relation as the others are.
+        $links = [];
+        foreach ($this->lines('links') as $link) {
+            if (($link['left']['field'] ?? null) === 'localizations') {
+                continue;
+            }
+            $links[] = ($link['kind'] ?? '') === 'relation.circular' ? ['kind' => 'relation.basic'] + $link : $link;
+        }
         $this->foreignKeys($links);
         $byType = [];
         foreach ($entities as $entity) {
@@ -913,6 +921,11 @@ final class StrapiImport
                 continue;
             }
             if ($descriptor['kind'] !== 'belongsToMany' || ! $this->keeps($left['type'], $right['type'], $right['ref'])) {
+                continue;
+            }
+            if (! isset($this->rows[$left['type']][$left['ref']], $this->rows[$right['type']][$right['ref']])) {
+                $this->skipped["{$left['type']}.{$left['field']}"] = 'a link there names an entry that is not in the archive';
+
                 continue;
             }
             // Each side's place in the other's list, as the archive gives it; StrapiLinkPivot puts

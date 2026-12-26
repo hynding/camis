@@ -65,7 +65,7 @@ export interface PivotTable {
   rightTable: string;
   leftFk: string;
   rightFk: string;
-  /** A table named for its relation, apart from the types' plain one. */
+  /** The table of a type's relation to itself, named by the relation. */
   own?: true;
   /** The columns of the link order, where the table's own migration makes them. */
   orders?: string[];
@@ -415,7 +415,7 @@ export const resolveRelations = (
         // manyToMany
         const link = manyToManyTable(linkTables, owner, f);
         const { table: pivot, ownerKey: ownerFk, targetKey: targetFk } = link;
-        const own = link.apartFrom !== undefined;
+        const { own } = link;
         const chain = linkOrder ? LINK_PIVOT : "";
         push(
           out.methods,
@@ -479,15 +479,17 @@ export const resolveRelations = (
         ] as const;
         // The plain table's sides are in the order of its name.
         const [left, right] = own || snake(owner) < snake(target) ? sides : [sides[1], sides[0]];
-        out.pivots.push({
-          table: pivot,
-          leftTable: left.table,
-          rightTable: right.table,
-          leftFk: left.key,
-          rightFk: right.key,
-          ...(own ? { own: true as const } : {}),
-          ...(own && linkOrder ? { orders: [link.targetOrder, link.ownerOrder] } : {}),
-        });
+        // Another relation between the two types has the table already (sharedLinkGaps).
+        if (!out.pivots.some((p) => p.table === pivot))
+          out.pivots.push({
+            table: pivot,
+            leftTable: left.table,
+            rightTable: right.table,
+            leftFk: left.key,
+            rightFk: right.key,
+            ...(own ? { own: true as const } : {}),
+            ...(own && linkOrder ? { orders: [link.targetOrder, link.ownerOrder] } : {}),
+          });
       }
     }
   }

@@ -483,7 +483,7 @@ const wireRelations = (
     fromTarget: boolean,
   ): Pick<WireRelation, "order" | "inverseOrder"> => {
     const link = manyToManyTable(linkTables, holder.name, field);
-    const kept = link.apartFrom === undefined ? {} : { withTable: true as const };
+    const kept = link.own ? { withTable: true as const } : {};
     const targets = { table: link.table, column: link.targetOrder, ...kept };
     const owners = { table: link.table, column: link.ownerOrder, ...kept };
     return fromTarget

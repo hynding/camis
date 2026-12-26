@@ -73,7 +73,7 @@ export const relationKeyGaps = (
       : [
           gap(
             key,
-            `${other.relation} and ${key.relation} both keep their key in "${key.column}" of "${key.holder}", which one relation alone can: give a one-to-many an inverse of its own, which names its key`,
+            `${other.relation} and ${key.relation} both keep their key in "${key.column}" of "${key.holder}", which one relation alone can: declare ${key.relation} from its other side, as a many-to-one on "${key.holder}" with the inverse "${key.location.field}", which names its key`,
           ),
         ];
   });

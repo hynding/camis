@@ -10,7 +10,8 @@ import {
   mediaMimeTypesGaps,
   privateFieldGaps,
   relationKeyGaps,
-  sharedTableNotices,
+  sharedLinkGaps,
+  tableClashGaps,
   trimmedTextSource,
   type ExpandedContentType,
   type GenerateAdapter,
@@ -43,7 +44,7 @@ import { oneToManyKeyColumn, resolveRelations, toOneKeyColumn } from "./relation
 import { emitRoutes } from "./routes";
 import { hasMaxLengths, lengthsFile } from "./lengths";
 import { valuesFile } from "./values";
-import { emitSchemaFile } from "./schema";
+import { emitSchemaFile, itemTable } from "./schema";
 import { skeletonFiles } from "./skeleton";
 import { expressReservedNameGaps } from "./reserved-names";
 
@@ -95,12 +96,14 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     const relationPathTypes = new Set(
       secured ? Object.keys(projectExpressPermissions(doc, ir.roles).paths ?? {}) : [],
     );
+    const linkTables = manyToManyTables(doc, snakeColumn);
     const gaps: CapabilityGap[] = [
       ...expressReservedNameGaps(doc),
       ...relationKeyGaps(doc, {
         toOne: (f) => toOneKeyColumn(f.name),
         oneToMany: (type, f) => oneToManyKeyColumn(type, f.inverse),
       }),
+      ...sharedLinkGaps(linkTables),
       ...emailChangeGap(
         ir.document,
         "the Express target has no accounts that sign in over its API",
@@ -168,6 +171,23 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       });
     });
 
+    gaps.push(
+      ...tableClashGaps(
+        linkTables,
+        new Map([
+          ...doc.contentTypes.map((ct) => [expressNames(ct).table, `"${ct.name}"`] as const),
+          ...doc.contentTypes.flatMap((ct) =>
+            (expansions.get(ct.name)?.tables ?? []).map(
+              (t) => [itemTable(ct, t.path), `a component of "${ct.name}"`] as const,
+            ),
+          ),
+          ...[...links.own.values()]
+            .flat()
+            .filter((link) => link.many)
+            .map((link) => [link.table, "a polymorphic relation"] as const),
+        ]),
+      ),
+    );
     files.push({
       path: "src/db/schema.ts",
       content: emitSchemaFile(doc.contentTypes, dialect, rel, expansions, links),
@@ -202,16 +222,7 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       files.push(...adminResourceFiles(doc));
     }
 
-    const notices = sharedTableNotices(manyToManyTables(doc, snakeColumn), {
-      after: "npm run db:push",
-      columns: (own) => [own.ownerKey, own.targetKey],
-    });
-    return {
-      files,
-      manifest: buildManifest(files),
-      gaps: { target: "express", gaps },
-      ...(notices.length > 0 ? { notices } : {}),
-    };
+    return { files, manifest: buildManifest(files), gaps: { target: "express", gaps } };
   },
 });
 
