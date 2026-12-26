@@ -56,4 +56,7 @@ artisan b migrate:rollback --force
 [ "$(value b "$tokens")" = true ] || fail "undoing the deployment took the tokens' table"
 artisan b migrate --force
 [ "$(value b "$roles")" = "$kept" ] || fail "the roles were not kept"
+# Every migration, the published ones included, undoes what it did.
+cp "$cli/../adapter-filament/scripts/php/MigrationsRoundTripTest.php" "$builds/b/tests/Feature/"
+artisan b test tests/Feature/MigrationsRoundTripTest.php || fail "a rollback leaves another schema than the migration found"
 echo "RESCAFFOLD PASS"
