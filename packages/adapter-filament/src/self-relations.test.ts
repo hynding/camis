@@ -93,6 +93,46 @@ describe("a many-to-many relation of a type to itself", () => {
   });
 });
 
+describe("the table of a type's relation to itself", () => {
+  it("has the holder's key first, and order columns on the Strapi API style alone", () => {
+    const doc = document(type("Source", [relation("kin", "Source")]));
+    const columns = (apiStyle: "laravel" | "strapi"): string[] =>
+      [
+        ...content(generate(doc, apiStyle).files, "_source_source_kin_lnk_table.php").matchAll(
+          /\$table->\w+\('(\w+)'/g,
+        ),
+      ].map((m) => m[1]!);
+    expect(columns("laravel")).toEqual(["source_id", "inv_source_id"]);
+    expect(columns("strapi")).toEqual([
+      "source_id",
+      "inv_source_id",
+      "inv_source_ord",
+      "source_ord",
+    ]);
+  });
+
+  // `migrate` knows a migration by its name: one renumbered runs again on the tables there are.
+  it("moves no other migration's number, a component's tables' included", () => {
+    const holding = (...fields: Field[]): IrDocument => ({
+      ...document(
+        type("Source", [
+          { type: "component", name: "cards", component: "Card", repeatable: true } as Field,
+          relation("tags", "Tag"),
+          ...fields,
+        ]),
+        type("Tag", []),
+      ),
+      components: [
+        { name: "Card", fields: [relation("related", "Tag")] as unknown as Component["fields"] },
+      ],
+    });
+    const before = migrations(generate(holding(), "strapi").files);
+    const after = migrations(generate(holding(relation("kin", "Source")), "strapi").files);
+    expect(before.some((path) => path.endsWith("_create_sources_cards_table.php"))).toBe(true);
+    expect(after.filter((path) => !path.includes("source_source_kin_lnk"))).toEqual(before);
+  });
+});
+
 describe("several many-to-many relations between the same two types", () => {
   const first = relation("tags", "Tag", { inverse: "posts" });
   const second = relation("featured", "Tag", { inverse: "featuredIn" });
@@ -137,6 +177,15 @@ describe("several many-to-many relations between the same two types", () => {
         leftFk: "post_id",
         rightFk: "post_area_id",
       },
+    ]);
+  });
+
+  it("orders them so too where the type declaring the relation comes second", () => {
+    const { pivots } = resolveRelations(
+      document(type("Tag", [relation("posts", "Post")]), type("Post", [])),
+    );
+    expect(pivots.map((p) => [p.table, p.leftFk, p.rightFk])).toEqual([
+      ["post_tag", "post_id", "tag_id"],
     ]);
   });
 
@@ -264,6 +313,27 @@ describe("a relation table's name that is taken", () => {
       ],
     };
     expect(clashes(doc)).toHaveLength(1);
+  });
+});
+
+describe("a component's items in a table a relation would take", () => {
+  it("is an error", () => {
+    const doc: IrDocument = {
+      ...document(
+        type("A", [relation("kin", "A")]),
+        type(
+          "Ab",
+          [{ type: "component", name: "kin_lnk", component: "C", repeatable: true } as Field],
+          {
+            names: { plural: "a_a" },
+          },
+        ),
+      ),
+      components: [{ name: "C", fields: [{ type: "string", name: "x" }] }],
+    };
+    expect(
+      generate(doc, "strapi").gaps.gaps.filter((g) => g.feature === "relationTable"),
+    ).toMatchObject([{ severity: "error", location: { contentType: "A", field: "kin" } }]);
   });
 });
 

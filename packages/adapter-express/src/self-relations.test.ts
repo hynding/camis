@@ -18,8 +18,12 @@ const type = (name: string, fields: Field[], more: Partial<ContentType> = {}): C
   fields,
   ...more,
 });
-const generate = (contentTypes: ContentType[], dialect: Dialect = "sqlite") => {
-  const document: IrDocument = { version: 1, components: [], contentTypes };
+const generate = (
+  contentTypes: ContentType[],
+  dialect: Dialect = "sqlite",
+  components: IrDocument["components"] = [],
+) => {
+  const document: IrDocument = { version: 1, components, contentTypes };
   const result = expressAdapterFor(dialect).generate(
     { document, roles: [] },
     { projectName: "kin" },
@@ -118,13 +122,20 @@ describe("several many-to-many relations between two types on the Express target
   });
 
   it("refuses a relation's table that is another's, a type's or a component's", () => {
-    const clashes = (types: ContentType[]) =>
-      generate(types).gaps.gaps.filter((g) => g.feature === "relationTable");
+    const clashes = (types: ContentType[], components: IrDocument["components"] = []) =>
+      generate(types, "sqlite", components).gaps.gaps.filter((g) => g.feature === "relationTable");
     const kin = type("A", [relation("kin", "manyToMany", "A")]);
     expect(clashes([kin])).toEqual([]);
     expect(clashes([kin, type("B", [], { names: { plural: "a_a_kin_lnk" } })])).toMatchObject([
       { severity: "error", location: { contentType: "A", field: "kin" } },
     ]);
+    const named = (field: object) => type("Ab", [field as Field], { names: { plural: "a_a" } });
+    const items = { type: "component", name: "kin_lnk", component: "C", repeatable: true };
+    const item = { name: "C", fields: [{ type: "string", name: "x" } as const] };
+    expect(clashes([kin, named(items)], [item])).toHaveLength(1);
+    const linked = { type: "polymorphicRelation", name: "kin_lnk", targets: ["A"] };
+    expect(clashes([kin, named({ ...linked, many: true })])).toHaveLength(1);
+    expect(clashes([kin, named({ ...linked, many: false })])).toEqual([]);
     const both = [relation("aA", "manyToMany", "A"), relation("a_a", "manyToMany", "A")];
     expect(clashes([type("A", both)])).toHaveLength(1);
   });
