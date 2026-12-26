@@ -238,6 +238,27 @@ describe("upgradeCommand", () => {
     expect(lines.join("\n")).toContain("php artisan migrate");
   });
 
+  // Laravel's other migrations would make tables of its own among Strapi's.
+  it("migrates the cache tables alone on Strapi's storage", async () => {
+    const migrate = [
+      "artisan",
+      "migrate",
+      "--force",
+      "--path=database/migrations/0001_01_01_000001_create_cache_table.php",
+    ];
+    const printed = fakeIo(APP_FILES);
+    await upgradeCommand("camis.config.json", printed.io, { version: "0.2.0", build });
+    expect(printed.lines).toContain(`  next, in app: php ${migrate.join(" ")}`);
+    const { io } = fakeIo(APP_FILES);
+    const ran: string[][] = [];
+    io.exec = (cmd, args) => {
+      if (cmd === "php") ran.push(args);
+      return Promise.resolve(0);
+    };
+    await upgradeCommand("camis.config.json", io, { version: "0.2.0", build, migrate: true });
+    expect(ran).toEqual([migrate]);
+  });
+
   it("names the rollback when the build fails after files were written, and records no version", async () => {
     const { io, written, lines } = fakeIo(APP_FILES);
     const code = await upgradeCommand("camis.config.json", io, {
