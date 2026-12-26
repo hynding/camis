@@ -51,6 +51,7 @@ done < <(shared_paths)
 for source in core/php/app/Http/Middleware/StrapiEndpointGuard.php \
   core/php/app/Http/Middleware/StrapiEndpointCors.php core/php/app/Support/AdminPickable.php \
   users-permissions/php/app/Support/CamisEmailChanges.php \
+  users-permissions/php/database/migrations/9999_12_31_000002_replace_earlier_email_changes_table.php \
   graphql/php/app/GraphQL/CamisEmailChangeMutations.php; do
   path="${source#*/php/}"
   [ -f "$app/$path" ] || cp "$sources/$source" "$app/$path"

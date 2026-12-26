@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import {
   EMAIL_CHANGE_PER_HOUR_ENV,
   EMAIL_CHANGE_URL_ENV,
@@ -22,6 +23,8 @@ import { emitStrapiAccountCredentials } from "./users-permissions";
 const CONFIG_PATH = "config/camis-email-change.php";
 const RUNTIME_PATH = "app/Support/CamisEmailChanges.php";
 const MUTATIONS_PATH = "app/GraphQL/CamisEmailChangeMutations.php";
+const REPLACING_PATH =
+  "database/migrations/9999_12_31_000002_replace_earlier_email_changes_table.php";
 const PER_HOUR = 5;
 
 /**
@@ -30,7 +33,7 @@ const PER_HOUR = 5;
  * migration of the project's own it would drop that one as well.
  */
 export const EMAIL_CHANGES_DROPPED = `DROP TABLE email_changes;
-DELETE FROM migrations WHERE migration LIKE '%_create_email_changes_table';`;
+DELETE FROM migrations WHERE migration LIKE '%_email_changes_table';`;
 
 /** What a build is told that has the flow no longer, given the paths of the build before it. */
 export const emailChangeLeft = (
@@ -96,6 +99,32 @@ const patched = (php: string, patches: readonly [anchor: string, replacement: st
       throw new Error(`the runtime must contain "${anchor.trim()}" exactly once`);
     return source.replace(anchor, () => replacement);
   }, php);
+
+const TABLE_CREATED = "        Schema::create('email_changes', ";
+
+/**
+ * The migrations of the waiting changes' table: the generated one, which passes over a table that is
+ * there already, and the one that replaces such a table (#167).
+ */
+export const emailChangeMigrations = ({ path, content }: GeneratedFile): GeneratedFile[] => [
+  {
+    path,
+    content: patched(content, [
+      [
+        TABLE_CREATED,
+        `        if (Schema::hasTable('email_changes')) {
+            // Made before the project asked for the flow: ${basename(REPLACING_PATH)} replaces it.
+            return;
+        }
+${TABLE_CREATED}`,
+      ],
+    ]),
+  },
+  {
+    path: REPLACING_PATH,
+    content: runtimePhp(new URL(`./php/${REPLACING_PATH}`, import.meta.url)),
+  },
+];
 
 const SESSIONS_END = `            }
             StrapiSessions::end($user);
@@ -185,6 +214,11 @@ The server alone writes a waiting change: an API token, whatever it may do, is a
 confirmation or an ask the database undoes for another's work (a deadlock) is begun again, up to 8
 times; where it stays so the answer is 503, and the link is good still. Changes that expired are
 deleted by the next ask.
+
+The first \`php artisan migrate\` of a build with the flow drops a table \`email_changes\` that is there
+already, such as one of your own flow, and makes it again. What waited in it goes, since links that
+flow had ended could work again: whoever had asked asks once more. If you keep anything else in a
+table of that name, copy it first.
 
 Without \`accounts.emailChange\` again, the table is left as it is and goes on losing the rows of
 accounts deleted, but a change of password no longer ends a waiting change. Before turning it on again,

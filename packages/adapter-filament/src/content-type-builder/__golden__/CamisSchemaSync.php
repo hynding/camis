@@ -64,6 +64,7 @@ final class CamisSchemaSync
         $files = $this->generatedMigrations();
         $recorded = $this->recordedMigrations();
         $recordedIds = array_map(self::identity(...), $recorded);
+        $this->replaceTables($files, $recordedIds);
         $plans = $this->plans($files);
 
         $declared = [];
@@ -168,6 +169,25 @@ final class CamisSchemaSync
     {
         if (method_exists($migration, 'up')) {
             $migration->up();
+        }
+    }
+
+    /**
+     * Runs, as migrate would, each generated replace_ migration that has not run: it looks at a table
+     * another migration made and may replace it, rows and all, which comparing columns would keep.
+     *
+     * @param  list<string>  $files
+     * @param  list<string>  $recordedIds
+     */
+    private function replaceTables(array $files, array $recordedIds): void
+    {
+        foreach ($files as $file) {
+            $identity = self::identity($file);
+            if (str_starts_with($identity, 'replace_') && ! in_array($identity, $recordedIds, true)) {
+                /** @var Migration $migration */
+                $migration = require base_path(self::MIGRATIONS_DIRECTORY.$file.'.php');
+                self::up($migration);
+            }
         }
     }
 
