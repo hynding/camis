@@ -78,13 +78,14 @@ final class MigrationsRoundTripTest extends TestCase
     /** @return array<string, mixed> each table with its columns, indexes and foreign keys */
     private function tables(): array
     {
+        $mysql = in_array(Schema::getConnection()->getDriverName(), ['mysql', 'mariadb'], true);
         $tables = [];
         foreach (Schema::getTables(Schema::getCurrentSchemaName()) as ['name' => $table]) {
             if ($table === 'migrations') {
                 continue;
             }
             // MySQL makes an index for a foreign key without one, and keeps it when the key goes: the key is what is compared.
-            $indexes = array_filter(Schema::getIndexes($table), fn (array $index): bool => ! str_ends_with($index['name'], '_foreign'));
+            $indexes = array_filter(Schema::getIndexes($table), fn (array $index): bool => ! $mysql || $index['unique'] || ! str_ends_with($index['name'], '_foreign'));
             $byName = fn (array $parts): array => collect($parts)->sortBy(fn (array $part): string => json_encode($part))->values()->all();
             $tables[$table] = [
                 'columns' => Schema::getColumns($table),

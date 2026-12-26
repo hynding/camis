@@ -5749,14 +5749,16 @@ found. Then all at once, and up again. It knows no migration by name, so one add
 too. It runs on each database in the jobs `boot` (the Laravel API style), `strapi-api` (the widest
 Strapi one) and `rescaffold` (what `camis scaffold` publishes, and the change of address). Only the
 username's failed, on SQLite, which drops no column an index names. MySQL keeps the index it made for
-a foreign key when that goes (`add_…_foreign_keys`): it hinders nothing, so it is left out of what is
-compared.
+a foreign key when that goes (`add_…_foreign_keys`): it hinders nothing, so there it is left out of
+what is compared.
 
 `MigrationsRollbackRowsTest.php` has the two migrations whose rows do not fit the schema before them.
-Accounts without a password are refused, since camis cannot give them one; admin tokens go, since
-without their kind they would open the content API. Nothing else a migration did not add is lost, but
-for the milliseconds of the users' and roles' timestamps, which the earlier columns cannot hold.
-Undoing `replace_earlier_email_changes_table` still brings nothing back.
+Accounts without a password are refused, since camis cannot give them one (the migrations after it are
+undone by then, which the message says); admin tokens go, since without their kind they would open the
+content API. SQLite and MySQL keep what a cut-off rollback did, so the downs of the username and the
+admin tokens drop only what is there. Nothing else a migration did not add is lost, but for the
+milliseconds of the users' and roles' timestamps, which the earlier columns cannot hold. Undoing
+`replace_earlier_email_changes_table` still brings nothing back.
 
 ## Phase 122 — what a role or a token reaches past its grants (#111, #113, #115, #136) (`adapter-strapi`, `adapter-filament`, `permissions`)
 
