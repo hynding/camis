@@ -286,6 +286,17 @@ describe("GET /api/upload/files, /api/upload/files/page and /api/upload/files/:i
         expect(ctx.body).toBeDefined();
       }
   });
+  // The plugin lists a page of files in an action of its own, so the page is asked of that one.
+  it("answers each route as the plugin does it", async () => {
+    const files = tables[FILE];
+    for (const state of [alice(), token]) {
+      expect((await read(state, undefined, "find")).body).toEqual(files);
+      expect((await read(state, undefined, "findPage")).body).toEqual({ data: files, meta: {} });
+      expect((await read(state, undefined, "findOne")).body).toEqual(
+        files!.find(({ id }) => id === 2),
+      );
+    }
+  });
   it("refuses a custom API token's read, populate or not, reading nothing", async () => {
     for (const route of ROUTES)
       for (const populate of [undefined, "folder", "related"]) {

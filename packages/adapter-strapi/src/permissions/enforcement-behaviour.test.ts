@@ -472,6 +472,7 @@ const inverseEstatesBundle: IrBundle = {
 
 let dir: string;
 const controllers: Record<string, Controller> = {};
+let pinningNotes: Controller;
 
 /** Strapi 5's createCoreController: the core's methods under the given ones, as its prototype. */
 const createCoreController = (uid: string, factory: (p: { strapi: typeof strapi }) => object) => {
@@ -483,32 +484,42 @@ const createCoreController = (uid: string, factory: (p: { strapi: typeof strapi 
   return own as unknown as Controller;
 };
 
-beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), "camis-enforcement-"));
-  const result = strapiAdapter.generate(ownershipBundle, { projectName: "notes" });
-  await mkdir(join(dir, "permissions"));
-  for (const name of [
+interface Enforcement {
+  enforcedController(s: typeof strapi, uid: string, tables: unknown): object;
+  checkedSingle(uid: string, tables: unknown): object;
+  TABLES: unknown;
+}
+
+/** The enforcement modules a bundle's project is generated with, run from a folder of their own. */
+const enforcementOf = async (name: string, bundle: IrBundle): Promise<Enforcement> => {
+  const { files } = strapiAdapter.generate(bundle, { projectName: "notes" });
+  await mkdir(join(dir, name));
+  for (const module of [
     "api-conditions.ts",
     "api-controller.ts",
     "api-uploads.ts",
     "api-upload-controller.ts",
-  ]) {
-    const content = result.files.find((f) => f.path === `src/permissions/${name}`)!.content;
-    await writeFile(join(dir, "permissions", name), content);
-  }
-  const { TABLES } = await import(
-    pathToFileURL(join(dir, "permissions", "api-conditions.ts")).href
-  );
-  const { enforcedController } = await import(
-    pathToFileURL(join(dir, "permissions", "api-controller.ts")).href
+  ])
+    await writeFile(
+      join(dir, name, module),
+      files.find((f) => f.path === `src/permissions/${module}`)!.content,
+    );
+  const load = async (module: string) =>
+    (await import(pathToFileURL(join(dir, name, module)).href)) as Enforcement;
+  const { enforcedController, checkedSingle } = await load("api-controller.ts");
+  return { enforcedController, checkedSingle, TABLES: (await load("api-conditions.ts")).TABLES };
+};
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "camis-enforcement-"));
+  const { enforcedController, checkedSingle, TABLES } = await enforcementOf(
+    "permissions",
+    ownershipBundle,
   );
   for (const uid of [NOTE, TAG, CATEGORY])
     controllers[uid] = createCoreController(uid, ({ strapi: s }) =>
       enforcedController(s, uid, TABLES),
     );
-  const { checkedSingle } = await import(
-    pathToFileURL(join(dir, "permissions", "api-controller.ts")).href
-  );
   controllers[FRONT] = createCoreController(FRONT, () => checkedSingle(FRONT, TABLES));
   // A type with no rules of its own and nothing it reaches, served only so a restricted write's
   // body is checked: members create and update bookmarks, each under a parent bookmark.
@@ -539,67 +550,32 @@ beforeAll(async () => {
         : r,
     ),
   };
-  const bookmarks = strapiAdapter.generate(withBookmarks, { projectName: "notes" });
-  await mkdir(join(dir, "bookmarks"));
-  for (const name of [
-    "api-conditions.ts",
-    "api-controller.ts",
-    "api-uploads.ts",
-    "api-upload-controller.ts",
-  ]) {
-    const content = bookmarks.files.find((f) => f.path === `src/permissions/${name}`)!.content;
-    await writeFile(join(dir, "bookmarks", name), content);
-  }
-  const bookmarkTables = (
-    await import(pathToFileURL(join(dir, "bookmarks", "api-conditions.ts")).href)
-  ).TABLES;
-  const bookmarkController = (
-    await import(pathToFileURL(join(dir, "bookmarks", "api-controller.ts")).href)
-  ).enforcedController;
+  const bookmarks = await enforcementOf("bookmarks", withBookmarks);
   controllers[BOOKMARK] = createCoreController(BOOKMARK, ({ strapi: s }) =>
-    bookmarkController(s, BOOKMARK, bookmarkTables),
+    bookmarks.enforcedController(s, BOOKMARK, bookmarks.TABLES),
   );
-  const estates = strapiAdapter.generate(estatesBundle, { projectName: "estates" });
-  await mkdir(join(dir, "estates"));
-  for (const name of [
-    "api-conditions.ts",
-    "api-controller.ts",
-    "api-uploads.ts",
-    "api-upload-controller.ts",
-  ]) {
-    const content = estates.files.find((f) => f.path === `src/permissions/${name}`)!.content;
-    await writeFile(join(dir, "estates", name), content);
-  }
-  const estateTables = (await import(pathToFileURL(join(dir, "estates", "api-conditions.ts")).href))
-    .TABLES;
-  const estateController = (
-    await import(pathToFileURL(join(dir, "estates", "api-controller.ts")).href)
-  ).enforcedController;
+  const estates = await enforcementOf("estates", estatesBundle);
   controllers[EVENT] = createCoreController(EVENT, ({ strapi: s }) =>
-    estateController(s, EVENT, estateTables),
+    estates.enforcedController(s, EVENT, estates.TABLES),
   );
   controllers[TASK] = createCoreController(TASK, ({ strapi: s }) =>
-    estateController(s, TASK, estateTables),
+    estates.enforcedController(s, TASK, estates.TABLES),
   );
-  const inverse = strapiAdapter.generate(inverseEstatesBundle, { projectName: "estates" });
-  await mkdir(join(dir, "inverse"));
-  for (const name of [
-    "api-conditions.ts",
-    "api-controller.ts",
-    "api-uploads.ts",
-    "api-upload-controller.ts",
-  ]) {
-    const content = inverse.files.find((f) => f.path === `src/permissions/${name}`)!.content;
-    await writeFile(join(dir, "inverse", name), content);
-  }
-  const inverseTables = (
-    await import(pathToFileURL(join(dir, "inverse", "api-conditions.ts")).href)
-  ).TABLES;
-  const inverseController = (
-    await import(pathToFileURL(join(dir, "inverse", "api-controller.ts")).href)
-  ).enforcedController;
+  const inverse = await enforcementOf("inverse", inverseEstatesBundle);
+  // Members who update any tag, but notes of their own alone.
+  const pinning = await enforcementOf("pinning", {
+    ...ownershipBundle,
+    roles: ownershipBundle.roles.map((r) =>
+      r.name === "member"
+        ? { ...r, grants: [...r.grants, { contentType: "Tag", actions: ["update"] }] }
+        : r,
+    ),
+  });
+  pinningNotes = createCoreController(NOTE, ({ strapi: s }) =>
+    pinning.enforcedController(s, NOTE, pinning.TABLES),
+  );
   controllers[PROPERTY] = createCoreController(PROPERTY, ({ strapi: s }) =>
-    inverseController(s, PROPERTY, inverseTables),
+    inverse.enforcedController(s, PROPERTY, inverse.TABLES),
   );
 });
 afterAll(async () => {
@@ -922,6 +898,22 @@ describe("a relation write needs update on every entry it changes", () => {
     expect(await write(notes(), member(), "mine", { pinned: { connect: ["t1"] } })).toBe(403);
     expect(await write(notes(), member(), "mine", { pinned: { connect: ["t3"] } })).toBe(403);
     expect(calls).toEqual([]);
+  });
+  // The note that holds the tag links one version of it; a row id may name another, and Strapi
+  // takes the tag from the note all the same.
+  it("refuses to take it whichever of the tag's versions a row id names", async () => {
+    rowsOf(TAG).push(
+      { id: 9, documentId: "t1", label: "t1", note: null, parent: null },
+      { id: 10, documentId: "t3", label: "t3", note: null, parent: null },
+    );
+    for (const pinned of [[1], [9], { connect: [9] }, { set: [{ id: 9 }] }])
+      expect(await write(pinningNotes, member(), "mine", { pinned }), JSON.stringify(pinned)).toBe(
+        403,
+      );
+    // A tag no note holds is taken from none.
+    expect(await write(pinningNotes, member(), "mine", { pinned: { connect: [10] } })).toBe(
+      undefined,
+    );
   });
   it("refuses a tag that pins itself on another member's note, which shows the link", async () => {
     expect(await write(tags(), member(), undefined, { label: "x", pinnedOn: "theirs" })).toBe(403);
