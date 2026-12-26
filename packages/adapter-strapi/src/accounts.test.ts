@@ -71,7 +71,17 @@ describe("an account's sessions, on Strapi", () => {
     expect(deploy).toContain("GET /api/auth/sessions");
     expect(deploy).toContain('`{"scope": "all"}`');
     expect(deploy).toMatch(/hook on the built-in User\s+awaits/);
-    expect(deploy).toMatch(/webhook on `entry\.create`/);
+  });
+
+  it("sends the writes of an account to the webhooks that name accounts, and says how to", () => {
+    expect(content("src/accounts/webhooks.ts")).toContain("@camis:generated");
+    expect(content(USERS_PERMISSIONS_EXTENSION_PATH)).toContain(
+      "  limitAccountWebhooks(strapi);\n",
+    );
+    const deploy = content("DEPLOY.md").replace(/\s+/g, " ");
+    expect(deploy).toContain("## Accounts and webhooks");
+    expect(deploy).toContain("`contentTypeEvents`");
+    expect(deploy).toContain('"plugin::users-permissions.user"');
   });
 
   it("limits what is asked of one account, where the settings say so", () => {

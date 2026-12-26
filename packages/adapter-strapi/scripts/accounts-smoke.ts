@@ -21,6 +21,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,6 +33,7 @@ import { stopProcessGroup } from "./stop-process-group";
 
 const PORT = process.env.CAMIS_SMOKE_PORT ?? "1337";
 const BASE = `http://127.0.0.1:${PORT}`;
+const HOOKS_PORT = Number(PORT) + 1;
 const POSTGRES = process.env.CAMIS_SMOKE_POSTGRES_URL;
 const LOG = "strapi.log";
 const OLD = "Passw0rd!camis";
@@ -264,6 +266,113 @@ const endsSignIns = async (again: () => Promise<Required<Session>>): Promise<voi
   check("the sign-in that ended them lives", await accepted(owner.jwt));
   const odd = await call("DELETE", "/api/auth/sessions/%00", undefined, owner.jwt);
   check("an id no session can have is not found", odd.status === 404, odd);
+};
+
+const EVENTS = ["entry.create", "entry.update", "entry.delete"];
+const USER_UID = "plugin::users-permissions.user";
+
+/** The webhooks a project has: one of every entry, one of the accounts by name. */
+const addWebhooks = async (db: Knex): Promise<void> => {
+  // Written before the server starts, which reads them once; its admin takes no local address.
+  const hook = (name: string, events: string[], byType: Record<string, string[]>) => ({
+    name,
+    url: `http://127.0.0.1:${HOOKS_PORT}/${name}`,
+    headers: "{}",
+    events: JSON.stringify(events),
+    content_type_events: JSON.stringify(byType),
+    enabled: true,
+  });
+  await db("strapi_webhooks").insert([
+    hook("all", EVENTS, {}),
+    hook("accounts", [], { [USER_UID]: EVENTS }),
+  ]);
+};
+
+/**
+ * What each webhook is told of an account: what its owner or a guest does, the one that names
+ * accounts alone, without what others wrote to it; an administrator's edit, both.
+ */
+const tellsWebhooks = async (db: Knex, admin: string): Promise<void> => {
+  const told: { to: string; body: string }[] = [];
+  const receiver = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on("data", (part: Buffer) => parts.push(part));
+    req.on("end", () => {
+      told.push({ to: req.url!.slice(1), body: Buffer.concat(parts).toString("utf8") });
+      res.end();
+    });
+  });
+  await new Promise<void>((done) => receiver.listen(HOOKS_PORT, "127.0.0.1", done));
+  const during = async (work: () => Promise<Answer>) => {
+    // What earlier checks wrote is still being sent.
+    await new Promise((done) => setTimeout(done, 700));
+    told.length = 0;
+    const { status } = await work();
+    await new Promise((done) => setTimeout(done, 700));
+    return { status, told: told.filter(({ body }) => body.includes(`"uid":"${USER_UID}"`)) };
+  };
+  try {
+    const account = await register("hooked");
+    const { user, jwt } = account;
+    const note = await call(
+      "POST",
+      "/content-manager/collection-types/api::note.note",
+      { title: "a private note", owner: { connect: [{ documentId: user.documentId }] } },
+      admin,
+    );
+    check("an administrator writes a note of the account's", note.status === 201, note);
+    const cases: [string, () => Promise<Answer>][] = [
+      [
+        "a registration",
+        () =>
+          call("POST", "/api/auth/local/register", {
+            username: "hooked-too",
+            email: "hooked-too@example.test",
+            password: OLD,
+          }),
+      ],
+      [
+        "a guest's forgotten password",
+        () => call("POST", "/api/auth/forgot-password", { email: user.email }),
+      ],
+      [
+        "PUT /api/users/:id",
+        () => call("PUT", `/api/users/${user.id}`, { username: "renamed" }, jwt),
+      ],
+      ["a change of password", () => changePassword(jwt, OLD, NEW)],
+    ];
+    for (const [what, work] of cases) {
+      const sent = await during(work);
+      // Without a provider that sends, the mail fails once the account is written.
+      const written = sent.status === 200 || what.includes("forgotten");
+      check(
+        `${what} is told to a webhook that names accounts, and to no other`,
+        written && sent.told.map(({ to }) => to).join() === "accounts",
+        sent,
+      );
+      const secret = /private note|"password"|resetPasswordToken|confirmationToken/;
+      check(`${what} is told without a secret`, !sent.told.some(({ body }) => secret.test(body)));
+    }
+    const edited = await during(() =>
+      call(
+        "PUT",
+        `/content-manager/collection-types/${USER_UID}/${user.documentId}`,
+        { confirmed: true },
+        admin,
+      ),
+    );
+    check(
+      "the Content Manager's edit of an account is told to both",
+      edited.told
+        .map(({ to }) => to)
+        .sort()
+        .join() === "accounts,all",
+      edited,
+    );
+  } finally {
+    receiver.close();
+    await db("strapi_webhooks").delete();
+  }
 };
 
 /** Sign-ins with the old password, and refreshes, sent all around the change. */
@@ -605,8 +714,17 @@ export const endKicked: EndKickedHook = {
   );
 };
 
+// An account's notes are a relation of its own, so an event of the account reads them.
+const contentTypes = ownershipBundle.document.contentTypes.map((type) => ({
+  ...type,
+  fields: type.fields.map((field) =>
+    field.name === "owner" && field.type === "relation"
+      ? { ...field, inverse: "ownedNotes" }
+      : field,
+  ),
+}));
 const result = strapiAdapter.generate(
-  { ...ownershipBundle, document: { ...ownershipBundle.document, hooks } },
+  { ...ownershipBundle, document: { ...ownershipBundle.document, contentTypes, hooks } },
   { projectName: "accounts" },
 );
 const dir = await mkdtemp(join(tmpdir(), "camis-accounts-"));
@@ -636,6 +754,7 @@ try {
     let before: string[] | undefined;
     for (const mode of ["legacy-support", "refresh"]) {
       console.log(`== CAMIS_JWT_MANAGEMENT=${mode}`);
+      if (mode === "refresh") await addWebhooks(db);
       await booted(
         dir,
         {
@@ -657,6 +776,7 @@ try {
           check(`the project issues ${mode} tokens`, (refreshToken !== undefined) === !first);
           await endsSessions(db, admin);
           await listsOwnSessions(!first);
+          if (!first) await tellsWebhooks(db, admin);
           await runsHooks(dir, admin);
           await keepsValuesOut(dir, db);
           await refusesLooseAddresses(admin);
