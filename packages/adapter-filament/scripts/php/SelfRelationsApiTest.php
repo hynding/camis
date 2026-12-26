@@ -240,9 +240,21 @@ class SelfRelationsApiTest extends TestCase
         }
         $this->change('sections', 'One', ['children' => [$this->ids['Three'], $this->ids['Two']]])->assertOk();
         $this->change('sections', 'Two', ['follows' => $this->ids['Three']])->assertOk();
+        $this->make('tags', 'Red');
+        $this->make('posts', 'Post', ['tags' => [$this->ids['Red']]]);
         $file = storage_path('app/self-relations-export');
         try {
             $this->assertSame(0, Artisan::call('strapi:export', ['--file' => $file, '--no-encrypt' => true]), Artisan::output());
+            // Strapi's kind of a link from a type to itself, and of no other.
+            preg_match_all('/^\{"kind":"([a-z.]+)".*?"left":\{"type":"([^"]+)","field":"([^"]+)"/m', (string) gzdecode((string) file_get_contents("{$file}.tar.gz")), $links, PREG_SET_ORDER);
+            $kinds = [];
+            foreach ($links as [, $kind, $type, $field]) {
+                $kinds["{$type}.{$field}"] = $kind;
+            }
+            foreach (['source.source.kin', 'source.source.peers', 'section.section.parent', 'section.section.follows'] as $field) {
+                $this->assertSame('relation.circular', $kinds["api::{$field}"] ?? null, $field);
+            }
+            $this->assertSame('relation.basic', $kinds['api::post.post.tags'] ?? null);
             Source::query()->delete();
             $this->assertSame(0, Artisan::call('strapi:import', ['--file' => "{$file}.tar.gz", '--force' => true]), Artisan::output());
         } finally {

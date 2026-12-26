@@ -2,6 +2,8 @@
 # One project's relations of a type to itself as its author changes them (selfRelationsSteps in the
 # self-relations fixture), each built over the one before on a database with rows: every relation
 # keeps its links, whatever is declared beside it or in which order, and one renamed starts empty.
+# The sync also takes types put before the others, whose migrations it renumbers, and then away with
+# all that names them; `migrate` cannot, since it would run a renumbered migration again.
 # CI's self-relations job runs it on each database, with `migrate` on an app of the Laravel API
 # style and with `camis:schema-sync` on one of the Strapi API style (the Laravel one has no such
 # command).
@@ -13,12 +15,14 @@ way="$2"
 adapter="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 style=()
 bring=(migrate --force)
+steps=(first inserted swapped removed renamed)
 if [ "$way" = schema-sync ]; then
   style=(--style strapi)
   bring=(camis:schema-sync --force)
+  steps+=(preceded dropped)
 fi
 
-for step in first inserted swapped removed renamed; do
+for step in "${steps[@]}"; do
   (cd "$adapter" && npx tsx scripts/overlay.ts "$app" "${style[@]}" --bundle "self-relations-$step")
   cd "$app"
   [ "$step" != first ] || php artisan migrate:fresh --force

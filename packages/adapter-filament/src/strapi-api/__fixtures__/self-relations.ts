@@ -1,5 +1,5 @@
 import type { Expression } from "@camis/expr";
-import type { Field } from "@camis/ir-schema";
+import type { ContentType, Field } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
 
 const ownsMemo: Expression = {
@@ -137,44 +137,57 @@ export const selfRelationsBundle: IrBundle = {
   ],
 };
 
+const titled = (name: string, ...fields: Field[]): ContentType => ({
+  name,
+  kind: "collection",
+  fields: [{ type: "string", name: "title", required: true }, ...fields],
+});
+const linked = (name: string, relationKind: "manyToOne" | "oneToOne", target: string): Field => ({
+  type: "relation",
+  name,
+  relationKind,
+  target,
+});
+
 /**
  * One project as its author changes it: a source's relation to its own type (`kin`), then another
  * before it with a relation to tags, the three in another order, the two others gone, and `kin`
- * under another name. scripts/self-relations-steps.sh builds each over the one before, on a
- * database with rows.
+ * under another name. Then two types before the source, which name each other, and a tag's
+ * one-to-one relation; at last the tags alone, each table and column of the others gone.
+ * scripts/self-relations-steps.sh builds each over the one before, on a database with rows.
  */
 export const selfRelationsSteps = {
-  first: [manyToMany("kin", "Source", "kinOf")],
+  first: [titled("Source", manyToMany("kin", "Source", "kinOf")), titled("Tag")],
   inserted: [
-    manyToMany("tags", "Tag", "sources"),
-    manyToMany("echoes", "Source"),
-    manyToMany("kin", "Source", "kinOf"),
+    titled(
+      "Source",
+      manyToMany("tags", "Tag", "sources"),
+      manyToMany("echoes", "Source"),
+      manyToMany("kin", "Source", "kinOf"),
+    ),
+    titled("Tag"),
   ],
   swapped: [
-    manyToMany("kin", "Source", "kinOf"),
-    manyToMany("tags", "Tag", "sources"),
-    manyToMany("echoes", "Source"),
+    titled(
+      "Source",
+      manyToMany("kin", "Source", "kinOf"),
+      manyToMany("tags", "Tag", "sources"),
+      manyToMany("echoes", "Source"),
+    ),
+    titled("Tag"),
   ],
-  removed: [manyToMany("kin", "Source", "kinOf")],
-  renamed: [manyToMany("relatives", "Source", "kinOf")],
-} as const;
+  removed: [titled("Source", manyToMany("kin", "Source", "kinOf")), titled("Tag")],
+  renamed: [titled("Source", manyToMany("relatives", "Source", "kinOf")), titled("Tag")],
+  preceded: [
+    titled("Album", linked("opener", "manyToOne", "Track")),
+    titled("Track", linked("album", "manyToOne", "Album")),
+    titled("Source", manyToMany("relatives", "Source", "kinOf"), manyToMany("tags", "Tag")),
+    titled("Tag", linked("track", "oneToOne", "Track")),
+  ],
+  dropped: [titled("Tag")],
+} satisfies Record<string, ContentType[]>;
 
 export const selfRelationsStep = (step: keyof typeof selfRelationsSteps): IrBundle => ({
-  document: {
-    version: 1,
-    components: [],
-    contentTypes: [
-      {
-        name: "Source",
-        kind: "collection",
-        fields: [{ type: "string", name: "title", required: true }, ...selfRelationsSteps[step]],
-      },
-      {
-        name: "Tag",
-        kind: "collection",
-        fields: [{ type: "string", name: "title", required: true }],
-      },
-    ],
-  },
+  document: { version: 1, components: [], contentTypes: selfRelationsSteps[step] },
   roles: [],
 });

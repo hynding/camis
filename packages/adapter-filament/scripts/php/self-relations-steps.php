@@ -5,8 +5,10 @@ declare(strict_types=1);
 // The links of one step of scripts/self-relations-steps.sh, read through the models, and the rows
 // the next one has to keep.
 
+use App\Models\Album;
 use App\Models\Source;
 use App\Models\Tag;
+use App\Models\Track;
 use Illuminate\Support\Facades\Schema;
 
 $step = (string) getenv('SELF_RELATIONS_STEP');
@@ -17,6 +19,16 @@ $same = function (mixed $expected, mixed $actual, string $what) use ($step): voi
         exit(1);
     }
 };
+if ($step === 'dropped') {
+    $same(['red'], Tag::query()->pluck('title')->all(), 'the tags');
+    foreach (['albums', 'tracks', 'sources', 'source_source_relatives_lnk', 'source_tag'] as $table) {
+        $same(false, Schema::hasTable($table), "the table {$table}");
+    }
+    $same(false, Schema::hasColumn('tags', 'track_id'), "the tags' one-to-one column");
+    echo "STEP OK {$step}\n";
+
+    return;
+}
 $links = fn (string $relation): array => Source::query()->orderBy('title')->get()
     ->mapWithKeys(fn (Source $source): array => [$source->title => $source->{$relation}()->pluck('title')->sort()->values()->all()])
     ->filter()->all();
@@ -38,6 +50,14 @@ if ($step === 'renamed') {
     $same([], $links('relatives'), 'a renamed relation is empty');
     // `migrate` leaves the table of the name it had; the sync drops it, as a renamed field's column.
     $same(! $synced, Schema::hasTable('source_source_kin_lnk'), 'the table of its old name');
+    $source('A')->relatives()->attach($source('B')->getKey());
+} elseif ($step === 'preceded') {
+    $same(['A' => ['B']], $links('relatives'), 'relatives');
+    $source('A')->tags()->attach(Tag::sole()->getKey());
+    $album = Album::create(['title' => 'album']);
+    $track = Track::create(['title' => 'track', 'album_id' => $album->getKey()]);
+    $album->update(['opener_id' => $track->getKey()]);
+    Tag::sole()->update(['track_id' => $track->getKey()]);
 } else {
     $same(['A' => ['B', 'C'], 'B' => ['C']], $links('kin'), 'kin');
     $same(['B' => ['A'], 'C' => ['A', 'B']], $links('kinOf'), 'kinOf');

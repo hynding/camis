@@ -111,6 +111,14 @@ describe("the table of a type's relation to itself", () => {
     ]);
   });
 
+  // Databases have run it under this name: another would run it again on the table that is there.
+  it("comes with a migration whose name never changes", () => {
+    const { files } = generate(document(type("Source", [relation("kin", "Source")])), "strapi");
+    expect(migrations(files)).toContain(
+      "database/migrations/0001_01_03_000002_create_source_source_kin_lnk_table.php",
+    );
+  });
+
   // `migrate` knows a migration by its name: one renumbered runs again on the tables there are.
   it("moves no other migration's number, a component's tables' included", () => {
     const holding = (...fields: Field[]): IrDocument => ({
@@ -210,16 +218,20 @@ describe("a one-to-many whose key has no place (#110)", () => {
     generate(doc, apiStyle).gaps.gaps.filter((g) => g.feature === "relationKey");
 
   for (const apiStyle of ["laravel", "strapi"] as const) {
-    it(`refuses one to the built-in user, whose table is the app's own (${apiStyle})`, () => {
+    it(`says which column one to the built-in user needs, and in which migration (${apiStyle})`, () => {
       const gaps = keyGaps(document(user, type("Note", [list("owners", "User", "foo")])), apiStyle);
       expect(gaps).toEqual([
         {
           feature: "relationKey",
           location: { contentType: "Note", field: "owners" },
-          severity: "error",
+          severity: "downgrade",
           message: expect.stringContaining('"foo_id"'),
         },
       ]);
+      expect(gaps[0]!.message).toContain("protected/database/migrations");
+      expect(gaps[0]!.message).toContain(
+        "Schema::table('users', fn (Blueprint $table) => $table->foreignId('foo_id')->nullable()->constrained('notes')->nullOnDelete());",
+      );
     });
 
     it(`refuses two that key on one column, naming both (${apiStyle})`, () => {

@@ -72,6 +72,13 @@ describe("manyToManyTables", () => {
     });
   });
 
+  it("cuts a table's name no database holds", () => {
+    const name = "aRelationWhoseNameIsLongerThanAnyTableNameMayBeOnMySqlOrPostgreSql";
+    const table = tablesOf(type("Source", relation(name, "Source")))[`Source.${name}`]!;
+    expect(table).toHaveLength(63);
+    expect(table).toBe(fitIdentifier(`source_source_${snake(name)}_lnk`));
+  });
+
   it("refuses a relation that is none of them", () => {
     expect(() => manyToManyTable(new Map(), "Source", relation("kin", "Source"))).toThrow(
       '"Source.kin" is no many-to-many relation',

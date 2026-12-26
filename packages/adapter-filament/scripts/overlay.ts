@@ -90,6 +90,16 @@ const BUNDLES = {
     projectName: "kin",
     anyStyle: true,
   },
+  "self-relations-preceded": {
+    bundle: selfRelationsStep("preceded"),
+    projectName: "kin",
+    anyStyle: true,
+  },
+  "self-relations-dropped": {
+    bundle: selfRelationsStep("dropped"),
+    projectName: "kin",
+    anyStyle: true,
+  },
   "on-delete": { bundle: onDeleteBundle, projectName: "estates" },
   "media-types": { bundle: mediaTypesBundle, projectName: "claims" },
   // EmailChangeTest asks, resends and confirms over GraphQL as well as REST.
@@ -104,7 +114,7 @@ if (
     (own === undefined || (style !== "strapi" && !("anyStyle" in own)) || storage !== undefined))
 ) {
   console.error(
-    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|trimmed-texts|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|self-relations[-first|-inserted|-swapped|-removed|-renamed]|on-delete|media-types|email-change] | --bundle self-relations[-first|-inserted|-swapped|-removed|-renamed]]",
+    "usage: tsx scripts/overlay.ts <laravel-app-dir> [--style strapi [--storage strapi | --bundle author-role|unique-components|morph-relations|decimals|text-sizes|string-sizes|trimmed-texts|null-clears|account-deletion|json-objects|relation-conditions|inverse-writes|self-relations[-first|-inserted|-swapped|-removed|-renamed|-preceded|-dropped]|on-delete|media-types|email-change] | --bundle self-relations[-first|-inserted|-swapped|-removed|-renamed|-preceded|-dropped]]",
   );
   process.exit(1);
 }

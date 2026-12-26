@@ -172,8 +172,10 @@ class UploadSafetyTest extends TestCase
         $this->upload('song.mp3', "not audio\n")->assertCreated()->assertJsonPath('0.ext', '.txt');
         // A PDF may be an image's type too, so a PDF name on other content is refused, as an image's is.
         $this->assertRefused($this->upload('report.pdf', $zip), "File extension '.pdf' does not match the file's content");
-        $this->upload('model.stl', random_bytes(64)."\0\x01\x02")->assertCreated()->assertJsonPath('0.ext', '.stl');
-        $this->assertRefused($this->upload('blob.'.str_repeat('y', 40), "\0\x01\x02".random_bytes(64)), 'File extension is not allowed');
+        // Bytes of no type libmagic knows: random ones are now and then an executable's or a picture's.
+        $unknown = str_repeat("\x8f\x02\xd1\x7e", 16);
+        $this->upload('model.stl', $unknown."\0\x01\x02")->assertCreated()->assertJsonPath('0.ext', '.stl');
+        $this->assertRefused($this->upload('blob.'.str_repeat('y', 40), "\0\x01\x02".$unknown), 'File extension is not allowed');
         $this->assertRefused($this->upload('x.php ', '<?php echo 1;'), "File extension '.php' is not allowed");
         $this->assertRefused($this->upload('x.php.', '<?php echo 1;'), "File extension '.php' is not allowed");
         $names = $this->storedNames($root);
