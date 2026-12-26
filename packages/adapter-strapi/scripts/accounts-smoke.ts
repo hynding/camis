@@ -65,11 +65,13 @@ const call = async (
   path: string,
   data?: unknown,
   token?: string,
+  cookie?: string,
 ): Promise<Answer> => {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: {
       "content-type": "application/json",
+      ...(cookie === undefined ? {} : { cookie: `strapi_up_refresh=${cookie}` }),
       ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
     },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
@@ -209,7 +211,55 @@ const listsOwnSessions = async (refreshes: boolean): Promise<void> => {
   const fourth = await again();
   await call("POST", "/api/auth/logout", { scope: "all" }, fourth.jwt);
   check("a logout of all ends each", !(await accepted(third.jwt)) && !(await accepted(fourth.jwt)));
+  await signsOutBoth(again);
   await endsSignIns(again);
+};
+
+/** A logout sent with another sign-in's cookie, as of another tab: neither sign-in is left. */
+const signsOutBoth = async (again: () => Promise<Required<Session>>): Promise<void> => {
+  const stranger = await register("cookie");
+  const theirs = async () => session(await signIn(stranger.user.email, OLD)) as Required<Session>;
+  const refresh = (refreshToken: string) => call("POST", "/api/auth/refresh", { refreshToken });
+  const forge = (token: string) => `${token.slice(0, -6)}AAAAAA`;
+  const kept = await again();
+  for (const [whose, other] of [
+    ["the account's own", again],
+    ["another account's", theirs],
+  ] as const) {
+    const [by, named] = [await again(), await other()];
+    const { status } = await call("POST", "/api/auth/logout", {}, by.jwt, named.refreshToken);
+    const left = [await accepted(by.jwt), await accepted(named.jwt)];
+    check(`a logout with ${whose} cookie ends both`, status === 200 && !left.includes(true), left);
+
+    const outcomes = { refreshed: 0, refused: 0, outlived: 0, failed: 0 };
+    for (let round = 0; round < 40; round += 1) {
+      const [owner, raced] = [await again(), await other()];
+      const [refreshed, ended] = await Promise.all([
+        new Promise((done) => setTimeout(done, round % 20)).then(() => refresh(raced.refreshToken)),
+        call("POST", "/api/auth/logout", {}, owner.jwt, raced.refreshToken),
+      ]);
+      if (ended.status !== 200 || refreshed.status >= 500) outcomes.failed += 1;
+      if (await accepted(owner.jwt)) outcomes.outlived += 1;
+      if (refreshed.status !== 200) outcomes.refused += 1;
+      else {
+        outcomes.refreshed += 1;
+        // A token spent before the logout read it proves nothing of another account's.
+        if (whose === "the account's own" && (await accepted(session(refreshed).jwt!)))
+          outcomes.outlived += 1;
+      }
+    }
+    console.log(`     refreshes racing a logout with ${whose} cookie: ${JSON.stringify(outcomes)}`);
+    check(
+      `no session outlives a logout with ${whose} cookie`,
+      outcomes.outlived === 0 && outcomes.failed === 0,
+      outcomes,
+    );
+  }
+  const [by, named] = [await again(), await theirs()];
+  await call("POST", "/api/auth/logout", {}, by.jwt, forge(named.refreshToken));
+  const left = [await accepted(by.jwt), await accepted(named.jwt)];
+  check("a forged cookie ends no other account's session", !left[0] && left[1] === true, left);
+  check("nor does any of them end the account's others", await accepted(kept.jwt));
 };
 
 /** A session ended or signed out of ends its sign-in: the tokens before and after each refresh. */
