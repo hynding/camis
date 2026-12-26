@@ -294,7 +294,8 @@ const plugin = {
         const token = cookies.get("strapi_up_refresh") ?? body.refreshToken;
         const named = token ? await sessions.validateRefreshToken(String(token)) : undefined;
         const sessionId = named?.isValid ? String(named.sessionId) : state.session.id;
-        return sessions.revokeSessionById(id, sessionId);
+        // It logs a failure, and answers 200.
+        return sessions.revokeSessionById(id, sessionId).catch(() => false);
       },
     }),
   },
@@ -971,6 +972,24 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
         await logout(by.jwt, token);
         expect(await live(by, other, grace[2]!)).toEqual([false, true, true]);
       }
+    });
+
+    it("fails where the sign-in could not be ended, so that it is asked again", async () => {
+      const { jwt } = await signIn(await newUser());
+      const refused = new Error("the database is away");
+      const stop = db.lifecycles.subscribe({
+        models: [SESSION],
+        beforeDeleteMany: () => {
+          throw refused;
+        },
+      } as never) as unknown as () => void;
+      try {
+        await expect(logout(jwt)).rejects.toBe(refused);
+      } finally {
+        stop();
+      }
+      await logout(jwt);
+      expect(await accepted(jwt)).toBe(false);
     });
 
     it("leaves a logout of all, or of a device, what it was", async () => {

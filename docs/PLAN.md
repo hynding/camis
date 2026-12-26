@@ -5706,6 +5706,17 @@ try the answer is 503: nothing was written, so the link is good.
 retries, a deadlock with another process) run in the email-change job on each database; Strapi's
 sweep in `runtime/email-change.test.ts` on each, and by Strapi's own cron in `email-change-smoke.ts`.
 
+**A logout with another sign-in's cookie** (Strapi, refresh mode). Strapi 5.67 ends the session of the
+refresh token sent along rather than the access token's, and looks for it among the caller's: with
+another tab's cookie the caller stayed signed in, with another account's nobody was signed out, while
+the cookie was cleared. The guarded auth controller now ends the access token's sign-in always, and
+the refresh token's too. Among the caller's own any token names it, spent or not, as the caller may
+end any of them by its id. Another account's is ended by a valid token alone: it is that sign-in's own
+secret, whose holder could refresh and sign out of it anyway, and with the cookie cleared nobody
+would be left to end the session. A token another refresh has spent by then proves nothing, so that
+sign-in goes on. `scope: "all"` and `deviceId` are Strapi's. strapi-php ends the access token's own
+alone and keeps the other's cookie, so nothing is left behind there either.
+
 **An app scaffolded anew on each deployment** (`cli`). Sanctum's and Spatie's migrations are published
 under the time they are, and `migrate` knows a migration by its name, so the second deployment created
 their tables again and failed. `camis scaffold filament` now renames both (`published-migrations.ts`):

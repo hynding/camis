@@ -194,8 +194,11 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
     only with the body `{"scope": "all"}`; a refresh token already used is refused, where it gave the
     same new one again; and an account may list and end its own sessions (`/api/auth/sessions`).
     Either way camis ends the whole sign-in: every token given before and after a refresh, one under
-    way included, where Strapi ends the one session named; the account's other sign-ins go on. Strapi
-    gives the authenticated role that in a new database only, so an administrator turns it on
+    way included, where Strapi ends the one session named; the account's other sign-ins go on. A
+    logout ends the sign-in of its access token always, and that of the refresh token in its cookie
+    or body as well, another account's only by a token still good; Strapi ended the refresh token's
+    alone, or neither where it was another account's (#167). One that fails is no longer answered
+    200. Strapi gives the authenticated role that in a new database only, so an administrator turns it on
     in an existing one (Users & Permissions, `getSessions` and `revokeSession`).
   - A project's hook on the built-in User must await its database work: what it leaves for later
     fails, as the change's transaction is over.
