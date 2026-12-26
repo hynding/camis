@@ -26,6 +26,7 @@ import type { EndpointGuardMiddlewares } from "./hooks/endpoint-guards";
 /** An API module of no content type: Strapi runs its register whatever else a project replaces. */
 export const SAFEGUARDS_MODULE_PATH = "src/api/camis-safeguards/index.ts";
 const READ_ONLY_PATH = "src/safeguards/read-only.ts";
+const LOCALIZATIONS_PATH = "src/safeguards/localizations.ts";
 const TRIM_PATH = "src/safeguards/trim.ts";
 const TRIMMED_TEXT_PATH = "src/safeguards/trimmed-text.ts";
 const REGISTRATIONS_PATH = "src/safeguards/registrations.ts";
@@ -50,6 +51,12 @@ export const readOnlyRules = (
 
 const ownTypes = (doc: IrDocument): ContentType[] =>
   doc.contentTypes.filter((ct) => ct.builtin === undefined);
+
+/** The uids of the types that keep an entry per locale. */
+const localizedTypes = (doc: IrDocument): string[] =>
+  ownTypes(doc)
+    .filter((ct) => ct.options?.localized === true)
+    .map((ct) => strapiNames(ct).uid);
 
 /** The components a holder's fields hold, by name. */
 const heldComponents = ({ fields }: ContentType | Component): string[] =>
@@ -225,7 +232,7 @@ const rewiredBootstrap = (index: string): string =>
 
 /**
  * The module holding a project to what its other files cannot: the Content Manager to read-only
- * fields, and, for each file of the protected folder that replaces one camis registers something
+ * fields and to what a role may read of another locale, and, for each file of the protected folder that replaces one camis registers something
  * in, that registration. No file for a project that needs none.
  */
 export const safeguardsPlan = (
@@ -241,6 +248,7 @@ export const safeguardsPlan = (
   const readOnly = Object.keys(rules).length > 0;
   const { trimmed, types } = trimRules(doc);
   const trims = types.length > 0;
+  const localized = registrations.roles === undefined ? [] : localizedTypes(doc);
   const roles = drops("src/index.ts") ? registrations.roles : undefined;
   const { cors, guards } = registrations.endpointGuards;
   const users = drops(USERS_PERMISSIONS_EXTENSION_PATH);
@@ -270,6 +278,17 @@ export const safeguardsPlan = (
             register: [
               "// Texts stated as trim: true, and the types that hold one.",
               `trimTexts(strapi, ${literal(trimmed)}, ${JSON.stringify(types)});`,
+            ],
+          },
+        ]
+      : []),
+    ...(localized.length > 0
+      ? [
+          {
+            imports: [`import { tellLocalesAlone } from "../../safeguards/localizations";`],
+            register: [
+              "// The types that keep locales: an entry's others are told of without their fields.",
+              `tellLocalesAlone(strapi, ${JSON.stringify(localized)});`,
             ],
           },
         ]
@@ -332,6 +351,9 @@ export const safeguardsPlan = (
   return [
     { path: SAFEGUARDS_MODULE_PATH, content: moduleSource(parts) },
     ...(readOnly ? [{ path: READ_ONLY_PATH, content: runtime("read-only.ts") }] : []),
+    ...(localized.length > 0
+      ? [{ path: LOCALIZATIONS_PATH, content: runtime("localizations.ts") }]
+      : []),
     ...(trims
       ? [
           { path: TRIM_PATH, content: runtime("trim.ts") },

@@ -145,6 +145,11 @@ not name, so each permission there is seeded naming every field and every locale
 one field: that field, in every locale). A locale added while the project runs is the roles' after
 its next boot.
 
+Strapi's Content Manager answers a write of an entry, and any read of a single type, with its other
+locales whole, whatever fields the role may read. In this project every answer of the admin's about
+an entry tells of its other locales by their ids, locale, status and dates alone, as its list does
+(`src/safeguards/localizations.ts`).
+
 ### Upgrading
 
 A camis before this one named neither fields nor locales on such a type: a role could create an
