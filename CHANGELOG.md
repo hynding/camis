@@ -524,6 +524,17 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   the column another relation keeps its own in, whose migration failed, are `relationKey` errors (#110).
   `camis build` stops at them, where it generated an app that could not read the one or migrate the
   other: declare the first many-to-many, and give the second an inverse of its own.
+- Express: a many-to-many relation of a type to itself had one key column twice, which does not
+  typecheck and, run all the same, kept only one side of each link (#170). It has a table of its own
+  now, named as the Laravel app's is (`source_source_kin_lnk`, with `inv_source_id`). A database that
+  has the old table (`source_source`): `npm run db:push` asks whether the new one is that one
+  renamed. Answer "create table"; the old one held no whole link.
+- Express: two many-to-many relations between the same two types read each other's links (#170). As
+  on Laravel the first keeps `post_tag` and each other has a table of its own, which
+  `npm run db:push` adds, **empty**; `camis build` prints the statement that copies the links.
+- Express: two relations that keep their key in one column of a type are `relationKey` errors (#110),
+  at which `camis build` stops. The schema named the column twice: it did not typecheck, and run all
+  the same, both relations read the same links. Give the one-to-many an inverse of its own.
 
 ### Security
 

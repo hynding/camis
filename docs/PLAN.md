@@ -5826,11 +5826,12 @@ words what both targets say of a token (`token-gaps.ts`).
 per type in `api-custom-tokens.test.ts`; `api-tokens-smoke.ts` on a booted project, on each
 database, and `enforcement-smoke.ts` for a manager who tries to take a note and leave with it.
 
-## Phase 123 — many-to-many relations that shared a name (#170, #110) (`adapter-filament`)
+## Phase 123 — many-to-many relations that shared a name (#170, #110) (kernel, Filament, Express)
 
-`many-to-many.ts` is the one place that names a many-to-many's table, keys and order columns on
-Laravel's storage layout; `relations.ts` (migration, models, forms) and `wire-shape.ts` (what the
-Strapi API style's runtimes read) take them from it, where each had worked them out for itself.
+`many-to-many.ts` in `adapter-kernel` is the one place that names a many-to-many's table, keys and
+order columns on Laravel's storage layout and on Express; each adapter passes how it spells a name
+(`snake`). On Laravel `relations.ts` (migration, models, forms) and `wire-shape.ts` (what the Strapi
+API style's runtimes read) take them from it, where each had worked them out for itself.
 
 - **A type to itself.** The target's side is `inv_source_id` and its place `inv_source_ord`, as a
   component's relation to the type holding it has been since Phase 46's link tables: an order column
@@ -5851,14 +5852,25 @@ Strapi API style's runtimes read) take them from it, where each had worked them 
   target's side, an order column only where the inverse is a list, and on a many-to-many it is that
   column which has the prefix. The cross-check boots Strapi with a type linked to itself three ways
   and reads the rows it wrote by those names.
-- **One-to-many keys (#110).** `relation-keys.ts` reports a key with no place as an error: one on a
-  built-in type's table, which the app brings itself (a column there could be Strapi's own
-  `document_id`), and one a second relation holds.
+- **Express.** The tables and keys are Laravel's, without order columns, which Express never kept.
+  The schema is pushed, not migrated, so the new table comes with `npm run db:push` and the notice
+  names that. Drizzle names a key by its table, column and target, which for a table named after its
+  relation can pass MySQL's 64 characters: such a key is named in the table's configuration, on
+  MySQL and PostgreSQL. A plain table's keys keep Drizzle's name, which existing databases have.
+- **One-to-many keys (#110).** `relation-keys.ts` (`adapter-kernel`) reports a key with no place as an error:
+  one on a built-in type's table, which the app brings itself (a column there could be Strapi's own
+  `document_id`), and one a second relation holds. Express makes the users' table itself, so there
+  only the second is an error.
+- **Checks that read a pipe.** `grep -q` stops at its first match, and under `pipefail` the command
+  writing to it then fails or not by timing. The two checks that did so read a file, and
+  `shell-pipes.test.ts` refuses the pattern in every workflow and script.
 
 **Tests.** `self-relations.test.ts` on what is generated, both API styles; the `self-relations` job
 on each database: the models, the admin's forms and the rollback round trip on both styles, and on
 Strapi's REST, GraphQL and MCP, link order from both sides, publishing within a locale, a condition
-through the relation, a component's relation to its holder's type, and an exported archive.
+through the relation, a component's relation to its holder's type, and an exported archive. On
+Express, `self-relations.test.ts` there and the boot job's link smoke, which typechecks and pushes
+the schema and reads links written through it from both sides, on each database.
 
 ## Sequencing rationale (quick reference)
 
