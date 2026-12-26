@@ -2969,7 +2969,7 @@ relation write, and a database seeded once kept it.
     `ctx.state.auth` as `{ strategy, credentials, ability }`, `credentials` the stored token, its
     `type` `full-access`, `read-only` or `custom` (only a custom token carries an ability). camis
     recognises exactly that (`TOKEN_STRATEGY`); `api-token` (the name older Strapi releases used;
-    camis pins 5.48.0, which does not) and a type Strapi does not issue are refused (403), as an
+    the release camis pins does not) and a type Strapi does not issue are refused (403), as an
     unknown strategy is. A full-access token and a read-only token pass unchanged: no row condition
     applies (a token stands for no role and no user) and either reads every type, so Strapi's
     sanitizer never meets a polymorphic list none of whose entries it may read (seen live: a
@@ -5619,16 +5619,29 @@ enforcement smoke reads the lockfile it made.
   are therefore decided on every version of the document (`withDocuments`), as a documentId's are.
 - *Accounts.* `user.add` and `user.edit` go through the document service, so the runtime's own
   transaction holds a savepoint. Strapi keeps handing that savepoint to work a hook leaves behind,
-  which then fails: DEPLOY.md says a hook awaits. Registrations and changes reach webhooks.
-- *Sessions.* The methods wrapped (`generateRefreshToken`, `rotateRefreshToken`) and the rows ended are
-  as they were. `GET /api/auth/sessions` and `DELETE /api/auth/sessions/:id` reach the caller's own
+  which then fails: DEPLOY.md says a hook awaits. The document service also tells every webhook of
+  these writes, with what each related entry holds: a guest's forgotten password sent another's private
+  entry through an inverse relation. The default stays 5.48's (`runtime/account-webhooks.ts`): a write
+  by the user service is sent only to a webhook naming the type in its `contentTypeEvents`, its related
+  entries cut to their ids. The webhook runner is wrapped, not the event hub, which the audit log
+  listens to; a Content Manager edit goes out as it did.
+- *Sessions.* `generateRefreshToken`, `rotateRefreshToken` and the rows are as they were. Each refresh
+  leaves its row, `rotated`, naming the next; the new routes and the logout end one row, which leaves
+  the tokens before it and after it. So `invalidateRefreshToken` and `revokeSessionById` are wrapped
+  too: they hold the account's row, as a refresh does, and end every row of the sign-in. `GET /api/auth/sessions` and `DELETE /api/auth/sessions/:id` reach the caller's own
   only (`accounts-smoke.ts`), and a session ended there is refused at once.
 - *Uploads.* `GET /api/upload/files/page` populates as the list does, so it is guarded alike. No grant
   gives it, nor the two folder routes. `folder` in an upload's body stays refused.
 - *Content Manager.* Every write, its MCP tools' too, still goes through the document-manager service
   the read-only fields wrap, but for restoring a version from content history, a gap reported before.
+- *Admin permissions.* The boot now deletes a stored permission that lacks every property its action
+  takes. The roles' copies named none, which on a type that keeps locales is both `fields` and
+  `locales`: seeded and deleted at each boot. `runtime/admin-properties.ts` names them as Strapi's own
+  admin does, and names a component's fields within it, as the boot rewrites them. A row is still known
+  as camis's in the forms Strapi leaves it in: rewritten fields, or the default locale given to the
+  rows of a type that began to keep locales.
 - *Unchanged:* the API tokens' strategies and types, the parameters the content API takes, the
-  options of a populate, the rate limit's key, the permissions sync.
+  options of a populate, the rate limit's key, the users-permissions sync.
 
 **Left as Strapi has them.** create-strapi now turns on `rest.strictParams`, `documents.strictParams`
 and `documents.strictRelations`, refresh tokens in cookies and lists of upload types in a new project;
@@ -5644,6 +5657,12 @@ reference: the daily replay compares with it.
 
 **Tests.** `scripts/write-race-smoke.ts` sends the race, with a webhook listening, and runs in the
 `strapi-enforcement-boot` workflow on each database; it fails on 5.48.0 on PostgreSQL.
+`scripts/admin-roles-smoke.ts` boots a project five times, once with the rows an earlier camis seeded,
+and works as an administrator of each role; `accounts-smoke.ts` has the sign-ins and the webhooks.
+
+**Next.** 5.68.0 was two days old. It hardens what a project stands on (a component's items sent as
+JSON strings, keys of raw database queries, the Content Manager's output), so the pins are to move to
+it once it has been out a week or two, with the comparison above made again.
 
 ## Sequencing rationale (quick reference)
 
