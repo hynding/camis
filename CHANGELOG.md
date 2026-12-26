@@ -520,8 +520,8 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   for both sides, so by the entry's own id, and a one-to-one with an inverse by an order column
   Strapi does not make, which `camis:strapi-schema-check` refused. Both are named as Strapi names
   them (`inv_category_id`; no order column).
-- Filament: a one-to-many to the built-in user, whose key no migration made, and one whose key is the
-  column another relation keeps its own in, whose migration failed, are `relationKey` errors (#110).
+- Filament: a one-to-many to the built-in user, whose key no migration made, and one whose key is
+  the column another relation keeps its own in, whose migration failed, are `relationKey` errors (#110).
   `camis build` stops at them, where it generated an app that could not read the one or migrate the
   other: declare the first many-to-many, and give the second an inverse of its own.
 

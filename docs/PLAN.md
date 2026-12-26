@@ -5837,14 +5837,14 @@ Strapi API style's runtimes read) take them from it, where each had worked them 
   is named for the side whose place it keeps, beside that side's key, which is what
   `StrapiLinkPivot` reads. (Strapi swaps the two order columns' names; nothing here reads its own.)
 - **Several between two types.** All shared the types' plain table. The first in the document keeps
-  it, since no database may find a table renamed, and each other gets `<owner>_<target>_<field>_lnk`.
-  A relation to the type itself always has one: none ever migrated, so there is no name to keep. The
-  order of the document decides, so moving or removing the first gives its table to the next, which
-  the build's notice says.
-- **Existing databases.** A create migration's number is its place, and a table more among them would
-  have renumbered the ones after, which `migrate` would then run again. The new tables' migrations
-  are all numbered `0001_01_03_000002`, after the order columns' (which they make themselves), so an
-  app built before finds one new migration and no renamed one. Copying the shared links into the new
+  it, since no database may find a table renamed, and each other gets
+  `<owner>_<target>_<field>_lnk`. A relation to the type itself always has one: none ever migrated,
+  so there is no name to keep. The order of the document decides, so moving or removing the first
+  gives its table to the next, which the build's notice says.
+- **Existing databases.** A create migration's number is its place, and a table more among them
+  would have renumbered the ones after, which `migrate` would then run again. The new tables'
+  migrations are all numbered `0001_01_03_000002`, after the order columns' (which they make
+  themselves), so an app built before finds one new migration and no renamed one. Copying the shared links into the new
   table is not done for the project: the same migration runs where a relation is added beside one
   that is there, whose links it must not take. The build prints the statement.
 - **Strapi's storage layout.** `linkColumns` follows Strapi's `createJoinTable`: `inv_` on the
