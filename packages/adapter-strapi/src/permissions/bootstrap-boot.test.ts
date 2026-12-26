@@ -436,6 +436,23 @@ describe("generated bootstrap boots", () => {
       ]);
     });
 
+    // As one made by hand while an earlier camis's rows gave nothing. It is not camis's, so it is
+    // named once the IR grants it no more.
+    it("does not question an administrator's row that the IR grants too", async () => {
+      const stored = database(contentOf(["en", "fr"]));
+      await runBootstrap(editors, stored);
+      stored.store = new Map();
+      await runBootstrap(editors, stored);
+      expect(stored.warnings).toBeUndefined();
+      stored.codes = new Map([["editor", "editor-made-by-hand"]]);
+      await runBootstrap(editors, stored);
+      expect(stored.warnings).toBeUndefined();
+      await runBootstrap(bundleOf([{ contentType: "Note", actions: ["delete"] }]), stored);
+      expect(held(stored)).toHaveLength(4);
+      expect(stored.warnings).toHaveLength(1);
+      expect(stored.warnings![0]).not.toContain("explorer.delete");
+    });
+
     it("leaves an administrator's own row, in one locale", async () => {
       const stored = database(contentOf(["en", "fr"]));
       await runBootstrap(editors, stored);

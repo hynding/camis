@@ -915,6 +915,25 @@ describe("a relation write needs update on every entry it changes", () => {
       undefined,
     );
   });
+  // One write may name some by row id and others by document id: each is decided on.
+  it("refuses a list that names one it may not take beside one it may, by either id", async () => {
+    rowsOf(TAG).push({ id: 9, documentId: "t1", label: "t1", note: null, parent: null });
+    for (const pinned of [
+      ["t1", 3],
+      ["t3", 9],
+      { connect: [{ documentId: "t1" }, { id: 3 }] },
+      { connect: [{ id: 9 }, { documentId: "t3" }] },
+    ])
+      expect(await write(pinningNotes, member(), "mine", { pinned }), JSON.stringify(pinned)).toBe(
+        403,
+      );
+    expect(await write(pinningNotes, member(), "mine", { pinned: ["t2", 3] })).toBe(undefined);
+    for (const notes of [["theirs", 1], ["mine", 2], { connect: ["theirs", 1] }])
+      expect(await write(categories(), reviewer(), "c2", { notes }), JSON.stringify(notes)).toBe(
+        403,
+      );
+    expect(await write(categories(), reviewer(), "c2", { notes: ["mine", 1] })).toBe(undefined);
+  });
   it("refuses a tag that pins itself on another member's note, which shows the link", async () => {
     expect(await write(tags(), member(), undefined, { label: "x", pinnedOn: "theirs" })).toBe(403);
     expect(await write(tags(), member(), undefined, { label: "x", pinnedOn: "mine" })).toBe(201);

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { beforeEach, describe, expect, it } from "vitest";
 import { limitAccountWebhooks, type AccountWebhooksStrapi } from "./account-webhooks";
 import { registry } from "./__fixtures__/registry";
@@ -58,19 +59,72 @@ class Runner {
   }
 }
 
+interface Scope {
+  trx: object;
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+  onCommit(done: () => unknown): void;
+  onRollback(done: () => unknown): void;
+}
+
+/**
+ * Strapi's transactions: one begun in another joins it, and what waits for the commit runs where
+ * the first was begun, whoever asked for it.
+ */
+const database = () => {
+  const under = new AsyncLocalStorage<{
+    committed: (() => unknown)[];
+    undone: (() => unknown)[];
+  }>();
+  return {
+    async transaction(work?: (scope: Scope) => unknown, ...rest: unknown[]): Promise<unknown> {
+      if (work === undefined) return { get: () => "a transaction by hand", rest };
+      const joined = under.getStore();
+      const waiting = joined ?? { committed: [], undone: [] };
+      const all = async (done: (() => unknown)[]): Promise<void> => {
+        if (joined === undefined) for (const each of done.splice(0)) await each();
+      };
+      const scope: Scope = {
+        trx: waiting,
+        commit: () => all(waiting.committed),
+        rollback: () => all(waiting.undone),
+        onCommit: (done) => void waiting.committed.push(done),
+        onRollback: (done) => void waiting.undone.push(done),
+      };
+      return under.run(waiting, async () => {
+        try {
+          const result = await work(scope);
+          await scope.commit();
+          return result;
+        } catch (error) {
+          await scope.rollback();
+          throw error;
+        }
+      });
+    },
+  };
+};
+
 const setUp = () => {
   const runner = new Runner();
+  const db = database();
   const emit = async (event: string, uid: string, entry: Row): Promise<void> => {
     await new Promise((done) => setImmediate(done));
     const info = { uid, model: "m", entry };
-    audited.push(info);
-    runner.queue.enqueue({ event, info });
+    await strapi.db.transaction(({ onCommit }) =>
+      onCommit(async () => {
+        await new Promise((done) => setImmediate(done));
+        audited.push(info);
+        runner.queue.enqueue({ event, info });
+      }),
+    );
   };
   const services = registry(
     {
       [USER]: {
         greeting: "hello",
-        async add(this: { greeting: string }, values: Row) {
+        async add(this: { greeting: string }, { begin, ...values }: Row) {
+          await (begin as (() => unknown) | undefined)?.();
           await emit("entry.create", USER, account);
           return { ...values, by: this.greeting };
         },
@@ -85,6 +139,7 @@ const setUp = () => {
     () => strapi,
   );
   const strapi = {
+    db,
     get: (name: "services" | "webhookRunner") => (name === "services" ? services : runner),
     getModel: () => ({
       attributes: {
@@ -101,7 +156,7 @@ const setUp = () => {
     add(values: Row): Promise<unknown>;
     edit(id: unknown, params: Row): Promise<unknown>;
   };
-  return { runner, emit, user };
+  return { runner, emit, user, db };
 };
 
 /** Who was told of the account itself. */
@@ -155,6 +210,60 @@ describe("the webhooks of a write of an account", () => {
     expect(sent.find(({ to, info }) => to === "all" && info.uid === USER)!.info.entry).toBe(
       account,
     );
+  });
+
+  // Strapi tells of a write once its transaction is over, the project's own one then.
+  it("sends a write of the user service in another's transaction to the same", async () => {
+    const { runner, emit, user, db } = setUp();
+    await db.transaction(async () => {
+      await user.edit(7, {});
+      await emit("entry.update", USER, { ...account, username: "bea" });
+    });
+    await runner.work();
+    expect(sent.filter(({ info }) => info.uid === USER)).toMatchObject([
+      { to: "accounts", info: { entry: { username: "ada", role: { id: 3 } } } },
+      { to: "all", info: { entry: { username: "bea" } } },
+      { to: "accounts", info: { entry: { username: "bea" } } },
+    ]);
+  });
+
+  it("leaves a transaction all Strapi gives it, in a write of the user service too", async () => {
+    const { db, user } = setUp();
+    const seen: string[] = [];
+    const work = async (scope: Scope): Promise<string> => {
+      expect(Object.keys(scope).sort()).toEqual([
+        "commit",
+        "onCommit",
+        "onRollback",
+        "rollback",
+        "trx",
+      ]);
+      expect(scope.trx).toHaveProperty("committed");
+      scope.onRollback(() => seen.push("undone"));
+      scope.onCommit(() => seen.push("committed"));
+      await scope.commit();
+      expect(seen).toEqual(["committed"]);
+      await scope.rollback();
+      return "done";
+    };
+    // The user service's own work begins one: a value that is a function is the stand-in's to run.
+    const within = (begin: () => unknown) => user.add({ username: "ada", begin });
+    for (const run of [(begin: () => unknown) => begin(), within]) {
+      seen.length = 0;
+      let answer: unknown;
+      await run(async () => (answer = await db.transaction(work)));
+      expect([answer, ...seen]).toEqual(["done", "committed", "undone"]);
+      await run(async () => (answer = await db.transaction(undefined, "more")));
+      expect(answer).toMatchObject({ rest: ["more"] });
+      seen.length = 0;
+      const failing = async ({ onRollback, onCommit }: Scope) => {
+        onCommit(() => seen.push("committed"));
+        onRollback(() => seen.push("undone"));
+        throw new Error("no");
+      };
+      await run(() => expect(db.transaction(failing)).rejects.toThrow("no"));
+      expect(seen).toEqual(["undone"]);
+    }
   });
 
   it("names an account's related entries without what they hold", async () => {

@@ -45,6 +45,12 @@ const bundle: IrBundle = {
       },
       { name: "Memo", kind: "collection", fields },
       { name: "Ledger", kind: "collection", options: { localized: true }, fields },
+      {
+        name: "Front",
+        kind: "single",
+        options: { localized: true, draftPublish: true },
+        fields,
+      },
     ],
     components: [
       {
@@ -75,9 +81,22 @@ const bundle: IrBundle = {
         ],
       })),
     },
+    {
+      // Reads and writes a title alone, and may do the rest with the entry it is on.
+      name: "captioner",
+      grants: ["Article", "Front"].map((contentType) => ({
+        contentType,
+        actions: ["publish", "delete"],
+        fieldRules: [
+          { field: "title", access: "read" },
+          { field: "title", access: "write" },
+        ],
+      })),
+    },
   ],
 };
 const ARTICLES = "/content-manager/collection-types/api::article.article";
+const FRONT = "/content-manager/single-types/api::front.front";
 
 const failures: string[] = [];
 const check = (what: string, holds: boolean, detail?: unknown): void => {
@@ -296,6 +315,96 @@ const setUp = async (): Promise<void> => {
   }
 };
 
+const SECRET = "for others";
+/** An entry of which a captioner may read the title alone. */
+const guarded = { title: "t", body: SECRET, seo: { heading: SECRET, summary: SECRET } };
+const PLACE = ["createdAt", "documentId", "id", "locale", "publishedAt", "status", "updatedAt"];
+
+/** What the Content Manager tells of an entry's other locales, whatever is asked of it. */
+const tellsOfLocales = async (admin: string): Promise<void> => {
+  const captioner = await signIn("captioner@example.test");
+  const answers = async (
+    what: string,
+    asked: Promise<Answer>,
+    { of }: { of?: string } = {},
+  ): Promise<Answer> => {
+    const answer = await asked;
+    const entry = (answer.body.data ?? answer.body.results?.[0] ?? {}) as Row;
+    const others = (entry.localizations ?? []) as Row[];
+    check(
+      `one that may read a title alone reads no more in the answer to ${what}`,
+      answer.status < 300 &&
+        !JSON.stringify(answer.body).includes(SECRET) &&
+        others.every((other) => Object.keys(other).every((key) => PLACE.includes(key))) &&
+        (of === undefined ||
+          (others.length === 1 && others[0]!.locale === of && typeof others[0]!.id === "number")),
+      answer,
+    );
+    return answer;
+  };
+  const both = [
+    ["en", "fr"],
+    ["fr", "en"],
+  ] as const;
+  const made = await call("POST", `${ARTICLES}?locale=en`, admin, guarded);
+  const id = String(made.body.data?.documentId);
+  await call("PUT", `${ARTICLES}/${id}?locale=fr`, admin, guarded);
+  const entries = [
+    { type: "an article", at: `${ARTICLES}/${id}`, save: "PUT" },
+    { type: "a single type", at: FRONT, save: "PUT" },
+  ];
+  for (const locale of ["en", "fr"]) await call("PUT", `${FRONT}?locale=${locale}`, admin, guarded);
+  for (const { type, at, save } of entries) {
+    for (const [locale, other] of both) {
+      const asked = (path: string, body: unknown = {}) =>
+        call("POST", `${at}/actions/${path}?locale=${locale}`, captioner, body);
+      const told = { of: other };
+      const read = call("GET", `${at}?locale=${locale}`, captioner);
+      await answers(`a read of ${type} in ${locale}`, read, told);
+      const written = call(save, `${at}?locale=${locale}`, captioner, { title: "mine" });
+      const { body } = await answers(`a save of ${type} in ${locale}`, written, told);
+      check("and has its own title", body.data?.title === "mine", body);
+      await answers(`its publication`, asked("publish", { title: "mine" }), told);
+      await answers(`a discard of its draft`, asked("discard"), told);
+      await answers(`its withdrawal`, asked("unpublish"), told);
+    }
+    // Saved by whom may read it all, the entry is whole and its other locale told of alike.
+    const own = await call("PUT", `${at}?locale=en`, admin, guarded);
+    const others = own.body.data?.localizations as Row[] | undefined;
+    check(
+      `an administrator's save of ${type} answers the entry whole, and where its locales are`,
+      own.body.data?.body === SECRET && others?.length === 1 && others[0]!.status === "draft",
+      own,
+    );
+  }
+  const listed = call("GET", `${ARTICLES}?locale=en`, captioner);
+  await answers("a list", listed, { of: "fr" });
+  const bulk = (action: string) =>
+    call("POST", `${ARTICLES}/actions/${action}?locale=en`, captioner, {
+      documentIds: [id],
+      locale: "en",
+    });
+  await answers("a check of many before their publication", bulk("bulkFindForValidation"));
+  await answers("a publication of many", bulk("bulkPublish"));
+  await answers("a withdrawal of many", bulk("bulkUnpublish"));
+  await answers(
+    "a new article",
+    call("POST", `${ARTICLES}?locale=en`, captioner, { title: "new" }),
+  );
+  await answers(
+    "a copy",
+    call("POST", `${ARTICLES}/clone/${id}?locale=en`, captioner, { title: "copy" }),
+  );
+  const alone = await call("POST", `${ARTICLES}?locale=en`, admin, guarded);
+  const added = `${ARTICLES}/${String(alone.body.data?.documentId)}?locale=fr`;
+  await answers("a locale added", call("PUT", added, captioner, { title: "mien" }), { of: "en" });
+  await answers("a deletion", call("DELETE", `${ARTICLES}/${id}?locale=en`, captioner));
+  // Left as it was found, for the next time.
+  const left = await call("GET", `${ARTICLES}?locale=*`, admin);
+  for (const documentId of new Set(left.body.results!.map((row) => String(row.documentId))))
+    await call("DELETE", `${ARTICLES}/${documentId}?locale=*`, admin);
+};
+
 const all = { title: "t", body: "b", seo: { heading: "h", summary: "s" } };
 
 /** What each role does on the type that keeps locales, in each of them. */
@@ -352,6 +461,7 @@ const administers = async (): Promise<void> => {
     kept.every(({ status }) => status === 403),
     kept,
   );
+  await tellsOfLocales(await signIn("admin@example.test"));
 };
 
 const quiet = (when: string, log: string): void => {

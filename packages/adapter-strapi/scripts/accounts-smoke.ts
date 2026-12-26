@@ -340,6 +340,10 @@ const tellsWebhooks = async (db: Knex, admin: string): Promise<void> => {
         () => call("PUT", `/api/users/${user.id}`, { username: "renamed" }, jwt),
       ],
       ["a change of password", () => changePassword(jwt, OLD, NEW)],
+      [
+        "a change in a transaction of the project's own",
+        () => call("POST", `/api/own-code/${user.id}`, {}),
+      ],
     ];
     for (const [what, work] of cases) {
       const sent = await during(work);
@@ -714,6 +718,30 @@ export const endKicked: EndKickedHook = {
   );
 };
 
+/** A route of the project's own, changing an account in a transaction it began itself. */
+const writeOwnCode = (dir: string): void => {
+  const own = join(dir, "src/api/own-code");
+  for (const kind of ["routes", "controllers"]) mkdirSync(join(own, kind), { recursive: true });
+  writeFileSync(
+    join(own, "routes/own-code.ts"),
+    `export default {
+  routes: [{ method: "POST", path: "/own-code/:id", handler: "own-code.rename", config: { auth: false } }],
+};
+`,
+  );
+  writeFileSync(
+    join(own, "controllers/own-code.ts"),
+    `export default {
+  async rename(ctx) {
+    const users = strapi.plugin("users-permissions").service("user");
+    await strapi.db.transaction(() => users.edit(Number(ctx.params.id), { username: "renamed-again" }));
+    ctx.body = {};
+  },
+};
+`,
+  );
+};
+
 // An account's notes are a relation of its own, so an event of the account reads them.
 const contentTypes = ownershipBundle.document.contentTypes.map((type) => ({
   ...type,
@@ -732,6 +760,7 @@ try {
   await materialize(result, dir);
   environment(dir);
   writeHooks(dir);
+  writeOwnCode(dir);
   const linked = process.env.CAMIS_STRAPI_NODE_MODULES;
   if (linked !== undefined) symlinkSync(linked, join(dir, "node_modules"));
   else {
