@@ -365,7 +365,11 @@ interface SharedDatabase {
   /** The npm package of Strapi's driver, beside the one the project has. */
   driver?: string;
   /** Knex's configuration, for Strapi's config/database.ts and for this script. */
-  knex: { client: string; connection: unknown; useNullAsDefault?: boolean };
+  knex: {
+    client: "sqlite" | "mysql" | "postgres";
+    connection: unknown;
+    useNullAsDefault?: boolean;
+  };
   /** The app's .env. */
   laravel: Record<string, string>;
   /** Lists the tables, as rows of one column `name`. */
@@ -375,7 +379,7 @@ interface SharedDatabase {
 const sharedDatabase = (file: string): SharedDatabase => {
   if (DATABASE_URL === undefined) {
     return {
-      knex: { client: "better-sqlite3", connection: { filename: file }, useNullAsDefault: true },
+      knex: { client: "sqlite", connection: { filename: file }, useNullAsDefault: true },
       laravel: { DB_CONNECTION: "sqlite", DB_DATABASE: file },
       tables: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
     };
@@ -411,7 +415,8 @@ const query = async (
 ): Promise<Record<string, unknown>[]> => {
   const project = createRequire(join(strapiDir, "package.json"));
   const knex = createRequire(project.resolve("@strapi/database"))("knex") as (c: unknown) => Knex;
-  const client = { mysql: "mysql2", postgres: "pg" }[config.client] ?? config.client;
+  const drivers = { sqlite: "better-sqlite3", mysql: "mysql2", postgres: "pg" };
+  const client = drivers[config.client];
   const db = knex({ ...config, client });
   try {
     const result = await db.raw(sql);
