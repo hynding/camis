@@ -135,6 +135,7 @@ describe("DEPLOY.md's Production settings", () => {
       "php artisan camis:token ingest --type=custom --permissions=ingest-actions.json --lifespan=90",
     );
     expect(settings).toContain("--regenerate");
+    expect(settings).toContain("held to no condition");
     expect(settings).toContain("stdout");
     expect(open).not.toContain("camis:token");
     expect(storage).not.toContain("camis:token");
