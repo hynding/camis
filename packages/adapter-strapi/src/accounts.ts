@@ -174,12 +174,15 @@ await endSessions(strapi, user.id);
   may have leaked, call \`endSessions\` for the account once after upgrading.
 - With \`CAMIS_JWT_MANAGEMENT=refresh\` an access token is refused as soon as its session has ended,
   rather than when it expires. The owner lists its sessions with \`GET /api/auth/sessions\` and ends
-  one with \`DELETE /api/auth/sessions/:id\`; Strapi gives the authenticated role both
-  (\`getSessions\`, \`revokeSession\`) in a new database only, so in one an earlier Strapi made an
-  administrator does. \`POST /api/auth/logout\` ends the session it is sent with, or every one with
-  the body \`{"scope": "all"}\`. Either way the whole sign-in ends: every token it was given, before
-  and after each refresh, and that of a refresh sent at the same moment. The account's other
-  sign-ins go on. A refresh token is good once: sent again after it gave another, it is refused.
+  one with \`DELETE /api/auth/sessions/:id\`; Strapi gives the authenticated role both (\`getSessions\`,
+  \`revokeSession\`) in a new database only, so in one an earlier Strapi made an administrator does.
+  \`POST /api/auth/logout\` ends the session it is sent with, or every one with the body
+  \`{"scope": "all"}\`. With a \`deviceId\` in the body it ends the sessions of that device instead, the
+  one it is sent with only if it is one of them, and none where the account has no such device; the
+  answer is 200 all the same, so send one only to sign another device out. However a session is
+  ended, its whole sign-in is: every token it was given, before and after each refresh, and that of
+  a refresh sent at the same moment. The account's other sign-ins go on. A refresh token is good
+  once: sent again after it gave another, it is refused.
 - A hook on the built-in User awaits its database work: what it leaves for later still runs in the
   change's transaction, which is over by then, and fails.
 - Code issuing a token itself (\`strapi.plugin("users-permissions").service("jwt").issue({ id })\`)
@@ -256,7 +259,6 @@ password, hash or codes, and of each related entry (its role, the rows it owns) 
 
 An administrator's edit in the Content Manager, and the project's own
 \`strapi.documents("plugin::users-permissions.user")\`, are sent to every webhook on the event, with
-the account's related entries whole, as before. So is a write by the user service inside a
-transaction of the project's own. \`src/accounts/webhooks.ts\` does this; the audit log records every
-write whatever the webhooks are.
+the account's related entries whole, as before. \`src/accounts/webhooks.ts\` does this; the audit log
+records every write whatever the webhooks are.
 `;

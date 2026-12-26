@@ -29,6 +29,12 @@ interface WebhookRunner {
   run(webhook: Webhook, event: string, info?: Info): Promise<unknown>;
 }
 
+interface Scope {
+  onCommit(done: () => unknown): void;
+}
+
+type Transaction = (work?: (scope: Scope) => unknown, ...rest: unknown[]) => Promise<unknown>;
+
 interface UserService {
   add(this: unknown, ...args: unknown[]): Promise<unknown>;
   edit(this: unknown, ...args: unknown[]): Promise<unknown>;
@@ -37,10 +43,11 @@ interface UserService {
 export interface AccountWebhooksStrapi {
   get(name: "services"): { extend(uid: string, wrap: (current: Row) => object): unknown };
   get(name: "webhookRunner"): WebhookRunner;
+  db: { transaction: Transaction };
   getModel(uid: string): { attributes: Record<string, { type: string }> };
 }
 
-/** Set while the user service writes, and in what that brings about: its commit, and the event then. */
+/** Set while the user service writes, and in what waits for its commit: the event then. */
 const serving = new AsyncLocalStorage<boolean>();
 
 const markedUserService = <S extends UserService>(user: S): S => ({
@@ -71,6 +78,25 @@ const withoutRelated = (strapi: AccountWebhooksStrapi, info: Info): Info => {
   return { ...info, entry: Object.fromEntries(entry) as Row };
 };
 
+/**
+ * Strapi tells of a write in what waits for the commit, which runs where the transaction was begun:
+ * for one the project began, around the user service. What the service leaves waiting is marked.
+ */
+const markedCommit = (db: AccountWebhooksStrapi["db"]): void => {
+  const transaction = db.transaction.bind(db);
+  db.transaction = (work, ...rest) =>
+    work === undefined || serving.getStore() !== true
+      ? transaction(work, ...rest)
+      : transaction(
+          (scope) =>
+            work({
+              ...scope,
+              onCommit: (done) => scope.onCommit(() => serving.run(true, done)),
+            }),
+          ...rest,
+        );
+};
+
 /** The Strapi instances whose webhooks are limited already. */
 const limited = new WeakSet<object>();
 
@@ -81,6 +107,7 @@ export const limitAccountWebhooks = (strapi: AccountWebhooksStrapi): void => {
   strapi
     .get("services")
     .extend(USER_UID, (user) => markedUserService(user as unknown as UserService));
+  markedCommit(strapi.db);
   const runner = strapi.get("webhookRunner");
   /** The events of the user service's writes: the queue comes to one in no context of its own. */
   const served = new WeakSet<object>();
