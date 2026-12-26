@@ -28,7 +28,18 @@ await endSessions(strapi, user.id);
   issued before that change is accepted until it expires or the account's next change. Where one
   may have leaked, call `endSessions` for the account once after upgrading.
 - With `CAMIS_JWT_MANAGEMENT=refresh` an access token is refused as soon as its session has ended,
-  rather than when it expires.
+  rather than when it expires. The owner lists its sessions with `GET /api/auth/sessions` and ends
+  one with `DELETE /api/auth/sessions/:id`; Strapi gives the authenticated role both (`getSessions`,
+  `revokeSession`) in a new database only, so in one an earlier Strapi made an administrator does.
+  `POST /api/auth/logout` ends the session it is sent with, or every one with the body
+  `{"scope": "all"}`. With a `deviceId` in the body it ends the sessions of that device instead, the
+  one it is sent with only if it is one of them, and none where the account has no such device; the
+  answer is 200 all the same, so send one only to sign another device out. However a session is
+  ended, its whole sign-in is: every token it was given, before and after each refresh, and that of
+  a refresh sent at the same moment. The account's other sign-ins go on. A refresh token is good
+  once: sent again after it gave another, it is refused.
+- A hook on the built-in User awaits its database work: what it leaves for later still runs in the
+  change's transaction, which is over by then, and fails.
 - Code issuing a token itself (`strapi.plugin("users-permissions").service("jwt").issue({ id })`)
   must have read the account in the same request, with `strapi.db.query(...).findOne` or
   `strapi.documents(...)`; otherwise the token carries no stamp, Strapi logs a warning, and it is
@@ -84,6 +95,28 @@ and a restart begins them afresh. It keeps a digest of each name, of at most 100
 past that those asked least go first, so pushing one account's count out takes about 100,000
 requests for every turn it had taken.
 
+## Accounts and webhooks
+
+What an account's owner or a guest does to it (a registration, a forgotten, reset or changed
+password, `PUT /api/users/:id`) is sent to no webhook that listens to `entry.create` or
+`entry.update` of every type, as Strapi before 5.67 sent none. A webhook is sent these writes when
+it names the type: choose the events for User alone in the admin's webhook settings, which keep them
+as `contentTypeEvents`:
+
+```json
+{ "events": [], "contentTypeEvents": { "plugin::users-permissions.user": ["entry.create"] } }
+```
+
+Give accounts a webhook of their own: Strapi drops an event from `contentTypeEvents` where the same
+webhook listens to it for every type. It is sent the account's address and username, never its
+password, hash or codes, and of each related entry (its role, the rows it owns) the `id` and
+`documentId` alone.
+
+An administrator's edit in the Content Manager, and the project's own
+`strapi.documents("plugin::users-permissions.user")`, are sent to every webhook on the event, with
+the account's related entries whole, as before. `src/accounts/webhooks.ts` does this; the audit log
+records every write whatever the webhooks are.
+
 ## Failed queries in the log
 
 knex writes a failed query's values into its error, and PostgreSQL and MySQL quote the one they
@@ -109,7 +142,22 @@ defaults, or an administrator's) are named once, and again only when they change
 script or a plugin wrote straight to the database, without going through that service, has no
 code either, and counts as camis's.
 
+On a type that keeps locales, Strapi's admin gives a role nothing in a locale its permission does
+not name, so each permission there is seeded naming every field and every locale there is (a rule on
+one field: that field, in every locale). A locale added while the project runs is the roles' after
+its next boot.
+
+Strapi's Content Manager answers a write of an entry, and any read of a single type, with its other
+locales whole, whatever fields the role may read. In this project every answer of the admin's about
+an entry tells of its other locales by their ids, locale, status and dates alone, as its list does
+(`src/safeguards/localizations.ts`).
+
 ### Upgrading
+
+A camis before this one named neither fields nor locales on such a type: a role could create an
+entry there and then not see it. The first boot replaces those rows, and the role's administrators
+read and edit the entries of a type that keeps locales, in every locale, as the IR grants them. If
+one should not, take the grant out of the IR before that boot.
 
 A project an earlier camis built (before it recorded what it seeded) has rows of the roles camis
 made that no boot recorded: some may be seeds the IR has since narrowed, still granting what it took

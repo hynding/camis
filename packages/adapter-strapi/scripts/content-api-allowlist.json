@@ -28,5 +28,7 @@
   "plugin::users-permissions.auth.sendEmailConfirmation": "Strapi's default for the public role: mails a confirmation to the account's own address",
   "plugin::users-permissions.auth.refresh": "Strapi's default for the public role: exchanges a refresh token the caller holds for a session",
   "plugin::users-permissions.auth.logout": "Strapi's default for the authenticated role: ends the caller's own session",
+  "plugin::users-permissions.auth.getSessions": "Strapi's default for the authenticated role: the caller's own sessions, by device name and time, with no token; 404 without refresh tokens",
+  "plugin::users-permissions.auth.revokeSession": "Strapi's default for the authenticated role: ends one of the caller's own sessions, 404 for another account's; 404 without refresh tokens",
   "plugin::users-permissions.auth.changePassword": "Strapi's default for the authenticated role: the caller's own password, given the current one"
 }

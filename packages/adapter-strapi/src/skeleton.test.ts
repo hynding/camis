@@ -38,6 +38,36 @@ describe("skeletonFiles", () => {
     expect(pkg.dependencies["@strapi/strapi"]).toMatch(/^5\.\d+\.\d+$/);
   });
 
+  // #165: an update beside a deletion of its entry ended the server's process before 5.59.
+  // scripts/write-race-smoke.ts sends them.
+  it("pins a Strapi that survives an update beside a deletion", () => {
+    const pkg = JSON.parse(skeletonFiles("blog").find((f) => f.path === "package.json")!.content);
+    const minor = Number(pkg.dependencies["@strapi/strapi"].split(".")[1]);
+    expect(minor).toBeGreaterThanOrEqual(59);
+  });
+
+  // Strapi's packages name these two as peers of any 5.x: left out, npm puts the newest release of
+  // them beside the pinned one, and the admin panel is made of two.
+  it("pins the packages Strapi's own only have as peers to the same release", () => {
+    const { dependencies } = JSON.parse(
+      skeletonFiles("blog").find((f) => f.path === "package.json")!.content,
+    );
+    for (const peer of ["@strapi/admin", "@strapi/data-transfer"])
+      expect(dependencies[peer], peer).toBe(dependencies["@strapi/strapi"]);
+  });
+
+  it("runs on the Node.js releases that Strapi takes, compiled with their types", () => {
+    const pkg = JSON.parse(skeletonFiles("blog").find((f) => f.path === "package.json")!.content);
+    expect(pkg.engines.node).toBe(">=22.0.0 <=26.x.x");
+    expect(pkg.devDependencies["@types/node"]).toBe("^22");
+  });
+
+  // Strapi writes types and the admin's client there, which the server's build is not to compile.
+  it("leaves .strapi/ out of the build", () => {
+    const tsconfig = skeletonFiles("blog").find((f) => f.path === "tsconfig.json")!;
+    expect(JSON.parse(tsconfig.content).exclude).toContain(".strapi/");
+  });
+
   it("depends on the color-picker plugin only when a field is a color", () => {
     const deps = (plugins: readonly string[] = []) =>
       JSON.parse(skeletonFiles("blog", { plugins }).find((f) => f.path === "package.json")!.content)
@@ -71,7 +101,7 @@ describe("skeletonFiles", () => {
 
   // #100: the Strapi target set no upload security, so Strapi let any MIME type through while the
   // Filament target refused what CAMIS_UPLOAD_ALLOWED_TYPES and CAMIS_UPLOAD_DENIED_TYPES did not
-  // allow. Strapi reads them from plugin::upload's security (mime-validation, @strapi/upload 5.48).
+  // allow. Strapi reads them from plugin::upload's security (mime-validation, @strapi/upload 5.67).
   it("sets the upload plugin's security from the CAMIS_UPLOAD_* variables the Filament target reads", async () => {
     const plugins = skeletonFiles("blog").find((f) => f.path === "config/plugins.ts")!;
     const dir = await mkdtemp(join(tmpdir(), "camis-plugins-"));

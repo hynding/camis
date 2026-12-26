@@ -5,6 +5,7 @@ import {
   customToken,
   CUSTOM_TOKEN_REFUSAL,
   currentLinksQuery,
+  documentsQuery,
   droppedLinks,
   holdersQuery,
   holdersVerdict,
@@ -17,11 +18,13 @@ import {
   refsVerdict,
   scopeQuery,
   scopedFilters,
+  withDocuments,
   withoutAssigned,
   writePlan,
   writeShape,
   writesRefusedInverse,
   type Caller,
+  type Linked,
   type RecordAction,
   type RelationRef,
   type Tables,
@@ -159,6 +162,12 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
     return scoped.ok ? scoped.value : { refused: ctx.badRequest(scoped.message) };
   };
 
+  /** The entries a write names in `target`, each row id with every version of its document. */
+  const named = async <T extends Linked>(target: string, entries: T): Promise<T> =>
+    entries.ids.length === 0
+      ? entries
+      : withDocuments(entries, await strapi.db.query(target).findMany(documentsQuery(entries.ids)));
+
   /** A 403 unless the caller may act as `action` on every entry `ref` names. */
   const refused = async (
     ctx: RequestContext,
@@ -166,8 +175,9 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
     ref: RelationRef,
     action: "read" | "update",
   ): Promise<boolean> => {
-    const rows = await strapi.db.query(ref.target).findMany(refsQuery(tables, ref));
-    if (refsVerdict(tables, state, ref, rows, action) === "allow") return false;
+    const entries = await named(ref.target, ref);
+    const rows = await strapi.db.query(ref.target).findMany(refsQuery(tables, entries));
+    if (refsVerdict(tables, state, entries, rows, action) === "allow") return false;
     ctx.forbidden();
     return true;
   };
@@ -204,7 +214,8 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
       }
     }
     for (const stolen of plan.value.stolen) {
-      const rows = await strapi.db.query(uid).findMany(holdersQuery(rules, stolen, documentId));
+      const taken = await named(rules.relations[stolen.attribute]!.target, stolen);
+      const rows = await strapi.db.query(uid).findMany(holdersQuery(rules, taken, documentId));
       if (holdersVerdict(rules, callerOf(rules, state, ""), rows) === "forbidden") {
         ctx.forbidden();
         return true;
@@ -306,7 +317,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
       if (sent === undefined) return ctx.badRequest("Missing or invalid data");
       const shape = writeShape(tables, uid, sent);
       if (!shape.ok) return ctx.badRequest(shape.message);
-      // Strapi 5.48's update ignores filters (only delete reads them into its where); they are
+      // Strapi 5.67's update ignores filters (only delete reads them into its where); they are
       // refused all the same, so the check holds whatever a later Strapi does with them.
       if (ctx.query?.filters !== undefined) return ctx.badRequest("Invalid filters on an update");
       const answer = await verdict(caller, ctx, "update");

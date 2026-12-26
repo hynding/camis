@@ -28,6 +28,7 @@ export const accountRegistration = (
     `import { limitAccounts } from "../../accounts/limits";`,
     ...(hooked ? [`import { runAccountHooks } from "../../accounts/run-hooks";`] : []),
     `import { guardAccounts } from "../../accounts/sessions";`,
+    `import { limitAccountWebhooks } from "../../accounts/webhooks";`,
     `import { hideQueryValues } from "../../database/failed-queries";`,
   ],
   register: [
@@ -45,6 +46,8 @@ export const accountRegistration = (
       : []),
     "// An account is given only an address every mailer and database reads alike.",
     "guardAddresses(strapi);",
+    "// What its owner or a guest writes of it is sent to the webhooks that name accounts alone.",
+    "limitAccountWebhooks(strapi);",
   ],
   limits: [
     "// What is asked of one account is limited, where CAMIS_*_PER_HOUR say so.",

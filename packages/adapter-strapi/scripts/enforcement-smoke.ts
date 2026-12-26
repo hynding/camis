@@ -705,6 +705,10 @@ const uploads = async (dir: string, alice: Account, bob: Account): Promise<void>
   // none of them (bob's note was one), so any populate of them is refused.
   const library = await call("GET", "/api/upload/files", rita.jwt);
   check("rita lists the media library", library.status === 200, library);
+  // No grant gives the paged route: enforcedUpload holds it to the same rules should
+  // someone give it in the admin panel.
+  const page = await call("GET", "/api/upload/files/page", rita.jwt);
+  check("rita is refused a page of the media library", page.status === 403, page);
   for (const path of [
     "/api/upload/files?populate=related",
     "/api/upload/files?populate=*",
@@ -790,12 +794,29 @@ const uploads = async (dir: string, alice: Account, bob: Account): Promise<void>
 };
 
 /**
+ * Every Strapi package npm put anywhere in the project is of the release it pins: some name others
+ * only as peers of any 5.x, which npm would otherwise fill with the newest.
+ */
+const oneRelease = (dir: string): void => {
+  const lock = JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8")) as {
+    packages: Record<string, { version?: string; dependencies?: Record<string, string> }>;
+  };
+  const pinned = lock.packages[""]!.dependencies!["@strapi/strapi"];
+  // The design system and its like have releases of their own (2.x).
+  const others = Object.entries(lock.packages).filter(
+    ([path, { version }]) =>
+      /@strapi\/[^/]+$/.test(path) && version?.startsWith("5.") === true && version !== pinned,
+  );
+  check(`every Strapi package installed is ${pinned}`, others.length === 0, others);
+};
+
+/**
  * Every content API route Strapi registers that a role may reach (one it holds the action of, or
  * one open to anyone) must be in content-api-allowlist.json, which names where it is enforced or
  * why it is safe: a route a new Strapi version, plugin or grant adds fails here until reviewed.
  */
 /**
- * A content API token, stored as Strapi 5.48's admin stores one (the access key hashed with the
+ * A content API token, stored as Strapi 5.67's admin stores one (the access key hashed with the
  * project's API_TOKEN_SALT, a custom token's actions as its permissions); its key.
  */
 const token = (dir: string, type: string, actions: string[] = []): string => {
@@ -1077,6 +1098,7 @@ try {
     console.error(`npm install failed with exit code ${install.status}`);
     process.exit(1);
   }
+  oneRelease(dir);
   // Its own process group, so teardown reaches Strapi's forked worker and Vite.
   const proc: ChildProcess = spawn("npm", ["run", "develop"], {
     cwd: dir,

@@ -1,8 +1,8 @@
 // Strapi v5 project skeleton templates.
-// Captured from a real Strapi 5.48.0 project on 2026-06-16.
+// Compared with the project create-strapi 5.67.0 makes.
 // config/database.ts defaults to sqlite; all other configs match Strapi v5 defaults.
 
-const STRAPI_VERSION = "5.48.0";
+const STRAPI_VERSION = "5.67.0";
 
 /** `plugins` names the Strapi plugins the project's fields need beyond users-permissions. */
 export const packageJson = (projectName: string, plugins: readonly string[] = []): string =>
@@ -21,21 +21,25 @@ export const packageJson = (projectName: string, plugins: readonly string[] = []
       dependencies: {
         ...Object.fromEntries(plugins.map((p) => [`@strapi/plugin-${p}`, STRAPI_VERSION])),
         "@strapi/plugin-users-permissions": STRAPI_VERSION,
+        // Peers of any 5.x to Strapi's own packages: left out, npm adds the newest release of each
+        // beside this one, and the admin panel is made of two.
+        "@strapi/admin": STRAPI_VERSION,
+        "@strapi/data-transfer": STRAPI_VERSION,
         "@strapi/strapi": STRAPI_VERSION,
         // The errors the project's own runtime answers with (accounts, a relation's onDelete).
         "@strapi/utils": STRAPI_VERSION,
         "better-sqlite3": "^12.10.0",
         react: "^18.0.0",
         "react-dom": "^18.0.0",
-        "react-router-dom": "^6.0.0",
+        "react-router-dom": "^6.30.3",
         "styled-components": "^6.0.0",
       },
       devDependencies: {
-        "@types/node": "^20",
+        "@types/node": "^22",
         typescript: "^5",
       },
       engines: {
-        node: ">=18.0.0 <=22.x.x",
+        node: ">=22.0.0 <=26.x.x",
       },
     },
     null,
@@ -60,7 +64,7 @@ export const TSCONFIG_JSON = `{
     "rootDir": "."
   },
   "include": ["./", "./**/*.ts", "./**/*.js", "src/**/*.json"],
-  "exclude": ["node_modules/", "build/", "dist/", ".cache/", ".tmp/", "src/admin/", "**/*.test.*", "src/plugins/**"]
+  "exclude": ["node_modules/", "build/", "dist/", ".cache/", ".tmp/", ".strapi/", "src/admin/", "**/*.test.*", "src/plugins/**"]
 }`;
 
 /** With `cron`, Strapi runs config/cron-tasks.ts (the IR's schedules); CRON_ENABLED=false stops it. */
@@ -320,6 +324,7 @@ export const permissionsIndexTs = (
   withConditions: boolean,
 ): string => `${withConditions ? CONDITIONS_IMPORT : ""}import roles from "./permissions/roles.json";
 import apiRoles from "./permissions/api-roles.json";
+import { adminPermissionForms } from "./permissions/admin-properties";
 
 export default {
   async register() {},
@@ -340,16 +345,26 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
     const named: Record<string, string[]> = storedNamed !== null && typeof storedNamed === "object" ? storedNamed : {};
     const storedSeeds = await store.get({ key: "seeded-admin-permissions" });
     const seeded: Record<string, string[]> = storedSeeds !== null && typeof storedSeeds === "object" ? storedSeeds : {};
+    // Each recorded permission in every form Strapi may have left its row in.
+    const forms = await adminPermissionForms(strapi);
+    const storedKeys = (recorded: string): string[] => {
+      const [action, subject, properties, conditions] = JSON.parse(recorded);
+      return forms.stored({ action, subject, properties, conditions }).map(permissionKey);
+    };
     const seededBy = (name: string): Set<string> =>
-      new Set(Object.prototype.hasOwnProperty.call(seeded, name) && Array.isArray(seeded[name]) ? seeded[name] : []);
+      new Set(Object.prototype.hasOwnProperty.call(seeded, name) && Array.isArray(seeded[name]) ? seeded[name].flatMap(storedKeys) : []);
     // Read once, at boot: a project upgraded from a camis that recorded nothing claims, for one
     // boot, every row of the roles camis made, so those the IR no longer grants are revoked.
     const adopt = process.env.CAMIS_ADOPT_ADMIN_PERMISSIONS === "true";
     const revoke = async (roleId: unknown, keys: Set<string>, keep: Set<string>) => {
       const rows = await strapi.query("admin::permission").findMany({ where: { role: roleId } });
+      const kept = new Set<string>();
       for (const row of rows) {
         const key = permissionKey(row);
-        if (keys.has(key) && !keep.has(key)) await strapi.query("admin::permission").delete({ where: { id: row.id } });
+        // One row of each kept: an earlier camis seeded another at every boot where Strapi had
+        // rewritten the last.
+        if (keys.has(key) && (!keep.has(key) || kept.has(key))) await strapi.query("admin::permission").delete({ where: { id: row.id } });
+        kept.add(key);
       }
     };
     for (const role of roles) {
@@ -363,11 +378,13 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       const camisMade = existing === null || !existing.code;
       const earlier = adopt && camisMade ? new Set([...seededBy(role.name), ...held]) : seededBy(role.name);
       const mine = new Set<string>();
+      const wanted = new Set<string>();
       for (const p of role.permissions) {
         // Explicit even when empty: Strapi 5's query engine binds the json default unserialised,
         // which sqlite refuses.
-        const data = { conditions: [], ...p };
+        const data = await forms.seeded({ conditions: [], ...p });
         const key = permissionKey(data);
+        wanted.add(key);
         if (held.has(key)) {
           if (earlier.has(key)) mine.add(key);
           continue;
@@ -385,7 +402,7 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       // named for the operator to review. A role carrying a code (Strapi's own, whose default rows
       // no boot recorded, or an administrator's) is never adopted: its rows are named once, and
       // again only when they change.
-      const unclaimed = [...held].filter((key) => !earlier.has(key) && !mine.has(key)).sort();
+      const unclaimed = [...held].filter((key) => !earlier.has(key) && !wanted.has(key)).sort();
       if (unclaimed.length > 0 && camisMade)
         strapi.log.warn(
           \`camis: admin role "\${role.name}" holds permissions the IR does not grant and camis did not record seeding: \${unclaimed.join(" ")}. Review them; if camis seeded them (a project built before camis recorded its seeds), boot once with CAMIS_ADOPT_ADMIN_PERMISSIONS=true to revoke them.\`,

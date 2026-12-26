@@ -163,6 +163,54 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Changed
 
+- **Generated Strapi projects run on Strapi 5.67.0, from 5.48.0 (#165).** On PostgreSQL, updates of
+  an entry sent together with its deletion ended the 5.48 server's process; the update now answers
+  404 and the server goes on. `package.json` also pins `@strapi/admin` and `@strapi/data-transfer`:
+  Strapi's packages take any 5.x of them, so npm put a newer release beside the pinned one. The
+  generated project's guards follow what Strapi changed: the new `GET /api/upload/files/page` is held
+  to the rules of the media library's list, and an entry a write links by its row id is checked in
+  every version, since Strapi now links the version in the written entry's own status.
+  **Upgrading** a project built before: back up its database, run `camis upgrade` (or `camis build`),
+  then `npm install` and `npm run build` in the project, on Node.js 22 or later; Strapi migrates its
+  database at the first start, and tokens issued before still hold. A project that protects its own
+  `package.json` moves its `@strapi/*` versions by hand. What Strapi itself does otherwise since:
+  - With `CAMIS_JWT_MANAGEMENT=refresh`: a logout ends the sign-in it is sent with, and every one
+    only with the body `{"scope": "all"}`; a refresh token already used is refused, where it gave the
+    same new one again; and an account may list and end its own sessions (`/api/auth/sessions`).
+    Either way camis ends the whole sign-in: every token given before and after a refresh, one under
+    way included, where Strapi ends the one session named; the account's other sign-ins go on. Strapi
+    gives the authenticated role that in a new database only, so an administrator turns it on
+    in an existing one (Users & Permissions, `getSessions` and `revokeSession`).
+  - A project's hook on the built-in User must await its database work: what it leaves for later
+    fails, as the change's transaction is over.
+  - Deleting only the draft of an entry answers 400 rather than 500. A filter on a boolean by what is
+    none answers 400, where it read as `false`, and one Strapi would have dropped (an object where a
+    value goes) 400, where it gave every row. Other values PostgreSQL cannot read still answer 500: a
+    filter on `id` by `abc` or `99999999999`, a NUL character, `$startsWith` on a boolean.
+  - A sign-in provider's callback works only in the browser session that began it.
+  - Several files that are none read `[]`, not `null`; `populate=genres,price` is taken as a list,
+    and `populate=true` is refused with 400.
+  - A `string` over 255 characters is refused with 400 on SQLite too, which stored it.
+
+  What it does otherwise and camis keeps as it was, or mends:
+  - Registrations and changes of accounts through users-permissions (a forgotten or reset password,
+    `PUT /api/users/:id`) would now be sent to every webhook on `entry.create` or `entry.update`, the
+    account's related entries whole. They are sent only to a webhook that names accounts:
+    `"contentTypeEvents": { "plugin::users-permissions.user": ["entry.create", "entry.update"] }`, on
+    a webhook of its own (Strapi drops it where the same one listens to the event for every type).
+    A related entry is there by its `id` and `documentId` alone. Edits in the Content Manager are
+    sent as before.
+  - An admin role camis seeds holds its permissions on a type that keeps locales: they now name every
+    field (or the one a rule names) and every locale, where they named none. On 5.48 such a role could
+    create an entry of the type, but its list was empty and it could neither open, edit, publish nor
+    delete one; 5.67 would have deleted the permissions at each start. **An upgraded project's
+    administrators therefore gain, in every locale, what the IR grants their role on these types**;
+    take out of the IR, before the first start, what one should not have. A locale added later is
+    theirs after the next start.
+  - The Content Manager answers a write of an entry, and any read of a single type, with the entry's
+    other locales whole, so such a role would read there the fields it may not read. In a project
+    whose roles are seeded, the admin's answers tell of the other locales of a type of the project's
+    by their ids, locale, status and dates alone, as its list does.
 - A change of an account's password, or of its address, ends every session and token the account
   has, whoever makes it (its owner, a reset, an administrator's edit, the project's code), on both
   targets, and no sign-in, refresh or second change that began before it outlives it (#159). The

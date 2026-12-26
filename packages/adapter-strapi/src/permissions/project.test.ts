@@ -450,7 +450,7 @@ describe("projectApiRoles", () => {
   });
 });
 
-// Strapi's content API sanitizer (removeRestrictedRelations, @strapi/utils 5.48) removes from a
+// Strapi's content API sanitizer (removeRestrictedRelations, @strapi/utils 5.67) removes from a
 // write every relation whose target the caller may not find, whatever the target (#100).
 describe("projectApiRoles: a relation written to a type the role cannot read", () => {
   const doc: IrDocument = {

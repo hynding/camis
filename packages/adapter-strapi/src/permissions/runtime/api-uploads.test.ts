@@ -279,7 +279,7 @@ describe("attachVerdict: linking a stored file to an entry through a media field
 describe("mediaFileIds: the stored files an entry write links through its media fields", () => {
   const ids = (data: Record<string, unknown>, uid = NOTE, state: unknown = alice) =>
     mediaFileIds(withUploads, uid, state, data);
-  // The forms Strapi 5.48's database layer reads a media value in (toAssocs): an id, a list, an
+  // The forms Strapi 5.67's database layer reads a media value in (toAssocs): an id, a list, an
   // object with an id, or connect and set lists; a string is read as a row id there.
   it("reads every form Strapi accepts as a row id", () => {
     expect(ids({ attachment: 3 })).toEqual({ ok: true, value: [3] });

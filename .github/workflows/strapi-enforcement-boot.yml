@@ -12,9 +12,14 @@
 # text (scripts/safeguards-smoke.ts).
 # Then boots a project whose accounts change their address by a mailed link, and sends it the
 # requests both targets answer alike (scripts/email-change-smoke.ts).
+# Then boots a project whose admin roles hold a type that keeps locales, again and again: each boot
+# leaves the roles the same permissions, and an administrator of one does what the IR grants
+# (scripts/admin-roles-smoke.ts).
 # Last, a project with either kind of token: a change of an account's password or address, by
 # whoever makes it, ends every session, and no sign-in, refresh or second change sent around it
 # outlives it (scripts/accounts-smoke.ts).
+# Apart, on each database: updates of one entry sent together with its deletion leave the server
+# answering (scripts/write-race-smoke.ts).
 name: strapi-enforcement-boot
 on:
   workflow_dispatch:
@@ -49,5 +54,50 @@ jobs:
         run: pnpm --filter @camis/adapter-strapi safeguards-smoke
       - name: An account changes its address by a mailed link (issue #162)
         run: pnpm --filter @camis/adapter-strapi email-change-smoke
+      - name: An admin role keeps its permissions on a type with locales (issue #165)
+        run: pnpm --filter @camis/adapter-strapi admin-roles-smoke
       - name: A credential change ends every session, whatever races it (issue #159)
         run: pnpm --filter @camis/adapter-strapi accounts-smoke
+  write-race:
+    # PostgreSQL is where the race ended the process before Strapi 5.59 (issue #165).
+    name: Updates beside a deletion (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mysql, pgsql]
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_DATABASE: camis
+          MYSQL_ROOT_PASSWORD: camis
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: camis
+          POSTGRES_PASSWORD: camis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Configure DB env (${{ matrix.db }})
+        run: |
+          case "${{ matrix.db }}" in
+            mysql) echo "CAMIS_SMOKE_MYSQL_URL=mysql://root:camis@127.0.0.1:3306/camis" >> "$GITHUB_ENV" ;;
+            pgsql) echo "CAMIS_SMOKE_POSTGRES_URL=postgres://postgres:camis@127.0.0.1:5432/camis" >> "$GITHUB_ENV" ;;
+          esac
+      - run: pnpm --filter @camis/adapter-strapi write-race-smoke

@@ -12,6 +12,7 @@ import {
   ACCOUNT_ADDRESSES_PATH,
   ACCOUNT_LIMITS_PATH,
   ACCOUNT_SESSIONS_PATH,
+  ACCOUNT_WEBHOOKS_PATH,
   FAILED_QUERIES_PATH,
 } from "../accounts";
 
@@ -89,6 +90,7 @@ describe("DELETE /api/users/me on Strapi", () => {
         ACCOUNT_SESSIONS_PATH,
         ACCOUNT_ADDRESSES_PATH,
         ACCOUNT_LIMITS_PATH,
+        ACCOUNT_WEBHOOKS_PATH,
         FAILED_QUERIES_PATH,
       ].map((path) => [`/project/${path}`, file(path)] as const),
       [

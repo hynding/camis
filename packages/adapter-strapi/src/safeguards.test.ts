@@ -113,7 +113,7 @@ declare const process: { env: Record<string, string | undefined> };
 
 describe("a project that protects no file camis registers something in", () => {
   it("is generated as before, whatever else it protects", () => {
-    for (const bundle of [ownershipBundle, localized, guardedEndpoints]) {
+    for (const bundle of [ownershipBundle, { ...localized, roles: [] }, guardedEndpoints]) {
       const plain = generate(bundle);
       expect(plain.at(MODULE)).toBeUndefined();
       expect(
@@ -336,6 +336,33 @@ describe("a protected copy of a file nothing can stand in for", () => {
     expect(
       generate(readOnly, { keptRegistrations: ["src/index.ts"] }).notices?.join("\n"),
     ).toContain("keptRegistrations names src/index.ts");
+  });
+});
+
+// The Content Manager answers a write with the entry's other locales whole, whatever fields the
+// role may read; so a project whose roles hold a type that keeps locales has them cut (#165).
+describe("a type that keeps locales", () => {
+  const roles: IrBundle["roles"] = [
+    { name: "editor", grants: [{ contentType: "Property", actions: ["read"] }] },
+  ];
+  it("has its other locales cut in the Content Manager's answers, whatever is protected", () => {
+    for (const protectedPaths of [[], ["src/index.ts", "src/extensions/i18n/strapi-server.ts"]]) {
+      const { files, at, errors } = generate({ ...localized, roles }, { protectedPaths });
+      expect(at(MODULE)).toContain('tellLocalesAlone(strapi, ["api::property.property"]);');
+      expect(at("src/safeguards/localizations.ts")).toContain("export const tellLocalesAlone");
+      expect(typeErrors(files)).toEqual([]);
+      expect(errors).toEqual([]);
+    }
+  });
+  it("needs none in a project without roles or locales", () => {
+    for (const bundle of [
+      { ...localized, roles: [] },
+      { ...onDeleteBundle, roles },
+    ]) {
+      const { at } = generate(bundle);
+      expect(at("src/safeguards/localizations.ts")).toBeUndefined();
+      expect(at(MODULE)).toBeUndefined();
+    }
   });
 });
 

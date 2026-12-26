@@ -28,6 +28,11 @@ describe("DEPLOY.md of a project seeding admin roles", () => {
       "a seed script or a plugin",
       "Review the boot's warning before",
       "named once, and again only when they change",
+      // On a type that keeps locales Strapi gives nothing in a locale a permission does not name.
+      "every field and every locale there is",
+      "A locale added while the project runs is the roles' after its next boot",
+      "tells of its other locales by their ids, locale, status and dates alone",
+      "read and edit the entries of a type that keeps locales",
     ])
       expect(prose).toContain(statement);
     for (const line of deploy(true)!.split("\n")) expect(line.length).toBeLessThanOrEqual(100);

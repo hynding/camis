@@ -4,10 +4,12 @@ import {
   createVerdict,
   currentLinksQuery,
   droppedLinks,
+  documentsQuery,
   holdersQuery,
   holdersVerdict,
   reachState,
   refsVerdict,
+  withDocuments,
   relationChange,
   writePlan,
   writeShape,
@@ -385,6 +387,25 @@ describe("relationRefs and refsVerdict: a write may only link entries the caller
   });
 });
 
+describe("documentsQuery and withDocuments: a row id stands for every version of its document", () => {
+  it("adds the document of each row id, once, and leaves an id it cannot find", () => {
+    expect(documentsQuery([5, 6])).toEqual({
+      where: { id: { $in: [5, 6] } },
+      select: ["id", "documentId"],
+    });
+    const named = { target: NOTE, documentIds: ["d1"], ids: [1, 5, 6] };
+    const rows = [
+      { id: 1, documentId: "d1" },
+      { id: 5, documentId: "d5" },
+    ];
+    expect(withDocuments(named, rows)).toEqual({
+      target: NOTE,
+      documentIds: ["d1", "d5"],
+      ids: [1, 5, 6],
+    });
+  });
+});
+
 describe("createVerdict and assigned fields", () => {
   const note = tables.rules[NOTE]!;
   // Strapi fills an omitted field with its default; the condition must see that value.
@@ -458,7 +479,7 @@ describe("scopeQuery: a localized type's localizations reach like any relation",
 // The upload plugin's file has a polymorphic `related`: every entry the file is attached to.
 // Strapi's publication cohorts compile to an EXISTS over the document's other version, which the
 // caller may not read; and a parameter a later Strapi adds should be refused until reviewed.
-describe("scopeQuery: only the parameters Strapi 5.48 documents pass, for a restricted caller", () => {
+describe("scopeQuery: only the parameters Strapi 5.67 documents pass, for a restricted caller", () => {
   const unlinked: Tables = {
     ...tables,
     holders: { [TAG]: tables.holders[TAG]!, [REF]: tables.holders[REF]! },
@@ -802,7 +823,7 @@ describe("writePlan: what Strapi keeps is what is planned", () => {
   });
 });
 
-// Every relation value camis accepts, in the one form Strapi 5.48 applies it: the document service
+// Every relation value camis accepts, in the one form Strapi 5.67 applies it: the document service
 // (mapRelation) wraps a shorthand in a set and maps each part's items; the database layer
 // (toAssocs) replaces the relation for a shorthand or a truthy set, and otherwise connects and
 // disconnects. runtime/engine.test.ts runs the row id forms on Strapi's own entity manager.
@@ -993,7 +1014,7 @@ describe("writeShape: a restricted caller's write names only the type's writable
   });
 });
 
-// Strapi 5.48 names its content API token strategy `content-api-token` and keeps the token's type
+// Strapi 5.67 names its content API token strategy `content-api-token` and keeps the token's type
 // in `credentials`. A full-access or read-only token reads every type, so Strapi's sanitizer never
 // meets a polymorphic list it can read none of: it passes as it is. A custom token is checked
 // against its own scopes by Strapi, whose sanitizer keeps a polymorphic list whole when none of its
@@ -1011,7 +1032,7 @@ describe("an API token", () => {
       },
     },
   };
-  it("is known by the strategy Strapi 5.48 names and by its type", () => {
+  it("is known by the strategy Strapi 5.67 names and by its type", () => {
     for (const type of ["full-access", "read-only"] as const)
       expect(callerOf(rules, tokenState(type), "find")).toEqual({
         kind: "unrestricted",

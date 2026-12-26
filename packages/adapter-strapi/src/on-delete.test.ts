@@ -201,7 +201,7 @@ describe("a relation's onDelete, on Strapi", () => {
 
   it("depends on @strapi/utils, whose HttpError the refusal is", () => {
     const pkg = JSON.parse(file("package.json")) as { dependencies: Record<string, string> };
-    expect(pkg.dependencies["@strapi/utils"]).toBe("5.48.0");
+    expect(pkg.dependencies["@strapi/utils"]).toBe(pkg.dependencies["@strapi/strapi"]);
   });
 
   it("emits none of it for a project stating no restrict or cascade", () => {

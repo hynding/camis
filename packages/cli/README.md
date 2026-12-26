@@ -297,8 +297,8 @@ middleware trims every string of an API request, though not of the admin form.
   - A restricted caller's delete may carry only `locale` and `status` query parameters (400
     otherwise): Strapi reads a delete's filters into the where that picks the rows it deletes, so a
     relation filter there would answer a guess. An update's `filters` are 400 too, so the check
-    holds whatever Strapi does with them (5.48 ignores them). Every other request takes only the
-    query parameters Strapi 5.48 documents, and a populate that reaches a conditioned type only
+    holds whatever Strapi does with them (5.67 ignores them). Every other request takes only the
+    query parameters Strapi 5.67 documents, and a populate that reaches a conditioned type only
     the options it reads; anything
     else, `publicationFilter` and `hasPublishedVersion` included (they test for a version the
     caller may not read), is 400.
@@ -370,7 +370,7 @@ middleware trims every string of an API request, though not of the admin form.
     the IR does not grant the type, a session whose role was not loaded and an unknown strategy are
     refused. Admin roles and API tokens are not narrowed; an `auth: false` action serves its own
     type's rows to anyone, but its reach into a conditioned type is the public role's.
-  - API tokens are known as Strapi 5.48 authenticates them (strategy `content-api-token`, the
+  - API tokens are known as Strapi 5.67 authenticates them (strategy `content-api-token`, the
     token's `type` in `ctx.state.auth.credentials`; anything else is 403). A full-access or
     read-only token passes unchanged: no row condition applies and it reads every type. Custom
     tokens are not supported on enforced routes: Strapi returns a polymorphic list whole when the

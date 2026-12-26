@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { stableJson, type GeneratedFile } from "@camis/adapter-kernel";
 import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
 import type { Role } from "@camis/permissions";
@@ -69,6 +70,10 @@ export const emitPermissions = (doc: IrDocument, roles: Role[]): PermissionEmiss
   files.push({
     path: "src/permissions/conditions.ts",
     content: conditions.length > 0 ? emitConditionsModule(conditions) : NO_CONDITIONS,
+  });
+  files.push({
+    path: "src/permissions/admin-properties.ts",
+    content: readFileSync(new URL("./runtime/admin-properties.ts", import.meta.url), "utf8"),
   });
   files.push(...emitApiEnforcementFiles(enforcement));
   return {

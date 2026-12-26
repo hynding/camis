@@ -2,6 +2,7 @@
 import { guardAddresses } from "../../accounts/addresses";
 import { limitAccounts } from "../../accounts/limits";
 import { guardAccounts } from "../../accounts/sessions";
+import { limitAccountWebhooks } from "../../accounts/webhooks";
 import { hideQueryValues } from "../../database/failed-queries";
 
 interface UsersPermissionsPlugin {
@@ -19,6 +20,8 @@ export default (plugin: UsersPermissionsPlugin): UsersPermissionsPlugin => {
     guardAccounts(strapi);
     // An account is given only an address every mailer and database reads alike.
     guardAddresses(strapi);
+    // What its owner or a guest writes of it is sent to the webhooks that name accounts alone.
+    limitAccountWebhooks(strapi);
     // What is asked of one account is limited, where CAMIS_*_PER_HOUR say so.
     limitAccounts(strapi);
     await register?.(deps);

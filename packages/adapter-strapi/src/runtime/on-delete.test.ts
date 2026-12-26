@@ -21,7 +21,7 @@ import { openDatabase, SERVERS } from "./__fixtures__/servers";
 // transactions and row locks are Strapi's: over a throwaway SQLite database, and over PostgreSQL and
 // MySQL where CAMIS_TEST_POSTGRES_URL and CAMIS_TEST_MYSQL_URL name a server (CI's
 // on-delete-databases job; unit tests reach no server without them). Strapi's document service is
-// not installed here: a small one stands in, built as Strapi 5.48's is, its methods wrapped by the
+// not installed here: a small one stands in, built as Strapi 5.67's is, its methods wrapped by the
 // middlewares `use` adds (ctx: uid, contentType, action, params), and its delete removing every
 // entry of the document in the locales asked for (each version), each in a transaction. CI's
 // strapi-enforcement-boot job runs scripts/on-delete-smoke.ts against a booted Strapi.
@@ -911,7 +911,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
   );
 
   describe("i18n's delete of a locale", () => {
-    // i18n's locales service, as Strapi 5.48's: its delete removes every entry of the locale of
+    // i18n's locales service, as Strapi 5.67's: its delete removes every entry of the locale of
     // each localized type through the query engine, then the locale.
     const LOCALES: Record<number, string> = { 1: "en", 2: "fr" };
     const removed: string[] = [];
