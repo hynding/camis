@@ -179,6 +179,15 @@ describe("the generated bootstrap's revoke", () => {
     expect(actionsOf(db, 2)).toContain(USER_FIND);
     expect(db.warnings).toEqual(told);
   });
+  // Every "api::" row is camis's, given by an administrator or not: none is told to be given again.
+  it("says nothing of a content type's action it takes back", async () => {
+    const db: Database = { permissions: [], store: new Map() };
+    const member = (actions: string[]) => ({ roles: [{ type: "member", actions }], public: [] });
+    await runBootstrap(member(["api::note.note.find"]), db);
+    await runBootstrap(member([]), db);
+    expect(actionsOf(db, 2)).toEqual([]);
+    expect(db.warnings).toBeUndefined();
+  });
   it("keeps a plugin action an administrator granted by hand, even one camis also granted", async () => {
     const db: Database = { permissions: [{ id: 1, action: USER_FIND, role: 2 }], store: new Map() };
     await runBootstrap({ roles: [{ type: "member", actions: [USER_FIND] }], public: [] }, db);
