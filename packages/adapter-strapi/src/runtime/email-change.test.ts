@@ -851,16 +851,17 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
   it("deletes the others where one cannot be, and says so without failing", async () => {
     const make = async (newEmail: string): Promise<unknown> =>
       ((await db.query(CHANGE).create({ data: { newEmail, expiresAt: new Date(0) } })) as Row).id;
-    const [stuck] = [await make("ada.new@camis.test"), await make("bob.new@camis.test")];
+    const stuck = [await make("ada.new@camis.test"), await make("bob.new@camis.test")];
+    await make("grace.new@camis.test");
     db.lifecycles.subscribe({
       models: [CHANGE],
       beforeDeleteMany: ({ params }: { params: { where?: { id?: unknown } } }) => {
-        if (params.where?.id === stuck) throw new TypeError("ada.new@camis.test");
+        if (stuck.includes(params.where?.id)) throw new TypeError("ada.new@camis.test");
       },
     } as never);
     await daily();
-    const left = (await db.query(CHANGE).findMany({})) as Row[];
-    expect(left.map(({ id }) => id)).toEqual([stuck]);
+    const left = (await db.query(CHANGE).findMany({ orderBy: { id: "asc" } })) as Row[];
+    expect(left.map(({ id }) => id)).toEqual(stuck);
     expect(logged).toEqual([
       "camis: changes of address that are over were not deleted (TypeError)",
     ]);

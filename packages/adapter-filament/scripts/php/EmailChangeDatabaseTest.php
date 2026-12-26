@@ -203,6 +203,13 @@ class EmailChangeDatabaseTest extends TestCase
 
     // -------------------------------------------------------------- undone for another's work
 
+    private static function deadlock(): QueryException
+    {
+        return new QueryException('camis', 'update', [], new class ('SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock; try restarting transaction') extends \PDOException {
+            protected $code = '40001';
+        });
+    }
+
     /** Refuses the account's write for a deadlock so many times. */
     private static function refuseWrites(int $times): \Closure
     {
@@ -210,9 +217,7 @@ class EmailChangeDatabaseTest extends TestCase
         User::updating(function () use (&$refused, $times): void {
             if ($refused < $times) {
                 $refused++;
-                throw new QueryException('camis', 'update', [], new class ('SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock; try restarting transaction') extends \PDOException {
-                    protected $code = '40001';
-                });
+                throw self::deadlock();
             }
         });
 
@@ -242,6 +247,27 @@ class EmailChangeDatabaseTest extends TestCase
         self::assertSame(8, $refused());
         self::assertSame('ada@camis.test', User::query()->sole()->email);
         $this->confirm($this->code)->assertOk();
+    }
+
+    public function test_an_ask_undone_for_a_deadlock_is_begun_again_too(): void
+    {
+        $jwt = (string) $this->postJson('/api/auth/local/register', ['username' => 'ada', 'email' => 'ada@camis.test', 'password' => self::PASSWORD])->assertOk()->json('jwt');
+        $refused = 0;
+        DB::beforeExecuting(function (string $sql) use (&$refused): void {
+            if (str_starts_with($sql, 'insert') && str_contains($sql, 'email_changes') && $refused < 15) {
+                $refused++;
+                throw self::deadlock();
+            }
+        });
+        $ask = fn (): TestResponse => $this->withToken($jwt)->postJson('/api/account/email-change', ['email' => 'ada.new@camis.test', 'password' => self::PASSWORD]);
+
+        $ask()->assertStatus(503)->assertJsonPath('error.name', 'ServiceUnavailableError');
+        self::assertCount(0, Mail::getSymfonyTransport()->messages());
+        $ask()->assertOk();
+
+        self::assertSame(15, $refused);
+        self::assertSame(1, DB::table(self::TABLE)->count());
+        self::assertCount(2, Mail::getSymfonyTransport()->messages());
     }
 
     /** Another process that holds the change, then wants the account the confirmation holds. */

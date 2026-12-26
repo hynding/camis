@@ -19,10 +19,6 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Pretending, nothing is to be dropped, and what is created is another migration's to say.
-        if (Schema::getConnection()->pretending()) {
-            return;
-        }
         // camis's own, whose number is the model's to say; the earlier one may be here as well.
         $creates = glob(__DIR__.'/0001_01_02_*_create_email_changes_table.php') ?: [];
         if (count($creates) !== 1) {

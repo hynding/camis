@@ -16,6 +16,7 @@ use App\Support\StrapiUsers;
 use App\Support\StrapiWebhooks;
 use Filament\Facades\Filament;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Hashing\BcryptHasher;
 use Illuminate\Support\Facades\DB;
@@ -572,18 +573,32 @@ class EmailChangeTest extends TestCase
 
     public function test_one_that_cannot_be_deleted_keeps_no_other(): void
     {
-        $stuck = self::kept('ada', now()->subMinute());
+        $stuck = [self::kept('ada', now()->subMinute()), self::kept('bob', now()->subMinute())];
         self::kept('grace', now()->subMinute());
         DB::beforeExecuting(function (string $sql, array $bindings) use ($stuck): void {
-            if (str_starts_with($sql, 'delete') && str_contains($sql, 'email_changes') && in_array($stuck, $bindings, true)) {
+            if (str_starts_with($sql, 'delete') && str_contains($sql, 'email_changes') && array_intersect($stuck, $bindings) !== []) {
                 throw new \RuntimeException('not ada.new@camis.test');
             }
         });
 
         $this->atTheSweep();
 
-        self::assertSame([$stuck], DB::table('email_changes')->pluck('id')->all());
-        self::assertStringContainsString('were not deleted (RuntimeException)', (string) @file_get_contents($this->log));
+        self::assertSame($stuck, DB::table('email_changes')->orderBy('id')->pluck('id')->all());
+        self::assertSame(1, substr_count((string) @file_get_contents($this->log), 'were not deleted (RuntimeException)'));
+    }
+
+    public function test_one_good_again_as_the_sweep_comes_to_it_stays(): void
+    {
+        $id = self::kept('ada', now()->subMinute());
+        DB::listen(function (QueryExecuted $query) use ($id): void {
+            if (str_starts_with($query->sql, 'select') && str_contains($query->sql, 'email_changes')) {
+                DB::table('email_changes')->where('id', $id)->update(['expires_at' => now()->addYear()]);
+            }
+        });
+
+        $this->atTheSweep();
+
+        self::assertSame(1, DB::table('email_changes')->count());
     }
 
     public function test_a_sweep_that_fails_stops_no_other_task(): void
