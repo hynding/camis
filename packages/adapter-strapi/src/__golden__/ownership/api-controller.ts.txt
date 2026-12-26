@@ -285,7 +285,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
         const shape = writeShape(tables, uid, sent);
         if (!shape.ok) return ctx.badRequest(shape.message);
       }
-      const data = withoutAssigned(caller, sent);
+      const data = withoutAssigned(rules, sent);
       if (createVerdict(rules, caller, data) === "forbidden") return ctx.forbidden();
       if (writesRefusedInverse(rules, caller, data)) return ctx.forbidden();
       if (reach !== null && (await writeRefused(ctx, reach, data, null))) return undefined;
@@ -312,7 +312,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
       const reach = reachOf(caller, ctx, "update");
       const sent = requestData(ctx);
       if (reach === null) {
-        if (sent !== undefined) replaceData(ctx, withoutAssigned(caller, sent));
+        if (sent !== undefined) replaceData(ctx, withoutAssigned(rules, sent));
         return super.update(ctx);
       }
       if (sent === undefined) return ctx.badRequest("Missing or invalid data");
@@ -325,7 +325,7 @@ export const enforcedController = (strapiInstance: unknown, uid: string, tables:
       if (answer === "notFound") return ctx.notFound();
       if (answer === "forbidden") return ctx.forbidden();
       const documentId = String(ctx.params?.id ?? "");
-      const data = withoutAssigned(caller, sent);
+      const data = withoutAssigned(rules, sent);
       if (movesPath(caller, data) || writesRefusedInverse(rules, caller, data))
         return ctx.forbidden();
       if (await writeRefused(ctx, reach, data, documentId)) return undefined;

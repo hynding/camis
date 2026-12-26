@@ -31,7 +31,7 @@ export interface RoleRules {
   create?: Holding;
   update?: Holding;
   delete?: Holding;
-  /** Fields the server fills from the session user: a client never writes them. */
+  /** Fields the server fills from the session user when the role creates an entry. */
   assign: readonly string[];
   /**
    * Relations the role's update conditions read a path through. They are checked on the entry
@@ -79,7 +79,7 @@ export interface TypeRules {
   variables: Readonly<Record<string, RecordVariable>>;
   /** Core actions the router opens with `auth: false`: Strapi asks no role there. */
   open: readonly string[];
-  /** Every field a grant on the type assigns, for callers that hold no role. */
+  /** Every field a grant on the type assigns: no caller writes one (`withoutAssigned`). */
   assign: readonly string[];
   /** Roles flagged admin, which no condition restricts. */
   admins: readonly string[];
@@ -290,8 +290,7 @@ export const callerOf = (rules: TypeRules, state: unknown, action: string): Call
       role,
     };
     const roleRules = own(rules.roles, role) ?? null;
-    // A role the rules do not name keeps no field of the type's assigned ones either.
-    const assign = roleRules?.assign ?? rules.assign;
+    const assign = roleRules?.assign ?? [];
     if (rules.admins.includes(role)) return { kind: "unrestricted", user, assign };
     return { kind: "role", role, user, rules: roleRules, assign };
   }
@@ -302,7 +301,7 @@ export const callerOf = (rules: TypeRules, state: unknown, action: string): Call
       role: GUEST_ROLE,
       user: null,
       rules: roleRules,
-      assign: roleRules?.assign ?? rules.assign,
+      assign: roleRules?.assign ?? [],
     };
   }
   return { kind: "refused" };
@@ -486,21 +485,22 @@ export const createVerdict = (
   return holds(holding, { ...record, ...userData(caller.user) }) ? "allow" : "forbidden";
 };
 
-/** The request's data without the fields the server assigns, so a client can neither set nor move them. */
+/**
+ * The request's data without the fields any grant on the type assigns, whoever writes: each names
+ * who made the row, so a caller whose own role assigns nothing (an admin role included) can neither
+ * set nor move one, or a row could be taken from its owner and go with the taker's account.
+ */
 export const withoutAssigned = (
-  caller: Caller,
+  rules: TypeRules,
   data: Record<string, unknown>,
-): Record<string, unknown> => {
-  if (caller.kind === "refused") return data;
-  return Object.fromEntries(Object.entries(data).filter(([key]) => !caller.assign.includes(key)));
-};
+): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(data).filter(([key]) => !rules.assign.includes(key)));
 
 /** Whether an update's data writes a relation the caller's update conditions read a path through. */
 export const movesPath = (caller: Caller, data: Record<string, unknown>): boolean =>
   caller.kind === "role" &&
   (caller.rules?.pathRelations ?? []).some((relation) => own(data, relation) !== undefined);
 
-/** Each assigned relation set to the session user; left unset when there is none. */
 /** Whether the data writes an inverse the caller's role may not write. */
 export const writesRefusedInverse = (
   rules: TypeRules,
@@ -513,6 +513,7 @@ export const writesRefusedInverse = (
       (write.refusedTo ?? []).includes(caller.role) && own(data, attribute) !== undefined,
   );
 
+/** Each relation the caller's role assigns set to the session user; left unset when there is none. */
 export const assignedValues = (caller: Caller): Record<string, unknown> => {
   if (caller.kind === "refused" || caller.user === null || caller.user.documentId === null)
     return {};
