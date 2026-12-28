@@ -2070,6 +2070,13 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/SignUpCaptchaTest.php tests/Feature/
           php artisan test tests/Feature/SignUpCaptchaTest.php
+      - name: Cloudflare itself accepts and refuses a sign-up's token (its published test keys)
+        # One database is enough to ask it.
+        if: matrix.db == 'sqlite'
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/SignUpCaptchaLiveTest.php tests/Feature/
+          php artisan test tests/Feature/SignUpCaptchaLiveTest.php
       - name: API answers carry the security headers and admin pages not the JSON policy, CAMIS_FORCE_HTTPS redirects reads and refuses writes, the content API throttle counts per address or per token, camis:token makes and rotates a token (${{ matrix.db }})
         run: |
           cd app

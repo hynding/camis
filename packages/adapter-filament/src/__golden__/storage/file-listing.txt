@@ -10,6 +10,7 @@ overwrite app/Http/Controllers/Api/Generated/TransactionApiController.php
 overwrite app/Http/Middleware/CamisForceHttps.php
 overwrite app/Http/Middleware/CamisRequestBody.php
 overwrite app/Http/Middleware/CamisSecurityHeaders.php
+overwrite app/Http/Middleware/CamisSignUpCaptcha.php
 overwrite app/Http/Middleware/StrapiErrors.php
 overwrite app/Http/Middleware/StrapiJsonBody.php
 overwrite app/Http/Middleware/StrapiJwtGuard.php
@@ -34,6 +35,7 @@ overwrite app/Support/CamisAccountAddresses.php
 overwrite app/Support/CamisAccountLimits.php
 overwrite app/Support/CamisAccountRow.php
 overwrite app/Support/CamisBootstrap.php
+overwrite app/Support/CamisCaptcha.php
 overwrite app/Support/CamisFailedQueries.php
 overwrite app/Support/Ring1.php
 overwrite app/Support/StrapiAccountStamps.php

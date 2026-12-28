@@ -9,6 +9,7 @@ import { emitStrapiError } from "../core/rest-runtime";
 import { emitApiConfig, emitStrapiRoutes } from "../core/routes";
 import { hasAccountHooks } from "../../hooks/emit";
 import { emitCorsConfig } from "../core/cors";
+import { signUpCaptchaFiles } from "../core/sign-up-captcha";
 import { httpSecurityFiles } from "../core/http-security";
 import { emitScopeMethod } from "../core/scope";
 import { emitSerializer } from "../core/serializer";
@@ -188,7 +189,11 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
       input.routeHooked,
     ),
   });
-  files.push({ path: "config/cors.php", content: emitCorsConfig() }, ...httpSecurityFiles());
+  files.push(
+    { path: "config/cors.php", content: emitCorsConfig() },
+    ...httpSecurityFiles(),
+    ...signUpCaptchaFiles(),
+  );
   files.push({ path: "config/camis.php", content: emitApiConfig("strapi") });
   files.push({
     path: "app/Http/Controllers/Api/AuthController.php",

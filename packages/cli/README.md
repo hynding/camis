@@ -575,6 +575,8 @@ middleware trims every string of an API request, though not of the admin form.
 - `"accounts": { "emailChange": {} }` in the IR lets an account change its address by a link
   mailed to the new one, on the Strapi target and the Strapi API style alike
   (`expiresInMinutes`, `mails`; set `CAMIS_EMAIL_CHANGE_URL`; each project's `DEPLOY.md` has the rest).
+- `TURNSTILE_SECRET_KEY` in a Strapi API style app's `.env` makes a sign-up carry a Cloudflare
+  Turnstile token in the header `X-Captcha-Token`; unset, none is asked (`DEPLOY.md`, Sign-up captcha).
 - The roles file is either a bare `Role[]` or `{ "defaultRole": "<role>", "roles": [...] }`;
   `defaultRole` is assigned on `/auth/local/register`.
 - `camis import strapi <dir> --upsert-by recordId` sets `options.upsertBy` on every imported

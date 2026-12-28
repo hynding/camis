@@ -141,7 +141,7 @@ describe("strapi-api controllers", () => {
       "Route::post('/auth/local', [AuthController::class, 'login'])->middleware([StrapiJsonBody::class, $authThrottle.',sign-in']);",
     );
     expect(php).toContain(
-      "Route::post('/auth/local/register', [AuthController::class, 'register'])->middleware([StrapiJsonBody::class, $authThrottle.',register']);",
+      "Route::post('/auth/local/register', [AuthController::class, 'register'])->middleware([StrapiJsonBody::class, $authThrottle.',register', CamisSignUpCaptcha::class]);",
     );
   });
   // Laravel's unnamed `throttle:N,1` keys on the client IP alone and shares one bucket across
