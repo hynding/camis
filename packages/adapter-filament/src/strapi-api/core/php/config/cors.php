@@ -20,6 +20,7 @@ declare(strict_types=1);
  *   CAMIS_CORS_ORIGIN       origins allowed; `*` (the default) is any origin, without credentials
  *   CAMIS_CORS_CREDENTIALS  allow credentials for the listed origins (default true; never for `*`)
  *   CAMIS_CORS_METHODS, CAMIS_CORS_HEADERS, CAMIS_CORS_EXPOSE, CAMIS_CORS_MAX_AGE
+ * With TURNSTILE_SECRET_KEY set, a sign-up's X-Captcha-Token is allowed beside the headers listed.
  */
 
 /** @return list<string> */
@@ -29,6 +30,10 @@ $list = static fn (string $name, string $default): array => array_values(array_f
 ));
 
 $origins = $list('CAMIS_CORS_ORIGIN', '*');
+$headers = $list('CAMIS_CORS_HEADERS', 'Content-Type,Authorization,Origin,Accept,X-Requested-With,x-strapi-refresh-cookie');
+if (trim((string) env('TURNSTILE_SECRET_KEY', '')) !== '' && array_intersect(['*', 'x-captcha-token'], array_map('strtolower', $headers)) === []) {
+    $headers[] = 'X-Captcha-Token';
+}
 
 return [
     // strapi::cors runs on every route, not only the API.
@@ -50,7 +55,7 @@ return [
     // Strapi's headers, and those a client sends to show the refresh cookie comes from its own
     // page (StrapiSessions refuses the cookie cross-site without one). `*` allows whichever
     // headers a preflight asks for, as Strapi does for an empty list.
-    'allowed_headers' => $list('CAMIS_CORS_HEADERS', 'Content-Type,Authorization,Origin,Accept,X-Requested-With,x-strapi-refresh-cookie'),
+    'allowed_headers' => $headers,
 
     // A throttled answer's Retry-After says when to try again.
     'exposed_headers' => $list('CAMIS_CORS_EXPOSE', 'Retry-After'),

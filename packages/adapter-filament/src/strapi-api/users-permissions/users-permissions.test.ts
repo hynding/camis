@@ -138,15 +138,20 @@ describe("users-permissions routes", () => {
   });
   // One bucket per group, so a flood of one (refreshes, recovery mails) never locks out sign-in.
   it("gives each group of credential routes a bucket of its own", () => {
-    for (const [route, group] of [
-      ["Route::post('/auth/local/register', [AuthController::class, 'register'])", "register"],
+    for (const [route, group, last] of [
+      [
+        "Route::post('/auth/local/register', [AuthController::class, 'register'])",
+        "register",
+        ", CamisSignUpCaptcha::class",
+      ],
       [
         "Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])",
         "password-reset",
+        "",
       ],
     ])
       expect(routes).toContain(
-        `${route}->middleware([StrapiJsonBody::class, StrapiThrottle::class.':${group}', StrapiCredentials::class.':guest']);`,
+        `${route}->middleware([StrapiJsonBody::class, StrapiThrottle::class.':${group}', StrapiCredentials::class.':guest'${last}]);`,
       );
     expect(routes).not.toContain("$authThrottle");
   });

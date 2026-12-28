@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\SessionController;
 use App\Http\Controllers\Api\TagApiController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserController;
+use App\Http\Middleware\CamisSignUpCaptcha;
 use App\Http\Middleware\StrapiActiveUser;
 use App\Http\Middleware\StrapiCredentials;
 use App\Http\Middleware\StrapiEncryptCookies;
@@ -40,7 +41,7 @@ Route::prependMiddlewareToGroup('api', StrapiErrors::class);
 Route::middleware([StrapiErrors::class])->group(function (): void {
     Route::get('/_health', fn () => response()->noContent());
     Route::post('/auth/local', [AuthController::class, 'login'])->middleware([StrapiJsonBody::class, StrapiCredentials::class.':guest']);
-    Route::post('/auth/local/register', [AuthController::class, 'register'])->middleware([StrapiJsonBody::class, StrapiThrottle::class.':register', StrapiCredentials::class.':guest']);
+    Route::post('/auth/local/register', [AuthController::class, 'register'])->middleware([StrapiJsonBody::class, StrapiThrottle::class.':register', StrapiCredentials::class.':guest', CamisSignUpCaptcha::class]);
     Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware([StrapiJsonBody::class, StrapiCredentials::class.':guest']);
     Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware([StrapiJsonBody::class, StrapiThrottle::class.':password-reset', StrapiCredentials::class.':guest']);
     Route::get('/auth/email-confirmation', [AuthController::class, 'emailConfirmation'])->middleware(StrapiCredentials::class.':guest');

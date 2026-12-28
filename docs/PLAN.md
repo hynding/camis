@@ -5887,6 +5887,27 @@ over `camis:schema-sync`, which then also gets types put before the others and t
 On Express, `self-relations.test.ts` there and the boot job's link smoke, which typechecks and
 pushes the schema and reads links written through it from both sides.
 
+## Phase 124 — a captcha on sign-up (`adapter-filament`)
+
+What Sitlab's strapi-php backend asked of a sign-up with a middleware of its own, in the generated
+app: the same variable (`TURNSTILE_SECRET_KEY`), header (`X-Captcha-Token`) and answers, so its web
+app moves over unchanged. Strapi has no captcha, so nothing is asked unless the secret is set.
+
+- **Where.** `CamisCaptcha` checks the token; `CamisSignUpCaptcha` calls it as the registration
+  route's last middleware, on both storage layouts, so a throttled request costs Cloudflare no call.
+  GraphQL's `register` runs no route of its own and calls it beside the same throttle. An account made
+  by a sign-in provider or by `POST /api/users` is not a guest's sign-up, and is asked for none.
+- **What cannot be checked is refused**, as a bad token is, and logged, with neither the secret nor
+  the token. A token Cloudflare calls invalid or spent is the visitor's to put right and is not logged.
+- **CORS** allows the header once the secret is set, whatever `CAMIS_CORS_HEADERS` lists: without it
+  no browser would send a sign-up from another origin.
+- **The Strapi target** is left as it is: a Strapi project adds a middleware in `config/middlewares`.
+
+**Tests.** `sign-up-captcha.test.ts` on what is generated. `SignUpCaptchaTest.php` and
+`StorageSignUpCaptchaTest.php` fake Cloudflare: off, accepted, missing, refused, a wrong secret, an
+error page, no connection. `SignUpCaptchaLiveTest.php` asks Cloudflare itself with its published test
+keys, in the `strapi-api` job.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

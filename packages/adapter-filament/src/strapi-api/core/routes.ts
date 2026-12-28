@@ -22,6 +22,7 @@ import { transferTokensConfigKeys } from "../admin/transfer-tokens";
 import { webhooksConfigKeys } from "./webhooks";
 import { usersPermissionsConfigKeys } from "../users-permissions/users-permissions";
 import { emailConfigKeys } from "../email/email";
+import { captchaConfigKeys } from "./sign-up-captcha";
 import { mcpConfigKeys } from "./mcp";
 
 /** Default requests per minute allowed on the unauthenticated credential endpoints. */
@@ -147,7 +148,7 @@ return [
     // Sign-ins an hour to one name, from whatever address, and requests an hour that check one
     // account's password (a change of it, the account's deletion); 0, the default, counts none.
     'sign_in_per_account_per_hour' => max(0, (int) env('CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR', 0)),
-    'password_per_account_per_hour' => max(0, (int) env('CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR', 0)),${strapiKeys}${i18nKeys}${uploadKeys}${usersPermissions ? usersPermissionsConfigKeys() + emailConfigKeys() : ""}${apiTokens ? apiTokensConfigKeys() + transferTokensConfigKeys() + adminAuthConfigKeys() + mcpConfigKeys() : ""}${webhooks ? webhooksConfigKeys() : ""}${graphqlKeys}
+    'password_per_account_per_hour' => max(0, (int) env('CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR', 0)),${captchaConfigKeys()}${strapiKeys}${i18nKeys}${uploadKeys}${usersPermissions ? usersPermissionsConfigKeys() + emailConfigKeys() : ""}${apiTokens ? apiTokensConfigKeys() + transferTokensConfigKeys() + adminAuthConfigKeys() + mcpConfigKeys() : ""}${webhooks ? webhooksConfigKeys() : ""}${graphqlKeys}
 ];
 `;
 };
@@ -253,6 +254,7 @@ export const emitStrapiRoutes = (
     ...[ENDPOINT_CORS, ENDPOINT_GUARD]
       .filter((m) => guardMiddlewares.has(m))
       .map((m) => `App\\Http\\Middleware\\${m}`),
+    "App\\Http\\Middleware\\CamisSignUpCaptcha",
     "App\\Http\\Middleware\\StrapiErrors",
     "App\\Http\\Middleware\\StrapiJsonBody",
     ...(hooked.size > 0 ? ["App\\Http\\Middleware\\CamisRouteHooks"] : []),
@@ -311,10 +313,10 @@ export const emitStrapiRoutes = (
   // Strapi grants these to its public role alone, so a session is refused on them.
   const guestOnly = usersPermissions ? ", StrapiCredentials::class.':guest'" : "";
   // Each group of credential routes has a bucket of its own, so one cannot use up another.
-  const throttled = (group: string): string =>
+  const throttled = (group: string, last = ""): string =>
     usersPermissions
-      ? `[StrapiJsonBody::class, StrapiThrottle::class.':${group}'${guestOnly}]`
-      : `[StrapiJsonBody::class, $authThrottle.',${group}']`;
+      ? `[StrapiJsonBody::class, StrapiThrottle::class.':${group}'${guestOnly}${last}]`
+      : `[StrapiJsonBody::class, $authThrottle.',${group}'${last}]`;
   // A sign-in or recovery mail counts per address and the name it gives, so its controller takes
   // the turn with the name it then looks up (StrapiRateLimits::refuseNamed); the route only
   // refuses a session.
@@ -438,7 +440,7 @@ $authThrottle = 'throttle:'.(int) config('camis.auth_throttle_per_minute', ${AUT
   }Route::middleware([StrapiErrors::class${tokens ? ", StrapiApiToken::class" : ""}])->group(function ()${usersPermissions ? "" : " use ($authThrottle)"}: void {
     Route::get('/_health', fn () => response()->noContent());
     Route::post('/auth/local', [AuthController::class, 'login'])->middleware(${named("sign-in")});
-    Route::post('/auth/local/register', [AuthController::class, 'register'])->middleware(${throttled("register")});${accountRoutes}${serviceRoutes}${
+    Route::post('/auth/local/register', [AuthController::class, 'register'])->middleware(${throttled("register", ", CamisSignUpCaptcha::class")});${accountRoutes}${serviceRoutes}${
       opened === ""
         ? ""
         : `

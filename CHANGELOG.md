@@ -9,6 +9,13 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 
 ### Added
 
+- A captcha on sign-up, on the Laravel app's Strapi API style with either storage layout: with
+  `TURNSTILE_SECRET_KEY` set, `POST /api/auth/local/register` and GraphQL's `register` need the token
+  Cloudflare Turnstile's widget gave the visitor, in the header `X-Captcha-Token`, which CORS then
+  allows. A missing token answers 400 `Please complete the captcha.`; one Cloudflare refuses, or that
+  cannot be checked, 400 `The captcha was not accepted. Please try again.` An app that does not set
+  it answers as before (DEPLOY.md, Sign-up captcha). An app whose environment already had the
+  variable, unread until now, asks for the token from its next build on.
 - IR `accounts.emailChange`: an account changes its address by a link mailed to the new one (#162).
   The Strapi target and the Strapi API style generate the same routes and answers:
   `POST /api/account/email-change` (with the current password), `/resend` and `/confirm`, and the

@@ -323,6 +323,12 @@ jobs:
           export DB_CONNECTION=sqlite DB_DATABASE=:memory:
           cp ../packages/adapter-filament/scripts/php/StorageAccountStampsTest.php tests/Feature/
           php artisan test tests/Feature/StorageAccountStampsTest.php
+      - name: The Strapi storage layout asks a sign-up for its captcha
+        run: |
+          cd app-storage
+          export DB_CONNECTION=sqlite DB_DATABASE=:memory:
+          cp ../packages/adapter-filament/scripts/php/StorageSignUpCaptchaTest.php tests/Feature/
+          php artisan test tests/Feature/StorageSignUpCaptchaTest.php
   author-role:
     # Strapi's default Author and Editor admin roles: the Author is held to the entries it created
     # (admin::is-creator). The test runs on :memory: sqlite, so one database is enough.
@@ -2059,6 +2065,18 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/AuthSecurityTest.php ../packages/adapter-filament/scripts/php/AccountLimitsTest.php tests/Feature/
           php artisan test tests/Feature/AuthSecurityTest.php tests/Feature/AccountLimitsTest.php
+      - name: With a Turnstile secret set, no account is made over REST or GraphQL without a token Cloudflare accepts; without one nothing is asked
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/SignUpCaptchaTest.php tests/Feature/
+          php artisan test tests/Feature/SignUpCaptchaTest.php
+      - name: Cloudflare itself accepts and refuses a sign-up's token (its published test keys)
+        # One database is enough to ask it.
+        if: matrix.db == 'sqlite'
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/SignUpCaptchaLiveTest.php tests/Feature/
+          php artisan test tests/Feature/SignUpCaptchaLiveTest.php
       - name: API answers carry the security headers and admin pages not the JSON policy, CAMIS_FORCE_HTTPS redirects reads and refuses writes, the content API throttle counts per address or per token, camis:token makes and rotates a token (${{ matrix.db }})
         run: |
           cd app

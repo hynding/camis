@@ -215,6 +215,32 @@ origin with credentials instead, which lets any site read what a visitor's cooki
 
 Re-run \`php artisan config:cache\` after changing them.`;
 
+/** The captcha of a sign-up (CamisCaptcha): the Strapi API style, on either storage layout. */
+const captchaSection = (graphql: boolean): string => `
+
+## Sign-up captcha
+
+A sign-up (\`POST /api/auth/local/register\`${graphql ? " and GraphQL's `register`" : ""}) can ask for a Cloudflare Turnstile token. It is
+off unless \`TURNSTILE_SECRET_KEY\` is set.
+
+- \`TURNSTILE_SECRET_KEY\`: the secret key of the site's Turnstile widget. Re-run
+  \`php artisan config:cache\` after changing it. The widget's site key, which is public, belongs in
+  the frontend: with the secret set and no widget in the sign-up form, nobody can sign up.
+- The frontend sends the token the widget gives it in the header \`X-Captcha-Token\`, not in the
+  body. A token is good once and for five minutes, so the form asks the widget for another after
+  each refused sign-up. The header needs no place in \`CAMIS_CORS_HEADERS\`: with the secret set
+  CORS allows it.
+
+A sign-up without a token answers 400 \`Please complete the captcha.\`, and one whose token
+Cloudflare does not accept 400 \`The captcha was not accepted. Please try again.\` So does every
+sign-up while Cloudflare cannot be reached or refuses the secret, and the log then says which, so
+the server must be able to call \`https://challenges.cloudflare.com\`. The registration throttle
+counts first. Signing in, recovering a password, a sign-in provider's accounts and
+\`POST /api/users\` ask for no token.
+
+Cloudflare publishes secret keys for testing, which accept or refuse every token of its test
+widgets: never set one in production.`;
+
 /** users-permissions' credential routes, its refresh cookie and what an upgrade changes. */
 const sessionsSection = `
 
@@ -974,7 +1000,7 @@ ${selfRelations.length === 0 ? "" : selfRelationsParagraph(selfRelations)}
 
 ${firstDeploy(layout)}
 
-${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi", layout })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${accountHooks ? accountHooksSection.slice(2) + "\n\n" : ""}${emailChange === undefined ? "" : emailChange + "\n"}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Failed queries in the log
+${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi", layout })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" + captchaSection(graphql).slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${accountHooks ? accountHooksSection.slice(2) + "\n\n" : ""}${emailChange === undefined ? "" : emailChange + "\n"}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Failed queries in the log
 
 Laravel writes a failed query's values into the exception it reports, and MySQL and PostgreSQL quote
 the one they refused: an address or a password's hash in the log. \`CamisFailedQueries\` takes them

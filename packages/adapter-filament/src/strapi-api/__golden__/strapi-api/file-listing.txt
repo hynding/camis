@@ -257,6 +257,7 @@ overwrite app/Http/Middleware/AdminLocale.php
 overwrite app/Http/Middleware/CamisForceHttps.php
 overwrite app/Http/Middleware/CamisRequestBody.php
 overwrite app/Http/Middleware/CamisSecurityHeaders.php
+overwrite app/Http/Middleware/CamisSignUpCaptcha.php
 overwrite app/Http/Middleware/StrapiActiveUser.php
 overwrite app/Http/Middleware/StrapiApiToken.php
 overwrite app/Http/Middleware/StrapiCredentials.php
@@ -372,6 +373,7 @@ overwrite app/Support/CamisAccountAddresses.php
 overwrite app/Support/CamisAccountLimits.php
 overwrite app/Support/CamisAccountRow.php
 overwrite app/Support/CamisBootstrap.php
+overwrite app/Support/CamisCaptcha.php
 overwrite app/Support/CamisFailedQueries.php
 overwrite app/Support/CamisSchemaSync.php
 overwrite app/Support/ColumnConversion.php
