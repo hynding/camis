@@ -67,7 +67,9 @@ echo json_encode(require __DIR__.'/cors.php');
 
   const evaluate = (env: Record<string, string>): Record<string, unknown> => {
     const clean = Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => !name.startsWith("CAMIS_CORS_")),
+      Object.entries(process.env).filter(
+        ([name]) => !name.startsWith("CAMIS_CORS_") && name !== "TURNSTILE_SECRET_KEY",
+      ),
     );
     return JSON.parse(
       execFileSync("php", [join(dir, "run.php")], { env: { ...clean, ...env }, encoding: "utf8" }),
@@ -124,6 +126,25 @@ echo json_encode(require __DIR__.'/cors.php');
     expect(
       evaluate({ CAMIS_CORS_ORIGIN: "https://app.example.test,*" }).allowed_origins_patterns,
     ).toEqual([]);
+  });
+
+  // A browser asks before it sends a header of its own: left out of the list, no sign-up from
+  // another origin would arrive.
+  it("allows the captcha's header once a sign-up needs it, whatever the list", () => {
+    const secret = { TURNSTILE_SECRET_KEY: "a-secret" };
+    const headers = (env: Record<string, string>): unknown => evaluate(env).allowed_headers;
+    expect(headers({})).not.toContain("X-Captcha-Token");
+    expect(headers({ TURNSTILE_SECRET_KEY: " " })).not.toContain("X-Captcha-Token");
+    expect(headers(secret)).toContain("X-Captcha-Token");
+    expect(headers({ ...secret, CAMIS_CORS_HEADERS: "Content-Type" })).toEqual([
+      "Content-Type",
+      "X-Captcha-Token",
+    ]);
+    expect(headers({ ...secret, CAMIS_CORS_HEADERS: "Accept,x-captcha-token" })).toEqual([
+      "Accept",
+      "x-captcha-token",
+    ]);
+    expect(headers({ ...secret, CAMIS_CORS_HEADERS: "*" })).toEqual(["*"]);
   });
 
   it("keeps the lists an imported strapi::cors sets", () => {
