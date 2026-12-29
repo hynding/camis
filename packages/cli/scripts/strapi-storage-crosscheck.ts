@@ -433,7 +433,18 @@ const sharedDatabase = (file: string): SharedDatabase => {
     driver: postgres ? "pg@^8" : "mysql2@^3",
     knex: {
       client: postgres ? "postgres" : "mysql",
-      connection: { host: url.hostname, port: Number(url.port), database, user, password },
+      connection: {
+        host: url.hostname,
+        port: Number(url.port),
+        database,
+        user,
+        password,
+        // MySQL 8 signs a user in by caching_sha2_password, whose first sign-in after the server
+        // starts needs TLS or the server's RSA key; mysql2 3.27 no longer fetches that key unasked.
+        // The CI service's certificate is self-signed, so TLS without verifying it, as a throwaway
+        // database on localhost allows.
+        ...(postgres ? {} : { ssl: { rejectUnauthorized: false } }),
+      },
     },
     laravel: {
       DB_CONNECTION: postgres ? "pgsql" : "mysql",
