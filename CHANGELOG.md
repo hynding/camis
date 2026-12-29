@@ -5,6 +5,8 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
 Run `camis upgrade`, then `camis build`, for every app built before (#147, #131).
 
 ### Added
