@@ -83,6 +83,17 @@ final class StrapiUsers
         return StrapiSettings::get('users-permissions.advanced', (array) config('camis.users_permissions.advanced', []));
     }
 
+    /**
+     * The providers whose sign-in may sign in the password account of its address
+     * (CAMIS_LINK_BY_EMAIL): a deliberate difference from Strapi, off unless listed.
+     *
+     * @return list<string>
+     */
+    public static function linkByEmail(): array
+    {
+        return array_values(array_filter((array) config('camis.users_permissions.link_by_email', []), 'is_string'));
+    }
+
     public static function emails(): array
     {
         return StrapiSettings::get('users-permissions.email', (array) config('camis.users_permissions.email', []));

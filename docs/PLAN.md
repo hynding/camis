@@ -6229,6 +6229,22 @@ model would stop following the IR, so the filament target names traits instead.
 **Tests.** `model-traits.test.ts` (imports, order, unchanged models, each error), the CLI's
 `config.test.ts` and `generate.test.ts` (passed through, refused elsewhere).
 
+## Phase 140 — a provider sign-in that finds the password account (`adapter-filament`)
+
+**Why.** Strapi keeps one account per provider: someone who registered with a password and later
+presses "Continue with Google" is told the address is taken. An app moving onto camis whose old
+sign-in linked the two by address (24 Hour Classroom) would lock those people out of Google.
+
+**What.** `config('camis.users_permissions.link_by_email')`, from `CAMIS_LINK_BY_EMAIL`, lists
+providers trusted with addresses. Such a provider's sign-in with no account of its own for the
+address signs in the `local` account of that address (compared as every other sign-in compares
+them) and confirms it, since the provider has just proven the address; the account stays `local`,
+so its password goes on working. Empty by default, which is Strapi's behaviour.
+
+**Exit criteria.** ProvidersTest: without the setting a Google sign-in for a password account's
+address is `Email is already taken.`; with `google` listed it signs that account in and confirms
+it, one account remains, and an unlisted provider still links nothing.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

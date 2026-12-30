@@ -97,6 +97,10 @@ export const usersPermissionsConfigKeys = (): string => `
         'register' => [
             'allowed_fields' => array_values(array_filter(array_map('trim', explode(',', (string) env('CAMIS_REGISTER_ALLOWED_FIELDS', ''))))),
         ],
+        // Providers whose sign-in also signs in the password ("local") account of the address
+        // they vouch for (comma separated; none by default, as in Strapi). Name only providers
+        // that verify addresses: the profile checks refuse an unverified one for Google and GitHub.
+        'link_by_email' => array_values(array_filter(array_map('trim', explode(',', (string) env('CAMIS_LINK_BY_EMAIL', ''))))),
         'advanced' => [
             'unique_email' => true,
             'allow_register' => (bool) env('CAMIS_ALLOW_REGISTER', true),
