@@ -37,7 +37,8 @@ interface ${screen.hook}Hook
     /**
      * Sees each sign-up, by password (POST /api/auth/local/register) or a provider's first sign-in
      * (POST /api/auth/:provider/sign-up), before any account is made: throw CamisSignUpRefused with
-     * the visitor's message to refuse it, which leaves nothing behind.
+     * the visitor's message to refuse it, which leaves nothing behind (with a field it points at
+     * that field; forbidden, it is a 403).
 ${fieldsDoc(screen)}${rolesDoc(screen)}     */
     public function screen(CamisSignUpRequest $signUp): ?string;
 }

@@ -16,6 +16,10 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- A sign-up screen's `CamisSignUpRefused` takes `field:`, so its 400 points at that sign-up field
+  the way a validation error does (`details.errors[0].path`), and `forbidden: true`, a 403
+  `ForbiddenError` for a refusal no field could fix, such as sign-ups being closed (Phase 139).
+
 - On the Laravel app's Strapi API style, a sign-up (register, or a provider's first sign-in) fires
   Laravel's `Registered` event, so the app's own listeners run, its verification mail among them
   (Phase 138).

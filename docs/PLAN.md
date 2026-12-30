@@ -6069,6 +6069,21 @@ makes the account at once, so neither could ask.
 `strapi-api` job: refusal, role, default role, unstored fields, types, unknown fields, a role the
 project may not give, a provider's wait and finish, a refused provider sign-up, no screen.
 
+## Phase 139 — sign-up refusals that name their field (`adapter-filament`)
+
+**Why.** A sign-up screen refuses with one message, always a 400 ValidationError with no details.
+A client whose form shows each error beside its field (a birth year refused by an age check) has
+nowhere to put it, and one that treats "sign-ups are closed" differently from a field it can fix
+cannot tell the two apart without matching the message's words.
+
+**What.** `CamisSignUpRefused($message, field: ?string, forbidden: bool)`. With `field` the 400's
+details carry Strapi's validation entry, `errors: [{path: [field], message, name}]`, as the
+sign-up's own field checks do; with `forbidden` it is `403 ForbiddenError`. A plain refusal is
+unchanged. The seeded hook's interface comment says so.
+
+**Exit criteria.** SignUpScreenTest: a refusal with `field` answers 400 with that path, one with
+`forbidden` 403 `ForbiddenError`, and neither makes an account.
+
 ## Phase 131 — a project's own traits on generated models (`adapter-kernel`, `adapter-filament`, `cli`)
 
 24 Hour Classroom, rebuilt as a camis app, keeps the rules of its models (query scopes, helpers, its
