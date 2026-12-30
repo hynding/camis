@@ -57,6 +57,8 @@ export const actionCode = (
   embed: boolean,
   /** How deep an action's own line sits; its chained calls sit four spaces deeper. */
   indent = "                ",
+  /** A statement run once a delete action has succeeded: a detail view leaves its gone entry. */
+  afterDelete?: string,
 ): ActionCode => {
   const actions = ct.actions ?? [];
   const imports = new Set<string>();
@@ -95,7 +97,9 @@ export const actionCode = (
         ...(secured
           ? [`->authorize(fn (${n.model} $record): bool => Gate::allows('${ability}', $record))`]
           : []),
-        `->action(fn (${n.model} $record, array $data) => ${run("$record")})`,
+        afterDelete !== undefined && a.requires === "delete"
+          ? `->action(function (${n.model} $record, array $data): void {\n${indent}        if (${run("$record")}) {\n${indent}            ${afterDelete}\n${indent}        }\n${indent}    })`
+          : `->action(fn (${n.model} $record, array $data) => ${run("$record")})`,
       ]),
     );
     imports.add("Filament\\Actions\\Action");

@@ -94,7 +94,14 @@ export const detailFiles = (
   const n = filamentNames(ct);
   const ns = `App\\Filament\\Resources\\${n.resourceDir}`;
   const dir = `app/Filament/Resources/${n.resourceDir}`;
-  const header = actionCode(ct, n, secured, embed, "            ");
+  const header = actionCode(
+    ct,
+    n,
+    secured,
+    embed,
+    "            ",
+    `$this->redirect(${n.resourceClass}::getUrl('index'));`,
+  );
   const view = `<?php
 
 declare(strict_types=1);

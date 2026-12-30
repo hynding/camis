@@ -40,7 +40,11 @@ class ViewUser extends ViewRecord
                     TextInput::make('confirmation')->label('Type the email to confirm')->trim()->required()->in(fn (User $record): array => [(string) $record->email])->validationMessages(['in' => 'That is not its email.']),
                 ])
                 ->authorize(fn (User $record): bool => Gate::allows('deleteAccountAction', $record))
-                ->action(fn (User $record, array $data) => PanelActions::run(DeleteAccount::class, $record, $data, 'deleteAccountAction')),
+                ->action(function (User $record, array $data): void {
+                    if (PanelActions::run(DeleteAccount::class, $record, $data, 'deleteAccountAction')) {
+                        $this->redirect(UserResource::getUrl('index'));
+                    }
+                }),
             Action::make('changeRole')
                 ->label('Change role')
                 ->schema([
