@@ -5941,6 +5941,21 @@ Next (24 Hour Classroom plan): F3 admin actions, F4 list shaping, F5 pages and w
 enums (a condition over an enum-cast column reads a `BackedEnum`, which Ring 1 does not compare
 with a string yet), F7 field help, F8 an embed test kit.
 
+## Phase 138 — a sign-up fires Laravel's `Registered` (`adapter-filament`)
+
+Driver: 24 Hour Classroom sends its own verification mail when an account is made (Laravel's
+`MustVerifyEmail`, whose listener answers `Registered`), and lets the account sign in before it is
+verified, which Strapi's email confirmation would not. The Strapi API style's sign-ups made the
+account without a word to the app.
+
+- `POST /api/auth/local/register` and a provider's first sign-in fire
+  `Illuminate\Auth\Events\Registered` once the account is made and given its role. A register to
+  an address already taken makes no account and fires nothing. A camis user model does not
+  implement `MustVerifyEmail`, so Laravel's own listener sends nothing unless the app's model does.
+
+Exit: `AccountExistenceTest` (one event for a sign-up, none for a taken address); the
+`AuthController` and `StrapiProviders` goldens.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

@@ -143,6 +143,7 @@ final class StrapiProviders
             'confirmed' => true,
         ]);
         $user->assignRole($role);
+        event(new \Illuminate\Auth\Events\Registered($user));
 
         return $user;
     }

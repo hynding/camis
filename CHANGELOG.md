@@ -7,6 +7,10 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- On the Laravel app's Strapi API style, a sign-up (register, or a provider's first sign-in) fires
+  Laravel's `Registered` event, so the app's own listeners run, its verification mail among them
+  (Phase 138).
+
 - A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel
   into a Laravel app that already exists, over its own models and tables: resources, policies,
   `Ring1`, a panel provider on the app's `web` group and middleware, and
