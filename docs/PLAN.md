@@ -6318,6 +6318,18 @@ Without a `list`, the Users list is Strapi's as before.
 **Exit criteria.** `content-manager-admin.test.ts`: the Users resource golden, the action's policy
 method reading the app's own column, the detail view, the field kept out of the serializer.
 
+## Phase 145 — a condition over a model's enumeration case (`expr-php-emit`)
+
+**Why.** The API rebuilt on camis gives its models the old app's casts through model traits, so a
+policy reads `$record->visibility` as a `Visibility` case, and Ring 1's `eq` handed the case to
+`strcmp`: every admin action whose condition compared an enumeration threw. An embedded panel
+read such values through `PanelValue`; an app of camis's own never did.
+
+**What.** The PHP runtime's `var` reads a backed enumeration's case as its value and a pure one's
+as its name, as the TS evaluator reads the same row as JSON. No vector changes.
+
+**Exit criteria.** `runtime.php.test.ts`; the PHP conformance run; the Ring1 golden.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

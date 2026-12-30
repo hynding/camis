@@ -7,6 +7,9 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Fixed
 
+- A Ring 1 condition in PHP reads a variable holding an enumeration case (a model's cast) as its
+  value; comparing one threw (Phase 145).
+
 - An admin list may read a relation that another type declares the inverse of (`listPath` refused
   it, though the model has it) (Phase 143).
 

@@ -15,7 +15,10 @@ final class Ring1 {
 
     public static function lit($value): array { return self::ok($value); }
     public static function var(array $data, string $name): array {
-        return array_key_exists($name, $data) ? self::ok($data[$name]) : self::err("UNKNOWN_VAR");
+        if (! array_key_exists($name, $data)) return self::err("UNKNOWN_VAR");
+        $v = $data[$name];
+        // A model may cast a column to an enumeration: a condition compares its stored value.
+        return self::ok($v instanceof \\BackedEnum ? $v->value : ($v instanceof \\UnitEnum ? $v->name : $v));
     }
 
     private static function force2(callable $a, callable $b, callable $f): array {
