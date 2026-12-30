@@ -1,7 +1,7 @@
 import type { GeneratedFile, StorageLayout } from "@camis/adapter-kernel";
 import type { CapabilityGap, ContentType, IrDocument } from "@camis/ir-schema";
 import type { Role } from "@camis/permissions";
-import { emitPolicy } from "./policy";
+import { emitPolicy, type RoleSource } from "./policy";
 import { projectFilamentPermissions } from "./project";
 import { emitPublicRole } from "./public-role";
 import { emitRing1File } from "./ring1";
@@ -27,6 +27,8 @@ export const emitPermissions = (
   creators = false,
   /** The target serves Strapi's plugin services (the Strapi API style's locales, email, roles). */
   services = false,
+  /** A panel embedded in a host reads roles from the host's users: no Spatie tables to seed. */
+  hostRoles = false,
 ): PermissionEmission => {
   if (roles.length === 0) return { files: [], gaps: [] };
   const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
@@ -39,7 +41,7 @@ export const emitPermissions = (
       ? projection.gaps
       : projection.gaps.filter((g) => g.feature !== "conditionConflict");
   const files: GeneratedFile[] =
-    layout === "strapi"
+    layout === "strapi" || hostRoles
       ? []
       : [
           {
@@ -56,6 +58,7 @@ export const emitPermissions = (
         layout,
         guests,
         doc.contentTypes,
+        ...(hostRoles ? (["host"] as RoleSource[]) : []),
       ),
     });
   }

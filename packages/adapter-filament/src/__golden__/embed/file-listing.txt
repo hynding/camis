@@ -1,0 +1,11 @@
+overwrite app/Filament/CamisPanel/PanelAccess.php
+overwrite app/Filament/CamisPanel/PanelRole.php
+overwrite app/Filament/Resources/Tests/Pages/CreateTest.php
+overwrite app/Filament/Resources/Tests/Pages/EditTest.php
+overwrite app/Filament/Resources/Tests/Pages/ListTests.php
+overwrite app/Filament/Resources/Tests/Schemas/TestForm.php
+overwrite app/Filament/Resources/Tests/Schemas/TestsTable.php
+overwrite app/Filament/Resources/Tests/TestResource.php
+overwrite app/Policies/TestPolicy.php
+overwrite app/Providers/Filament/PanelPanelProvider.php
+overwrite app/Support/Ring1.php
