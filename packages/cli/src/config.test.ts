@@ -229,11 +229,16 @@ describe("loadConfig — modelTraits", () => {
     const traits = { Test: ["App\\Models\\Concerns\\TestScopes"] };
     const r = await loadConfig(config("filament", traits), "camis.config.json");
     expect(r.ok && r.value.targets[0]?.modelTraits).toEqual(traits);
-    expect((await loadConfig(config("filament", { Test: "x" }), "camis.config.json")).ok).toBe(false);
+    expect((await loadConfig(config("filament", { Test: "x" }), "camis.config.json")).ok).toBe(
+      false,
+    );
   });
 
   it("refuses it on another target", async () => {
     const r = await loadConfig(config("strapi", { Test: ["App\\X"] }), "camis.config.json");
-    expect(r).toEqual({ ok: false, error: "targets.0: modelTraits is the filament target's, not strapi's" });
+    expect(r).toEqual({
+      ok: false,
+      error: "targets.0: modelTraits is the filament target's, not strapi's",
+    });
   });
 });

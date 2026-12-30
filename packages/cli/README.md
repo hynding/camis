@@ -439,6 +439,11 @@ middleware trims every string of an API request, though not of the admin form.
   own `protected` (resolved like the project's), mirrored into it in place of the project's, so
   PHP seams stay out of the Strapi project and TypeScript seams out of the PHP one
   (`"targets": [{ "target": "strapi", "out": "./generated/strapi", "protected": "./protected/strapi" }]`).
+- `modelTraits` (filament only, optional) names, per content type, the project's own traits each
+  generated model uses after camis's own, such as scopes or an `initialize<Trait>()` that merges
+  casts to the project's PHP enums
+  (`"modelTraits": {"Test": ["App\\Models\\Concerns\\TestScopes"]}`). The traits live in the
+  protected folder. The built-in user is the app's own model: use a trait in it directly.
 - `keptRegistrations` (strapi only, optional) lists protected files that do themselves everything
   the generated file each one replaces does, by their path in the project
   (`"keptRegistrations": ["src/permissions/api-controller.ts"]`). A protected file replaces the

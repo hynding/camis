@@ -22,6 +22,8 @@ export const targetConfig = z.object({
    * they replace do, so camis neither registers it elsewhere nor refuses to build.
    */
   keptRegistrations: z.array(z.string().min(1)).optional(),
+  /** Filament only: the project's own traits each generated model uses, by content type. */
+  modelTraits: z.record(z.string(), z.array(z.string().min(1))).optional(),
 });
 export type TargetConfig = z.infer<typeof targetConfig>;
 
@@ -59,6 +61,12 @@ export const loadConfig = async (io: Io, configPath: string): Promise<LoadResult
       return {
         ok: false,
         error: `targets.${i}: storageLayout "strapi" requires apiStyle "strapi"`,
+      };
+    }
+    if (t.modelTraits !== undefined && t.target !== "filament") {
+      return {
+        ok: false,
+        error: `targets.${i}: modelTraits is the filament target's, not ${t.target}'s`,
       };
     }
     if (t.keptRegistrations !== undefined && t.target !== "strapi") {

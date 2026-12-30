@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { IrBundle } from "@camis/permissions";
 import { filamentAdapter } from "./generate";
@@ -55,14 +59,22 @@ describe("a project's own traits on a generated model", () => {
   it("is an error for a content type the IR does not have", () => {
     const { gaps } = generate({ Quiz: ["App\\Models\\Concerns\\QuizScopes"] }).gaps;
     expect(gaps).toContainEqual(
-      expect.objectContaining({ feature: "modelTraits", severity: "error", location: { contentType: "Quiz" } }),
+      expect.objectContaining({
+        feature: "modelTraits",
+        severity: "error",
+        location: { contentType: "Quiz" },
+      }),
     );
   });
 
   it("is an error on the built-in user, whose model is the app's own", () => {
     const { gaps } = generate({ User: ["App\\Models\\Concerns\\UserScopes"] }).gaps;
     expect(gaps).toContainEqual(
-      expect.objectContaining({ feature: "modelTraits", severity: "error", location: { contentType: "User" } }),
+      expect.objectContaining({
+        feature: "modelTraits",
+        severity: "error",
+        location: { contentType: "User" },
+      }),
     );
   });
 
@@ -76,12 +88,33 @@ describe("a project's own traits on a generated model", () => {
   });
 
   it("is an error for a trait whose short name a camis trait or another of the model's has", () => {
-    const { gaps } = generate(
-      { Test: ["App\\Mine\\HasDocumentId"] },
-      "strapi",
-    ).gaps;
-    expect(gaps).toContainEqual(expect.objectContaining({ feature: "modelTraits", severity: "error" }));
+    const { gaps } = generate({ Test: ["App\\Mine\\HasDocumentId"] }, "strapi").gaps;
+    expect(gaps).toContainEqual(
+      expect.objectContaining({ feature: "modelTraits", severity: "error" }),
+    );
     const twice = generate({ Test: ["App\\A\\Scopes", "App\\B\\Scopes"] }).gaps.gaps;
-    expect(twice).toContainEqual(expect.objectContaining({ feature: "modelTraits", severity: "error" }));
+    expect(twice).toContainEqual(
+      expect.objectContaining({ feature: "modelTraits", severity: "error" }),
+    );
+  });
+});
+
+describe("the model a project's traits are used in", () => {
+  it("is valid PHP", () => {
+    try {
+      execFileSync("php", ["--version"], { stdio: "ignore" });
+    } catch {
+      return;
+    }
+    const php = model(generate({ Test: ["App\\Models\\Concerns\\TestScopes"] }, "strapi"));
+    const dir = mkdtempSync(join(tmpdir(), "camis-traits-"));
+    try {
+      writeFileSync(join(dir, "Test.php"), php);
+      expect(execFileSync("php", ["-l", join(dir, "Test.php")]).toString()).toContain(
+        "No syntax errors",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

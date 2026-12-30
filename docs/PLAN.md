@@ -5908,6 +5908,23 @@ app moves over unchanged. Strapi has no captcha, so nothing is asked unless the 
 error page, no connection. `SignUpCaptchaLiveTest.php` asks Cloudflare itself with its published test
 keys, in the `strapi-api` job.
 
+## Phase 130 — a project's own traits on generated models (`adapter-kernel`, `adapter-filament`, `cli`)
+
+24 Hour Classroom, rebuilt as a camis app, keeps the rules of its models (query scopes, helpers, its
+PHP enums as casts) in hand-written code that the generated models must use. A protected copy of a
+model would stop following the IR, so the filament target names traits instead.
+
+- **Where.** `modelTraits` in a filament target of `camis.config.json`: content type → fully
+  qualified trait names, used in that order after camis's own traits. The traits live in the
+  protected folder; a trait's `initialize<Trait>()` can `mergeCasts()` to cast a column to a PHP enum.
+- **Errors, before anything is written:** a content type the IR lacks, the built-in user (its model
+  is the app's own), a name that is no PHP class name, two traits of one short name, and a trait whose
+  short name one of camis's own traits on that model has (`HasDocumentId`, `HasMedia`, …).
+- **Not on other targets:** the config refuses `modelTraits` on a strapi or express target.
+
+**Tests.** `model-traits.test.ts` (imports, order, unchanged models, each error), the CLI's
+`config.test.ts` and `generate.test.ts` (passed through, refused elsewhere).
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

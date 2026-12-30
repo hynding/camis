@@ -50,6 +50,11 @@ export interface GenerateOptions {
    * file whose work nothing else can do is an `error` gap.
    */
   protectedPaths?: readonly string[];
+  /**
+   * Filament only: the project's own traits each generated model uses, by content type, in order
+   * (hand-written in the protected folder: scopes, helpers, an initializer that merges casts).
+   */
+  modelTraits?: Readonly<Record<string, readonly string[]>>;
   /** Strapi only: the protected files the project says do all the generated ones do. */
   keptRegistrations?: readonly string[];
 }

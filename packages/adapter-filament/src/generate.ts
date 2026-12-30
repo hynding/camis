@@ -119,6 +119,7 @@ import { emitMorphTableMigration, morphColumns, morphPlan } from "./strapi-api/c
 import { linkOrdersConstant } from "./strapi-api/core/link-order";
 import { emitStrapiStorage } from "./strapi-api/storage/emit";
 import { emitAdminAccessFiles } from "./admin-access";
+import { modelTraitGaps, projectTraits } from "./model-traits";
 import { zoneBuilder } from "./strapi-api/content-manager/zones-admin";
 import { prohibitedCloningFields } from "./strapi-api/content-manager/content-manager";
 
@@ -196,6 +197,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...guestGaps,
       ...publicActions.gaps,
       ...endpoints.gaps,
+      ...(options.modelTraits === undefined ? [] : modelTraitGaps(doc, options.modelTraits)),
       ...(apiStyle === "strapi"
         ? emailChangeWithoutRolesGap(written)
         : emailChangeGap(
@@ -445,6 +447,25 @@ export const filamentAdapter: GenerateAdapter = {
             !(f.type === "dynamicZone" && apiStyle === "strapi"),
         ),
       };
+      const camisTraits = [
+        ...(apiStyle === "strapi"
+          ? [
+              "App\\Models\\Concerns\\EmitsStrapiEvents",
+              "App\\Models\\Concerns\\HasDocumentId",
+              "App\\Models\\Concerns\\HasCreatorFields",
+              "App\\Models\\Concerns\\HasMillisecondTimestamps",
+            ]
+          : []),
+        ...(versioned.has(ct.name) ? ["App\\Models\\Concerns\\HasDraftAndPublish"] : []),
+        ...(localized.has(ct.name) ? ["App\\Models\\Concerns\\HasLocale"] : []),
+        ...(mediaOf.length > 0 || mediaItems.length > 0 || embeddedMedia.length > 0
+          ? ["App\\Models\\Concerns\\HasMedia"]
+          : []),
+        ...(linkOrders === undefined ? [] : ["App\\Models\\Concerns\\HasLinkOrder"]),
+        ...(guarded === undefined ? [] : [guarded.trait]),
+      ];
+      const own = projectTraits(ct.name, options.modelTraits, camisTraits);
+      gaps.push(...own.gaps);
       files.push({
         path: `app/Models/${names.model}.php`,
         content: emitModel(
@@ -461,23 +482,7 @@ export const filamentAdapter: GenerateAdapter = {
           strapi?.scopeMethods.get(ct.name) !== undefined
             ? [strapi.scopeMethods.get(ct.name)!]
             : [],
-          [
-            ...(apiStyle === "strapi"
-              ? [
-                  "App\\Models\\Concerns\\EmitsStrapiEvents",
-                  "App\\Models\\Concerns\\HasDocumentId",
-                  "App\\Models\\Concerns\\HasCreatorFields",
-                  "App\\Models\\Concerns\\HasMillisecondTimestamps",
-                ]
-              : []),
-            ...(versioned.has(ct.name) ? ["App\\Models\\Concerns\\HasDraftAndPublish"] : []),
-            ...(localized.has(ct.name) ? ["App\\Models\\Concerns\\HasLocale"] : []),
-            ...(mediaOf.length > 0 || mediaItems.length > 0 || embeddedMedia.length > 0
-              ? ["App\\Models\\Concerns\\HasMedia"]
-              : []),
-            ...(linkOrders === undefined ? [] : ["App\\Models\\Concerns\\HasLinkOrder"]),
-            ...(guarded === undefined ? [] : [guarded.trait]),
-          ],
+          [...camisTraits, ...own.traits],
           [
             ...(guarded === undefined ? [] : [guarded.member]),
             ...(linkOrders === undefined ? [] : [linkOrdersConstant(linkOrders)]),

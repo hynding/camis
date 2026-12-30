@@ -5,6 +5,13 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
+### Added
+
+- A filament target's `modelTraits` in `camis.config.json`: the project's own traits (in its
+  protected folder) that each generated model uses, by content type, after camis's own. An unknown
+  content type, the built-in user, a name that is no PHP class name and a trait whose short name the
+  model already uses are errors. A project that does not set it is generated as before.
+
 ## [0.3.0] - 2026-12-29
 
 Run `camis upgrade`, then `camis build`, for every app built before (#147, #131).
