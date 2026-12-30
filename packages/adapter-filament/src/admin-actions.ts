@@ -38,7 +38,8 @@ const actionSchema = (
     const column = snakeColumn(a.confirmWith);
     imports.push("Filament\\Forms\\Components\\TextInput");
     schema.push(
-      `TextInput::make('confirmation')->label(${phpSingleQuoted(`Type the ${a.confirmWith} to confirm`)})->required()->in(fn (${model} $record): array => [(string) $record->${column}])`,
+      // Trimmed, as a pasted value often carries a space; the message names the field, not "selected".
+      `TextInput::make('confirmation')->label(${phpSingleQuoted(`Type the ${a.confirmWith} to confirm`)})->trim()->required()->in(fn (${model} $record): array => [(string) $record->${column}])->validationMessages(['in' => ${phpSingleQuoted(`That is not its ${a.confirmWith}.`)}])`,
     );
   }
   return { schema, imports };

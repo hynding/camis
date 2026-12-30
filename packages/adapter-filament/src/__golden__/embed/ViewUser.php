@@ -37,7 +37,7 @@ class ViewUser extends ViewRecord
                 ->color('danger')
                 ->requiresConfirmation()
                 ->schema([
-                    TextInput::make('confirmation')->label('Type the email to confirm')->required()->in(fn (User $record): array => [(string) $record->email]),
+                    TextInput::make('confirmation')->label('Type the email to confirm')->trim()->required()->in(fn (User $record): array => [(string) $record->email])->validationMessages(['in' => 'That is not its email.']),
                 ])
                 ->authorize(fn (User $record): bool => Gate::allows('deleteAccountAction', $record))
                 ->action(fn (User $record, array $data) => PanelActions::run(DeleteAccount::class, $record, $data, 'deleteAccountAction')),
