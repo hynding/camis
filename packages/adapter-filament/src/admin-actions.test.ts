@@ -65,6 +65,26 @@ describe("admin actions in an embedded panel", () => {
   it("reports no gap", () => {
     expect(result.gaps.gaps).toEqual([]);
   });
+  it("offers an input's choices from its seeded hook, searchable", () => {
+    const resource = content("app/Filament/Resources/Users/UserResource.php");
+    expect(resource).toContain(
+      "Select::make('school')->label('School')->options(fn (): array => app(Schools::class)->options())->searchable()->required()",
+    );
+    expect(
+      result.files.find((f) => f.path === "app/Filament/CamisPanel/Choices/Schools.php")?.mode,
+    ).toBe("seed");
+    expect(content("app/Filament/CamisPanel/Contracts/Choices.php")).toContain(
+      "public function options(): array;",
+    );
+  });
+
+  it("limits how often a user runs a limited action, on the server", () => {
+    const resource = content("app/Filament/Resources/Users/UserResource.php");
+    expect(resource).toContain("limit: [6, 1]");
+    const runner = content("app/Filament/CamisPanel/PanelActions.php");
+    expect(runner).toContain("RateLimiter::tooManyAttempts(");
+    expect(runner).toContain("Too many attempts. Try again in");
+  });
 });
 
 describe("admin actions without roles", () => {
