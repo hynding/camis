@@ -14,6 +14,11 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   attribute instead of Spatie. `camis build` refuses to write over a file the app holds that no
   earlier build wrote, and prints the wiring left to do. Components, dynamic zones, json, blocks,
   custom editors, `onDelete` and keyless-side relations are error gaps there (Phase 125).
+- A field's `help` (a sentence, or `{ hint }`, a seeded Ring 2 class wording it when the form
+  opens) shows under it in the Filament admin. An enumeration's `source` (`enum`, `allowedBy`) names
+  the host app's own enumeration: an embedded panel offers its cases by their labels, limited by the
+  `allowedBy` static method, lists the value by its label, and its policies compare the value of an
+  enumeration-cast column, not the case (Phase 126).
 
 ## [0.3.0] - 2026-12-29
 

@@ -5941,6 +5941,24 @@ Next (24 Hour Classroom plan): F3 admin actions, F4 list shaping, F5 pages and w
 enums (a condition over an enum-cast column reads a `BackedEnum`, which Ring 1 does not compare
 with a string yet), F7 field help, F8 an embed test kit.
 
+## Phase 126 — help text and host enumerations (`ir-schema`, `adapter-filament`)
+
+Driver: 24 Hour Classroom's site settings show the server's default file cap under a blank field,
+and its role picker must never offer `admin` (plan features F6 and F7).
+
+- **F7, help.** A field's `help` is a sentence or `{ hint: Name }`. Filament writes
+  `->helperText(...)`; a hint is `app/Filament/CamisPanel/Hints/<Name>.php`, seeded once behind the
+  generated `Contracts\Hint`, called each time the form opens.
+- **F6, host enumerations.** An enumeration's `source: { enum, allowedBy? }` names
+  `App\Enums\<enum>`. Embedded, the form's options come from `PanelEnum::options()` (each case by
+  its `label()`, else its headline; only the values `allowedBy` returns), so Filament's own `in`
+  rule refuses any other value on save; the list shows the label; a host-mode policy reads the column
+  through `PanelValue::of()`, so a condition compares `'public'`, not a case. An app of camis's own
+  has no host enumerations: it offers the IR's `values` and reports a `hostEnum` downgrade.
+
+Exit: `panel-fields.test.ts` (goldens: a host-enum form, `PanelEnum`, a hint stub) and the IR's
+`panel-fields.test.ts`.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
