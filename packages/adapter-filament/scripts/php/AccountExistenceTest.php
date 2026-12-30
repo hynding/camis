@@ -199,6 +199,20 @@ class AccountExistenceTest extends TestCase
     }
 
     /**
+     * users-permissions' register.allowedFields stores each allowed key on the account, as Strapi
+     * does: here the app's own `name` column (else the username). A key with no column on users
+     * is taken and not stored.
+     */
+    public function test_an_allowed_register_field_is_stored_on_the_account(): void
+    {
+        config(['camis.users_permissions.register.allowed_fields' => ['name', 'nickname']]);
+        $this->register('dana', 'dana@example.test', more: ['name' => 'Dana Reyes', 'nickname' => 'D'])->assertOk();
+        self::assertSame('Dana Reyes', User::query()->where('username', 'dana')->value('name'));
+        $this->register('eli', 'eli@example.test')->assertOk();
+        self::assertSame('eli', User::query()->where('username', 'eli')->value('name'));
+    }
+
+    /**
      * The sign-in turn is taken for the name given before any lookup, so a refused sign-in to an
      * account waiting on its email counts one turn, as a wrong password and an unknown name do.
      */
