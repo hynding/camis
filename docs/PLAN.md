@@ -5941,6 +5941,19 @@ Next (24 Hour Classroom plan): F3 admin actions, F4 list shaping, F5 pages and w
 enums (a condition over an enum-cast column reads a `BackedEnum`, which Ring 1 does not compare
 with a string yet), F7 field help, F8 an embed test kit.
 
+## Phase 135 — register's allowed fields are stored (`adapter-filament`)
+
+Driver: 24 Hour Classroom's sign-up sends the person's display name beside a username, as
+`register.allowedFields` lets a Strapi app do. The Laravel app took an allowed key and dropped it:
+`StrapiUsers::add` wrote only the keys it names (and `name` was always the username).
+
+- `StrapiUsers::add($values, $more)`: each of `$more`, the allowed keys beyond username, email and
+  password, is stored where `users` has the column; the app's own `name`, when allowed and given,
+  replaces the username there. A key with no column is taken and not stored. Other callers (the
+  admin's and `/api/users`' creates, a provider's sign-up) pass none, so nothing else changes.
+
+Exit: `AccountExistenceTest::test_an_allowed_register_field_is_stored_on_the_account`.
+
 ## Phase 134 — soft delete on the Filament target (`adapter-filament`, `adapter-express`)
 
 Driver: 24 Hour Classroom's API keeps deleted questions and comments (graded answers point at a
