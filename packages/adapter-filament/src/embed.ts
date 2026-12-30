@@ -10,7 +10,7 @@ import { phpSingleQuoted } from "./php-literal";
  * nothing else camis writes for an app of its own is written into it.
  */
 const PANEL_FILE =
-  /^app\/Filament\/(Resources|CamisPanel)\/|^app\/Policies\/|^app\/Support\/Ring1\.php$/;
+  /^app\/Filament\/(Resources|CamisPanel)\/|^app\/Policies\/|^app\/Support\/Ring1\.php$|^app\/Casts\/TrimmedText\.php$/;
 
 export const PANEL_ROLE_PATH = "app/Filament/CamisPanel/PanelRole.php";
 export const PANEL_ACCESS_PATH = "app/Filament/CamisPanel/PanelAccess.php";

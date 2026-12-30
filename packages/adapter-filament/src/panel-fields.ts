@@ -1,5 +1,5 @@
 import type { GeneratedFile } from "@camis/adapter-kernel";
-import type { CapabilityGap, ContentType, Field } from "@camis/ir-schema";
+import { isTrimmed, type CapabilityGap, type ContentType, type Field } from "@camis/ir-schema";
 import type { FieldEmit } from "./fields";
 import { PHP_MARKER } from "./hooks/names";
 import { snakeColumn } from "./names";
@@ -13,6 +13,7 @@ export type PanelFieldEmit = FieldEmit & {
 
 export const PANEL_ENUM_CLASS = "App\\Filament\\CamisPanel\\PanelEnum";
 export const PANEL_VALUE_CLASS = "App\\Filament\\CamisPanel\\PanelValue";
+const TRIMMED_TEXT_CLASS = "App\\Casts\\TrimmedText";
 const HINTS_NAMESPACE = "App\\Filament\\CamisPanel\\Hints";
 const HINT_CONTRACT = "App\\Filament\\CamisPanel\\Contracts\\Hint";
 
@@ -54,6 +55,11 @@ export const panelFieldEmit = (f: Field, emit: FieldEmit, embed: boolean): Panel
     tableColumn = `${tableColumn}->formatStateUsing(fn ($state): string => PanelEnum::label(${cls}::class, $state))`;
     formImports.push(hostEnumClass(source), PANEL_ENUM_CLASS);
     tableImports.push(hostEnumClass(source), PANEL_ENUM_CLASS);
+  }
+  // camis's TrimmedText cast stores a blank text as null, but a host's model has no such cast.
+  if (embed && isTrimmed(f)) {
+    formComponent = `${formComponent}->dehydrateStateUsing(fn (mixed $state): mixed => TrimmedText::of($state))`;
+    formImports.push(TRIMMED_TEXT_CLASS);
   }
   const on = "requiredWhen" in f ? f.requiredWhen?.on : undefined;
   if (on !== undefined)

@@ -6053,6 +6053,8 @@ Found by the site's settings screen, built on the kit:
   Strapi and Express report `adminRequiredWhen` downgrades.
 - An integer or float field's `min`/`max` reach the admin form (`minValue`/`maxValue`, and
   `integer()` for an integer): Filament's forms checked neither before.
+- A trimmed text in an embedded panel is stored through `TrimmedText::of` when the form saves (the
+  host's model has no camis cast), so a blank one is null there too.
 - A field's `label` is the words the admin names it by, on its form and in its errors (Strapi and
   Express report `adminLabel` downgrades).
 - An embedded panel's single type opens its one entry from its list, as the Strapi-like admin's
