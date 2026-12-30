@@ -142,11 +142,11 @@ describe("admin actions, detail views and filters in the Content Manager", () =>
   });
 
   it("counts a relation another type declares the inverse of", () => {
-    expect(result.gaps.filter((g) => g.feature === "listPath")).toEqual([]);
+    expect(result.gaps.gaps.filter((g) => g.feature === "listPath")).toEqual([]);
   });
 
   it("reports the list's columns and order as the Content Manager's view configuration's", () => {
-    expect(result.gaps).toContainEqual(
+    expect(result.gaps.gaps).toContainEqual(
       expect.objectContaining({
         feature: "contentManagerList",
         location: { contentType: "Article" },

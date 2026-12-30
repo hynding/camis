@@ -124,7 +124,7 @@ import { emitAdminAccessFiles } from "./admin-access";
 import { embedFiles, embedGaps } from "./embed";
 import { embedTestFiles } from "./embed-tests";
 import { actionFiles } from "./admin-actions";
-import { listFiles, listPathGaps } from "./admin-lists";
+import { contentManagerListGaps, listFiles, listPathGaps } from "./admin-lists";
 import { detailFiles, pageFiles } from "./admin-pages";
 import { hostEnumGaps, panelFieldFiles } from "./panel-fields";
 import { modelTraitGaps, projectTraits } from "./model-traits";
@@ -326,7 +326,12 @@ export const filamentAdapter: GenerateAdapter = {
     const emitted = doc.contentTypes.filter((ct) => ct.builtin === undefined);
     // What the types' admin lists cannot say; an embedded panel's relations are the host model's.
     const listGaps: CapabilityGap[] =
-      embed === undefined ? emitted.flatMap((ct) => listPathGaps(ct)) : [];
+      embed === undefined
+        ? emitted.flatMap((ct) => [
+            ...listPathGaps(ct, doc),
+            ...(apiStyle === "strapi" ? contentManagerListGaps(ct) : []),
+          ])
+        : [];
     // The Strapi storage layout emits no migrations (`emitStrapiStorage` owns its own schema),
     // so ordering create-table migrations only matters on the laravel storage layout.
     const { order: migrationTypeOrder, deferred } =

@@ -7,6 +7,9 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Fixed
 
+- An admin list may read a relation that another type declares the inverse of (`listPath` refused
+  it, though the model has it) (Phase 143).
+
 - On the Strapi API style a path with no route is a 404 in Strapi's error body for every method;
   only GET was, and any other method got Laravel's 405 (Phase 137).
 
@@ -15,6 +18,11 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   Strapi stores it; it was taken and dropped (Phase 135).
 
 ### Added
+
+- The Strapi API style's Content Manager offers a type's admin actions (rows and bulk), its detail
+  view (with its widgets and related lists) and its `query` and `trashed` filters, and applies its
+  list's `scope` and `hidden`; the list's columns, order, page size and `readOnly` are reported as
+  the view configuration's (Filament target, Phase 143).
 
 - Admin action inputs picked from a seeded hook's choices (`choices`, a searchable select), and a
   limit on how often one user runs an action (`limit: {max, perMinutes}`, counted on the server)

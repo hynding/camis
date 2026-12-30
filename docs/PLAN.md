@@ -6282,6 +6282,24 @@ number, and a limit of no runs. The Filament target writes the select over its s
 `Choices` contract once, and passes the limit to `PanelActions`, whose `RateLimiter` check refuses
 the run past it; goldens for both.
 
+## Phase 143 — the panel's admin shaping in the Content Manager (`adapter-filament`)
+
+**Why.** 24 Hour Classroom's API rebuilt on camis is an app of camis's own in the Strapi API style,
+so its admin is the Content Manager. Phases 127–129 and 141 left that admin as Strapi's: a type's
+actions, detail view, project filters, scope and hidden list were not applied there, and nothing
+said so; the detail view's page was even written without a route. A list may also not count a
+relation another type declares the inverse of, although the model has it.
+
+**What.** A Content Manager list offers the type's actions on its rows after Strapi's Duplicate
+(bulk ones in its bulk group), a "View" on each row where the type has a detail view, and its
+`query` and `trashed` filters after its attribute constraints. A detail view is routed as in
+any other panel, its relations' lists on it and on the edit page. The list's `scope` and `hidden`
+apply. What the Content Manager leaves to its view configuration (columns, sort, page size,
+`readOnly`) is a `contentManagerList` downgrade. A list may read an inverse relation.
+
+**Exit criteria.** `content-manager-admin.test.ts`: goldens for the table and the view page, the
+filter, the hidden list, the gap, no `listPath` gap for an inverse.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
