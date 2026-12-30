@@ -5941,6 +5941,19 @@ Next (24 Hour Classroom plan): F3 admin actions, F4 list shaping, F5 pages and w
 enums (a condition over an enum-cast column reads a `BackedEnum`, which Ring 1 does not compare
 with a string yet), F7 field help, F8 an embed test kit.
 
+## Phase 137 — an unknown API path is a 404 for every method (`adapter-filament`)
+
+Driver: 24 Hour Classroom's API answers `DELETE /api/materials/1/shares/abc` (no route: the share id
+is numeric) with 404, as Strapi answers any path it has no route for. The Strapi API style's
+fallback was Laravel's `Route::fallback`, which matches GET only, so any other method got a 405
+naming the supported ones.
+
+- The fallback inside the Strapi group is `Route::any(...)->fallback()`: every method gets the 404
+  in Strapi's error body.
+
+Exit: `EndpointsTest` (five methods on a path with no route), `single-types.test.ts` and the routes
+goldens.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

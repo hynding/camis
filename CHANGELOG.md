@@ -5,6 +5,11 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
+### Fixed
+
+- On the Strapi API style a path with no route is a 404 in Strapi's error body for every method;
+  only GET was, and any other method got Laravel's 405 (Phase 137).
+
 ### Added
 
 - A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel

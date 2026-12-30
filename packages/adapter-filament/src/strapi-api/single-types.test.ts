@@ -23,9 +23,11 @@ describe("single types", () => {
   });
 
   // Asked for the collection path a single type does not have, Strapi answers with its 404 body.
-  it("answers a path with no route with Strapi's error body", () => {
+  it("answers a path with no route with Strapi's error body, whatever the method", () => {
     const routes = content("routes/api.php");
-    expect(routes).toContain("    Route::fallback(fn () => abort(404));\n});");
+    expect(routes).toContain(
+      "    Route::any('{fallbackPlaceholder}', fn () => abort(404))->where('fallbackPlaceholder', '.*')->fallback();\n});",
+    );
   });
 
   it("finds, makes or updates, and deletes the one entry", () => {
