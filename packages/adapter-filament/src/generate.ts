@@ -161,6 +161,8 @@ export const filamentAdapter: GenerateAdapter = {
     const guestGaps = planned.gaps;
     // Only an app of camis's own serves the Laravel API style's content API.
     const laravelApi = apiStyle === "laravel" && embed === undefined;
+    // The tables a relation's keys and links are kept in are camis's to name only where it makes them.
+    const ownTables = storage === "laravel" && embed === undefined;
     const publicActions = publicActionsPlan(doc, apiStyle, storage);
     const endpoints = endpointsPlan(doc, apiStyle, storage);
     // The Strapi API style over Laravel storage lists an admin role's conditional reads through
@@ -224,7 +226,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...(apiStyle === "strapi" && storage !== "strapi"
         ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
         : []),
-      ...(storage === "laravel"
+      ...(ownTables
         ? relationKeyGaps(
             doc,
             {
@@ -243,7 +245,7 @@ export const filamentAdapter: GenerateAdapter = {
             },
           )
         : []),
-      ...(storage === "laravel" ? sharedLinkGaps(linkTables) : []),
+      ...(ownTables ? sharedLinkGaps(linkTables) : []),
       ...onDeleteGaps(doc, storage, (type) => versioned.has(type) || localized.has(type)),
       ...jsonMaxBytesGaps(
         doc,
@@ -666,16 +668,18 @@ export const filamentAdapter: GenerateAdapter = {
     // Pivot and child tables are Strapi's `_lnk` and component tables on the Strapi layout, so
     // there is nothing here to migrate.
     if (storage !== "strapi") {
-      gaps.push(
-        ...tableClashGaps(
-          linkTables,
-          new Map([
-            ...doc.contentTypes.map((ct) => [filamentNames(ct).table, `"${ct.name}"`] as const),
-            ...children.map(({ child }) => [child.table, "a component"] as const),
-            ...componentPivots.map((p) => [p.table, "a component's relation"] as const),
-          ]),
-        ),
-      );
+      if (ownTables) {
+        gaps.push(
+          ...tableClashGaps(
+            linkTables,
+            new Map([
+              ...doc.contentTypes.map((ct) => [filamentNames(ct).table, `"${ct.name}"`] as const),
+              ...children.map(({ child }) => [child.table, "a component"] as const),
+              ...componentPivots.map((p) => [p.table, "a component's relation"] as const),
+            ]),
+          ),
+        );
+      }
       const plainPivots = rel.pivots.filter((p) => p.own !== true);
       files.push(
         ...rel.pivots
