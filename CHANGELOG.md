@@ -7,6 +7,9 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Fixed
 
+- On the Strapi API style a path with no route is a 404 in Strapi's error body for every method;
+  only GET was, and any other method got Laravel's 405 (Phase 137).
+
 - On the Laravel app's Strapi API style, a register key that `CAMIS_REGISTER_ALLOWED_FIELDS` allows
   is stored on the new account where `users` has its column (the app's `name` among them), as
   Strapi stores it; it was taken and dropped (Phase 135).

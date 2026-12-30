@@ -139,6 +139,15 @@ class EndpointsTest extends TestCase
         $this->assertSame([], self::$reached);
     }
 
+    // Strapi answers a path it has no route for with a 404 whatever the method; Laravel's GET-only
+    // fallback made any other method a 405 naming the supported ones.
+    public function test_a_path_with_no_route_is_a_404_for_every_method(): void
+    {
+        foreach (['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
+            $this->json($method, '/api/memos/1/no-such-thing')->assertNotFound()->assertJsonPath('error.status', 404);
+        }
+    }
+
     public function test_a_handler_s_validation_errors_answer_field_by_field_in_strapi_s_shape(): void
     {
         $this->asClient($this->jwt('authenticated'))->withHeader('X-Validate', '1')
