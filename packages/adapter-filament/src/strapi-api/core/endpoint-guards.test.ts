@@ -18,9 +18,9 @@ const unguarded: IrBundle = {
   ...authorRoleBundle,
   document: {
     ...authorRoleBundle.document,
-    endpoints: (authorRoleBundle.document.endpoints ?? []).filter(
-      (e) => !["MemoIngest", "MemoRestate", "MemoTally"].includes(e.name),
-    ),
+    endpoints: (authorRoleBundle.document.endpoints ?? [])
+      .filter((e) => !["MemoIngest", "MemoRestate", "MemoTally"].includes(e.name))
+      .map(({ throttle: _throttle, ...e }) => e),
   },
 };
 
@@ -76,9 +76,6 @@ describe("filament endpoint guards", () => {
   it("leaves the routes of an endpoint with no guard as they were", () => {
     const routes = file("routes/api.php")!.content;
     expect(routes).toContain(
-      "Route::post('/memos/{id}/pin', CamisEndpoints::class)->defaults('camis.endpoint', 'MemoPin');",
-    );
-    expect(routes).toContain(
       "Route::get('/memos/count', CamisEndpoints::class)->defaults('camis.endpoint', 'MemoCount');",
     );
     expect(routes).not.toContain("Route::options('/memos/count'");
@@ -86,6 +83,18 @@ describe("filament endpoint guards", () => {
 
   it("states each guarded endpoint's guards in config, its throttle overridable by its own variable", async () => {
     await expect(file(CONFIG)!.content).toMatchFileSnapshot("./__golden__/camis-endpoints.php");
+  });
+
+  it("counts a throttle per account where the endpoint asks, a caller without one by address", () => {
+    expect(file(CONFIG)!.content).toMatch(/'MemoPin' => \[[^\]]*'throttle_per' => 'account',/s);
+    expect(file(CONFIG)!.content).not.toMatch(/'MemoIngest' => \[[^\]]*'throttle_per'/s);
+    const deploy = file("DEPLOY.md")!.content;
+    expect(deploy).toContain(
+      "| `MemoPin` | `POST /api/memos/:id/pin` | 30 per account (`CAMIS_ENDPOINT_MEMO_PIN_THROTTLE_PER_MINUTE`) |",
+    );
+    expect(file("app/Hooks/Contracts/MemoPinEndpoint.php")!.content).toContain(
+      "30 requests a minute per account (a caller without one per client address)",
+    );
   });
 
   it("copies the runtime middlewares as they are", () => {
@@ -252,6 +261,7 @@ echo json_encode(require __DIR__.'/camis-endpoints.php');
 
   it("states the endpoint's method, size, media types and request headers", () => {
     expect(evaluate({})).toEqual({
+      MemoPin: { method: "POST", throttle_per_minute: 30, throttle_per: "account" },
       MemoIngest: {
         method: "POST",
         throttle_per_minute: 5,

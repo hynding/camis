@@ -15,6 +15,7 @@ import { strapiAdapter } from "../generate";
 import { importEndpoints } from "../import/endpoints";
 import { importDocument } from "../import/import-document";
 import { customCodeDoc } from "../__fixtures__/custom-code";
+import { endpointGuardGaps } from "./endpoint-guards";
 
 // An endpoint's declared guards, checked by a generated global middleware after strapi::cors (so a
 // refusal carries the app's CORS headers) and ahead of strapi::body (so a refused body is never
@@ -1171,4 +1172,26 @@ describe("strapi endpoint guards: a refusal over a real connection", () => {
     },
     120_000,
   );
+});
+
+describe("an endpoint's throttle per account on Strapi", () => {
+  it("is a downgrade: Strapi's guard runs before the caller is authenticated, so it counts per address", () => {
+    const gaps = endpointGuardGaps({
+      version: 1,
+      contentTypes: [{ name: "Memo", kind: "collection", fields: [] }],
+      components: [],
+      endpoints: [
+        {
+          name: "MemoPin",
+          contentType: "Memo",
+          method: "POST",
+          path: "/memos/pin",
+          throttle: { perMinute: 30, per: "account" },
+        },
+      ],
+    });
+    expect(gaps).toContainEqual(
+      expect.objectContaining({ feature: "endpointThrottlePerAccount", severity: "downgrade" }),
+    );
+  });
 });
