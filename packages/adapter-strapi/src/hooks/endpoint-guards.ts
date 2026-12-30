@@ -678,7 +678,23 @@ const BODY_LIMITS = [
  * An endpoint allowing a larger body than strapi::body parses for a media type it accepts: Strapi
  * refuses such a body with 413 before the guards' limit matters. Every type when it lists none.
  */
-export const endpointGuardGaps = (doc: IrDocument): CapabilityGap[] =>
+export const endpointGuardGaps = (doc: IrDocument): CapabilityGap[] => [
+  ...guardedEndpoints(doc).flatMap((e): CapabilityGap[] =>
+    e.throttle?.per === "account"
+      ? [
+          {
+            feature: "endpointThrottlePerAccount",
+            location: { contentType: e.contentType, rule: e.name },
+            severity: "downgrade",
+            message: `endpoint "${e.name}" counts its throttle per account, but on Strapi the guard runs before the caller is authenticated, so it counts per client address`,
+          },
+        ]
+      : [],
+  ),
+  ...bodyLimitGaps(doc),
+];
+
+const bodyLimitGaps = (doc: IrDocument): CapabilityGap[] =>
   guardedEndpoints(doc).flatMap((e): CapabilityGap[] => {
     const max = e.maxBodyBytes;
     if (max === undefined) return [];

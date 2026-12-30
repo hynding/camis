@@ -56,6 +56,9 @@ class EndpointsTest extends TestCase
             public function handle(Request $request): mixed
             {
                 EndpointsTest::$reached[] = 'handler';
+                if ($request->header('X-Validate') !== null) {
+                    $request->validate(['title' => ['required', 'string'], 'tags' => ['array'], 'tags.*' => ['integer']]);
+                }
 
                 return ['data' => ['pinned' => $request->route('id'), 'by' => $request->user()?->username]];
             }
@@ -134,5 +137,41 @@ class EndpointsTest extends TestCase
         \Spatie\Permission\Models\Role::findOrCreate('reader');
         $this->asClient($this->jwt('reader'))->postJson('/api/memos/abc/pin')->assertForbidden();
         $this->assertSame([], self::$reached);
+    }
+
+    public function test_a_handler_s_validation_errors_answer_field_by_field_in_strapi_s_shape(): void
+    {
+        $this->asClient($this->jwt('authenticated'))->withHeader('X-Validate', '1')
+            ->postJson('/api/memos/abc/pin', ['tags' => [1, 'two']])
+            ->assertStatus(400)
+            ->assertJsonPath('data', null)
+            ->assertJsonPath('error.name', 'ValidationError')
+            ->assertJsonPath('error.message', 'The title field is required.')
+            ->assertJsonPath('error.details.errors', [
+                ['path' => ['title'], 'message' => 'The title field is required.', 'name' => 'ValidationError'],
+                ['path' => ['tags', '1'], 'message' => 'The tags.1 field must be an integer.', 'name' => 'ValidationError'],
+            ]);
+    }
+
+    public function test_a_throttle_per_account_gives_each_account_its_own_budget(): void
+    {
+        config(['camis-endpoints.MemoPin.throttle_per_minute' => 2]);
+        $ann = $this->jwt('authenticated');
+        $this->asClient($ann)->postJson('/api/memos/abc/pin')->assertOk();
+        $this->asClient($ann)->postJson('/api/memos/abc/pin')->assertOk();
+        $this->asClient($ann)->postJson('/api/memos/abc/pin')->assertStatus(429)->assertJsonPath('error.name', 'RateLimitError');
+
+        $bob = User::factory()->create(['username' => 'bob']);
+        $bob->assignRole('authenticated');
+        // The same address, another account: a school's pupils share one.
+        $this->asClient($bob->createToken('api')->plainTextToken)->postJson('/api/memos/abc/pin')->assertOk();
+    }
+
+    public function test_a_throttle_per_account_counts_a_caller_without_one_by_address(): void
+    {
+        // A public endpoint's caller is never signed in.
+        config(['camis-endpoints.MemoTally.throttle_per' => 'account', 'camis-endpoints.MemoTally.throttle_per_minute' => 1]);
+        $this->getJson('/api/memos/x/tally')->assertOk();
+        $this->getJson('/api/memos/x/tally')->assertStatus(429);
     }
 }

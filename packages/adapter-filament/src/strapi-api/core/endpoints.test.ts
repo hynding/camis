@@ -13,7 +13,7 @@ describe("filament endpoints", () => {
   it("routes an endpoint ahead of its type's routes, a public one with the open routes", () => {
     const routes = file("routes/api.php")!.content;
     const pin =
-      "Route::post('/memos/{id}/pin', CamisEndpoints::class)->defaults('camis.endpoint', 'MemoPin');";
+      "Route::post('/memos/{id}/pin', CamisEndpoints::class)->defaults('camis.endpoint', 'MemoPin')->middleware(StrapiEndpointGuard::class);";
     const count =
       "Route::get('/memos/count', CamisEndpoints::class)->defaults('camis.endpoint', 'MemoCount');";
     expect(routes).toContain(pin);
@@ -81,7 +81,7 @@ describe("filament endpoints", () => {
         location: { contentType: "Memo", rule: "MemoPin" },
         severity: "downgrade",
         message:
-          'endpoint "MemoPin" (POST /memos/:id/pin) is served only by apiStyle "strapi" on the laravel storage layout; its route and its middlewares (MemoAudit) are not generated',
+          'endpoint "MemoPin" (POST /memos/:id/pin) is served only by apiStyle "strapi" on the laravel storage layout; its route and its guards (throttle) and middlewares (MemoAudit) are not generated',
       },
       {
         feature: "endpoint",

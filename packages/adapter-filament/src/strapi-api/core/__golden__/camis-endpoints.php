@@ -19,6 +19,11 @@ return [
         'accepts' => ['application/json', 'text/plain'],
         'cross_origin_headers' => ['Content-Type', 'X-Memo-Key'],
     ],
+    'MemoPin' => [
+        'method' => 'POST',
+        'throttle_per_minute' => (static fn (mixed $value): int => is_string($value) && ctype_digit($value) ? max(1, (int) $value) : 30)(env('CAMIS_ENDPOINT_MEMO_PIN_THROTTLE_PER_MINUTE')),
+        'throttle_per' => 'account',
+    ],
     'MemoRestate' => [
         'method' => 'PUT',
         'cross_origin_headers' => ['Content-Type', 'X-Memo-Version'],

@@ -15,6 +15,16 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   earlier build wrote, and prints the wiring left to do. Components, dynamic zones, json, blocks,
   custom editors, `onDelete` and keyless-side relations are error gaps there (Phase 125).
 
+- IR endpoint `throttle.per: "account"`: each signed-in account has its own budget, whatever address
+  it shares; a caller without one counts by address, as before. The Strapi target counts it per
+  address (a downgrade gap).
+
+### Changed
+
+- A validation error thrown in a hand-written endpoint of the Filament target's Strapi API style
+  answers each field in `details.errors` (`path`, `message`, `name`), as Strapi's validator does,
+  where `details` was empty. The message is the first error's, as before.
+
 - IR `accounts.signUp`: a sign-up screen. Its hook sees each sign-up, by password or a provider's
   first sign-in, before any account is made, with fields the visitor sends that no account keeps,
   and refuses it (`CamisSignUpRefused`, a 400 with its message) or gives one of `roles`. On the
