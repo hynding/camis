@@ -18,7 +18,7 @@ describe("the embedded panel's test kit", () => {
     expect(access).toContain("['teacher']");
     expect(access).toContain("->assertForbidden()");
     expect(access).toContain("camisPanelRefusedAdmins()");
-    expect(access).toContain("UserResource::getUrl('index')");
+    expect(access).toContain("UserResource::getUrl('index', panel: 'panel')");
     await expect(access).toMatchFileSnapshot("./__golden__/embed/tests/PanelAccessTest.php");
   });
 

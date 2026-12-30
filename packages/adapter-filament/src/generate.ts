@@ -120,6 +120,7 @@ import { linkOrdersConstant } from "./strapi-api/core/link-order";
 import { emitStrapiStorage } from "./strapi-api/storage/emit";
 import { emitAdminAccessFiles } from "./admin-access";
 import { embedFiles, embedGaps } from "./embed";
+import { embedTestFiles } from "./embed-tests";
 import { actionFiles } from "./admin-actions";
 import { listFiles, listPathGaps } from "./admin-lists";
 import { detailFiles, pageFiles } from "./admin-pages";
@@ -819,7 +820,10 @@ export const filamentAdapter: GenerateAdapter = {
       }),
     ];
     if (embed !== undefined) {
-      const panel = embedFiles(allFiles, embed, ir.roles, adminPages);
+      const panel = embedFiles(allFiles, embed, ir.roles, [
+        ...adminPages,
+        ...embedTestFiles(embed, emitted, doc.pages ?? [], ir.roles),
+      ]);
       const embedded = [
         ...gaps,
         ...perm.gaps,

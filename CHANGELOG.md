@@ -41,6 +41,12 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   of the menu. An embedded panel's pages and widgets open only to its admin roles, and its
   middleware is persistent, so Livewire's requests from an open page pass the host's checks too
   (Phase 129).
+- An embedded panel carries a Pest kit: `tests/Feature/CamisPanel/PanelAccessTest.php` (a guest is
+  sent to sign in, every list and page opens to the admin roles and is refused to every other role
+  and to the admins the app turns away), `PanelActionsTest.php` (each action refused on the server
+  to each role without the grant it needs) and `PanelSchemaTest.php` (the app's tables hold every
+  column, and its models every relation, the panel reads), over helpers in `tests/CamisPanel.php`
+  seeded once for the app to fill in (Phase 130).
 
 ## [0.3.0] - 2026-12-29
 

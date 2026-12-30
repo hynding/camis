@@ -6029,6 +6029,23 @@ actions), its dashboard numbers, analytics report and seeded-courses launcher (p
 Exit: `admin-pages.test.ts` (IR and adapter; goldens for a view page, a relation manager, a page,
 a stats widget).
 
+## Phase 130 — the embedded panel's test kit (`adapter-filament`)
+
+Driver: the panel writes over tables and models camis does not own, and its refusals are the
+security half of the 24 Hour Classroom parity (plan feature F8, with the `camis check --database`
+of F1 as a test the app runs instead: the app's database is there, Node's is not).
+
+- `tests/CamisPanel.php`, seeded: `camisPanelUser($role)`, `camisPanelRefusedAdmins()` (closures
+  making admins the host's middleware turns away), `camisPanelRecord($model)`.
+- `PanelAccessTest.php`: guest redirected; `/panel`, every resource index and every page `OK` for
+  each admin role, `403` for each other role (not `public`), and 302/403 for each refused admin.
+- `PanelActionsTest.php`: each action against each non-admin role holding none of the grant it
+  `requires` on its type: `Gate::allows` is false.
+- `PanelSchemaTest.php`: each type's table holds its fields' columns (an owning relation's `_id`);
+  each model has the relations its fields, list and detail view read.
+
+Exit: `embed-tests.test.ts` goldens; the kit passes inside 24 Hour Classroom's API.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
