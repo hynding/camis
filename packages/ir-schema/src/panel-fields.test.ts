@@ -93,3 +93,15 @@ describe("the switch a field is required while on", () => {
     expect(codes(settings("bannerText"))).toEqual(["required_when_field"]);
   });
 });
+
+describe("a field's label", () => {
+  it("is the words the admin names it by", () => {
+    expect(parse({ type: "integer", name: "maxFiles", label: "Files per teacher" }).success).toBe(
+      true,
+    );
+  });
+
+  it("refuses an empty label", () => {
+    expect(parse({ type: "integer", name: "maxFiles", label: "" }).success).toBe(false);
+  });
+});

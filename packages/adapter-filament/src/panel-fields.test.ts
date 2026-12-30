@@ -112,7 +112,7 @@ describe("form rules the site's settings need", () => {
   settings.fields.push(
     { type: "boolean", name: "bannerEnabled" } as never,
     { type: "text", name: "bannerText", requiredWhen: { on: "bannerEnabled" } } as never,
-    { type: "integer", name: "maxFiles", min: 1, max: 10000 } as never,
+    { type: "integer", name: "maxFiles", min: 1, max: 10000, label: "Files per teacher" } as never,
   );
   const result = filamentAdapter.generate(bundle, embedOptions);
   const content = (p: string) => result.files.find((f) => f.path === p)?.content ?? "";
@@ -123,7 +123,13 @@ describe("form rules the site's settings need", () => {
   });
 
   it("holds a number to its bounds", () => {
-    expect(form).toContain("TextInput::make('max_files')->numeric()->minValue(1)->maxValue(10000)");
+    expect(form).toContain(
+      "TextInput::make('max_files')->numeric()->integer()->minValue(1)->maxValue(10000)",
+    );
+  });
+
+  it("names a field by its label, in the form and in its errors", () => {
+    expect(form).toContain("->maxValue(10000)->label('Files per teacher')");
   });
 
   it("opens a single type's one entry from its list, as a settings page", () => {

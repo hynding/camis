@@ -55,6 +55,7 @@ describe("a field required while a switch is on, on an admin that cannot", () =>
           fields: [
             { type: "boolean", name: "bannerEnabled" },
             { type: "text", name: "bannerText", requiredWhen: { on: "bannerEnabled" } },
+            { type: "integer", name: "maxFiles", label: "Files per teacher" },
           ],
         },
       ],
