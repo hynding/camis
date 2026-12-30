@@ -33,6 +33,15 @@ describe("filament embed mode", () => {
     );
   });
 
+  it("sends nothing to a third party: no web font and no avatar service", async () => {
+    const provider = content("app/Providers/Filament/PanelPanelProvider.php");
+    expect(provider).toContain("->font('Inter', provider: LocalFontProvider::class)");
+    expect(provider).toContain("->defaultAvatarProvider(PanelAvatars::class)");
+    const avatars = content("app/Filament/CamisPanel/PanelAvatars.php");
+    expect(avatars).toContain("data:image/svg+xml");
+    expect(avatars).not.toMatch(/https?:\/\//);
+  });
+
   it("panel role golden", async () => {
     await expect(content("app/Filament/CamisPanel/PanelRole.php")).toMatchFileSnapshot(
       "./__golden__/embed/PanelRole.php",
