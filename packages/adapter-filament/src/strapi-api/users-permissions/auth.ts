@@ -132,6 +132,8 @@ ${
 
             return response()->json(['email' => $email, 'sent' => true]);
         }${defaultRole !== undefined ? "\n        $user->assignRole($given ?? $role);" : ""}
+        // As any Laravel sign-up: the app's own listeners (a welcome, its verification mail) run.
+        event(new \\Illuminate\\Auth\\Events\\Registered($user));
         if ($hidden) {
             StrapiUsers::later(fn () => StrapiUsers::sendConfirmation($user));
 

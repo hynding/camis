@@ -16,6 +16,10 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- On the Laravel app's Strapi API style, a sign-up (register, or a provider's first sign-in) fires
+  Laravel's `Registered` event, so the app's own listeners run, its verification mail among them
+  (Phase 138).
+
 - A relation's `includeDeleted` (a manyToOne or oneToOne to a type with `softDelete`) still reads
   the linked entry once it is deleted: the Filament target's relation adds `withTrashed()`
   (Phase 136).

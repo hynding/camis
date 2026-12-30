@@ -174,6 +174,7 @@ ${
             'provider' => $provider,
             'confirmed' => true,
         ]);${defaultRole !== undefined ? "\n        $user->assignRole($given ?? $role);" : ""}
+        event(new \Illuminate\Auth\Events\Registered($user));
 
         return $user;
     }

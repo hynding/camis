@@ -106,6 +106,8 @@ class AuthController extends Controller
             return response()->json(['email' => $email, 'sent' => true]);
         }
         $user->assignRole($given ?? $role);
+        // As any Laravel sign-up: the app's own listeners (a welcome, its verification mail) run.
+        event(new \Illuminate\Auth\Events\Registered($user));
         if ($hidden) {
             StrapiUsers::later(fn () => StrapiUsers::sendConfirmation($user));
 
