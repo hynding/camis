@@ -5952,12 +5952,16 @@ targets dropped it without a word, against "a target that can't represent a feat
   `$table->softDeletes()` (`precision: 3` on the Strapi API style, which keeps milliseconds) and its
   model uses Eloquent's `SoftDeletes`, so every read, the APIs' and the admin's, leaves a deleted
   row out, and every delete, which already goes through the model, stamps `deleted_at`.
+- **onDelete.** A soft delete keeps the row, so the links to it still hold: a relation's `cascade`
+  or `restrict` into a soft-deleting type acts only when the entry is deleted for good
+  (`forceDelete`), not on the soft delete.
 - **Gaps.** Strapi's own storage layout: a downgrade (the Strapi app deletes the row). A type that
   keeps a document in several rows (draft and published, or one per locale): an error, since one
   row cannot be deleted while another is kept. Express: a downgrade.
 
 Exit: `soft-delete.test.ts` in adapter-filament (both API styles, the storage downgrade, the two
-errors) and adapter-express (the downgrade).
+errors) and adapter-express (the downgrade); `OnDeleteTest` (the on-delete fixture's soft-deleting
+shelf keeps its books until it is deleted for good).
 
 ## Sequencing rationale (quick reference)
 

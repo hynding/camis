@@ -17,6 +17,8 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  * version and locale of a dependent counts. The delete runs in a transaction, so a refused or
  * failed one leaves everything as it was; the foreign key states the same rule as a last guard.
  *
+ * A soft-deleting entry's delete keeps its row: only deleting it for good restricts or cascades.
+ *
  * Cascades may form a cycle (a task whose parent's parent is itself, two types each cascading from
  * the other): one delete reaches each entry once, so it ends.
  */
@@ -52,6 +54,11 @@ trait GuardsDependents
     {
         static::deleting(function (Model $entry): void {
             /** @var self $entry */
+            // A soft delete keeps the row, so every link to it still holds: the rule waits for the
+            // delete for good (forceDelete), which fires this again.
+            if (method_exists($entry, 'isForceDeleting') && ! $entry->isForceDeleting()) {
+                return;
+            }
             $reached = $entry->reachedByDelete ??= new ArrayObject();
             $reached[self::reachedKey($entry)] = true;
             foreach (static::dependents() as [$model, $column, $onDelete]) {
