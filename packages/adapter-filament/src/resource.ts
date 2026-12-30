@@ -3,7 +3,7 @@ import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { RepeaterEmit } from "./components";
 import { emitField, type FieldEmit } from "./fields";
 import { filamentNames } from "./names";
-import { actionCode, tableActions } from "./admin-actions";
+import { actionCode, tableActions, type ActionCode } from "./admin-actions";
 import { listCode, scopeCode } from "./admin-lists";
 import { detailMembers } from "./admin-pages";
 import type { CapabilityGap } from "@camis/ir-schema";
@@ -139,10 +139,10 @@ export const emitResourceFiles = (
   const listGaps = options.gaps ?? [];
   // A read-only list has no page to create or edit an entry on.
   const readOnly = ct.list?.readOnly === true && navigation === undefined;
-  const scope = navigation === undefined ? scopeCode(ct, listGaps) : "";
+  const scope = scopeCode(ct, listGaps);
   // A detail view opens an entry read-only, with lists of its relations' entries under it.
-  const detail = navigation === undefined ? detailMembers(ct, n) : undefined;
-  const hidden = ct.list?.hidden === true && navigation === undefined;
+  const detail = single ? undefined : detailMembers(ct, n);
+  const hidden = ct.list?.hidden === true;
   const ownQuery = `${scope}${versioned ? `->whereNull('published_at')${localized ? "" : "->with('publishedVersion')"}` : ""}${adminScoped ? "->forAdmin(Filament::auth()->user())" : ""}`;
   const listQuery =
     ownQuery === ""
@@ -261,6 +261,16 @@ ${formReturn}
     "TextColumn::make('status')->state(fn ($record) => StrapiDocuments::status($record))->badge()";
   const localeColumn = "TextColumn::make('locale')->badge()";
   const localeFilter = `SelectFilter::make('locale')->options(${LOCALE_OPTIONS})->default(StrapiLocales::default())`;
+  // The project's own filters, which the Content Manager's attribute constraints cannot say.
+  const ownFilters =
+    contentManagerList && ct.list?.filters !== undefined
+      ? listCode(
+          { ...ct, list: { filters: ct.list.filters.filter((f) => !("field" in f)) } },
+          () => undefined,
+          options.embed === true,
+          listGaps,
+        )
+      : undefined;
   const cmTable =
     cmForm === undefined || !cmCollection
       ? undefined
@@ -268,12 +278,10 @@ ${formReturn}
           cmForm.attributes,
           n.resourceClass,
           [...(versioned ? [statusColumn] : []), ...(localized ? [localeColumn] : [])],
-          localized ? [localeFilter] : [],
+          [...(localized ? [localeFilter] : []), ...(ownFilters?.filters ?? [])],
         );
-  // A Content Manager list keeps Strapi's own actions; any other list offers the type's actions.
-  const adminActions = contentManagerList
-    ? { recordActions: [], bulkActions: [], imports: [] }
-    : actionCode(ct, n, secured, options.embed === true);
+  // Every list offers the type's actions; a Content Manager list beside Strapi's own.
+  const adminActions = actionCode(ct, n, secured, options.embed === true);
   // A shaped list names its own columns, filters, order and page size.
   const shaped = contentManagerList
     ? undefined
@@ -289,6 +297,8 @@ ${formReturn}
     ...ownEmits.flatMap((e) => e.panelTableImports ?? []),
     ...adminActions.imports,
     ...(shaped?.imports ?? []),
+    ...(ownFilters?.imports ?? []),
+    ...(contentManagerList && detail !== undefined ? ["Filament\\Actions\\ViewAction"] : []),
     ...(cmTable === undefined
       ? shaped !== undefined
         ? []
@@ -354,7 +364,11 @@ ${formReturn}
     )
     .join("\n");
   // One locale at a time, the default one first, as Strapi's content manager lists them.
-  const filterList = [...(localized ? [localeFilter] : []), ...(shaped?.filters ?? [])];
+  const filterList = [
+    ...(localized ? [localeFilter] : []),
+    ...(shaped?.filters ?? []),
+    ...(cmTable === undefined ? (ownFilters?.filters ?? []) : []),
+  ];
   const tableFilters = `${
     filterList.length === 0
       ? ""
@@ -367,13 +381,15 @@ ${filterList.map((f) => `            ${f},`).join("\n")}
         versioned,
         secured,
         ...(cmTable === undefined ? {} : { prohibited: cm?.prohibited ?? [] }),
+        own: adminActions,
+        viewable: detail !== undefined,
       })
     : "";
   const tableReturn =
     cmTable === undefined
       ? `        return $table->columns([
 ${tableColumns}
-        ])${tableFilters}${actions}${tableActions(adminActions)};`
+        ])${tableFilters}${actions}${contentManagerList ? "" : tableActions(adminActions)};`
       : `        return ${cmTable}${actions};`;
   const table = `<?php
 
@@ -565,9 +581,17 @@ const deleteUsing = (n: Names, versioned: boolean): string =>
 const contentManagerActions = (
   n: Names,
   mainColumn: string,
-  options: { versioned: boolean; secured: boolean; prohibited?: readonly string[] },
+  options: {
+    versioned: boolean;
+    secured: boolean;
+    prohibited?: readonly string[];
+    /** The type's own admin actions, offered beside Strapi's. */
+    own: ActionCode;
+    /** It has a detail view, which each row opens. */
+    viewable: boolean;
+  },
 ): string => {
-  const { versioned, secured, prohibited } = options;
+  const { versioned, secured, prohibited, own, viewable } = options;
   // A Content Manager type sorts, and offers bulk actions, as its view configures; it duplicates.
   const cm = prohibited !== undefined;
   // Filament checks only deleteAny for a bulk delete unless told to check each record too.
@@ -590,13 +614,17 @@ const contentManagerActions = (
                         ->requiresConfirmation()
                         ->action(fn (Collection $records) => $records->each(fn (${n.model} $record) => StrapiDocuments::unpublish($record))),`
     : "";
+  const ownBulk = own.bulkActions.map((a) => `\n                    ${a},`).join("");
   const bulk = `BulkActionGroup::make([
-                    DeleteBulkAction::make()${bulkDelete},${publishing}
+                    DeleteBulkAction::make()${bulkDelete},${publishing}${ownBulk}
                 ])`;
+  const ownRows = [...(viewable ? ["ViewAction::make()"] : []), ...own.recordActions]
+    .map((a) => `\n                ${a},`)
+    .join("");
   return cm
     ? `
             ->recordActions([
-                ${duplicateAction(n, prohibited, "$record")},
+                ${duplicateAction(n, prohibited, "$record")},${ownRows}
                 DeleteAction::make()${deleteUsing(n, versioned)},
             ])
             ->toolbarActions(StrapiContentManager::bulkActions(${n.resourceClass}::CONTENT_MANAGER, [
@@ -604,7 +632,7 @@ const contentManagerActions = (
             ]))`
     : `
             ->defaultSort('${mainColumn}')
-            ->recordActions([
+            ->recordActions([${ownRows}
                 DeleteAction::make()${deleteUsing(n, versioned)},
             ])
             ->toolbarActions([

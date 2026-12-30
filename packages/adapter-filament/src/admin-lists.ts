@@ -1,5 +1,12 @@
 import type { GeneratedFile } from "@camis/adapter-kernel";
-import type { CapabilityGap, ContentType, Field, ListColumn, ListFilter } from "@camis/ir-schema";
+import type {
+  CapabilityGap,
+  ContentType,
+  Field,
+  IrDocument,
+  ListColumn,
+  ListFilter,
+} from "@camis/ir-schema";
 import { recordVariables, toRecordFilter, type RecordFilter } from "@camis/permissions";
 import { emitField } from "./fields";
 import { PHP_MARKER } from "./hooks/names";
@@ -132,9 +139,20 @@ export const listCode = (
   return { columns, tail: `${sort}${page}`, filters, imports: [...imports] };
 };
 
+/** The relations other types declare an inverse of on `type`: its model has them too. */
+const inverseRelationsOf = (type: string, doc: IrDocument): string[] =>
+  doc.contentTypes.flatMap((other) =>
+    other.fields.flatMap((f) =>
+      f.type === "relation" && f.target === type && f.inverse !== undefined ? [f.inverse] : [],
+    ),
+  );
+
 /** Where a list reads a relation the IR does not declare: only the host app's model can say. */
-export const listPathGaps = (ct: ContentType): CapabilityGap[] => {
-  const relations = new Set(ct.fields.filter((f) => f.type === "relation").map((f) => f.name));
+export const listPathGaps = (ct: ContentType, doc: IrDocument): CapabilityGap[] => {
+  const relations = new Set([
+    ...ct.fields.filter((f) => f.type === "relation").map((f) => f.name),
+    ...inverseRelationsOf(ct.name, doc),
+  ]);
   const read = [
     ...(ct.list?.columns ?? []).map((c) =>
       "count" in c
@@ -152,6 +170,31 @@ export const listPathGaps = (ct: ContentType): CapabilityGap[] => {
       severity: "error" as const,
       message: `the list of "${ct.name}" reads relation "${r}", which the IR does not declare: declare it, or embed the panel in an app whose model has it`,
     }));
+};
+
+/**
+ * What a Content Manager list (the Strapi API style's) leaves to its view configuration: its
+ * columns, order and page size, and creating or editing entries, which the roles' grants decide.
+ */
+export const contentManagerListGaps = (ct: ContentType): CapabilityGap[] => {
+  const list = ct.list;
+  if (list === undefined || ct.kind === "single") return [];
+  const unsaid = [
+    ...(list.columns === undefined ? [] : ["columns"]),
+    ...(list.sort === undefined ? [] : ["sort"]),
+    ...(list.perPage === undefined ? [] : ["perPage"]),
+    ...(list.readOnly === undefined ? [] : ["readOnly"]),
+  ];
+  return unsaid.length === 0
+    ? []
+    : [
+        {
+          feature: "contentManagerList",
+          location: { contentType: ct.name },
+          severity: "downgrade",
+          message: `the Content Manager lists "${ct.name}" as its view configures ("Configure the view"), so the list's ${unsaid.join(", ")} ${unsaid.length === 1 ? "is" : "are"} not applied; whether an admin creates or edits entries is its roles' grants'`,
+        },
+      ];
 };
 
 const whereCode = (f: RecordFilter, ct: ContentType, outer: boolean): string | undefined => {

@@ -7,6 +7,12 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Fixed
 
+- A Ring 1 condition in PHP reads a variable holding an enumeration case (a model's cast) as its
+  value; comparing one threw (Phase 145).
+
+- An admin list may read a relation that another type declares the inverse of (`listPath` refused
+  it, though the model has it) (Phase 143).
+
 - On the Strapi API style a path with no route is a 404 in Strapi's error body for every method;
   only GET was, and any other method got Laravel's 405 (Phase 137).
 
@@ -15,6 +21,15 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   Strapi stores it; it was taken and dropped (Phase 135).
 
 ### Added
+
+- The users-permissions Users list takes the builtin user's admin `list`, `actions` and `detail`,
+  whose paths may name the app's own columns on `users` (fields the users do not hold, still kept
+  out of their schema and API) (Filament target, Strapi API style, Phase 144).
+
+- The Strapi API style's Content Manager offers a type's admin actions (rows and bulk), its detail
+  view (with its widgets and related lists) and its `query` and `trashed` filters, and applies its
+  list's `scope` and `hidden`; the list's columns, order, page size and `readOnly` are reported as
+  the view configuration's (Filament target, Phase 143).
 
 - Admin action inputs picked from a seeded hook's choices (`choices`, a searchable select), and a
   limit on how often one user runs an action (`limit: {max, perMinutes}`, counted on the server)

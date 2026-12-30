@@ -6282,6 +6282,54 @@ number, and a limit of no runs. The Filament target writes the select over its s
 `Choices` contract once, and passes the limit to `PanelActions`, whose `RateLimiter` check refuses
 the run past it; goldens for both.
 
+## Phase 143 — the panel's admin shaping in the Content Manager (`adapter-filament`)
+
+**Why.** 24 Hour Classroom's API rebuilt on camis is an app of camis's own in the Strapi API style,
+so its admin is the Content Manager. Phases 127–129 and 141 left that admin as Strapi's: a type's
+actions, detail view, project filters, scope and hidden list were not applied there, and nothing
+said so; the detail view's page was even written without a route. A list may also not count a
+relation another type declares the inverse of, although the model has it.
+
+**What.** A Content Manager list offers the type's actions on its rows after Strapi's Duplicate
+(bulk ones in its bulk group), a "View" on each row where the type has a detail view, and its
+`query` and `trashed` filters after its attribute constraints. A detail view is routed as in
+any other panel, its relations' lists on it and on the edit page. The list's `scope` and `hidden`
+apply. What the Content Manager leaves to its view configuration (columns, sort, page size,
+`readOnly`) is a `contentManagerList` downgrade. A list may read an inverse relation.
+
+**Exit criteria.** `content-manager-admin.test.ts`: goldens for the table and the view page, the
+filter, the hidden list, the gap, no `listPath` gap for an inverse.
+
+## Phase 144 — the admin shaping of the Users list (`adapter-filament`)
+
+**Why.** The same app's admin works on people: their role and when they were deactivated, columns
+of its own on `users`; Deactivate, Verify, Change role; a person's page with their tests and
+follows. The users-permissions Users list was fixed (username, email, confirmed, blocked) and took
+none of the builtin user's `list`, `actions` or `detail`.
+
+**What.** Where the builtin user has a `list`, the Users list is that list (columns, filters, order,
+page size, scope), its rows offer the type's actions (and "View" where it has a detail view), and
+its detail view is routed with its widgets and related lists, as in an embedded panel. Its paths
+may name the builtin user's fields the users do not hold: those stay out of the users' schema and
+API (the `builtinUserField` downgrade) and are read as the app's own columns, which a migration of
+its own adds, as Phase 128 reads a column the host keeps. Its relations are the app model's.
+Without a `list`, the Users list is Strapi's as before.
+
+**Exit criteria.** `content-manager-admin.test.ts`: the Users resource golden, the action's policy
+method reading the app's own column, the detail view, the field kept out of the serializer.
+
+## Phase 145 — a condition over a model's enumeration case (`expr-php-emit`)
+
+**Why.** The API rebuilt on camis gives its models the old app's casts through model traits, so a
+policy reads `$record->visibility` as a `Visibility` case, and Ring 1's `eq` handed the case to
+`strcmp`: every admin action whose condition compared an enumeration threw. An embedded panel
+read such values through `PanelValue`; an app of camis's own never did.
+
+**What.** The PHP runtime's `var` reads a backed enumeration's case as its value and a pure one's
+as its name, as the TS evaluator reads the same row as JSON. No vector changes.
+
+**Exit criteria.** `runtime.php.test.ts`; the PHP conformance run; the Ring1 golden.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
