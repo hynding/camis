@@ -15,6 +15,15 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   earlier build wrote, and prints the wiring left to do. Components, dynamic zones, json, blocks,
   custom editors, `onDelete` and keyless-side relations are error gaps there (Phase 125).
 
+- IR `accounts.signUp`: a sign-up screen. Its hook sees each sign-up, by password or a provider's
+  first sign-in, before any account is made, with fields the visitor sends that no account keeps,
+  and refuses it (`CamisSignUpRefused`, a 400 with its message) or gives one of `roles`. On the
+  Filament target's Strapi API style (Laravel storage) a provider's first sign-in answers 400
+  `Finish signing up` until the client sends the fields to `POST /api/auth/:provider/sign-up`. The
+  Laravel API style, Strapi's storage layout, the Strapi target and Express report it as an error
+  gap. A project that does not ask for it is generated as before, with one route added that answers
+  404.
+
 - A filament target's `modelTraits` in `camis.config.json`: the project's own traits (in its
   protected folder) that each generated model uses, by content type, after camis's own. An unknown
   content type, the built-in user, a name that is no PHP class name and a trait whose short name the

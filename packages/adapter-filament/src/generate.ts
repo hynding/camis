@@ -12,6 +12,7 @@ import {
   mediaMimeTypesGaps,
   privateFieldGaps,
   emailChangeGap,
+  signUpGap,
   emailChangeSettings,
   emailChangeWithoutRolesGap,
   withEmailChange,
@@ -213,6 +214,17 @@ export const filamentAdapter: GenerateAdapter = {
             written.document,
             "the Laravel API style has no accounts that sign in over its API",
           )),
+      ...(apiStyle !== "strapi"
+        ? signUpGap(
+            written.document,
+            "the Laravel API style has no accounts that sign up over its API",
+          )
+        : storage === "strapi"
+          ? signUpGap(
+              written.document,
+              "on Strapi's storage layout the sign-up routes are Strapi's",
+            )
+          : []),
       ...(storage === "strapi"
         ? fieldEditorGaps(doc, "the Filament admin")
         : fieldEditorGaps(doc, "the Filament admin", CUSTOM_FIELD_REGISTRATIONS_PATH)),

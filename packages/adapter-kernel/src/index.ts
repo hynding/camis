@@ -107,3 +107,4 @@ export { manyToManyTable, manyToManyTables, sharedLinkGaps, tableClashGaps } fro
 export type { ManyToManyTable } from "./many-to-many";
 export { relationKeyGaps } from "./relation-keys";
 export type { HostTypes, RelationKeyColumns } from "./relation-keys";
+export { signUpGap } from "./sign-up";

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { accounts, refineEmailChange } from "./accounts";
+import { refineSignUp } from "./sign-up";
 import { componentField, field, fieldApiName } from "./fields";
 import {
   ACCOUNT_HOOK_FIELDS,
@@ -201,6 +202,7 @@ export const irDocument = z
   })
   .superRefine((doc, ctx) => {
     if (doc.accounts?.emailChange !== undefined) refineEmailChange(doc, ctx);
+    if (doc.accounts?.signUp !== undefined) refineSignUp(doc, doc.accounts.signUp, ctx);
     const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
     const unknownType = (list: string, i: number, name: string, contentType: string): void => {
       if (byName.has(contentType)) return;

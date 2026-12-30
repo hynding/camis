@@ -4,6 +4,7 @@ import { expressTextDefaultGaps } from "./text-defaults";
 import { apiActionGaps, customCodeGaps, publicApiActionGaps } from "./custom-code";
 import {
   emailChangeGap,
+  signUpGap,
   buildManifest,
   expandComponents,
   manyToManyTables,
@@ -108,6 +109,7 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
         ir.document,
         "the Express target has no accounts that sign in over its API",
       ),
+      ...signUpGap(ir.document, "the Express target has no accounts that sign up over its API"),
       ...privateFieldGaps(doc, "the Express target"),
       ...customCodeGaps(doc),
       ...apiActionGaps(doc),

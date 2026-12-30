@@ -266,3 +266,50 @@ describe("validateBundle relation paths", () => {
       ]);
   });
 });
+
+describe("validateBundle sign-up roles", () => {
+  const screened = (roles: string[]): IrDocument => ({
+    ...doc,
+    contentTypes: [
+      ...doc.contentTypes.filter((ct) => ct.builtin !== "user"),
+      { name: "User", kind: "collection", builtin: "user", fields: [] },
+    ],
+    accounts: { signUp: { hook: "ScreenSignUp", roles } },
+  });
+
+  it("lets the screen give a declared role that is neither public nor an admin's", () => {
+    const r = validateBundle({
+      document: screened(["teacher"]),
+      roles: [{ name: "teacher", grants: [] }],
+      defaultRole: "teacher",
+    });
+    expect(r.ok).toBe(true);
+  });
+
+  it("needs a default role for the sign-ups it gives none", () => {
+    const r = validateBundle({
+      document: screened(["teacher"]),
+      roles: [{ name: "teacher", grants: [] }],
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.map((e) => e.code)).toEqual(["sign_up_roles_without_default_role"]);
+  });
+
+  it("rejects a role that is undeclared, public or an admin's", () => {
+    const r = validateBundle({
+      document: screened(["ghost", "public", "boss"]),
+      roles: [
+        { name: "public", grants: [] },
+        { name: "boss", admin: true, grants: [] },
+      ],
+      defaultRole: "public",
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok)
+      expect(r.errors.map((e) => [e.code, e.path])).toEqual([
+        ["unknown_sign_up_role", ["document", "accounts", "signUp", "roles", 0]],
+        ["sign_up_role_not_given", ["document", "accounts", "signUp", "roles", 1]],
+        ["sign_up_role_not_given", ["document", "accounts", "signUp", "roles", 2]],
+      ]);
+  });
+});
