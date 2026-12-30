@@ -6055,6 +6055,9 @@ Found by the site's settings screen, built on the kit:
   `integer()` for an integer): Filament's forms checked neither before.
 - A trimmed text in an embedded panel is stored through `TrimmedText::of` when the form saves (the
   host's model has no camis cast), so a blank one is null there too.
+- An embedded panel fetches nothing from a third party: no Bunny web font (Inter where the device
+  has it) and no ui-avatars picture (`PanelAvatars` draws initials as a data URI), since both would
+  send an admin's address, and the avatar their name, to an outside service.
 - A page gathers its data again once one of its actions has run, rather than at the next poll.
 - A delete action (`requires: delete`) on a detail view returns to the list once it succeeds,
   rather than redrawing the entry it removed.

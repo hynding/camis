@@ -3,6 +3,7 @@ import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
 import { PUBLIC_ROLE, type Role } from "@camis/permissions";
 import { PHP_MARKER } from "./hooks/names";
 import { phpSingleQuoted } from "./php-literal";
+import { runtimePhp } from "./runtime-php";
 
 /**
  * A panel embedded in a host Laravel app is the admin alone: its resources, the policies behind
@@ -12,6 +13,7 @@ import { phpSingleQuoted } from "./php-literal";
 const PANEL_FILE =
   /^app\/Filament\/(Resources|CamisPanel)\/|^app\/Policies\/|^app\/Support\/Ring1\.php$|^app\/Casts\/TrimmedText\.php$/;
 
+const PANEL_AVATARS_PATH = "app/Filament/CamisPanel/PanelAvatars.php";
 export const PANEL_ROLE_PATH = "app/Filament/CamisPanel/PanelRole.php";
 export const PANEL_ACCESS_PATH = "app/Filament/CamisPanel/PanelAccess.php";
 
@@ -125,6 +127,8 @@ declare(strict_types=1);
 
 namespace App\\Providers\\Filament;
 
+use App\\Filament\\CamisPanel\\PanelAvatars;
+use Filament\\FontProviders\\LocalFontProvider;
 use Filament\\Http\\Middleware\\Authenticate;
 use Filament\\Http\\Middleware\\DisableBladeIconComponents;
 use Filament\\Http\\Middleware\\DispatchServingFilamentEvent;
@@ -147,6 +151,10 @@ class ${providerClass(embed)} extends PanelProvider
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\\\Filament\\\\Pages')
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\\\Filament\\\\Widgets')
             ->pages([Dashboard::class])
+            // Nothing is fetched from a third party: Inter if the device has it (else its sans-serif),
+            // and initials drawn here rather than by an avatar service.
+            ->font('Inter', provider: LocalFontProvider::class)
+            ->defaultAvatarProvider(PanelAvatars::class)
             ->middleware([
                 'web',
                 DisableBladeIconComponents::class,
@@ -228,6 +236,10 @@ export const embedFiles = (
       ...pages,
       { path: panelProviderPath(embed), content: panelProvider(embed) },
       { path: PANEL_ROLE_PATH, content: panelRole(embed) },
+      {
+        path: PANEL_AVATARS_PATH,
+        content: runtimePhp(new URL(`./php/${PANEL_AVATARS_PATH}`, import.meta.url)),
+      },
       { path: PANEL_ACCESS_PATH, content: panelAccess(embed, roles) },
     ],
     notices: [

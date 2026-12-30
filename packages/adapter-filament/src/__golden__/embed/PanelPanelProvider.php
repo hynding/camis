@@ -5,6 +5,8 @@ declare(strict_types=1);
 
 namespace App\Providers\Filament;
 
+use App\Filament\CamisPanel\PanelAvatars;
+use Filament\FontProviders\LocalFontProvider;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
@@ -27,6 +29,10 @@ class PanelPanelProvider extends PanelProvider
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\Filament\\Pages')
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
             ->pages([Dashboard::class])
+            // Nothing is fetched from a third party: Inter if the device has it (else its sans-serif),
+            // and initials drawn here rather than by an avatar service.
+            ->font('Inter', provider: LocalFontProvider::class)
+            ->defaultAvatarProvider(PanelAvatars::class)
             ->middleware([
                 'web',
                 DisableBladeIconComponents::class,

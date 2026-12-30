@@ -39,7 +39,8 @@ describe("filament embed mode", () => {
     expect(provider).toContain("->defaultAvatarProvider(PanelAvatars::class)");
     const avatars = content("app/Filament/CamisPanel/PanelAvatars.php");
     expect(avatars).toContain("data:image/svg+xml");
-    expect(avatars).not.toMatch(/https?:\/\//);
+    // The SVG's namespace is its only address, which no browser fetches.
+    expect(avatars.match(/https?:\/\/[^"' ]+/g)).toEqual(["http://www.w3.org/2000/svg"]);
   });
 
   it("panel role golden", async () => {

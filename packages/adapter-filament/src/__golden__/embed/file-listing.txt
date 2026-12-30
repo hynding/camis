@@ -1,4 +1,5 @@
 overwrite app/Filament/CamisPanel/PanelAccess.php
+overwrite app/Filament/CamisPanel/PanelAvatars.php
 overwrite app/Filament/CamisPanel/PanelRole.php
 overwrite app/Filament/Resources/Tests/Pages/CreateTest.php
 overwrite app/Filament/Resources/Tests/Pages/EditTest.php
