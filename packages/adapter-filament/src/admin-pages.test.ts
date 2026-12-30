@@ -45,13 +45,14 @@ const withPages = (): IrBundle => {
         ],
       },
     ],
+    widgets: ["UserCounts", "UserNotices"],
   };
   doc.pages = [
     {
       name: "Analytics",
       title: "Analytics",
       icon: "heroicon-o-chart-bar",
-      widgets: ["SiteTotals"],
+      widgets: ["SiteTotals", "Views"],
     },
     {
       name: "SeededCourses",
@@ -82,6 +83,24 @@ const withPages = (): IrBundle => {
         { key: "joined", label: "Joined" },
       ],
       dashboard: true,
+    },
+    { name: "UserCounts", kind: "stats", title: "Activity", record: true },
+    {
+      name: "UserNotices",
+      kind: "table",
+      title: "Notifications",
+      record: true,
+      columns: [{ key: "type", label: "Type" }],
+    },
+    {
+      name: "Views",
+      kind: "chart",
+      chart: "line",
+      title: "Page views",
+      filters: [
+        { value: "7", label: "Last 7 days" },
+        { value: "30", label: "Last 30 days" },
+      ],
     },
   ];
   bundle.roles[0]!.grants.push({ contentType: "Follow", actions: ["read", "delete"] });
@@ -174,5 +193,40 @@ describe("detail views, pages and widgets in an embedded panel", () => {
 
   it("reports no gap", () => {
     expect(result.gaps.gaps).toEqual([]);
+  });
+
+  it("shows an entry's widgets on its detail view, each fed that entry", async () => {
+    const view = content("app/Filament/Resources/Users/Pages/ViewUser.php");
+    expect(view).toContain("protected function getHeaderWidgets(): array");
+    expect(view).toContain("UserCounts::class");
+    expect(view).toContain("UserNotices::class");
+    const counts = content("app/Filament/Widgets/UserCounts.php");
+    expect(counts).toContain("public ?Model $record = null;");
+    expect(counts).toContain("app(UserCountsData::class)->stats($this->record)");
+    await expect(counts).toMatchFileSnapshot("./__golden__/embed/UserCounts.php");
+    const notices = content("app/Filament/Widgets/UserNotices.php");
+    expect(notices).toContain("app(UserNoticesData::class)->rows($this->record)");
+    expect(seed("app/Filament/CamisPanel/Widgets/UserCountsData.php")?.content).toContain(
+      "implements RecordStatsData",
+    );
+    expect(seed("app/Filament/CamisPanel/Widgets/UserNoticesData.php")?.content).toContain(
+      "public function rows(Model $record): array",
+    );
+    expect(content("app/Filament/CamisPanel/Contracts/RecordRowsData.php")).toContain(
+      "public function rows(Model $record): array;",
+    );
+  });
+
+  it("draws a chart widget from a seeded hook, with its filters", async () => {
+    const chart = content("app/Filament/Widgets/Views.php");
+    expect(chart).toContain("extends ChartWidget");
+    expect(chart).toContain("return 'line';");
+    expect(chart).toContain("app(ViewsData::class)->chart($this->filter)");
+    expect(chart).toContain("'7' => 'Last 7 days'");
+    await expect(chart).toMatchFileSnapshot("./__golden__/embed/Views.php");
+    expect(seed("app/Filament/CamisPanel/Widgets/ViewsData.php")?.content).toContain(
+      "public function chart(?string $filter): array",
+    );
+    expect(content("app/Filament/CamisPanel/Contracts/ChartData.php")).toContain("datasets");
   });
 });

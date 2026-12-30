@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { field } from "./fields";
 import { fieldName, typeName } from "./identifiers";
-import { ACTION_COLORS } from "./admin-actions";
+import { ACTION_COLORS, actionChoices, actionLimit, refineActionInputs } from "./admin-actions";
 import { listColumn } from "./admin-lists";
 
 const detailField = z
@@ -29,6 +29,8 @@ export const adminDetail = z
   .object({
     fields: z.array(detailField).optional(),
     relations: z.array(detailRelation).optional(),
+    /** Widgets about the entry (each `record: true`), above its values. */
+    widgets: z.array(typeName).optional(),
   })
   .strict();
 export type AdminDetail = z.infer<typeof adminDetail>;
@@ -41,6 +43,8 @@ export const pageAction = z
     handler: typeName,
     confirm: z.string().min(1).optional(),
     input: z.array(field).min(1).optional(),
+    choices: actionChoices.optional(),
+    limit: actionLimit.optional(),
     color: z.enum(ACTION_COLORS).optional(),
   })
   .strict();
@@ -64,11 +68,22 @@ export const adminPage = z
   .strict();
 export type AdminPage = z.infer<typeof adminPage>;
 
-/** Numbers (stats) or rows (table) a Ring 2 hook gives, on the dashboard or a page. */
+/**
+ * Numbers (stats), rows (table) or series (chart) a Ring 2 hook gives, on the dashboard or a page;
+ * or, with `record`, about one entry on its detail view, its hook given that entry.
+ */
 export const adminWidget = z
   .object({
     name: typeName,
-    kind: z.enum(["stats", "table"]),
+    kind: z.enum(["stats", "table", "chart"]),
+    record: z.boolean().optional(),
+    /** A chart's kind. */
+    chart: z.enum(["line", "bar"]).optional(),
+    /** A chart's choices (a range, a metric): the one picked is passed to its hook. */
+    filters: z
+      .array(z.object({ value: z.string().min(1), label: z.string().min(1) }).strict())
+      .min(1)
+      .optional(),
     title: z.string().min(1).optional(),
     poll: pollSeconds.optional(),
     /** A table's columns: each row's key and its heading. */
@@ -95,6 +110,27 @@ export const refineAdminPages = (
   handlers: Set<string>,
 ): void => {
   const types = new Set(doc.contentTypes.map((ct) => ct.name));
+  const declared = new Map((doc.widgets ?? []).map((w) => [w.name, w]));
+  doc.contentTypes.forEach((ct, i) =>
+    (ct.detail?.widgets ?? []).forEach((name, j) => {
+      const w = declared.get(name);
+      const path = ["contentTypes", i, "detail", "widgets", j];
+      if (w === undefined)
+        issue(
+          ctx,
+          "unknown_detail_widget",
+          `the detail view of "${ct.name}" shows widget "${name}", which is not declared`,
+          path,
+        );
+      else if (w.record !== true)
+        issue(
+          ctx,
+          "detail_widget_not_record",
+          `the detail view of "${ct.name}" shows widget "${name}", which is not about an entry (record: true)`,
+          path,
+        );
+    }),
+  );
   doc.contentTypes.forEach((ct, i) =>
     (ct.detail?.relations ?? []).forEach((r, j) => {
       if (!types.has(r.target))
@@ -111,6 +147,26 @@ export const refineAdminPages = (
     if (widgets.has(w.name))
       issue(ctx, "duplicate_widget", `two widgets are named "${w.name}"`, ["widgets", i, "name"]);
     widgets.add(w.name);
+    if (w.record === true && w.dashboard === true)
+      issue(
+        ctx,
+        "record_widget_placement",
+        `widget "${w.name}" is about an entry, so it shows on a detail view, not the dashboard`,
+        ["widgets", i, "dashboard"],
+      );
+    if (w.kind === "chart" && w.chart === undefined)
+      issue(ctx, "chart_widget_type", `chart widget "${w.name}" names no chart (line or bar)`, [
+        "widgets",
+        i,
+        "chart",
+      ]);
+    if (w.kind === "chart" && w.record === true)
+      issue(
+        ctx,
+        "record_chart_widget",
+        `chart widget "${w.name}" cannot be about an entry: charts show on pages and the dashboard`,
+        ["widgets", i, "record"],
+      );
     if (w.kind === "table" && w.columns === undefined)
       issue(ctx, "table_widget_columns", `table widget "${w.name}" names no columns`, [
         "widgets",
@@ -131,6 +187,13 @@ export const refineAdminPages = (
           `page "${p.name}" shows widget "${w}", which is not declared`,
           ["pages", i, "widgets", j],
         );
+      else if (declared.get(w)?.record === true)
+        issue(
+          ctx,
+          "record_widget_placement",
+          `page "${p.name}" shows widget "${w}", which is about an entry and shows on a detail view`,
+          ["pages", i, "widgets", j],
+        );
     });
     (p.actions ?? []).forEach((a, j) => {
       if (handlers.has(a.handler))
@@ -141,6 +204,7 @@ export const refineAdminPages = (
           ["pages", i, "actions", j, "handler"],
         );
       handlers.add(a.handler);
+      refineActionInputs(a, ["pages", i, "actions", j], ctx);
     });
   });
 };

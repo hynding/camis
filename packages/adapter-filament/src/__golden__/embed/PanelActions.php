@@ -9,8 +9,10 @@ use App\Filament\CamisPanel\Contracts\AdminAction;
 use App\Filament\CamisPanel\Contracts\PageAction;
 use Filament\Facades\Filament;
 use Filament\Notifications\Notification;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Runs an admin action's handler on an entry, once the user's policy allows the action on it: the
@@ -21,13 +23,17 @@ final class PanelActions
     /**
      * @param  class-string<AdminAction>  $handler
      * @param  array<string, mixed>  $input
+     * @param  array{int, int}|null  $limit  at most this many runs by one user, in this many minutes
      */
-    public static function run(string $handler, Model $record, array $input, ?string $ability): bool
+    public static function run(string $handler, Model $record, array $input, ?string $ability, ?array $limit = null): bool
     {
         $user = Filament::auth()->user();
         if ($user === null || ($ability !== null && Gate::forUser($user)->denies($ability, $record))) {
             Notification::make()->danger()->title('This action is unauthorized.')->send();
 
+            return false;
+        }
+        if (self::limited($handler, $user, $limit)) {
             return false;
         }
         unset($input['confirmation']);
@@ -49,13 +55,17 @@ final class PanelActions
      *
      * @param  class-string<PageAction>  $handler
      * @param  array<string, mixed>  $input
+     * @param  array{int, int}|null  $limit  at most this many runs by one user, in this many minutes
      */
-    public static function runOnPage(string $handler, array $input, bool $allowed): bool
+    public static function runOnPage(string $handler, array $input, bool $allowed, ?array $limit = null): bool
     {
         $user = Filament::auth()->user();
         if ($user === null || ! $allowed) {
             Notification::make()->danger()->title('This action is unauthorized.')->send();
 
+            return false;
+        }
+        if (self::limited($handler, $user, $limit)) {
             return false;
         }
         try {
@@ -68,5 +78,28 @@ final class PanelActions
         Notification::make()->success()->title($notice ?? 'Done.')->send();
 
         return true;
+    }
+
+    /**
+     * Counts this run of a limited action against its user, and refuses it once they are over:
+     * counted per action and user (the action's handler names it), refused before the handler runs.
+     *
+     * @param  array{int, int}|null  $limit
+     */
+    private static function limited(string $handler, Authenticatable $user, ?array $limit): bool
+    {
+        if ($limit === null) {
+            return false;
+        }
+        [$max, $minutes] = $limit;
+        $key = 'camis-action:'.$handler.':'.$user->getAuthIdentifierName().':'.$user->getAuthIdentifier();
+        if (RateLimiter::tooManyAttempts($key, $max)) {
+            Notification::make()->danger()->title('Too many attempts. Try again in '.RateLimiter::availableIn($key).' seconds.')->send();
+
+            return true;
+        }
+        RateLimiter::hit($key, $minutes * 60);
+
+        return false;
     }
 }

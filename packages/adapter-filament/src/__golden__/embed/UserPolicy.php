@@ -73,4 +73,14 @@ class UserPolicy
     {
         return in_array(PanelRole::of($user), ['admin'], true);
     }
+
+    public function resendVerificationAction(User $user, User $record): bool
+    {
+        return in_array(PanelRole::of($user), ['admin'], true);
+    }
+
+    public function moveSchoolAction(User $user, User $record): bool
+    {
+        return in_array(PanelRole::of($user), ['admin'], true);
+    }
 }

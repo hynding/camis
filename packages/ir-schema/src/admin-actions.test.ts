@@ -97,4 +97,29 @@ describe("a content type's admin actions", () => {
     const input = [{ type: "relation", name: "owner", relationKind: "manyToOne", target: "User" }];
     expect(codes(doc([{ ...deactivate, input }]))).toContain("action_input_type");
   });
+
+  it("takes inputs picked from a hook's choices and a rate limit", () => {
+    const resend = {
+      name: "resend",
+      handler: "ResendVerification",
+      input: [{ type: "string", name: "reason" }],
+      choices: { reason: "ResendReasons" },
+      limit: { max: 6, perMinutes: 1 },
+    };
+    expect(codes(doc([resend]))).toEqual([]);
+  });
+
+  it("refuses choices for no input or for an input that is not text or a whole number, and a limit of none", () => {
+    const resend = {
+      name: "resend",
+      handler: "ResendVerification",
+      input: [{ type: "boolean", name: "again" }],
+      choices: { again: "Agains", nope: "Nopes" },
+      limit: { max: 0, perMinutes: 1 },
+    };
+    const found = codes(doc([resend]));
+    expect(found).toContain("unknown_choice_input");
+    expect(found).toContain("choice_input_type");
+    expect(found.length).toBeGreaterThanOrEqual(3);
+  });
 });

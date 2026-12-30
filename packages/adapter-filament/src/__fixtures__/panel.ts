@@ -52,6 +52,19 @@ export const withActions = (): IrBundle => {
       ],
       handler: "ChangeRole",
     },
+    {
+      name: "resendVerification",
+      label: "Resend verification",
+      limit: { max: 6, perMinutes: 1 },
+      handler: "ResendVerification",
+    },
+    {
+      name: "moveSchool",
+      label: "Move school",
+      input: [{ type: "string", name: "school", required: true, label: "School" }],
+      choices: { school: "Schools" },
+      handler: "MoveSchool",
+    },
   ];
   test!.actions = [
     {

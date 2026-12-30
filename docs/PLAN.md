@@ -6245,6 +6245,43 @@ so its password goes on working. Empty by default, which is Strapi's behaviour.
 address is `Email is already taken.`; with `google` listed it signs that account in and confirms
 it, one account remains, and an unlisted provider still links nothing.
 
+## Phase 141 — widgets about an entry, and charts (`ir-schema`, `adapter-filament`)
+
+**Why.** An admin's page about one account shows its counts and the notifications it was sent, and
+an analytics page draws its daily numbers as a chart. Phase 129's widgets were the dashboard's and
+pages' alone, and drew numbers and rows only.
+
+**What.** A widget with `record: true` is about one entry: a detail view names it in
+`detail.widgets`, it shows above the entry's values, and its seeded hook is given the entry
+(`RecordStatsData::stats(Model $record)`, `RecordRowsData::rows(Model $record)`). Such a widget
+shows nowhere else. A widget of `kind: "chart"` names its `chart` (`line` or `bar`) and draws the
+`labels` and `datasets` its `ChartData` hook returns; its optional `filters` (value and label) are
+offered above it, the first picked to start, and the one picked is passed to the hook. Filament
+draws charts with the Chart.js it ships, so nothing is fetched from a third party. Strapi and
+Express report them under the admin pages gap they already report.
+
+**Exit criteria.** The IR refuses a detail widget that is undeclared or not about an entry, an
+entry's widget on a page or the dashboard, a chart with no chart kind and a chart about an entry.
+The Filament target puts a detail view's widgets in its header, hands each its record, and writes a
+ChartWidget with its type, filters and hook; goldens for both.
+
+## Phase 142 — choices and limits on admin actions (`ir-schema`, `adapter-filament`)
+
+**Why.** An admin seeding a course or giving one a site address picked it from a list in the old
+admin, and typed a key or an id in the panel; the old admin also let an admin resend a verification
+mail at most six times a minute, and the panel let them resend without end.
+
+**What.** An action's (or a page action's) `choices` name, per input, a seeded `Choices` hook
+(`options(): array`, value => label): that input becomes a searchable select of those options, and
+Filament refuses a value that is not one of them. Choices hold text or a whole number. Its `limit`
+(`max` runs in `perMinutes` minutes) is counted per action and signed-in user by `PanelActions`, on
+the server, before the handler runs: once over, the run is refused with how long to wait.
+
+**Exit criteria.** The IR refuses choices for no input or for an input that is not text or a whole
+number, and a limit of no runs. The Filament target writes the select over its seeded hook, the
+`Choices` contract once, and passes the limit to `PanelActions`, whose `RateLimiter` check refuses
+the run past it; goldens for both.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

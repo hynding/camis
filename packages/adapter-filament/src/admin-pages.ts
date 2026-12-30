@@ -1,6 +1,6 @@
 import type { EmbedOptions, GeneratedFile } from "@camis/adapter-kernel";
 import type { AdminPage, AdminWidget, ContentType, PageAction } from "@camis/ir-schema";
-import { actionCode } from "./admin-actions";
+import { actionCode, actionInputs, limitArgument } from "./admin-actions";
 import { listCode, listColumnName } from "./admin-lists";
 import { emitField } from "./fields";
 import { PHP_MARKER } from "./hooks/names";
@@ -102,17 +102,34 @@ export const detailFiles = (
     "            ",
     `$this->redirect(${n.resourceClass}::getUrl('index'));`,
   );
+  const widgets = detail.widgets ?? [];
   const view = `<?php
 
 declare(strict_types=1);
 
 namespace ${ns}\\Pages;
 
-${useBlock([`${ns}\\${n.resourceClass}`, "Filament\\Resources\\Pages\\ViewRecord", ...header.imports])}
+${useBlock([
+  `${ns}\\${n.resourceClass}`,
+  "Filament\\Resources\\Pages\\ViewRecord",
+  ...header.imports,
+  ...widgets.map((w) => `App\\Filament\\Widgets\\${w}`),
+])}
 
 class View${n.subject} extends ViewRecord
 {
     protected static string $resource = ${n.resourceClass}::class;${
+      widgets.length === 0
+        ? ""
+        : `
+
+    protected function getHeaderWidgets(): array
+    {
+        return [
+${widgets.map((w) => `            ${w}::class,`).join("\n")}
+        ];
+    }`
+    }${
       header.recordActions.length === 0
         ? ""
         : `
@@ -188,12 +205,9 @@ const pageActionCode = (a: PageAction, embed: boolean, imports: Set<string>): st
   imports.add("Filament\\Actions\\Action");
   imports.add(`App\\Filament\\CamisPanel\\Actions\\${a.handler}`);
   imports.add("App\\Filament\\CamisPanel\\PanelActions");
-  const schema = (a.input ?? []).map((f) => {
-    const emit = panelFieldEmit(f, emitField(f, f.name), embed);
-    imports.add(emit.formImport);
-    (emit.panelFormImports ?? []).forEach((i) => imports.add(i));
-    return emit.formComponent;
-  });
+  const inputs = actionInputs(a, embed);
+  inputs.imports.forEach((i) => imports.add(i));
+  const schema = inputs.schema;
   const label = a.label ?? studly(a.name);
   return [
     `Action::make('${a.name}')`,
@@ -207,7 +221,7 @@ const pageActionCode = (a: PageAction, embed: boolean, imports: Set<string>): st
       : [
           `->schema([\n${schema.map((s) => `                    ${s},`).join("\n")}\n                ])`,
         ]),
-    `->action(function (array $data): void {\n                    PanelActions::runOnPage(${a.handler}::class, $data, static::canAccess());\n                    $this->refreshData();\n                })`,
+    `->action(function (array $data): void {\n                    PanelActions::runOnPage(${a.handler}::class, $data, static::canAccess()${limitArgument(a)});\n                    $this->refreshData();\n                })`,
   ].join("\n                ");
 };
 
@@ -302,7 +316,7 @@ declare(strict_types=1);
 
 namespace ${ns};
 
-use App\\Filament\\CamisPanel\\Contracts\\${contract};
+use App\\Filament\\CamisPanel\\Contracts\\${contract};${method.includes("Model $record") ? "\nuse Illuminate\\Database\\Eloquent\\Model;" : ""}
 
 // Ring 2 ${doc} — hand-written. camis seeds this once and never overwrites it.
 final class ${cls} implements ${contract}
@@ -310,68 +324,126 @@ final class ${cls} implements ${contract}
     ${method}
     {
         // TODO: gather what "${cls}" shows.
-        return [];
+        return ${contract === "ChartData" ? "['labels' => [], 'datasets' => []]" : "[]"};
     }
 }
 `;
 
+/** The contract a widget's hook implements, and the method it calls on it. */
+const widgetHook = (
+  w: AdminWidget,
+): { contract: string; method: string; call: string; params: string } => {
+  const record = w.record === true;
+  if (w.kind === "chart")
+    return {
+      contract: "ChartData",
+      method: "chart",
+      call: "$this->filter",
+      params: "?string $filter",
+    };
+  const method = w.kind === "stats" ? "stats" : "rows";
+  const contract = `${record ? "Record" : ""}${w.kind === "stats" ? "StatsData" : "RowsData"}`;
+  return {
+    contract,
+    method,
+    call: record ? "$this->record" : "",
+    params: record ? "Model $record" : "",
+  };
+};
+
 const widgetClass = (w: AdminWidget, adminRoles: readonly string[] | undefined): string => {
   const data = `App\\Filament\\CamisPanel\\Widgets\\${w.name}Data`;
   const access = canAccess(adminRoles, "canView");
+  const hook = widgetHook(w);
+  const fetch = `app(${w.name}Data::class)->${hook.method}(${hook.call})`;
   const discovered = `    protected static bool $isDiscovered = ${w.dashboard === true ? "true" : "false"};`;
-  if (w.kind === "stats") {
-    return `<?php
+  const record =
+    w.record === true
+      ? `
+
+    public ?Model $record = null;`
+      : "";
+  const recordImport = w.record === true ? ["Illuminate\\Database\\Eloquent\\Model"] : [];
+  const accessImports = adminRoles === undefined ? [] : ACCESS_IMPORTS;
+  const heading =
+    w.title === undefined
+      ? ""
+      : `\n\n    protected ?string $heading = ${phpSingleQuoted(w.title)};`;
+  const header = (imports: string[]) => `<?php
 ${PHP_MARKER}
 
 declare(strict_types=1);
 
 namespace App\\Filament\\Widgets;
 
-${useBlock([
-  data,
-  "Filament\\Widgets\\StatsOverviewWidget",
-  "Filament\\Widgets\\StatsOverviewWidget\\Stat",
-  ...(adminRoles === undefined ? [] : ACCESS_IMPORTS),
-])}
-
+${useBlock([data, ...imports, ...recordImport, ...accessImports])}
+`;
+  if (w.kind === "stats") {
+    return `${header(["Filament\\Widgets\\StatsOverviewWidget", "Filament\\Widgets\\StatsOverviewWidget\\Stat"])}
 class ${w.name} extends StatsOverviewWidget
 {
-${discovered}
+${discovered}${record}
 
-    protected ?string $pollingInterval = ${w.poll === undefined ? "null" : `'${w.poll}s'`};${
-      w.title === undefined
-        ? ""
-        : `\n\n    protected ?string $heading = ${phpSingleQuoted(w.title)};`
-    }${access}
+    protected ?string $pollingInterval = ${w.poll === undefined ? "null" : `'${w.poll}s'`};${heading}${access}
 
     protected function getStats(): array
     {
         return array_map(
             fn (array $stat): Stat => Stat::make($stat['label'], $stat['value'])->description($stat['description'] ?? null),
-            app(${w.name}Data::class)->stats(),
+            ${fetch},
         );
     }
 }
 `;
   }
-  return `<?php
-${PHP_MARKER}
-
-declare(strict_types=1);
-
-namespace App\\Filament\\Widgets;
-
-${useBlock([
-  data,
-  "Filament\\Tables\\Columns\\TextColumn",
-  "Filament\\Tables\\Table",
-  "Filament\\Widgets\\TableWidget",
-  ...(adminRoles === undefined ? [] : ACCESS_IMPORTS),
-])}
-
-class ${w.name} extends TableWidget
+  if (w.kind === "chart") {
+    const filters = w.filters ?? [];
+    return `${header(["Filament\\Widgets\\ChartWidget"])}
+class ${w.name} extends ChartWidget
 {
 ${discovered}
+
+    protected int | string | array $columnSpan = 'full';
+
+    protected ?string $pollingInterval = ${w.poll === undefined ? "null" : `'${w.poll}s'`};${heading}${
+      filters.length === 0
+        ? ""
+        : `
+
+    public ?string $filter = ${phpSingleQuoted(filters[0]!.value)};`
+    }${access}
+
+    protected function getType(): string
+    {
+        return '${w.chart ?? "line"}';
+    }${
+      filters.length === 0
+        ? ""
+        : `
+
+    protected function getFilters(): ?array
+    {
+        return [
+${filters.map((f) => `            ${phpSingleQuoted(f.value)} => ${phpSingleQuoted(f.label)},`).join("\n")}
+        ];
+    }`
+    }
+
+    protected function getData(): array
+    {
+        return ${fetch};
+    }
+}
+`;
+  }
+  return `${header([
+    "Filament\\Tables\\Columns\\TextColumn",
+    "Filament\\Tables\\Table",
+    "Filament\\Widgets\\TableWidget",
+  ])}
+class ${w.name} extends TableWidget
+{
+${discovered}${record}
 
     protected int | string | array $columnSpan = 'full';${access}
 
@@ -379,7 +451,7 @@ ${discovered}
     {
         return $table
             ->heading(${phpSingleQuoted(w.title ?? w.name)})
-            ->records(fn (): array => app(${w.name}Data::class)->rows())
+            ->records(fn (): array => ${fetch})
             ->columns([
 ${(w.columns ?? []).map((c) => `                TextColumn::make(${phpSingleQuoted(c.key)})->label(${phpSingleQuoted(c.label)}),`).join("\n")}
             ])${w.poll === undefined ? "" : `\n            ->poll('${w.poll}s')`};
@@ -396,7 +468,7 @@ ${PHP_MARKER}
 declare(strict_types=1);
 
 namespace App\\Filament\\CamisPanel\\Contracts;
-${body.includes("Authenticatable") ? "\nuse Illuminate\\Contracts\\Auth\\Authenticatable;\n" : ""}
+${body.includes("Authenticatable") ? "\nuse Illuminate\\Contracts\\Auth\\Authenticatable;\n" : ""}${body.includes("Model $record") ? "\nuse Illuminate\\Database\\Eloquent\\Model;\n" : ""}
 /** ${doc} */
 interface ${name}
 {
@@ -430,7 +502,32 @@ export const pageFiles = (
         "What a page's button does, on no entry. Return the notice to show; throw ActionRefused to refuse.",
       ),
     );
-  if (widgets.some((w) => w.kind === "stats"))
+  const hooks = new Set(widgets.map((w) => widgetHook(w).contract));
+  if (hooks.has("RecordStatsData"))
+    files.push(
+      contract(
+        "RecordStatsData",
+        "/** @return list<array{label: string, value: string|int|float, description?: string}> */\n    public function stats(Model $record): array;",
+        "The numbers a stats widget shows about one entry, on its detail view.",
+      ),
+    );
+  if (hooks.has("RecordRowsData"))
+    files.push(
+      contract(
+        "RecordRowsData",
+        "/** @return array<int|string, array<string, mixed>> */\n    public function rows(Model $record): array;",
+        "The rows a table widget lists about one entry, on its detail view, each by its columns' keys.",
+      ),
+    );
+  if (hooks.has("ChartData"))
+    files.push(
+      contract(
+        "ChartData",
+        "/** @return array{labels: list<string>, datasets: list<array{label: string, data: list<int|float>}>} */\n    public function chart(?string $filter): array;",
+        "The series a chart widget draws, for the filter picked (null when it has none).",
+      ),
+    );
+  if (hooks.has("StatsData"))
     files.push(
       contract(
         "StatsData",
@@ -438,7 +535,7 @@ export const pageFiles = (
         "The numbers a stats widget shows.",
       ),
     );
-  if (widgets.some((w) => w.kind === "table"))
+  if (hooks.has("RowsData"))
     files.push(
       contract(
         "RowsData",
@@ -499,8 +596,8 @@ final class ${a.handler} implements PageAction
       content: dataStub(
         "App\\Filament\\CamisPanel\\Widgets",
         `${w.name}Data`,
-        w.kind === "stats" ? "StatsData" : "RowsData",
-        w.kind === "stats" ? "public function stats(): array" : "public function rows(): array",
+        widgetHook(w).contract,
+        `public function ${widgetHook(w).method}(${widgetHook(w).params}): array`,
         "widget data",
       ),
       mode: "seed",

@@ -48,4 +48,42 @@ describe("admin pages, widgets and detail views", () => {
     expect(found).toContain("duplicate_page");
     expect(found).toContain("table_widget_columns");
   });
+
+  it("takes widgets on a detail view that are about its entry, and chart widgets", () => {
+    const doc = base() as Record<string, unknown> & { contentTypes: Record<string, unknown>[] };
+    doc.contentTypes[0]!.detail = { widgets: ["UserCounts", "UserNotices"] };
+    doc.pages = [{ name: "Analytics", widgets: ["Views"] }];
+    doc.widgets = [
+      { name: "UserCounts", kind: "stats", record: true },
+      { name: "UserNotices", kind: "table", record: true, columns: [{ key: "a", label: "A" }] },
+      {
+        name: "Views",
+        kind: "chart",
+        chart: "line",
+        filters: [
+          { value: "7", label: "Last 7 days" },
+          { value: "30", label: "Last 30 days" },
+        ],
+      },
+    ];
+    expect(codes(doc)).toEqual([]);
+  });
+
+  it("refuses a detail widget that is unknown or not about an entry, an entry's widget elsewhere, a chart without its kind", () => {
+    const doc = base() as Record<string, unknown> & { contentTypes: Record<string, unknown>[] };
+    doc.contentTypes[0]!.detail = { widgets: ["Missing", "Totals"] };
+    doc.pages = [{ name: "Analytics", widgets: ["UserCounts"] }];
+    doc.widgets = [
+      { name: "Totals", kind: "stats" },
+      { name: "UserCounts", kind: "stats", record: true, dashboard: true },
+      { name: "Views", kind: "chart" },
+      { name: "UserViews", kind: "chart", chart: "bar", record: true },
+    ];
+    const found = codes(doc);
+    expect(found).toContain("unknown_detail_widget");
+    expect(found).toContain("detail_widget_not_record");
+    expect(found.filter((c) => c === "record_widget_placement")).toHaveLength(2);
+    expect(found).toContain("chart_widget_type");
+    expect(found).toContain("record_chart_widget");
+  });
 });
