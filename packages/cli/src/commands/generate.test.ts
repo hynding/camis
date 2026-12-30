@@ -331,6 +331,21 @@ describe("generateCommand strapi style", () => {
     const camis = spy.mock.calls[0]![0].files.find((f) => f.path === "config/camis.php")!;
     expect(camis.content).toContain("env('CAMIS_REST_ALWAYS_POPULATE_COMPONENTS', true)");
   });
+  it("passes modelTraits through to the Filament target", async () => {
+    const spy = vi.fn(() => Promise.resolve()) as MockedFunction<
+      (r: GenerationResult, d: string) => Promise<void>
+    >;
+    const config = JSON.parse(filamentConfig) as { targets: Record<string, unknown>[] };
+    config.targets[0]!.modelTraits = { Article: ["App\\Models\\Concerns\\ArticleScopes"] };
+    files["/p/camis.config.json"] = JSON.stringify(config);
+    try {
+      await generateCommand("camis.config.json", mk([], spy), { write: true });
+    } finally {
+      files["/p/camis.config.json"] = filamentConfig;
+    }
+    const article = spy.mock.calls[0]![0].files.find((f) => f.path === "app/Models/Article.php")!;
+    expect(article.content).toContain("    use ArticleScopes;");
+  });
   it("passes documentation through to the Filament target", async () => {
     const spy = vi.fn(() => Promise.resolve()) as MockedFunction<
       (r: GenerationResult, d: string) => Promise<void>
