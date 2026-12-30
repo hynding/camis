@@ -1,6 +1,7 @@
 import type { GeneratedFile, StorageLayout } from "@camis/adapter-kernel";
 import type { CapabilityGap, ContentType, IrDocument } from "@camis/ir-schema";
 import type { Role } from "@camis/permissions";
+import { actionPolicyMethods } from "./action-methods";
 import { emitPolicy, type RoleSource } from "./policy";
 import { projectFilamentPermissions } from "./project";
 import { emitPublicRole } from "./public-role";
@@ -33,7 +34,14 @@ export const emitPermissions = (
   if (roles.length === 0) return { files: [], gaps: [] };
   const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
   const projection = projectFilamentPermissions(doc, roles, { creators, services });
-  const { permissionKeys, roleGrants, policies } = projection;
+  const { permissionKeys, roleGrants } = projection;
+  // Each admin action is a method of its type's policy, read by the admin as a Gate ability.
+  const policies = projection.policies.map((spec) => {
+    const ct = byName.get(spec.contentType);
+    return ct?.actions === undefined
+      ? spec
+      : { ...spec, methods: [...spec.methods, ...actionPolicyMethods(spec, ct)] };
+  });
   // Only the Strapi database layout's list scope keeps one condition per type; the Laravel
   // layout's scopes each role to its own.
   const gaps =

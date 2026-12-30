@@ -5941,6 +5941,134 @@ Next (24 Hour Classroom plan): F3 admin actions, F4 list shaping, F5 pages and w
 enums (a condition over an enum-cast column reads a `BackedEnum`, which Ring 1 does not compare
 with a string yet), F7 field help, F8 an embed test kit.
 
+## Phase 126 — help text and host enumerations (`ir-schema`, `adapter-filament`)
+
+Driver: 24 Hour Classroom's site settings show the server's default file cap under a blank field,
+and its role picker must never offer `admin` (plan features F6 and F7).
+
+- **F7, help.** A field's `help` is a sentence or `{ hint: Name }`. Filament writes
+  `->helperText(...)`; a hint is `app/Filament/CamisPanel/Hints/<Name>.php`, seeded once behind the
+  generated `Contracts\Hint`, called each time the form opens.
+- **F6, host enumerations.** An enumeration's `source: { enum, allowedBy? }` names
+  `App\Enums\<enum>`. Embedded, the form's options come from `PanelEnum::options()` (each case by
+  its `label()`, else its headline; only the values `allowedBy` returns), so Filament's own `in`
+  rule refuses any other value on save; the list shows the label; a host-mode policy reads the column
+  through `PanelValue::of()`, so a condition compares `'public'`, not a case. An app of camis's own
+  has no host enumerations: it offers the IR's `values` and reports a `hostEnum` downgrade.
+
+Exit: `panel-fields.test.ts` (goldens: a host-enum form, `PanelEnum`, a hint stub) and the IR's
+`panel-fields.test.ts`.
+
+## Phase 127 — admin actions (`ir-schema`, `adapter-filament`, `adapter-kernel`)
+
+Driver: 24 Hour Classroom's admin is mostly buttons with rules: Unpublish, Approve, Deactivate,
+Delete account after typing the email; never on yourself or another admin (plan feature F3).
+
+- **IR.** `contentType.actions[]`: `name`, `label`, `handler` (a class name, unique in the
+  document), `bulk`, `requires` (a grant, default `update`), `confirm`, `confirmWith` (a field of
+  the type), `allowWhen` (Ring 1; only `record.*` and `user.*`), `input` (plain fields), `color`.
+- **Filament.** A `Filament\Actions\Action` per action on the list's rows (`BulkAction` too with
+  `bulk`, `authorizeIndividualRecords`), its inputs as form fields (host enumerations as in Phase
+  126) and a typed confirmation `in` the record's own value. The policy gets `<name>Action`, the
+  `requires` record method's roles and conditions each ANDed with `allowWhen` (`record.id` is the
+  model's key). `PanelActions::run` asks that ability again before the seeded handler
+  (`Contracts\AdminAction::handle(Model, array, Authenticatable): ?string`); `ActionRefused`
+  shows why nothing was done. A project without roles runs actions unguarded. The Strapi-style
+  Content Manager list keeps Strapi's own actions.
+- **Other targets.** `adminFeatureGaps` (kernel): Strapi and Express report help, host enumerations
+  and actions as downgrades.
+
+Exit: `admin-actions.test.ts` (IR and adapter; goldens for a list with actions, the policy,
+`PanelActions`, a handler stub), `admin-features.test.ts`.
+
+## Phase 128 — admin list shaping (`ir-schema`, `adapter-filament`)
+
+Driver: 24 Hour Classroom's admin lists public tests with their author and question count, newest
+first, and comments by a status that is partly "deleted" (plan feature F4).
+
+- **IR.** `contentType.list`: `columns[]` (`path`: a field, a column the host keeps, or
+  `relation.field`, one hop at most; or `count: relation`), `sort { by, direction }`, `scope`
+  (Ring 1), `filters[]` (`{ field }` an enumeration or boolean, `{ kind: "trashed" }` on a
+  softDelete type, `{ query: Hook, options? }`), `perPage`, `readOnly`.
+- **Filament.** Columns as `TextColumn`s (a field keeps its own column code, host enumeration labels
+  included; `counts()` for a count). The scope goes through `toRecordFilter` to `where`/`orWhere`
+  in `getEloquentQuery`, which also bounds the record routes; anything else is a `listScope` error.
+  A query filter is `app/Filament/CamisPanel/Filters/<Hook>.php`, seeded behind
+  `Contracts\ListFilter::apply(Builder, mixed): Builder` (true for a switch, the chosen value
+  otherwise). `perPage` sets the default page size. `readOnly` drops the create and edit pages.
+  Embedded, the relations are the host model's; in an app of camis's own an undeclared relation is
+  a `listPath` error.
+
+Exit: `admin-lists.test.ts` (IR and adapter; goldens for the shaped table and resource, a filter
+stub).
+
+## Phase 129 — admin pages, detail views and widgets (`ir-schema`, `adapter-filament`)
+
+Driver: 24 Hour Classroom's user detail page (counts, follows and connections each removable, ten
+actions), its dashboard numbers, analytics report and seeded-courses launcher (plan feature F5).
+
+- **IR.** `contentType.detail { fields[], relations[{ relation, target, label, columns }] }`;
+  `list.hidden`; document `pages[{ name, title, icon, poll, widgets, actions }]` (a page action is
+  an admin action on no entry: `name`, `label`, `handler`, `confirm`, `input`, `color`) and
+  `widgets[{ name, kind: stats|table, title, poll, columns, dashboard }]`.
+- **Filament.** A detail view is `Pages/View<Type>` (`ViewRecord`, the type's actions as header
+  actions), the resource's `infolist()` of `TextEntry`s and `getRelations()`; each relation is a
+  `RelationManager` with the target type's columns and actions. A page is `app/Filament/Pages/<Name>`
+  over a seeded view `resources/views/filament/pages/<kebab>.blade.php` and a seeded
+  `CamisPanel/Pages/<Name>Data` (`Contracts\PageData::data(array $query): array`, the opening
+  query kept for each poll); page actions run through `PanelActions::runOnPage`, which asks the
+  page's access again. Widgets extend `StatsOverviewWidget` or `TableWidget` (`records()`), fed by
+  seeded `CamisPanel/Widgets/<Name>Data` (`StatsData`, `RowsData`); `$isDiscovered` puts them on
+  the dashboard.
+- **Embedded.** Pages and widgets are open only to the admin roles (`PanelRole`). The provider
+  discovers pages and widgets, serves Filament's dashboard, and marks the host middleware
+  persistent, so an account deactivated while a page is open can do nothing more. The app's own
+  built-in pages are not written.
+- **Other targets.** `adminFeatureGaps` adds `adminList` and `adminPages` downgrades.
+
+Exit: `admin-pages.test.ts` (IR and adapter; goldens for a view page, a relation manager, a page,
+a stats widget).
+
+## Phase 130 — the embedded panel's test kit (`adapter-filament`)
+
+Driver: the panel writes over tables and models camis does not own, and its refusals are the
+security half of the 24 Hour Classroom parity (plan feature F8, with the `camis check --database`
+of F1 as a test the app runs instead: the app's database is there, Node's is not).
+
+- `tests/CamisPanel.php`, seeded: `camisPanelUser($role)`, `camisPanelRefusedAdmins()` (closures
+  making admins the host's middleware turns away), `camisPanelRecord($model)`.
+- `PanelAccessTest.php`: guest redirected; `/panel`, every resource index and every page `OK` for
+  each admin role, `403` for each other role (not `public`), and 302/403 for each refused admin.
+- `PanelActionsTest.php`: each action against each non-admin role holding none of the grant it
+  `requires` on its type: `Gate::allows` is false.
+- `PanelSchemaTest.php`: each type's table holds its fields' columns (an owning relation's `_id`);
+  each model has the relations its fields, list and detail view read.
+
+Exit: `embed-tests.test.ts` goldens; the kit passes inside 24 Hour Classroom's API.
+
+Found by the site's settings screen, built on the kit:
+
+- A field's `requiredWhen: {on}` names a boolean field of its own type (`required_when_field`
+  otherwise); the admin form requires the field while that switch is on (`requiredIfAccepted`).
+  Strapi and Express report `adminRequiredWhen` downgrades.
+- An integer or float field's `min`/`max` reach the admin form (`minValue`/`maxValue`, and
+  `integer()` for an integer): Filament's forms checked neither before.
+- A trimmed text in an embedded panel is stored through `TrimmedText::of` when the form saves (the
+  host's model has no camis cast), so a blank one is null there too.
+- An embedded panel fetches nothing from a third party: no Bunny web font (Inter where the device
+  has it) and no ui-avatars picture (`PanelAvatars` draws initials as a data URI), since both would
+  send an admin's address, and the avatar their name, to an outside service.
+- A page gathers its data again once one of its actions has run, rather than at the next poll.
+- A delete action (`requires: delete`) on a detail view returns to the list once it succeeds,
+  rather than redrawing the entry it removed.
+- A typed confirmation is trimmed before it is compared, and its error says it is not the entry's
+  value rather than Laravel's "the selected … is invalid".
+- A field's `label` is the words the admin names it by, on its form and in its errors (Strapi and
+  Express report `adminLabel` downgrades).
+- An embedded panel's single type opens its one entry from its list, as the Strapi-like admin's
+  does, so a host's settings row is one form; the kit's admin test follows a list's redirect when
+  it stays within the list's resource.
+
 ## Phase 138 — a sign-up fires Laravel's `Registered` (`adapter-filament`)
 
 Driver: 24 Hour Classroom sends its own verification mail when an account is made (Laravel's

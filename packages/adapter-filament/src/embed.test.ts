@@ -33,6 +33,16 @@ describe("filament embed mode", () => {
     );
   });
 
+  it("sends nothing to a third party: no web font and no avatar service", async () => {
+    const provider = content("app/Providers/Filament/PanelPanelProvider.php");
+    expect(provider).toContain("->font('Inter', provider: LocalFontProvider::class)");
+    expect(provider).toContain("->defaultAvatarProvider(PanelAvatars::class)");
+    const avatars = content("app/Filament/CamisPanel/PanelAvatars.php");
+    expect(avatars).toContain("data:image/svg+xml");
+    // The SVG's namespace is its only address, which no browser fetches.
+    expect(avatars.match(/https?:\/\/[^"' ]+/g)).toEqual(["http://www.w3.org/2000/svg"]);
+  });
+
   it("panel role golden", async () => {
     await expect(content("app/Filament/CamisPanel/PanelRole.php")).toMatchFileSnapshot(
       "./__golden__/embed/PanelRole.php",

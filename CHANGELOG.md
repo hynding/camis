@@ -42,6 +42,43 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   attribute instead of Spatie. `camis build` refuses to write over a file the app holds that no
   earlier build wrote, and prints the wiring left to do. Components, dynamic zones, json, blocks,
   custom editors, `onDelete` and keyless-side relations are error gaps there (Phase 125).
+- A field's `help` (a sentence, or `{ hint }`, a seeded Ring 2 class wording it when the form
+  opens) shows under it in the Filament admin. An enumeration's `source` (`enum`, `allowedBy`) names
+  the host app's own enumeration: an embedded panel offers its cases by their labels, limited by the
+  `allowedBy` static method, lists the value by its label, and its policies compare the value of an
+  enumeration-cast column, not the case (Phase 126).
+- A content type's `actions`: a button on the Filament list's rows (and selected rows with `bulk`)
+  with a `confirm` text or a `confirmWith` field the user types, `input` fields, a `color`, the
+  grant it `requires` (default `update`) and an `allowWhen` condition (Ring 1 over `record.*`,
+  `record.id` and `user.*`). It runs a seeded handler (`app/Filament/CamisPanel/Actions/`) through
+  `PanelActions`, which asks the type's policy method `<name>Action` again first, so a hidden action
+  is refused on the server too. Strapi and Express report each action, help text and host
+  enumeration as a downgrade (Phase 127).
+- A content type's `list` shapes its Filament list: `columns` (a field, one relation's
+  `relation.field`, or a relation's `count`; `label`, `searchable`, `sortable`, `format`), `sort`,
+  a `scope` (Ring 1 equalities joined by and/or, written as the resource's query, so the admin
+  neither lists nor opens other rows), `filters` (an enumeration's or boolean's values, `trashed`,
+  or a seeded `query` hook, a switch or a choice of `options`), `perPage`, and `readOnly` (no
+  create or edit page). In an app of camis's own a relation the IR does not declare is an error gap
+  (Phase 128).
+- A content type's `detail` opens an entry on a read-only Filament view (its `fields`, then a
+  relation manager per `relations` entry listing the related type's rows with that type's own
+  actions; the type's actions in the header). The document's `pages` (a seeded data hook and Blade
+  view, `poll`, header `widgets`, record-less `actions` with seeded handlers) and `widgets` (`stats`
+  or `table`, fed by seeded hooks, on the dashboard with `dashboard`). `list.hidden` keeps a type out
+  of the menu. An embedded panel's pages and widgets open only to its admin roles, and its
+  middleware is persistent, so Livewire's requests from an open page pass the host's checks too
+  (Phase 129).
+- An embedded panel carries a Pest kit: `tests/Feature/CamisPanel/PanelAccessTest.php` (a guest is
+  sent to sign in, every list and page opens to the admin roles and is refused to every other role
+  and to the admins the app turns away), `PanelActionsTest.php` (each action refused on the server
+  to each role without the grant it needs) and `PanelSchemaTest.php` (the app's tables hold every
+  column, and its models every relation, the panel reads), over helpers in `tests/CamisPanel.php`
+  seeded once for the app to fill in (Phase 130).
+- A field may be required while a boolean field of its type is on (`requiredWhen: {on}`), which the
+  Filament admin's form enforces; a field's `label` names it on the admin's form and in its errors;
+  an embedded panel fetches no web font or avatar from a third party; the Filament admin's forms
+  now hold numbers to their `min` and `max`; and an embedded panel opens a single type's one entry, as a settings form (Phase 130).
 
 - IR endpoint `throttle.per: "account"`: each signed-in account has its own budget, whatever address
   it shares; a caller without one counts by address, as before. The Strapi target counts it per
