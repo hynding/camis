@@ -1,7 +1,14 @@
 import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
 
 /** The admin features a target does not generate, by IR feature. */
-export type AdminFeature = "help" | "hostEnum" | "actions" | "lists" | "pages" | "requiredWhen";
+export type AdminFeature =
+  | "help"
+  | "hostEnum"
+  | "actions"
+  | "lists"
+  | "pages"
+  | "requiredWhen"
+  | "label";
 
 /**
  * A downgrade per use of an admin feature the target's admin lacks: help text (not shown), an
@@ -29,6 +36,13 @@ export const adminFeatureGaps = (
           location: { contentType: ct.name, field: f.name },
           severity: "downgrade",
           message: `${target}'s admin leaves "${f.name}" optional while "${f.requiredWhen.on}" is on`,
+        });
+      if (lacks.includes("label") && "label" in f && f.label !== undefined)
+        gaps.push({
+          feature: "adminLabel",
+          location: { contentType: ct.name, field: f.name },
+          severity: "downgrade",
+          message: `${target}'s admin names "${f.name}" by its name, not "${f.label}"`,
         });
       if (lacks.includes("hostEnum") && f.type === "enumeration" && f.source !== undefined)
         gaps.push({

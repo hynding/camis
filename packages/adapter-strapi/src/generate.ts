@@ -298,6 +298,7 @@ export const strapiAdapter: GenerateAdapter = {
             "lists",
             "pages",
             "requiredWhen",
+            "label",
           ]),
           ...accountHookGaps(doc),
           ...strapiDecimalGaps(doc),

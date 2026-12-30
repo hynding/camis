@@ -6051,8 +6051,10 @@ Found by the site's settings screen, built on the kit:
 - A field's `requiredWhen: {on}` names a boolean field of its own type (`required_when_field`
   otherwise); the admin form requires the field while that switch is on (`requiredIfAccepted`).
   Strapi and Express report `adminRequiredWhen` downgrades.
-- An integer or float field's `min`/`max` reach the admin form (`minValue`/`maxValue`): Filament's
-  forms checked neither before.
+- An integer or float field's `min`/`max` reach the admin form (`minValue`/`maxValue`, and
+  `integer()` for an integer): Filament's forms checked neither before.
+- A field's `label` is the words the admin names it by, on its form and in its errors (Strapi and
+  Express report `adminLabel` downgrades).
 - An embedded panel's single type opens its one entry from its list, as the Strapi-like admin's
   does, so a host's settings row is one form.
 

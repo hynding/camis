@@ -75,6 +75,8 @@ const common = {
    * text while the banner is shown); the type's own refinement checks the switch.
    */
   requiredWhen: z.object({ on: fieldName }).strict().optional(),
+  /** The words the admin names the field by, on its form and in its errors; not a name. */
+  label: z.string().min(1).optional(),
 };
 /** A field type's keys: any other is a mistake (a misspelt bound, say), refused rather than dropped. */
 const fieldVariant = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();

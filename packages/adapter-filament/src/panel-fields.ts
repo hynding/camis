@@ -58,8 +58,9 @@ export const panelFieldEmit = (f: Field, emit: FieldEmit, embed: boolean): Panel
   const on = "requiredWhen" in f ? f.requiredWhen?.on : undefined;
   if (on !== undefined)
     formComponent = `${formComponent}->requiredIfAccepted(${phpSingleQuoted(snakeColumn(on))})`;
-  const bounds = boundsOf(f);
-  if (bounds !== "") formComponent = `${formComponent}${bounds}`;
+  formComponent = `${formComponent}${boundsOf(f)}`;
+  const label = "label" in f ? f.label : undefined;
+  if (label !== undefined) formComponent = `${formComponent}->label(${phpSingleQuoted(label)})`;
   if (help !== undefined) {
     if (typeof help === "string") {
       formComponent = `${formComponent}->helperText(${phpSingleQuoted(help)})`;
@@ -79,10 +80,15 @@ export const panelFieldEmit = (f: Field, emit: FieldEmit, embed: boolean): Panel
   };
 };
 
-/** A number's bounds, which Filament's numeric input checks (and its browser input offers). */
+/**
+ * A number's bounds, which Filament's numeric input checks (and its browser input offers), and a
+ * whole number for an integer field stating them, so 2.5 is refused rather than cut to 2.
+ */
 const boundsOf = (f: Field): string => {
   if (f.type !== "integer" && f.type !== "bigInteger" && f.type !== "float") return "";
-  return `${f.min === undefined ? "" : `->minValue(${f.min})`}${f.max === undefined ? "" : `->maxValue(${f.max})`}`;
+  if (f.min === undefined && f.max === undefined) return "";
+  const whole = f.type === "float" ? "" : "->integer()";
+  return `${whole}${f.min === undefined ? "" : `->minValue(${f.min})`}${f.max === undefined ? "" : `->maxValue(${f.max})`}`;
 };
 
 const hintNames = (types: readonly ContentType[]): string[] => [

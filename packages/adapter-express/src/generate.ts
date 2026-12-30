@@ -107,6 +107,7 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
         "lists",
         "pages",
         "requiredWhen",
+        "label",
       ]),
       ...relationKeyGaps(doc, {
         toOne: (f) => toOneKeyColumn(f.name),
