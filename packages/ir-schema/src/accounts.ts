@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ContentType } from "./document";
 import type { Endpoint } from "./hooks";
+import { signUp } from "./sign-up";
 
 /** The type a change of address is kept as while its link is unopened. */
 export const EMAIL_CHANGE_TYPE = "EmailChange";
@@ -194,6 +195,8 @@ export const accounts = z
   .object({
     /** An account changes its address once a link mailed to the new one is opened. */
     emailChange: emailChange.optional(),
+    /** Hand-written code that sees each sign-up before any account is made. */
+    signUp: signUp.optional(),
   })
   .strict();
 export type Accounts = z.infer<typeof accounts>;

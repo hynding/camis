@@ -151,6 +151,35 @@ export const validateBundle = (bundle: IrBundle): Result<IrBundle> => {
       });
     }),
   );
+  const signUpRoles = bundle.document.accounts?.signUp?.roles;
+  if (signUpRoles !== undefined && bundle.defaultRole === undefined) {
+    errors.push({
+      code: "sign_up_roles_without_default_role",
+      message:
+        "accounts.signUp may give roles, but no defaultRole is declared for the sign-ups it gives none",
+      location: {},
+      path: ["document", "accounts", "signUp", "roles"],
+    });
+  }
+  (signUpRoles ?? []).forEach((name, i) => {
+    const path = ["document", "accounts", "signUp", "roles", i];
+    const role = bundle.roles.find((r) => r.name === name);
+    if (role === undefined) {
+      errors.push({
+        code: "unknown_sign_up_role",
+        message: `accounts.signUp may give role "${name}", which is not declared`,
+        location: { rule: name },
+        path,
+      });
+    } else if (role.name === PUBLIC_ROLE || role.admin === true) {
+      errors.push({
+        code: "sign_up_role_not_given",
+        message: `accounts.signUp may give role "${name}", which no sign-up may take: it is the public role or an admin's`,
+        location: { rule: name },
+        path,
+      });
+    }
+  });
   if (
     bundle.defaultRole !== undefined &&
     !bundle.roles.some((r) => r.name === bundle.defaultRole)

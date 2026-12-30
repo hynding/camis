@@ -56,3 +56,4 @@ export {
 export type { Accounts, EmailChange, EmailChangeMailKind, MailText } from "./accounts";
 export { ai, aiPlaceholders, AI_TRIGGERS } from "./ai";
 export type { Ai, AiTrigger } from "./ai";
+export { signUp, SIGN_UP_OWN_FIELDS, type SignUp } from "./sign-up";

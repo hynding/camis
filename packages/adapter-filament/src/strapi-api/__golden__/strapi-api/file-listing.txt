@@ -376,6 +376,10 @@ overwrite app/Support/CamisBootstrap.php
 overwrite app/Support/CamisCaptcha.php
 overwrite app/Support/CamisFailedQueries.php
 overwrite app/Support/CamisSchemaSync.php
+overwrite app/Support/CamisSignUp.php
+overwrite app/Support/CamisSignUpRefused.php
+overwrite app/Support/CamisSignUpRequest.php
+overwrite app/Support/CamisSignUpStop.php
 overwrite app/Support/ColumnConversion.php
 overwrite app/Support/ContentTypeBuilder.php
 overwrite app/Support/ContentTypeBuilderSchema.php

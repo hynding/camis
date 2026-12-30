@@ -5,6 +5,17 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
+### Added
+
+- IR `accounts.signUp`: a sign-up screen. Its hook sees each sign-up, by password or a provider's
+  first sign-in, before any account is made, with fields the visitor sends that no account keeps,
+  and refuses it (`CamisSignUpRefused`, a 400 with its message) or gives one of `roles`. On the
+  Filament target's Strapi API style (Laravel storage) a provider's first sign-in answers 400
+  `Finish signing up` until the client sends the fields to `POST /api/auth/:provider/sign-up`. The
+  Laravel API style, Strapi's storage layout, the Strapi target and Express report it as an error
+  gap. A project that does not ask for it is generated as before, with one route added that answers
+  404.
+
 ## [0.3.0] - 2026-12-29
 
 Run `camis upgrade`, then `camis build`, for every app built before (#147, #131).

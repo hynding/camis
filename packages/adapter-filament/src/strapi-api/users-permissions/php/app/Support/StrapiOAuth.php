@@ -32,6 +32,12 @@ final class StrapiOAuth
         $request->session()->put(self::SESSION_KEY, $grant);
     }
 
+    /** Drops what a provider's round trip left in the session. */
+    public static function forget(Request $request): void
+    {
+        $request->session()->forget(self::SESSION_KEY);
+    }
+
     public static function redirectUri(string $provider): string
     {
         return rtrim((string) config('app.url'), '/').'/api/connect/'.$provider.'/callback';

@@ -56,6 +56,8 @@ Route::middleware([StrapiErrors::class])->group(function (): void {
         // Provider local is the password login, as in Strapi, which takes its own turn of sign-in;
         // another provider's takes one of the provider routes' bucket.
         Route::get('/auth/{provider}/callback', [ConnectController::class, 'signIn']);
+        // A provider's first sign-in that the sign-up screen waits on (accounts.signUp); 404 without one.
+        Route::post('/auth/{provider}/sign-up', [ConnectController::class, 'signUp'])->middleware(StrapiJsonBody::class);
     });
 
     // Roles live in the IR, so no grant opens these: an API token that holds the action reads them.

@@ -5908,6 +5908,37 @@ app moves over unchanged. Strapi has no captcha, so nothing is asked unless the 
 error page, no connection. `SignUpCaptchaLiveTest.php` asks Cloudflare itself with its published test
 keys, in the `strapi-api` job.
 
+## Phase 132 — a sign-up screen (`ir-schema`, `permissions`, `adapter-kernel`, `adapter-filament`, `adapter-strapi`, `adapter-express`)
+
+24 Hour Classroom asks each new account for its role (from a short list) and, for students, a
+birth month and year, refusing anyone who may be under 13 without keeping the answer. The Strapi API
+style's sign-up only copies `register.allowedFields` onto the user, and a provider's first sign-in
+makes the account at once, so neither could ask.
+
+- **IR.** `accounts.signUp: {hook, fields?, roles?}`: the hook's name, the fields it reads (hook
+  scalars, never stored) and the roles it may give. Needs the built-in user; a field named
+  `username`, `email` or `password`, a field or role named twice, and a hook name another hook,
+  policy, middleware, schedule or endpoint has are refused. The permissions bundle refuses a role
+  that is undeclared, public or an admin's, and roles without a `defaultRole`.
+- **Filament, Strapi API style on Laravel storage.** `App\Hooks\<hook>` (seeded) implements the
+  generated contract: `screen(CamisSignUpRequest $signUp): ?string`, throwing `CamisSignUpRefused`
+  to refuse. `POST /api/auth/local/register` takes the fields beside its own, checks their types,
+  and runs the screen before any account is looked up; a refusal is a 400 ValidationError with the
+  hook's message and leaves nothing behind. A provider's first sign-in
+  (`GET /api/auth/:provider/callback`) answers 400 `Finish signing up` with
+  `details.signUp: {provider, fields}`, keeping the provider's answer in the session; the client
+  sends the fields to `POST /api/auth/:provider/sign-up`, which screens and signs up. A refusal there
+  also forgets the provider's answer. Accounts an administrator makes are not sign-ups. GraphQL's
+  `register` takes no extra field, so the screen sees none. Without a screen nothing changes but
+  the finish route, which answers 404.
+- **Elsewhere an error gap**: the Laravel API style, Strapi's storage layout, the Strapi target and
+  Express, since a sign-up the screen would refuse would otherwise be let through.
+
+**Tests.** `sign-up.test.ts` (IR), `validate.test.ts` (roles), the kernel's gap, the adapter's
+`sign-up.test.ts` (files, config, wiring, gaps, `php -l`), and `SignUpScreenTest.php` in the
+`strapi-api` job: refusal, role, default role, unstored fields, types, unknown fields, a role the
+project may not give, a provider's wait and finish, a refused provider sign-up, no screen.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

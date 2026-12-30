@@ -32,6 +32,8 @@ namespace App\\Http\\Controllers\\Api;
 use App\\Http\\Controllers\\Controller;
 use App\\Models\\User;
 use App\\Support\\CamisAccountLimits;
+use App\\Support\\CamisSignUp;
+use App\\Support\\CamisSignUpStop;
 use App\\Support\\StrapiAccountCredentials;
 use App\\Support\\StrapiError;
 use App\\Support\\StrapiProviders;
@@ -61,11 +63,19 @@ class AuthController extends Controller
         $body = $request->json()->all();
         // Not narrowed to the user's public attributes: a project may knowingly allow any of them.
         $allowed = [...self::ALWAYS_ALLOWED_KEYS, ...(array) config('camis.users_permissions.register.allowed_fields', [])];
-        $invalid = array_diff(array_map('strval', array_keys($body)), $allowed);
+        // The screen's fields are the hook's alone: taken from the body, never written to the account.
+        $screened = CamisSignUp::fieldNames();
+        $invalid = array_diff(array_map('strval', array_keys($body)), [...$allowed, ...$screened]);
         if ($invalid !== []) {
             throw StrapiError::validation('Invalid parameters: '.implode(', ', $invalid));
         }
         StrapiUsers::validate($body, ['email' => ['string', 'required', 'address'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required', 'maxPassword']]);
+        // Before any account is looked up or made, so a refused sign-up leaves nothing behind.
+        try {
+            $given = CamisSignUp::screen('local', mb_strtolower((string) $body['email']), (string) $body['username'], CamisSignUp::fields($body));
+        } catch (CamisSignUpStop $stop) {
+            throw $stop->error;
+        }
 ${
   defaultRole !== undefined
     ? `        $role = Role::query()->where('name', ${phpSingleQuoted(defaultRole)})->first()
@@ -97,7 +107,7 @@ ${
             try {
                 // Its own savepoint, so a refused insert leaves an enclosing transaction usable.
                 $user = DB::transaction(fn (): User => StrapiUsers::add([
-                    ...array_intersect_key($body, array_flip($allowed)),
+                    ...array_intersect_key($body, array_diff_key(array_flip($allowed), array_flip($screened))),
                     'provider' => 'local',
                     'username' => $username,
                     'email' => $email,
@@ -119,7 +129,7 @@ ${
             });
 
             return response()->json(['email' => $email, 'sent' => true]);
-        }${defaultRole !== undefined ? "\n        $user->assignRole($role);" : ""}
+        }${defaultRole !== undefined ? "\n        $user->assignRole($given ?? $role);" : ""}
         if ($hidden) {
             StrapiUsers::later(fn () => StrapiUsers::sendConfirmation($user));
 
