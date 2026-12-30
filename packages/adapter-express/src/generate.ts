@@ -77,6 +77,17 @@ const namedConditions = (perms: ExpressPermissions): NamedCondition[] => {
  * too (its column is text there), and the generated list sorts rows in JavaScript, comparing such
  * strings as text. Express's JSON body parser reads a JSON number as a double.
  */
+/** The Express target deletes an entry's row; it keeps no deleted_at. */
+const softDeleteGaps = (doc: IrDocument): CapabilityGap[] =>
+  doc.contentTypes
+    .filter((ct) => ct.options?.softDelete === true)
+    .map((ct) => ({
+      feature: "softDelete",
+      location: { contentType: ct.name },
+      severity: "downgrade",
+      message: `the Express target has no soft delete: deleting a "${ct.name}" entry removes its row`,
+    }));
+
 const expressDecimalGaps = (doc: IrDocument): CapabilityGap[] =>
   decimalsBeyondDouble(doc).map(({ location, digits }) => ({
     feature: "decimalPrecision",
@@ -113,6 +124,7 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       ...apiActionGaps(doc),
       ...publicApiActionGaps(doc),
       ...expressDecimalGaps(doc),
+      ...softDeleteGaps(doc),
       ...(dialect === "mysql" ? expressTextLengthGaps(doc) : []),
       ...expressStringLengthGaps(doc, dialect),
       ...expressTextDefaultGaps(doc, dialect),
