@@ -122,6 +122,14 @@ final class StrapiProviders
         $advanced = StrapiUsers::advanced();
         // Compared here as well: a collation, or lowercasing, may read another's address in it.
         $user = $users->first(fn (User $found): bool => $found->provider === $provider && CamisAccountAddresses::same((string) $profile['email'], $found->email));
+        if ($user === null && in_array($provider, StrapiUsers::linkByEmail(), true)) {
+            // Not Strapi's rule: a provider this app trusts with addresses signs in the password
+            // account of its address, which the answer has just proven is the visitor's.
+            $user = $users->first(fn (User $found): bool => $found->provider === 'local' && CamisAccountAddresses::same((string) $profile['email'], $found->email));
+            if ($user !== null && ! (bool) $user->confirmed) {
+                $user->forceFill(['confirmed' => true])->save();
+            }
+        }
         if ($user === null && CamisAccountAddresses::stored($profile['email']) === null) {
             throw new \RuntimeException(CamisAccountAddresses::MESSAGE);
         }

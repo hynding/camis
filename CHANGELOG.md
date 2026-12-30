@@ -16,6 +16,10 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- `CAMIS_LINK_BY_EMAIL` (Filament target, Strapi API style): providers named there (comma
+  separated) sign in the password account of the address they vouch for, and confirm it, instead of
+  Strapi's `Email is already taken.`. Off by default (Phase 140).
+
 - A sign-up screen's `CamisSignUpRefused` takes `field:`, so its 400 points at that sign-up field
   the way a validation error does (`details.errors[0].path`), and `forbidden: true`, a 403
   `ForbiddenError` for a refusal no field could fix, such as sign-ups being closed (Phase 139).

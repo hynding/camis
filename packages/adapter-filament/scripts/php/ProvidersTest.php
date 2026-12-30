@@ -56,6 +56,34 @@ class ProvidersTest extends TestCase
         $this->assertSame(['username' => 'wumpus#0042', 'email' => 'w@example.test'], StrapiProviders::profile('discord', [], 'token'));
     }
 
+    public function test_a_provider_named_in_link_by_email_signs_in_the_password_account_of_its_address(): void
+    {
+        Http::fake(['oauth2.googleapis.com/tokeninfo*' => Http::response(['email' => 'Ann@example.test', 'email_verified' => true])]);
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $ann = \App\Support\StrapiUsers::add(['username' => 'ann', 'email' => 'ann@example.test', 'password' => \Illuminate\Support\Facades\Hash::make('secret1'), 'provider' => 'local', 'confirmed' => false]);
+        config(['camis.users_permissions.advanced.allow_register' => true]);
+
+        // Strapi's own rule by default: the address is taken by another provider's account.
+        try {
+            StrapiProviders::connect('google', ['access_token' => 'token']);
+            $this->fail('signed in without linking');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('Email is already taken.', $error->getMessage());
+        }
+
+        config(['camis.users_permissions.link_by_email' => ['google']]);
+        $this->assertTrue(StrapiProviders::connect('google', ['access_token' => 'token'])->is($ann));
+        // The provider vouched for the address, so the account is confirmed; it stays a password one.
+        $this->assertTrue((bool) $ann->fresh()->confirmed);
+        $this->assertSame('local', $ann->fresh()->provider);
+        $this->assertSame(1, User::query()->count());
+
+        // A provider the list does not name links nothing.
+        Http::fake(['discord.com/api/users/@me' => Http::response(['username' => 'ann', 'discriminator' => '0001', 'email' => 'ann@example.test', 'verified' => true])]);
+        $this->expectExceptionMessage('Email is already taken.');
+        StrapiProviders::connect('discord', ['access_token' => 'token']);
+    }
+
     public function test_a_twitter_round_trip_signs_its_requests_with_oauth_1(): void
     {
         $this->seed(\Database\Seeders\RolePermissionSeeder::class);
