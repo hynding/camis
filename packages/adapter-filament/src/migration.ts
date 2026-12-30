@@ -38,6 +38,8 @@ export const emitMigration = (
     creatorFields?: boolean;
     /** Strapi keeps milliseconds in every datetime column, its own timestamps included. */
     milliseconds?: boolean;
+    /** The row a delete keeps, stamped deleted_at (SoftDeletes on the model). */
+    softDelete?: boolean;
   } = {},
 ): string => {
   const names = filamentNames(ct);
@@ -92,7 +94,11 @@ return new class extends Migration
         Schema::create('${names.table}', function (Blueprint $table): void {
             $table->id();${documentIdCol}
 ${columns}
-            $table->timestamps(${milliseconds ? "3" : ""});
+            $table->timestamps(${milliseconds ? "3" : ""});${
+              options.softDelete === true
+                ? `\n            $table->softDeletes(${milliseconds ? "precision: 3" : ""});`
+                : ""
+            }
         });
     }
 

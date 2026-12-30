@@ -5941,6 +5941,24 @@ Next (24 Hour Classroom plan): F3 admin actions, F4 list shaping, F5 pages and w
 enums (a condition over an enum-cast column reads a `BackedEnum`, which Ring 1 does not compare
 with a string yet), F7 field help, F8 an embed test kit.
 
+## Phase 134 — soft delete on the Filament target (`adapter-filament`, `adapter-express`)
+
+Driver: 24 Hour Classroom's API keeps deleted questions and comments (graded answers point at a
+question after its test changes; a deleted comment's replies come back with it). The IR has had
+`options.softDelete` since Phase 1, but only the Strapi target reported it: the Filament and Express
+targets dropped it without a word, against "a target that can't represent a feature reports a gap".
+
+- **Filament, Laravel storage (both API styles).** A soft-delete type's migration adds
+  `$table->softDeletes()` (`precision: 3` on the Strapi API style, which keeps milliseconds) and its
+  model uses Eloquent's `SoftDeletes`, so every read, the APIs' and the admin's, leaves a deleted
+  row out, and every delete, which already goes through the model, stamps `deleted_at`.
+- **Gaps.** Strapi's own storage layout: a downgrade (the Strapi app deletes the row). A type that
+  keeps a document in several rows (draft and published, or one per locale): an error, since one
+  row cannot be deleted while another is kept. Express: a downgrade.
+
+Exit: `soft-delete.test.ts` in adapter-filament (both API styles, the storage downgrade, the two
+errors) and adapter-express (the downgrade).
+
 ## Phase 133 — endpoint validation by field, and throttles per account (`ir-schema`, `adapter-kernel`, `adapter-filament`, `adapter-strapi`)
 
 Two things 24 Hour Classroom's web app needs from its hand-written endpoints once it runs on camis:

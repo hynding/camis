@@ -1,6 +1,7 @@
 import { filamentTextLengthGaps } from "./text-columns";
 import { filamentStringLengthGaps } from "./string-columns";
 import { filamentTextDefaultGaps } from "./text-defaults";
+import { softDeletePlan } from "./soft-delete";
 import {
   buildManifest,
   builtinUserGaps,
@@ -166,6 +167,11 @@ export const filamentAdapter: GenerateAdapter = {
     // The tables a relation's keys and links are kept in are camis's to name only where it makes them.
     const ownTables = storage === "laravel" && embed === undefined;
     const publicActions = publicActionsPlan(doc, apiStyle, storage);
+    const softDelete = softDeletePlan(
+      doc,
+      storage,
+      (name) => versioned.has(name) || localized.has(name),
+    );
     const endpoints = endpointsPlan(doc, apiStyle, storage);
     // The Strapi API style over Laravel storage lists an admin role's conditional reads through
     // forAdmin, and offers them so in every admin picker.
@@ -199,6 +205,7 @@ export const filamentAdapter: GenerateAdapter = {
     const tableOf = (type: string): string =>
       filamentNames(doc.contentTypes.find((ct) => ct.name === type)!).table;
     const gaps: CapabilityGap[] = [
+      ...softDelete.gaps,
       ...filamentReservedNameGaps(normalized, apiStyle, storage, fileModel !== undefined),
       ...draftPublish.gaps,
       ...localization.gaps,
@@ -484,6 +491,7 @@ export const filamentAdapter: GenerateAdapter = {
           : []),
         ...(linkOrders === undefined ? [] : ["App\\Models\\Concerns\\HasLinkOrder"]),
         ...(guarded === undefined ? [] : [guarded.trait]),
+        ...(softDelete.soft.has(ct.name) ? ["Illuminate\\Database\\Eloquent\\SoftDeletes"] : []),
       ];
       const own = projectTraits(ct.name, options.modelTraits, camisTraits);
       gaps.push(...own.gaps);
@@ -535,6 +543,7 @@ export const filamentAdapter: GenerateAdapter = {
             localized: localized.has(ct.name),
             creatorFields: apiStyle === "strapi",
             milliseconds: apiStyle === "strapi",
+            softDelete: softDelete.soft.has(ct.name),
           },
         ),
       };
