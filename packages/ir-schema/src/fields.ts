@@ -327,6 +327,11 @@ const relationField = fieldVariant({
    * `setNull` empties the relation (an optional one). Unset, each target keeps its own default.
    */
   onDelete: z.enum(ON_DELETE).optional(),
+  /**
+   * Still reads the linked entry once it is deleted (a manyToOne or oneToOne relation to a type with
+   * softDelete): an answer keeps the question it answered after the question is taken out of its test.
+   */
+  includeDeleted: z.boolean().optional(),
 });
 /** Links to entries of any content type, each link naming its entry's type. */
 const polymorphicRelationField = fieldVariant({

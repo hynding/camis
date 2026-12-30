@@ -253,7 +253,8 @@ const inversePicker = (
  * `versioned` names the draft-and-publish content types: their published versions come and go
  * (unpublish deletes one), so a nullable foreign key to such a row unlinks rather than blocks.
  * `linkOrder` says the pivots keep Strapi's link order (the Strapi API style's `*_ord` columns).
- * `adminScoped` names the types an admin role reads under a condition (`adminScopedTypes`).
+ * `adminScoped` names the types an admin role reads under a condition (`adminScopedTypes`), and
+ * `soft` the types whose deleted rows stay (`softDeletePlan`).
  */
 export const resolveRelations = (
   doc: IrDocument,
@@ -261,6 +262,7 @@ export const resolveRelations = (
   localized: ReadonlySet<string> = new Set(),
   linkOrder = false,
   adminScoped: ReadonlySet<string> = new Set(),
+  soft: ReadonlySet<string> = new Set(),
 ): ResolvedRelations => {
   // A to-one or a pivot to a row whose version or locale can go away unlinks rather than blocks.
   const removable = (name: string): boolean => versioned.has(name) || localized.has(name);
@@ -337,7 +339,9 @@ export const resolveRelations = (
 
       if (kind === "manyToOne" || kind === "oneToOne") {
         const fk = `${snakeColumn(f.name)}_id`;
-        push(out.methods, owner, method("BelongsTo", f.name, targetN.model, `'${fk}'`));
+        // A soft-deleted target's rows stay, so a link that includes deleted entries still reads them.
+        const trashed = f.includeDeleted === true && soft.has(target) ? "->withTrashed()" : "";
+        push(out.methods, owner, method("BelongsTo", f.name, targetN.model, `'${fk}'`, trashed));
         // A document with a row per version or locale links its target from each of them.
         const unique = kind === "oneToOne" && !removable(owner) ? "->unique()" : "";
         push(out.fkColumns, owner, {

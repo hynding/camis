@@ -610,6 +610,50 @@ describe("onDelete invariants", () => {
   });
 });
 
+// A link that still reads its entry once the entry is soft-deleted: an answer keeps its question.
+describe("includeDeleted invariants", () => {
+  const doc = (relation: object, softDelete = true) =>
+    validateInvariants({
+      version: 1,
+      contentTypes: [
+        {
+          name: "Question",
+          kind: "collection",
+          fields: [{ type: "string", name: "prompt" }],
+          options: { softDelete },
+        },
+        {
+          name: "Answer",
+          kind: "collection",
+          fields: [{ type: "relation", name: "question", target: "Question", ...relation }],
+        },
+      ],
+      components: [],
+    } as never).map((e) => [e.code, e.location.field, e.message]);
+
+  it("takes a manyToOne or oneToOne relation to a soft-deleting type", () => {
+    for (const relationKind of ["manyToOne", "oneToOne"])
+      expect(doc({ relationKind, includeDeleted: true })).toEqual([]);
+  });
+
+  it("refuses it where the target deletes rows, or the entry does not hold the link", () => {
+    expect(doc({ relationKind: "manyToOne", includeDeleted: true }, false)).toEqual([
+      [
+        "invalid_include_deleted",
+        "question",
+        'relation "question" reads deleted "Question" entries (includeDeleted), but "Question" removes a deleted entry: give it softDelete',
+      ],
+    ]);
+    expect(doc({ relationKind: "oneToMany", includeDeleted: true })).toEqual([
+      [
+        "invalid_include_deleted",
+        "question",
+        'relation "question" is oneToMany: only a manyToOne or oneToOne relation, whose entry holds the link, states includeDeleted',
+      ],
+    ]);
+  });
+});
+
 // accounts.emailChange adds a type of its own to the project, whose names clash as any other's do.
 describe("the names a change of address takes", () => {
   const withType = (more: object, accounts: object = { emailChange: {} }): IrDocument => ({

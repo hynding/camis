@@ -115,6 +115,21 @@ export const validateInvariants = (doc: IrDocument): IrError[] => {
             path: [],
           });
       }
+      if (f.type === "relation" && f.includeDeleted === true) {
+        const refusal =
+          f.relationKind !== "manyToOne" && f.relationKind !== "oneToOne"
+            ? `relation "${f.name}" is ${f.relationKind}: only a manyToOne or oneToOne relation, whose entry holds the link, states includeDeleted`
+            : typeByName.has(f.target) && typeByName.get(f.target)?.options?.softDelete !== true
+              ? `relation "${f.name}" reads deleted "${f.target}" entries (includeDeleted), but "${f.target}" removes a deleted entry: give it softDelete`
+              : undefined;
+        if (refusal !== undefined)
+          errors.push({
+            code: "invalid_include_deleted",
+            message: refusal,
+            location: { ...location, field: f.name },
+            path: [],
+          });
+      }
       if (f.type === "relation") {
         if (typeByName.get(f.target)?.builtin === "file") {
           errors.push({

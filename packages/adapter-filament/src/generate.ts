@@ -185,6 +185,7 @@ export const filamentAdapter: GenerateAdapter = {
       localized,
       apiStyle === "strapi" && storage !== "strapi",
       adminScoped,
+      softDelete.soft,
     );
     if (emailChange !== undefined)
       rel.fkColumns.set(

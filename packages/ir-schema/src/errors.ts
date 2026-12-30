@@ -18,6 +18,7 @@ export type IrErrorCode =
   | "non_unique_upsert_field"
   | "unknown_relation_target"
   | "invalid_on_delete"
+  | "invalid_include_deleted"
   | "invalid_polymorphic_inverse"
   | "unknown_component_ref"
   | "unknown_grant_content_type"
