@@ -6245,6 +6245,26 @@ so its password goes on working. Empty by default, which is Strapi's behaviour.
 address is `Email is already taken.`; with `google` listed it signs that account in and confirms
 it, one account remains, and an unlisted provider still links nothing.
 
+## Phase 141 — widgets about an entry, and charts (`ir-schema`, `adapter-filament`)
+
+**Why.** An admin's page about one account shows its counts and the notifications it was sent, and
+an analytics page draws its daily numbers as a chart. Phase 129's widgets were the dashboard's and
+pages' alone, and drew numbers and rows only.
+
+**What.** A widget with `record: true` is about one entry: a detail view names it in
+`detail.widgets`, it shows above the entry's values, and its seeded hook is given the entry
+(`RecordStatsData::stats(Model $record)`, `RecordRowsData::rows(Model $record)`). Such a widget
+shows nowhere else. A widget of `kind: "chart"` names its `chart` (`line` or `bar`) and draws the
+`labels` and `datasets` its `ChartData` hook returns; its optional `filters` (value and label) are
+offered above it, the first picked to start, and the one picked is passed to the hook. Filament
+draws charts with the Chart.js it ships, so nothing is fetched from a third party. Strapi and
+Express report them under the admin pages gap they already report.
+
+**Exit criteria.** The IR refuses a detail widget that is undeclared or not about an entry, an
+entry's widget on a page or the dashboard, a chart with no chart kind and a chart about an entry.
+The Filament target puts a detail view's widgets in its header, hands each its record, and writes a
+ChartWidget with its type, filters and hook; goldens for both.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

@@ -11,6 +11,8 @@ use App\Filament\CamisPanel\Actions\DeleteAccount;
 use App\Filament\CamisPanel\PanelActions;
 use App\Filament\CamisPanel\PanelEnum;
 use App\Filament\Resources\Users\UserResource;
+use App\Filament\Widgets\UserCounts;
+use App\Filament\Widgets\UserNotices;
 use App\Models\User;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -21,6 +23,14 @@ use Illuminate\Support\Facades\Gate;
 class ViewUser extends ViewRecord
 {
     protected static string $resource = UserResource::class;
+
+    protected function getHeaderWidgets(): array
+    {
+        return [
+            UserCounts::class,
+            UserNotices::class,
+        ];
+    }
 
     protected function getHeaderActions(): array
     {
