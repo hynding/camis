@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\User;
+use Illuminate\Auth\Events\Registered;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Testing\TestResponse;
@@ -338,5 +340,19 @@ class AccountExistenceTest extends TestCase
         self::assertSame(str_replace('nobody', 'alice', $refused['body']), $spaced(' alice@example.test ')['body']);
         self::assertSame(['alice', 'dave'], User::query()->orderBy('username')->pluck('username')->all());
         self::assertTrue(Hash::check(self::OWN, (string) User::query()->where('username', 'alice')->value('password')));
+    }
+
+    /**
+     * A sign-up fires Laravel's Registered event once the account is made, so the app's own
+     * listeners (a welcome, its own verification mail) run as for any Laravel sign-up. An address
+     * already taken makes no account and fires nothing.
+     */
+    public function test_a_sign_up_fires_registered_and_a_taken_address_does_not(): void
+    {
+        Event::fake([Registered::class]);
+        $this->register('fay', 'fay@example.test')->assertOk();
+        Event::assertDispatched(Registered::class, fn (Registered $event): bool => $event->user->email === 'fay@example.test');
+        $this->register('gus', 'fay@example.test')->assertOk();
+        Event::assertDispatchedTimes(Registered::class, 1);
     }
 }
