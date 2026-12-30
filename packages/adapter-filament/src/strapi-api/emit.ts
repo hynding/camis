@@ -101,6 +101,7 @@ import {
 import { emitApiConfig, emitStrapiRoutes } from "./core/routes";
 import { emitCorsConfig } from "./core/cors";
 import { signUpCaptchaFiles } from "./core/sign-up-captcha";
+import { signUpFiles } from "./users-permissions/sign-up";
 import { httpSecurityFiles } from "./core/http-security";
 import { emitStrapiMimeTypes } from "./upload/upload-security";
 import { emitAdminScopeMethod } from "./core/admin-scope";
@@ -491,6 +492,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     { path: "config/cors.php", content: emitCorsConfig() },
     ...httpSecurityFiles(),
     ...signUpCaptchaFiles(),
+    ...signUpFiles(bundle.document.accounts?.signUp),
   );
   files.push({
     path: "config/camis.php",
@@ -503,6 +505,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       secured,
       true,
       input.graphql === true,
+      bundle.document.accounts?.signUp,
     ),
   });
   files.push({

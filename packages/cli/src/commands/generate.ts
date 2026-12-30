@@ -121,6 +121,7 @@ export const generateCommand = async (
         ...(protectedPaths.length > 0 ? { protectedPaths } : {}),
         ...(t.keptRegistrations !== undefined ? { keptRegistrations: t.keptRegistrations } : {}),
         ...(t.embed !== undefined ? { embed: t.embed } : {}),
+        ...(t.modelTraits !== undefined ? { modelTraits: t.modelTraits } : {}),
       },
     );
     const errorGap = printGaps(io, result.gaps.gaps);

@@ -3,6 +3,7 @@ import { accounts, refineEmailChange } from "./accounts";
 import { adminAction, refineActions } from "./admin-actions";
 import { adminList, refineList } from "./admin-lists";
 import { adminDetail, adminPage, adminWidget, refineAdminPages } from "./admin-pages";
+import { refineSignUp } from "./sign-up";
 import { componentField, field, fieldApiName } from "./fields";
 import {
   ACCOUNT_HOOK_FIELDS,
@@ -249,6 +250,7 @@ export const irDocument = z
         refineList(ct.name, fields, ct.options?.softDelete === true, ct.list, nested);
     });
     refineAdminPages(doc, ctx, handlers);
+    if (doc.accounts?.signUp !== undefined) refineSignUp(doc, doc.accounts.signUp, ctx);
     const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
     const unknownType = (list: string, i: number, name: string, contentType: string): void => {
       if (byName.has(contentType)) return;

@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Mail\Message;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 
 final class StrapiUsers
 {
@@ -52,12 +53,18 @@ final class StrapiUsers
         ];
     }
 
-    /** A new account (local unless a provider made it), as users-permissions' user service adds one. */
-    public static function add(array $values): User
+    /**
+     * A new account (local unless a provider made it), as users-permissions' user service adds one.
+     * `$more` holds the keys register.allowedFields let the body carry: each stored on the
+     * account where users has the column (the app's own `name` replaces the username there).
+     */
+    public static function add(array $values, array $more = []): User
     {
+        $columns = array_flip(Schema::getColumnListing((new User())->getTable()));
         $user = new User();
         $user->forceFill([
-            'name' => $values['username'],
+            ...array_intersect_key($more, $columns),
+            'name' => $more['name'] ?? $values['username'],
             'username' => $values['username'],
             'email' => mb_strtolower((string) $values['email']),
             'password' => $values['password'],

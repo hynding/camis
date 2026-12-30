@@ -5,6 +5,7 @@ import {
   type ContentType,
   type Endpoint,
   type RouteAction,
+  type SignUp,
 } from "@camis/ir-schema";
 import { ENDPOINTS_CONTROLLER, endpointRoute } from "../../hooks/endpoints";
 import {
@@ -23,6 +24,7 @@ import { webhooksConfigKeys } from "./webhooks";
 import { usersPermissionsConfigKeys } from "../users-permissions/users-permissions";
 import { emailConfigKeys } from "../email/email";
 import { captchaConfigKeys } from "./sign-up-captcha";
+import { signUpConfigKeys } from "../users-permissions/sign-up";
 import { mcpConfigKeys } from "./mcp";
 
 /** Default requests per minute allowed on the unauthenticated credential endpoints. */
@@ -50,6 +52,7 @@ export const emitApiConfig = (
   apiTokens = false,
   webhooks = false,
   graphql = false,
+  signUp?: SignUp,
 ): string => {
   // Strapi's graphql plugin config: a list's page size when a query names none, and the largest
   // one allowed (-1 = no cap), as a new Strapi project ships them.
@@ -148,7 +151,7 @@ return [
     // Sign-ins an hour to one name, from whatever address, and requests an hour that check one
     // account's password (a change of it, the account's deletion); 0, the default, counts none.
     'sign_in_per_account_per_hour' => max(0, (int) env('CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR', 0)),
-    'password_per_account_per_hour' => max(0, (int) env('CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR', 0)),${captchaConfigKeys()}${strapiKeys}${i18nKeys}${uploadKeys}${usersPermissions ? usersPermissionsConfigKeys() + emailConfigKeys() : ""}${apiTokens ? apiTokensConfigKeys() + transferTokensConfigKeys() + adminAuthConfigKeys() + mcpConfigKeys() : ""}${webhooks ? webhooksConfigKeys() : ""}${graphqlKeys}
+    'password_per_account_per_hour' => max(0, (int) env('CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR', 0)),${captchaConfigKeys()}${signUpConfigKeys(signUp)}${strapiKeys}${i18nKeys}${uploadKeys}${usersPermissions ? usersPermissionsConfigKeys() + emailConfigKeys() : ""}${apiTokens ? apiTokensConfigKeys() + transferTokensConfigKeys() + adminAuthConfigKeys() + mcpConfigKeys() : ""}${webhooks ? webhooksConfigKeys() : ""}${graphqlKeys}
 ];
 `;
 };
@@ -340,6 +343,8 @@ export const emitStrapiRoutes = (
         // Provider local is the password login, as in Strapi, which takes its own turn of sign-in;
         // another provider's takes one of the provider routes' bucket.
         Route::get('/auth/{provider}/callback', [ConnectController::class, 'signIn']);
+        // A provider's first sign-in that the sign-up screen waits on (accounts.signUp); 404 without one.
+        Route::post('/auth/{provider}/sign-up', [ConnectController::class, 'signUp'])->middleware(StrapiJsonBody::class);
     });
 
     // Roles live in the IR, so no grant opens these: an API token that holds the action reads them.
@@ -457,7 +462,8 @@ ${opened}
     require __DIR__.'/api-custom.php';
 
     // Strapi answers a path it has no route for with its error body, as it answers a missing row.
-    Route::fallback(fn () => abort(404));
+    // Laravel's fallback is GET only, which would make any other method a 405.
+    Route::any('{fallbackPlaceholder}', fn () => abort(404))->where('fallbackPlaceholder', '.*')->fallback();
 });
 `;
 };

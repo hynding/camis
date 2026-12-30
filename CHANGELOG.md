@@ -5,7 +5,35 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
+### Fixed
+
+- On the Strapi API style a path with no route is a 404 in Strapi's error body for every method;
+  only GET was, and any other method got Laravel's 405 (Phase 137).
+
+- On the Laravel app's Strapi API style, a register key that `CAMIS_REGISTER_ALLOWED_FIELDS` allows
+  is stored on the new account where `users` has its column (the app's `name` among them), as
+  Strapi stores it; it was taken and dropped (Phase 135).
+
 ### Added
+
+- A sign-up screen's `CamisSignUpRefused` takes `field:`, so its 400 points at that sign-up field
+  the way a validation error does (`details.errors[0].path`), and `forbidden: true`, a 403
+  `ForbiddenError` for a refusal no field could fix, such as sign-ups being closed (Phase 139).
+
+- On the Laravel app's Strapi API style, a sign-up (register, or a provider's first sign-in) fires
+  Laravel's `Registered` event, so the app's own listeners run, its verification mail among them
+  (Phase 138).
+
+- A relation's `includeDeleted` (a manyToOne or oneToOne to a type with `softDelete`) still reads
+  the linked entry once it is deleted: the Filament target's relation adds `withTrashed()`
+  (Phase 136).
+
+- A content type's `softDelete` works on the Filament target with Laravel storage: its table gets
+  `deleted_at` and its model `SoftDeletes`, so a delete keeps the row and every read leaves it out.
+  On Strapi's own storage it is a downgrade, beside draft and publish or localization an error, and
+  on the Express target a downgrade; until now both targets dropped it silently. A relation's
+  `cascade` or `restrict` into such a type acts when the entry is deleted for good, not on the soft
+  delete, which keeps the row (Phase 134).
 
 - A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel
   into a Laravel app that already exists, over its own models and tables: resources, policies,
@@ -51,6 +79,30 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   Filament admin's form enforces; a field's `label` names it on the admin's form and in its errors;
   an embedded panel fetches no web font or avatar from a third party; the Filament admin's forms
   now hold numbers to their `min` and `max`; and an embedded panel opens a single type's one entry, as a settings form (Phase 130).
+
+- IR endpoint `throttle.per: "account"`: each signed-in account has its own budget, whatever address
+  it shares; a caller without one counts by address, as before. The Strapi target counts it per
+  address (a downgrade gap).
+
+### Changed
+
+- A validation error thrown in a hand-written endpoint of the Filament target's Strapi API style
+  answers each field in `details.errors` (`path`, `message`, `name`), as Strapi's validator does,
+  where `details` was empty. The message is the first error's, as before.
+
+- IR `accounts.signUp`: a sign-up screen. Its hook sees each sign-up, by password or a provider's
+  first sign-in, before any account is made, with fields the visitor sends that no account keeps,
+  and refuses it (`CamisSignUpRefused`, a 400 with its message) or gives one of `roles`. On the
+  Filament target's Strapi API style (Laravel storage) a provider's first sign-in answers 400
+  `Finish signing up` until the client sends the fields to `POST /api/auth/:provider/sign-up`. The
+  Laravel API style, Strapi's storage layout, the Strapi target and Express report it as an error
+  gap. A project that does not ask for it is generated as before, with one route added that answers
+  404.
+
+- A filament target's `modelTraits` in `camis.config.json`: the project's own traits (in its
+  protected folder) that each generated model uses, by content type, after camis's own. An unknown
+  content type, the built-in user, a name that is no PHP class name and a trait whose short name the
+  model already uses are errors. A project that does not set it is generated as before.
 
 ## [0.3.0] - 2026-12-29
 

@@ -610,6 +610,8 @@ class AuthSecurityTest extends TestCase
     public function test_every_answer_with_an_access_token_says_how_long_it_lasts_in_refresh_mode(): void
     {
         config(['camis.users_permissions.jwt_management' => 'refresh', 'camis.users_permissions.sessions.access_token_lifespan' => 900, 'camis.auth_throttle_per_minute' => 10]);
+        // On a slow runner the requests below can cross a second: frozen, 899 and 901 are exact.
+        $this->freezeSecond();
         $register = $this->postJson('/api/auth/local/register', ['username' => 'alice', 'email' => 'alice@example.test', 'password' => 'secret1'])->assertOk();
         self::assertSame(900, $register->json('expiresIn'));
         $login = $this->login('alice')->assertOk();

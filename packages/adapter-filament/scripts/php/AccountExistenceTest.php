@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\User;
+use Illuminate\Auth\Events\Registered;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Testing\TestResponse;
@@ -199,6 +201,20 @@ class AccountExistenceTest extends TestCase
     }
 
     /**
+     * users-permissions' register.allowedFields stores each allowed key on the account, as Strapi
+     * does: here the app's own `name` column (else the username). A key with no column on users
+     * is taken and not stored.
+     */
+    public function test_an_allowed_register_field_is_stored_on_the_account(): void
+    {
+        config(['camis.users_permissions.register.allowed_fields' => ['name', 'nickname']]);
+        $this->register('dana', 'dana@example.test', more: ['name' => 'Dana Reyes', 'nickname' => 'D'])->assertOk();
+        self::assertSame('Dana Reyes', User::query()->where('username', 'dana')->value('name'));
+        $this->register('eli', 'eli@example.test')->assertOk();
+        self::assertSame('eli', User::query()->where('username', 'eli')->value('name'));
+    }
+
+    /**
      * The sign-in turn is taken for the name given before any lookup, so a refused sign-in to an
      * account waiting on its email counts one turn, as a wrong password and an unknown name do.
      */
@@ -338,5 +354,19 @@ class AccountExistenceTest extends TestCase
         self::assertSame(str_replace('nobody', 'alice', $refused['body']), $spaced(' alice@example.test ')['body']);
         self::assertSame(['alice', 'dave'], User::query()->orderBy('username')->pluck('username')->all());
         self::assertTrue(Hash::check(self::OWN, (string) User::query()->where('username', 'alice')->value('password')));
+    }
+
+    /**
+     * A sign-up fires Laravel's Registered event once the account is made, so the app's own
+     * listeners (a welcome, its own verification mail) run as for any Laravel sign-up. An address
+     * already taken makes no account and fires nothing.
+     */
+    public function test_a_sign_up_fires_registered_and_a_taken_address_does_not(): void
+    {
+        Event::fake([Registered::class]);
+        $this->register('fay', 'fay@example.test')->assertOk();
+        Event::assertDispatched(Registered::class, fn (Registered $event): bool => $event->user->email === 'fay@example.test');
+        $this->register('gus', 'fay@example.test')->assertOk();
+        Event::assertDispatchedTimes(Registered::class, 1);
     }
 }

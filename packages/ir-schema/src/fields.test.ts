@@ -431,6 +431,20 @@ describe("onDelete", () => {
   });
 });
 
+describe("includeDeleted", () => {
+  it("takes a flag on a relation, and on nothing else", () => {
+    const relation = {
+      type: "relation",
+      name: "question",
+      relationKind: "manyToOne",
+      target: "Question",
+    };
+    expect(parse({ ...relation, includeDeleted: true }).success).toBe(true);
+    expect(parse({ ...relation, includeDeleted: "yes" }).success).toBe(false);
+    expect(parse({ type: "string", name: "title", includeDeleted: true }).success).toBe(false);
+  });
+});
+
 describe("a media field's MIME types", () => {
   it("takes a list of MIME types, a whole kind as type/*, also in a component", () => {
     const media = { type: "media", name: "scan", mimeTypes: ["application/pdf", "image/*"] };

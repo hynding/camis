@@ -250,3 +250,50 @@ describe("loadConfig — embed", () => {
     ).toBe(false);
   });
 });
+
+describe("loadConfig — modelTraits", () => {
+  const config = (target: string, value: unknown) =>
+    fakeIo({
+      "/proj/camis.config.json": JSON.stringify({
+        ir: "./camis.json",
+        targets: [{ target, out: "./out", modelTraits: value }],
+      }),
+    });
+
+  it("takes, on a filament target, the traits each content type's model uses", async () => {
+    const traits = { Test: ["App\\Models\\Concerns\\TestScopes"] };
+    const r = await loadConfig(config("filament", traits), "camis.config.json");
+    expect(r.ok && r.value.targets[0]?.modelTraits).toEqual(traits);
+    expect((await loadConfig(config("filament", { Test: "x" }), "camis.config.json")).ok).toBe(
+      false,
+    );
+  });
+
+  it("refuses it beside embed, which writes no models", async () => {
+    const io = fakeIo({
+      "/proj/camis.config.json": JSON.stringify({
+        ir: "./camis.json",
+        targets: [
+          {
+            target: "filament",
+            out: "../api",
+            embed: { panel: "panel", roleAttribute: "role" },
+            modelTraits: { Test: ["App\\X"] },
+          },
+        ],
+      }),
+    });
+    expect(await loadConfig(io, "camis.config.json")).toEqual({
+      ok: false,
+      error: "targets.0: modelTraits needs camis's own models, which embed does not write",
+    });
+  });
+
+  it("refuses it on another target", async () => {
+    const r = await loadConfig(config("strapi", { Test: ["App\\X"] }), "camis.config.json");
+    expect(r).toEqual({
+      ok: false,
+      error: "targets.0: modelTraits is the filament target's, not strapi's",
+    });
+  });
+});

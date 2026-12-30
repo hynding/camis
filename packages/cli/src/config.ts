@@ -33,6 +33,8 @@ export const targetConfig = z.object({
    */
   keptRegistrations: z.array(z.string().min(1)).optional(),
   embed: embedConfig.optional(),
+  /** Filament only: the project's own traits each generated model uses, by content type. */
+  modelTraits: z.record(z.string(), z.array(z.string().min(1))).optional(),
 });
 export type TargetConfig = z.infer<typeof targetConfig>;
 
@@ -73,6 +75,18 @@ export const loadConfig = async (io: Io, configPath: string): Promise<LoadResult
       return {
         ok: false,
         error: `targets.${i}: storageLayout "strapi" requires apiStyle "strapi"`,
+      };
+    }
+    if (t.modelTraits !== undefined && t.target !== "filament") {
+      return {
+        ok: false,
+        error: `targets.${i}: modelTraits is the filament target's, not ${t.target}'s`,
+      };
+    }
+    if (t.modelTraits !== undefined && t.embed !== undefined) {
+      return {
+        ok: false,
+        error: `targets.${i}: modelTraits needs camis's own models, which embed does not write`,
       };
     }
     if (t.keptRegistrations !== undefined && t.target !== "strapi") {

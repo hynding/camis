@@ -1,6 +1,7 @@
 import { filamentTextLengthGaps } from "./text-columns";
 import { filamentStringLengthGaps } from "./string-columns";
 import { filamentTextDefaultGaps } from "./text-defaults";
+import { softDeletePlan } from "./soft-delete";
 import {
   buildManifest,
   builtinUserGaps,
@@ -12,6 +13,7 @@ import {
   mediaMimeTypesGaps,
   privateFieldGaps,
   emailChangeGap,
+  signUpGap,
   emailChangeSettings,
   emailChangeWithoutRolesGap,
   withEmailChange,
@@ -125,6 +127,7 @@ import { actionFiles } from "./admin-actions";
 import { listFiles, listPathGaps } from "./admin-lists";
 import { detailFiles, pageFiles } from "./admin-pages";
 import { hostEnumGaps, panelFieldFiles } from "./panel-fields";
+import { modelTraitGaps, projectTraits } from "./model-traits";
 import { zoneBuilder } from "./strapi-api/content-manager/zones-admin";
 import { prohibitedCloningFields } from "./strapi-api/content-manager/content-manager";
 
@@ -169,6 +172,11 @@ export const filamentAdapter: GenerateAdapter = {
     // The tables a relation's keys and links are kept in are camis's to name only where it makes them.
     const ownTables = storage === "laravel" && embed === undefined;
     const publicActions = publicActionsPlan(doc, apiStyle, storage);
+    const softDelete = softDeletePlan(
+      doc,
+      storage,
+      (name) => versioned.has(name) || localized.has(name),
+    );
     const endpoints = endpointsPlan(doc, apiStyle, storage);
     // The Strapi API style over Laravel storage lists an admin role's conditional reads through
     // forAdmin, and offers them so in every admin picker.
@@ -182,6 +190,7 @@ export const filamentAdapter: GenerateAdapter = {
       localized,
       apiStyle === "strapi" && storage !== "strapi",
       adminScoped,
+      softDelete.soft,
     );
     if (emailChange !== undefined)
       rel.fkColumns.set(
@@ -202,6 +211,7 @@ export const filamentAdapter: GenerateAdapter = {
     const tableOf = (type: string): string =>
       filamentNames(doc.contentTypes.find((ct) => ct.name === type)!).table;
     const gaps: CapabilityGap[] = [
+      ...softDelete.gaps,
       ...filamentReservedNameGaps(normalized, apiStyle, storage, fileModel !== undefined),
       ...draftPublish.gaps,
       ...localization.gaps,
@@ -210,12 +220,24 @@ export const filamentAdapter: GenerateAdapter = {
       ...guestGaps,
       ...publicActions.gaps,
       ...endpoints.gaps,
+      ...(options.modelTraits === undefined ? [] : modelTraitGaps(doc, options.modelTraits)),
       ...(apiStyle === "strapi"
         ? emailChangeWithoutRolesGap(written)
         : emailChangeGap(
             written.document,
             "the Laravel API style has no accounts that sign in over its API",
           )),
+      ...(apiStyle !== "strapi"
+        ? signUpGap(
+            written.document,
+            "the Laravel API style has no accounts that sign up over its API",
+          )
+        : storage === "strapi"
+          ? signUpGap(
+              written.document,
+              "on Strapi's storage layout the sign-up routes are Strapi's",
+            )
+          : []),
       ...(storage === "strapi"
         ? fieldEditorGaps(doc, "the Filament admin")
         : fieldEditorGaps(doc, "the Filament admin", CUSTOM_FIELD_REGISTRATIONS_PATH)),
@@ -462,6 +484,26 @@ export const filamentAdapter: GenerateAdapter = {
             !(f.type === "dynamicZone" && apiStyle === "strapi"),
         ),
       };
+      const camisTraits = [
+        ...(apiStyle === "strapi"
+          ? [
+              "App\\Models\\Concerns\\EmitsStrapiEvents",
+              "App\\Models\\Concerns\\HasDocumentId",
+              "App\\Models\\Concerns\\HasCreatorFields",
+              "App\\Models\\Concerns\\HasMillisecondTimestamps",
+            ]
+          : []),
+        ...(versioned.has(ct.name) ? ["App\\Models\\Concerns\\HasDraftAndPublish"] : []),
+        ...(localized.has(ct.name) ? ["App\\Models\\Concerns\\HasLocale"] : []),
+        ...(mediaOf.length > 0 || mediaItems.length > 0 || embeddedMedia.length > 0
+          ? ["App\\Models\\Concerns\\HasMedia"]
+          : []),
+        ...(linkOrders === undefined ? [] : ["App\\Models\\Concerns\\HasLinkOrder"]),
+        ...(guarded === undefined ? [] : [guarded.trait]),
+        ...(softDelete.soft.has(ct.name) ? ["Illuminate\\Database\\Eloquent\\SoftDeletes"] : []),
+      ];
+      const own = projectTraits(ct.name, options.modelTraits, camisTraits);
+      gaps.push(...own.gaps);
       files.push({
         path: `app/Models/${names.model}.php`,
         content: emitModel(
@@ -478,23 +520,7 @@ export const filamentAdapter: GenerateAdapter = {
           strapi?.scopeMethods.get(ct.name) !== undefined
             ? [strapi.scopeMethods.get(ct.name)!]
             : [],
-          [
-            ...(apiStyle === "strapi"
-              ? [
-                  "App\\Models\\Concerns\\EmitsStrapiEvents",
-                  "App\\Models\\Concerns\\HasDocumentId",
-                  "App\\Models\\Concerns\\HasCreatorFields",
-                  "App\\Models\\Concerns\\HasMillisecondTimestamps",
-                ]
-              : []),
-            ...(versioned.has(ct.name) ? ["App\\Models\\Concerns\\HasDraftAndPublish"] : []),
-            ...(localized.has(ct.name) ? ["App\\Models\\Concerns\\HasLocale"] : []),
-            ...(mediaOf.length > 0 || mediaItems.length > 0 || embeddedMedia.length > 0
-              ? ["App\\Models\\Concerns\\HasMedia"]
-              : []),
-            ...(linkOrders === undefined ? [] : ["App\\Models\\Concerns\\HasLinkOrder"]),
-            ...(guarded === undefined ? [] : [guarded.trait]),
-          ],
+          [...camisTraits, ...own.traits],
           [
             ...(guarded === undefined ? [] : [guarded.member]),
             ...(linkOrders === undefined ? [] : [linkOrdersConstant(linkOrders)]),
@@ -526,6 +552,7 @@ export const filamentAdapter: GenerateAdapter = {
             localized: localized.has(ct.name),
             creatorFields: apiStyle === "strapi",
             milliseconds: apiStyle === "strapi",
+            softDelete: softDelete.soft.has(ct.name),
           },
         ),
       };

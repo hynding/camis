@@ -6069,6 +6069,166 @@ Found by the site's settings screen, built on the kit:
   does, so a host's settings row is one form; the kit's admin test follows a list's redirect when
   it stays within the list's resource.
 
+## Phase 138 — a sign-up fires Laravel's `Registered` (`adapter-filament`)
+
+Driver: 24 Hour Classroom sends its own verification mail when an account is made (Laravel's
+`MustVerifyEmail`, whose listener answers `Registered`), and lets the account sign in before it is
+verified, which Strapi's email confirmation would not. The Strapi API style's sign-ups made the
+account without a word to the app.
+
+- `POST /api/auth/local/register` and a provider's first sign-in fire
+  `Illuminate\Auth\Events\Registered` once the account is made and given its role. A register to
+  an address already taken makes no account and fires nothing. A camis user model does not
+  implement `MustVerifyEmail`, so Laravel's own listener sends nothing unless the app's model does.
+
+Exit: `AccountExistenceTest` (one event for a sign-up, none for a taken address); the
+`AuthController` and `StrapiProviders` goldens.
+
+## Phase 137 — an unknown API path is a 404 for every method (`adapter-filament`)
+
+Driver: 24 Hour Classroom's API answers `DELETE /api/materials/1/shares/abc` (no route: the share id
+is numeric) with 404, as Strapi answers any path it has no route for. The Strapi API style's
+fallback was Laravel's `Route::fallback`, which matches GET only, so any other method got a 405
+naming the supported ones.
+
+- The fallback inside the Strapi group is `Route::any(...)->fallback()`: every method gets the 404
+  in Strapi's error body.
+
+Exit: `EndpointsTest` (five methods on a path with no route), `single-types.test.ts` and the routes
+goldens.
+
+## Phase 135 — register's allowed fields are stored (`adapter-filament`)
+
+Driver: 24 Hour Classroom's sign-up sends the person's display name beside a username, as
+`register.allowedFields` lets a Strapi app do. The Laravel app took an allowed key and dropped it:
+`StrapiUsers::add` wrote only the keys it names (and `name` was always the username).
+
+- `StrapiUsers::add($values, $more)`: each of `$more`, the allowed keys beyond username, email and
+  password, is stored where `users` has the column; the app's own `name`, when allowed and given,
+  replaces the username there. A key with no column is taken and not stored. Other callers (the
+  admin's and `/api/users`' creates, a provider's sign-up) pass none, so nothing else changes.
+
+Exit: `AccountExistenceTest::test_an_allowed_register_field_is_stored_on_the_account`.
+
+## Phase 134 — soft delete on the Filament target (`adapter-filament`, `adapter-express`)
+
+Driver: 24 Hour Classroom's API keeps deleted questions and comments (graded answers point at a
+question after its test changes; a deleted comment's replies come back with it). The IR has had
+`options.softDelete` since Phase 1, but only the Strapi target reported it: the Filament and Express
+targets dropped it without a word, against "a target that can't represent a feature reports a gap".
+
+- **Filament, Laravel storage (both API styles).** A soft-delete type's migration adds
+  `$table->softDeletes()` (`precision: 3` on the Strapi API style, which keeps milliseconds) and its
+  model uses Eloquent's `SoftDeletes`, so every read, the APIs' and the admin's, leaves a deleted
+  row out, and every delete, which already goes through the model, stamps `deleted_at`.
+- **onDelete.** A soft delete keeps the row, so the links to it still hold: a relation's `cascade`
+  or `restrict` into a soft-deleting type acts only when the entry is deleted for good
+  (`forceDelete`), not on the soft delete.
+- **Gaps.** Strapi's own storage layout: a downgrade (the Strapi app deletes the row). A type that
+  keeps a document in several rows (draft and published, or one per locale): an error, since one
+  row cannot be deleted while another is kept. Express: a downgrade.
+
+Exit: `soft-delete.test.ts` in adapter-filament (both API styles, the storage downgrade, the two
+errors) and adapter-express (the downgrade); `OnDeleteTest` (the on-delete fixture's soft-deleting
+shelf keeps its books until it is deleted for good).
+
+## Phase 136 — a relation that reads deleted entries (`ir-schema`, `ir-core`, `adapter-filament`)
+
+Driver: 24 Hour Classroom's graded answers keep the question they answered after the teacher takes
+it out of the test (a soft delete), and a deleted comment's replies still name it. With Phase 134's
+soft delete, the generated relation hid those rows, and a hand-written model trait cannot put them
+back: the generated model's own method wins over a trait's.
+
+- **IR.** A relation field's `includeDeleted: true` (a content type's own manyToOne or oneToOne, to a
+  type with `softDelete`); anything else is `invalid_include_deleted`.
+- **Filament, Laravel storage.** The relation's `belongsTo` adds `->withTrashed()`. On Strapi's own
+  storage the target keeps no deleted rows (Phase 134's downgrade), so there is nothing to read.
+
+Exit: `fields.test.ts` (the flag), `invariants.test.ts` (both refusals), `soft-delete.test.ts` (the
+generated relation, beside one without the flag).
+
+## Phase 133 — endpoint validation by field, and throttles per account (`ir-schema`, `adapter-kernel`, `adapter-filament`, `adapter-strapi`)
+
+Two things 24 Hour Classroom's web app needs from its hand-written endpoints once it runs on camis:
+its forms show each field's error, and a school's pupils share one address, so a signed-in user's
+budget must be their own.
+
+- **Validation by field.** A Laravel `ValidationException` thrown in an IR endpoint's handler (or
+  its middleware) answers Strapi's shape with `details.errors`: one entry per failed rule, its
+  `path` split at dots, its `message` and `name: "ValidationError"`; the error's `message` stays the
+  first one, as before. Elsewhere in the API nothing changes.
+- **`throttle.per: "account"`** on an endpoint counts each signed-in account on its own, keyed
+  `account:<id>` under the same HMAC as an address; a caller without an account (any caller of a
+  public endpoint) counts by its address, as `per: "address"`, the default, does. DEPLOY.md's table
+  and the contract say so. The Strapi target's guard runs before authentication, so there it counts
+  per address: a downgrade gap.
+
+**Tests.** `hooks.test.ts` (the IR), `endpoint-guards.test.ts` on both targets, `endpoints.test.ts`;
+`EndpointsTest.php` (field errors; two accounts behind one address; a public caller per address).
+
+## Phase 132 — a sign-up screen (`ir-schema`, `permissions`, `adapter-kernel`, `adapter-filament`, `adapter-strapi`, `adapter-express`)
+
+24 Hour Classroom asks each new account for its role (from a short list) and, for students, a
+birth month and year, refusing anyone who may be under 13 without keeping the answer. The Strapi API
+style's sign-up only copies `register.allowedFields` onto the user, and a provider's first sign-in
+makes the account at once, so neither could ask.
+
+- **IR.** `accounts.signUp: {hook, fields?, roles?}`: the hook's name, the fields it reads (hook
+  scalars, never stored) and the roles it may give. Needs the built-in user; a field named
+  `username`, `email` or `password`, a field or role named twice, and a hook name another hook,
+  policy, middleware, schedule or endpoint has are refused. The permissions bundle refuses a role
+  that is undeclared, public or an admin's, and roles without a `defaultRole`.
+- **Filament, Strapi API style on Laravel storage.** `App\Hooks\<hook>` (seeded) implements the
+  generated contract: `screen(CamisSignUpRequest $signUp): ?string`, throwing `CamisSignUpRefused`
+  to refuse. `POST /api/auth/local/register` takes the fields beside its own, checks their types,
+  and runs the screen before any account is looked up; a refusal is a 400 ValidationError with the
+  hook's message and leaves nothing behind. A provider's first sign-in
+  (`GET /api/auth/:provider/callback`) answers 400 `Finish signing up` with
+  `details.signUp: {provider, fields}`, keeping the provider's answer in the session; the client
+  sends the fields to `POST /api/auth/:provider/sign-up`, which screens and signs up. A refusal there
+  also forgets the provider's answer. Accounts an administrator makes are not sign-ups. GraphQL's
+  `register` takes no extra field, so the screen sees none. Without a screen nothing changes but
+  the finish route, which answers 404.
+- **Elsewhere an error gap**: the Laravel API style, Strapi's storage layout, the Strapi target and
+  Express, since a sign-up the screen would refuse would otherwise be let through.
+
+**Tests.** `sign-up.test.ts` (IR), `validate.test.ts` (roles), the kernel's gap, the adapter's
+`sign-up.test.ts` (files, config, wiring, gaps, `php -l`), and `SignUpScreenTest.php` in the
+`strapi-api` job: refusal, role, default role, unstored fields, types, unknown fields, a role the
+project may not give, a provider's wait and finish, a refused provider sign-up, no screen.
+
+## Phase 139 — sign-up refusals that name their field (`adapter-filament`)
+
+**Why.** A sign-up screen refuses with one message, always a 400 ValidationError with no details.
+A client whose form shows each error beside its field (a birth year refused by an age check) has
+nowhere to put it, and one that treats "sign-ups are closed" differently from a field it can fix
+cannot tell the two apart without matching the message's words.
+
+**What.** `CamisSignUpRefused($message, field: ?string, forbidden: bool)`. With `field` the 400's
+details carry Strapi's validation entry, `errors: [{path: [field], message, name}]`, as the
+sign-up's own field checks do; with `forbidden` it is `403 ForbiddenError`. A plain refusal is
+unchanged. The seeded hook's interface comment says so.
+
+**Exit criteria.** SignUpScreenTest: a refusal with `field` answers 400 with that path, one with
+`forbidden` 403 `ForbiddenError`, and neither makes an account.
+
+## Phase 131 — a project's own traits on generated models (`adapter-kernel`, `adapter-filament`, `cli`)
+
+24 Hour Classroom, rebuilt as a camis app, keeps the rules of its models (query scopes, helpers, its
+PHP enums as casts) in hand-written code that the generated models must use. A protected copy of a
+model would stop following the IR, so the filament target names traits instead.
+
+- **Where.** `modelTraits` in a filament target of `camis.config.json`: content type → fully
+  qualified trait names, used in that order after camis's own traits. The traits live in the
+  protected folder; a trait's `initialize<Trait>()` can `mergeCasts()` to cast a column to a PHP enum.
+- **Errors, before anything is written:** a content type the IR lacks, the built-in user (its model
+  is the app's own), a name that is no PHP class name, two traits of one short name, and a trait whose
+  short name one of camis's own traits on that model has (`HasDocumentId`, `HasMedia`, …).
+- **Not on other targets:** the config refuses `modelTraits` on a strapi or express target.
+
+**Tests.** `model-traits.test.ts` (imports, order, unchanged models, each error), the CLI's
+`config.test.ts` and `generate.test.ts` (passed through, refused elsewhere).
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

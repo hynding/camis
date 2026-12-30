@@ -10,6 +10,7 @@ import {
   jsonMaxBytesGaps,
   mediaMimeTypesGaps,
   serverOwnedFieldGaps,
+  signUpGap,
   stableJson,
   withEmailChange,
   type GenerateAdapter,
@@ -330,6 +331,10 @@ export const strapiAdapter: GenerateAdapter = {
           ),
           ...accountDeletion.gaps,
           ...emailChangeWithoutRolesGap(written),
+          ...signUpGap(
+            doc,
+            "Strapi's users-permissions has no screen of its own; a project adds one in src/extensions/users-permissions",
+          ),
           ACCOUNT_EXISTENCE_GAP,
           SECURITY_HEADERS_GAP,
           CONTENT_API_THROTTLE_GAP,

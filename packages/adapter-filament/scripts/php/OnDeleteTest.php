@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\Book;
 use App\Models\Contract;
 use App\Models\Event;
 use App\Models\Milestone;
 use App\Models\Property;
+use App\Models\Shelf;
 use App\Models\Task;
 use App\Models\User;
 use App\Models\Visit;
@@ -27,7 +29,8 @@ use Tests\TestCase;
  * #155). A cascade deletes the events of a caller whose role may delete properties and nothing
  * else, as the option states. A refused delete changes nothing. A cycle of cascades (a task's
  * parent, a task and its milestone) is walked once, each entry of it deleted, and nothing outside
- * it. CI's on-delete job copies this into the scaffolded app's tests/Feature, once per database.
+ * it. A soft delete keeps the row, so what cascades from it stays until it is deleted for good.
+ * CI's on-delete job copies this into the scaffolded app's tests/Feature, once per database.
  */
 class OnDeleteTest extends TestCase
 {
@@ -214,5 +217,17 @@ class OnDeleteTest extends TestCase
         $second->delete();
 
         $this->assertSame(0, Task::query()->count());
+    }
+
+    public function test_a_soft_delete_keeps_what_cascades_from_it_until_it_is_deleted_for_good(): void
+    {
+        $shelf = Shelf::forceCreate(['label' => 'Fiction']);
+        $book = Book::forceCreate(['title' => 'Emma', 'shelf_id' => $shelf->id]);
+        $shelf->delete();
+        $this->assertSoftDeleted($shelf);
+        $this->assertModelExists($book);
+        $shelf->forceDelete();
+        $this->assertModelMissing($shelf);
+        $this->assertModelMissing($book);
     }
 }

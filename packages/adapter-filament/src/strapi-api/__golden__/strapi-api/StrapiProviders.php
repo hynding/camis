@@ -101,11 +101,13 @@ final class StrapiProviders
 
     /**
      * The account a provider's answer signs in: the one made through it for that email, else a
-     * new confirmed one (Strapi's providers service).
+     * new confirmed one (Strapi's providers service). With a sign-up screen a new account waits for
+     * the screen's fields: null until the visitor has sent them.
      *
      * @param array<string, mixed> $grant
+     * @param array<string, mixed>|null $fields
      */
-    public static function connect(string $provider, array $grant): User
+    public static function connect(string $provider, array $grant, ?array $fields = null): User
     {
         $accessToken = self::firstFilled($grant['access_token'] ?? null, $grant['code'] ?? null, $grant['oauth_token'] ?? null);
         if (! self::filled($accessToken) && ! self::filled($grant['id_token'] ?? null)) {
@@ -135,14 +137,20 @@ final class StrapiProviders
         $role = Role::query()->where('name', 'authenticated')->first()
             ?? throw new \RuntimeException('Impossible to find the default role');
         $named = is_string($profile['username'] ?? null) ? trim($profile['username']) : '';
+        $username = self::validUsername($named !== '' ? $named : explode('@', $email)[0]);
+        if (CamisSignUp::screens() && $fields === null) {
+            throw CamisSignUp::required($provider);
+        }
+        $given = CamisSignUp::screen($provider, $email, $username, $fields ?? []);
         $user = StrapiUsers::add([
-            'username' => self::validUsername($named !== '' ? $named : explode('@', $email)[0]),
+            'username' => $username,
             'email' => $email,
             'password' => null,
             'provider' => $provider,
             'confirmed' => true,
         ]);
-        $user->assignRole($role);
+        $user->assignRole($given ?? $role);
+        event(new \Illuminate\Auth\Events\Registered($user));
 
         return $user;
     }

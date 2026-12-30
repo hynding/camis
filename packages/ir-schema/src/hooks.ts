@@ -114,7 +114,16 @@ export const endpoint = z
     /** Open to anyone: no caller is authenticated and no role is asked (Strapi's auth: false). */
     public: z.boolean().optional(),
     /** At most this many requests a minute per caller address, refused ones included; then 429. */
-    throttle: z.object({ perMinute: atLeastOne }).optional(),
+    throttle: z
+      .object({
+        perMinute: atLeastOne,
+        /**
+         * Whom it counts: each client address (the default), or each signed-in account, a caller
+         * without one by its address (a school's pupils share one address).
+         */
+        per: z.enum(["address", "account"]).optional(),
+      })
+      .optional(),
     /** A body of more bytes, declared or sent, is refused with 413 before it is read as a value. */
     maxBodyBytes: atLeastOne.optional(),
     /** The media types its body may have, compared without parameters; another is refused with 415. */

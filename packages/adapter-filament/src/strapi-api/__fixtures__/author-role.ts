@@ -91,6 +91,7 @@ export const authorRoleBundle: IrBundle = {
         contentType: "Memo",
         method: "POST",
         path: "/memos/:id/pin",
+        throttle: { perMinute: 30, per: "account" },
         middlewares: ["MemoAudit"],
       },
       { name: "MemoCount", contentType: "Memo", method: "GET", path: "/memos/count", public: true },

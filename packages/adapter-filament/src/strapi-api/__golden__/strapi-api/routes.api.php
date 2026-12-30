@@ -177,5 +177,6 @@ Route::middleware([StrapiErrors::class])->group(function () use ($authThrottle):
     require __DIR__.'/api-custom.php';
 
     // Strapi answers a path it has no route for with its error body, as it answers a missing row.
-    Route::fallback(fn () => abort(404));
+    // Laravel's fallback is GET only, which would make any other method a 405.
+    Route::any('{fallbackPlaceholder}', fn () => abort(404))->where('fallbackPlaceholder', '.*')->fallback();
 });

@@ -62,3 +62,4 @@ export { adminList, listColumn, listFilter } from "./admin-lists";
 export type { AdminList, ListColumn, ListFilter } from "./admin-lists";
 export { adminDetail, adminPage, adminWidget, pageAction } from "./admin-pages";
 export type { AdminDetail, AdminPage, AdminWidget, PageAction } from "./admin-pages";
+export { signUp, SIGN_UP_OWN_FIELDS, type SignUp } from "./sign-up";
