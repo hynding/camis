@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { accounts, refineEmailChange } from "./accounts";
+import { adminAction, refineActions } from "./admin-actions";
+import { adminList, refineList } from "./admin-lists";
+import { adminDetail, adminPage, adminWidget, refineAdminPages } from "./admin-pages";
 import { componentField, field, fieldApiName } from "./fields";
 import {
   ACCOUNT_HOOK_FIELDS,
@@ -107,6 +110,12 @@ export const contentType = z
     /** What the type is for, as the admin shows it; no name or table is derived from it. */
     description: z.string().optional(),
     fields: z.array(field),
+    /** Buttons the admin offers on an entry, each running hand-written code (admin-actions). */
+    actions: z.array(adminAction).optional(),
+    /** How the admin lists the type (admin-lists). */
+    list: adminList.optional(),
+    /** The admin's read-only view of one entry (admin-pages). */
+    detail: adminDetail.optional(),
     options: z
       .object({
         draftPublish: z.boolean().optional(),
@@ -127,6 +136,7 @@ export const contentType = z
   })
   .superRefine((ct, ctx) => {
     nodeRefine(ct.fields as RefinedField[], ctx);
+    refineRequiredWhen(ct.name, ct.fields, ctx);
     const plural = ct.names?.plural;
     if (plural !== undefined && routablePlural(plural) === undefined) {
       ctx.addIssue({
@@ -187,6 +197,26 @@ export const component = z
   })
   .superRefine((c, ctx) => nodeRefine(c.fields as RefinedField[], ctx));
 
+/** A field required while a switch is on names a boolean field of its own type, not itself. */
+const refineRequiredWhen = (
+  typeName: string,
+  fields: readonly { name: string; type: string; requiredWhen?: { on: string } | undefined }[],
+  ctx: z.RefinementCtx,
+): void => {
+  fields.forEach((f, i) => {
+    const on = f.requiredWhen?.on;
+    if (on === undefined) return;
+    const target = fields.find((other) => other.name === on);
+    if (target !== undefined && target.type === "boolean" && on !== f.name) return;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `field "${f.name}" of "${typeName}" is required while "${on}" is on, which needs "${on}" to be another boolean field of the type`,
+      params: { irCode: "required_when_field" },
+      path: ["fields", i, "requiredWhen", "on"],
+    });
+  });
+};
+
 export const irDocument = z
   .object({
     version: z.literal(1),
@@ -198,9 +228,27 @@ export const irDocument = z
     schedules: z.array(schedule).optional(),
     endpoints: z.array(endpoint).optional(),
     accounts: accounts.optional(),
+    /** Admin pages beside the lists, and the widgets on them and the dashboard (admin-pages). */
+    pages: z.array(adminPage).optional(),
+    widgets: z.array(adminWidget).optional(),
   })
   .superRefine((doc, ctx) => {
     if (doc.accounts?.emailChange !== undefined) refineEmailChange(doc, ctx);
+    // An action's handler is a class of its own name, so handlers share one namespace.
+    const handlers = new Set<string>();
+    doc.contentTypes.forEach((ct, i) => {
+      if (ct.actions === undefined && ct.list === undefined) return;
+      const nested = {
+        addIssue: (issue: z.IssueData) =>
+          ctx.addIssue({ ...issue, path: ["contentTypes", i, ...(issue.path ?? [])] }),
+        path: ctx.path,
+      } as z.RefinementCtx;
+      const fields = new Set(ct.fields.map((f) => f.name));
+      if (ct.actions !== undefined) refineActions(ct.name, fields, ct.actions, nested, handlers);
+      if (ct.list !== undefined)
+        refineList(ct.name, fields, ct.options?.softDelete === true, ct.list, nested);
+    });
+    refineAdminPages(doc, ctx, handlers);
     const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
     const unknownType = (list: string, i: number, name: string, contentType: string): void => {
       if (byName.has(contentType)) return;

@@ -65,6 +65,18 @@ const common = {
   editor: z
     .object({ name: z.string().min(1), options: z.record(z.string(), z.unknown()).optional() })
     .optional(),
+  /**
+   * What the admin shows under the field: a sentence, or a hint, hand-written code that words it
+   * each time the form opens (a value the server only knows at run time, such as a default).
+   */
+  help: z.union([z.string().min(1), z.object({ hint: typeName }).strict()]).optional(),
+  /**
+   * The admin's form requires the field while a boolean field of the same type is on (a banner's
+   * text while the banner is shown); the type's own refinement checks the switch.
+   */
+  requiredWhen: z.object({ on: fieldName }).strict().optional(),
+  /** The words the admin names the field by, on its form and in its errors; not a name. */
+  label: z.string().min(1).optional(),
 };
 /** A field type's keys: any other is a mistake (a misspelt bound, say), refused rather than dropped. */
 const fieldVariant = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
@@ -156,6 +168,21 @@ const enumerationField = fieldVariant({
   ...common,
   values: z.array(z.string()).min(1),
   default: z.string().optional(),
+  /**
+   * The enumeration an existing app defines these values in, which a target embedded in that app
+   * offers by its own cases and labels; `allowedBy` names its static method listing the values a
+   * form may set (fewer than it holds: a role no form may give). `values` stay the IR's list.
+   */
+  source: z
+    .object({
+      enum: typeName,
+      allowedBy: z
+        .string()
+        .regex(/^[a-z][A-Za-z0-9]*$/, "must be a method name")
+        .optional(),
+    })
+    .strict()
+    .optional(),
 });
 /** `maxBytes`: the most bytes the value's JSON encoding (UTF-8) may take. */
 const jsonField = fieldVariant({
