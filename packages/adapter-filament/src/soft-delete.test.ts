@@ -89,4 +89,40 @@ describe("softDelete", () => {
       );
     },
   );
+
+  it("reads a soft-deleted entry through a relation that includes deleted ones", () => {
+    const linked: IrBundle = {
+      document: {
+        version: 1,
+        contentTypes: [
+          {
+            name: "Note",
+            kind: "collection",
+            fields: [{ type: "string", name: "body", required: true }],
+            options: { softDelete: true },
+          },
+          {
+            name: "Mark",
+            kind: "collection",
+            fields: [
+              {
+                type: "relation",
+                name: "note",
+                relationKind: "manyToOne",
+                target: "Note",
+                includeDeleted: true,
+              },
+              { type: "relation", name: "live", relationKind: "manyToOne", target: "Note" },
+            ],
+          },
+        ],
+        components: [],
+      },
+      roles: [],
+    };
+    const { files } = filamentAdapter.generate(linked, { projectName: "notes" });
+    const model = fileOf(files, "app/Models/Mark.php");
+    expect(model).toContain("return $this->belongsTo(Note::class, 'note_id')->withTrashed();");
+    expect(model).toContain("return $this->belongsTo(Note::class, 'live_id');");
+  });
 });
