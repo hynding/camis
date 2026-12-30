@@ -117,6 +117,24 @@ describe("filament embed mode", () => {
     );
   });
 
+  it("leaves every table to the host: no gap over where an app of camis's own keeps a relation", () => {
+    const bundle = structuredClone(embedBundle);
+    const link = (name: string, relationKind: string, target: string) =>
+      ({ type: "relation", name, relationKind, target }) as never;
+    bundle.document.contentTypes[1]!.fields.push(
+      link("graders", "manyToMany", "User"),
+      link("readers", "manyToMany", "User"),
+      link("seeAlso", "manyToMany", "Test"),
+      link("see_also", "manyToMany", "Test"),
+      link("watchers", "oneToMany", "User"),
+    );
+    const tables = ["relationKey", "relationTable", "sharedLinks"];
+    const about = (r: ReturnType<typeof generate>) =>
+      [...new Set(features(r).filter((f) => tables.includes(f)))].sort();
+    expect(about(generate(bundle, { projectName: "classroom" }))).toEqual(tables);
+    expect(about(generate(bundle, embedOptions))).toEqual([]);
+  });
+
   it("regeneration is idempotent", () => {
     expect(generate(embedBundle, embedOptions)).toEqual(result);
   });
