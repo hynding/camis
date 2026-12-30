@@ -23,6 +23,12 @@ final class TestSignUpScreen
     {
         self::$seen[] = $signUp;
         $birthYear = $signUp->field('birthYear');
+        if ($signUp->field('role') === 'closed') {
+            throw new CamisSignUpRefused('Sign-ups are closed for the summer.', forbidden: true);
+        }
+        if ($birthYear === 1900) {
+            throw new CamisSignUpRefused('Check the year you were born.', field: 'birthYear');
+        }
         if (! is_int($birthYear) || $birthYear > 2013) {
             throw new CamisSignUpRefused('Ask a grown-up to sign you up.');
         }
@@ -68,6 +74,19 @@ class SignUpScreenTest extends TestCase
         $this->register(['birthYear' => 2016])->assertStatus(400)
             ->assertJsonPath('error.name', 'ValidationError')
             ->assertJsonPath('error.message', 'Ask a grown-up to sign you up.');
+        $this->assertSame(0, User::query()->count());
+    }
+
+    public function test_a_refusal_can_name_its_field_or_be_forbidden(): void
+    {
+        $this->register(['birthYear' => 1900])->assertStatus(400)
+            ->assertJsonPath('error.name', 'ValidationError')
+            ->assertJsonPath('error.message', 'Check the year you were born.')
+            ->assertJsonPath('error.details.errors.0.path', ['birthYear'])
+            ->assertJsonPath('error.details.errors.0.message', 'Check the year you were born.');
+        $this->register(['birthYear' => 2000, 'role' => 'closed'])->assertStatus(403)
+            ->assertJsonPath('error.name', 'ForbiddenError')
+            ->assertJsonPath('error.message', 'Sign-ups are closed for the summer.');
         $this->assertSame(0, User::query()->count());
     }
 
