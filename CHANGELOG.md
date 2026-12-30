@@ -20,7 +20,9 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 - A content type's `softDelete` works on the Filament target with Laravel storage: its table gets
   `deleted_at` and its model `SoftDeletes`, so a delete keeps the row and every read leaves it out.
   On Strapi's own storage it is a downgrade, beside draft and publish or localization an error, and
-  on the Express target a downgrade; until now both targets dropped it silently (Phase 134).
+  on the Express target a downgrade; until now both targets dropped it silently. A relation's
+  `cascade` or `restrict` into such a type acts when the entry is deleted for good, not on the soft
+  delete, which keeps the row (Phase 134).
 
 - A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel
   into a Laravel app that already exists, over its own models and tables: resources, policies,
