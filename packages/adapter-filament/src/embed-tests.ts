@@ -201,6 +201,7 @@ it('finds every column the panel reads in the app\\'s tables', function () {
     $columns = [
 ${columns.join("\n")}
     ];
+    expect($columns)->toBeArray();
     foreach ($columns as $table => $names) {
         expect(Schema::hasTable($table))->toBeTrue("table {$table} is missing");
         expect(array_values(array_diff($names, Schema::getColumnListing($table))))->toBe([], "columns of {$table} are missing");
