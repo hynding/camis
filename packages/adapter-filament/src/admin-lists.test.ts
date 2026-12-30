@@ -42,19 +42,29 @@ describe("a shaped admin list in an embedded panel", () => {
 
   it("lists the columns it names, a relation's field and a count among them", async () => {
     expect(table).toContain("TextColumn::make('author.name')->label('Author')->searchable()");
-    expect(table).toContain("TextColumn::make('questions_count')->label('Questions')->counts('questions')");
-    expect(table).toContain("TextColumn::make('created_at')->label('Created')->since()->sortable()");
+    expect(table).toContain(
+      "TextColumn::make('questions_count')->label('Questions')->counts('questions')",
+    );
+    expect(table).toContain(
+      "TextColumn::make('created_at')->label('Created')->since()->sortable()",
+    );
     expect(table).toContain("->defaultSort('created_at', 'desc')");
     expect(table).toContain("->defaultPaginationPageOption(20)");
     await expect(table).toMatchFileSnapshot("./__golden__/embed/ShapedTestsTable.php");
   });
 
   it("filters by a field's values, by the trashed, and through seeded query hooks", async () => {
-    expect(table).toContain("SelectFilter::make('visibility')->options(['private' => 'private', 'public' => 'public'])");
+    expect(table).toContain(
+      "SelectFilter::make('visibility')->options(['private' => 'private', 'public' => 'public'])",
+    );
     expect(table).toContain("TrashedFilter::make('trashed')");
     expect(table).toContain("Filter::make('recent')->label('This week')->toggle()");
-    expect(table).toContain("SelectFilter::make('kind')->label('Kind')->options(['quiz' => 'Quiz', 'exam' => 'Exam'])");
-    const hook = result.files.find((f) => f.path === "app/Filament/CamisPanel/Filters/RecentTests.php");
+    expect(table).toContain(
+      "SelectFilter::make('kind')->label('Kind')->options(['quiz' => 'Quiz', 'exam' => 'Exam'])",
+    );
+    const hook = result.files.find(
+      (f) => f.path === "app/Filament/CamisPanel/Filters/RecentTests.php",
+    );
     expect(hook?.mode).toBe("seed");
     await expect(hook!.content).toMatchFileSnapshot("./__golden__/embed/RecentTests.php");
   });
@@ -79,9 +89,9 @@ describe("a shaped admin list in an embedded panel", () => {
 describe("a shaped admin list in an app of camis's own", () => {
   it("reports a relation path or count over a relation the IR does not declare", () => {
     const r = filamentAdapter.generate(withList(), { projectName: "classroom" });
-    expect(
-      r.gaps.gaps.filter((g) => g.feature === "listPath").map((g) => g.message),
-    ).toEqual([expect.stringContaining("questions")]);
+    expect(r.gaps.gaps.filter((g) => g.feature === "listPath").map((g) => g.message)).toEqual([
+      expect.stringContaining("questions"),
+    ]);
   });
 
   it("refuses a scope that is no query", () => {

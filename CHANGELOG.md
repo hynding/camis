@@ -26,6 +26,13 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   `PanelActions`, which asks the type's policy method `<name>Action` again first, so a hidden action
   is refused on the server too. Strapi and Express report each action, help text and host
   enumeration as a downgrade (Phase 127).
+- A content type's `list` shapes its Filament list: `columns` (a field, one relation's
+  `relation.field`, or a relation's `count`; `label`, `searchable`, `sortable`, `format`), `sort`,
+  a `scope` (Ring 1 equalities joined by and/or, written as the resource's query, so the admin
+  neither lists nor opens other rows), `filters` (an enumeration's or boolean's values, `trashed`,
+  or a seeded `query` hook, a switch or a choice of `options`), `perPage`, and `readOnly` (no
+  create or edit page). In an app of camis's own a relation the IR does not declare is an error gap
+  (Phase 128).
 
 ## [0.3.0] - 2026-12-29
 

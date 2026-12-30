@@ -4,6 +4,8 @@ import type { RepeaterEmit } from "./components";
 import { emitField, type FieldEmit } from "./fields";
 import { filamentNames } from "./names";
 import { actionCode, tableActions } from "./admin-actions";
+import { listCode, scopeCode } from "./admin-lists";
+import type { CapabilityGap } from "@camis/ir-schema";
 import { panelFieldEmit, type PanelFieldEmit } from "./panel-fields";
 import { mediaPickerArguments } from "./strapi-api/upload/media";
 import {
@@ -69,6 +71,8 @@ export const emitResourceFiles = (
     transactional?: boolean;
     /** A panel embedded in an existing app, whose enumerations a field may name. */
     embed?: boolean;
+    /** Where what the type's admin list cannot say is reported. */
+    gaps?: CapabilityGap[];
   } = {},
 ): GeneratedFile[] => {
   const versioned = options.versioned === true;
@@ -130,7 +134,11 @@ export const emitResourceFiles = (
   const adminScoped = options.adminScoped === true;
   // One row per document: its draft, which every edit goes through, with its published version.
   // An admin account lists and opens only the rows its roles may read.
-  const ownQuery = `${versioned ? `->whereNull('published_at')${localized ? "" : "->with('publishedVersion')"}` : ""}${adminScoped ? "->forAdmin(Filament::auth()->user())" : ""}`;
+  const listGaps = options.gaps ?? [];
+  // A read-only list has no page to create or edit an entry on.
+  const readOnly = ct.list?.readOnly === true && navigation === undefined;
+  const scope = navigation === undefined ? scopeCode(ct, listGaps) : "";
+  const ownQuery = `${scope}${versioned ? `->whereNull('published_at')${localized ? "" : "->with('publishedVersion')"}` : ""}${adminScoped ? "->forAdmin(Filament::auth()->user())" : ""}`;
   const listQuery =
     ownQuery === ""
       ? ""
@@ -148,15 +156,13 @@ declare(strict_types=1);
 namespace ${ns};
 
 use BackedEnum;
-use ${ns}\\Pages\\${createPage};
-use ${ns}\\Pages\\${editPage};
-use ${ns}\\Pages\\${listPage};${configure === undefined ? "" : `\nuse ${ns}\\Pages\\${configure.cls};`}
+${readOnly ? "" : `use ${ns}\\Pages\\${createPage};\nuse ${ns}\\Pages\\${editPage};\n`}use ${ns}\\Pages\\${listPage};${configure === undefined ? "" : `\nuse ${ns}\\Pages\\${configure.cls};`}
 use ${ns}\\Schemas\\${n.formClass};
 use ${ns}\\Schemas\\${n.tableClass};${navigation === undefined ? "" : `\nuse ${STRAPI_NAVIGATION_CLASS};`}
 use App\\Models\\${n.model};${cmCollection ? `\nuse App\\Http\\Serializers\\${n.model}Serializer;\nuse App\\Support\\StrapiDocuments;` : ""}
 ${adminScoped ? "use Filament\\Facades\\Filament;\n" : ""}use Filament\\Resources\\Resource;
 use Filament\\Schemas\\Schema;
-use Filament\\Tables\\Table;${single && secured ? "\nuse Illuminate\\Auth\\Access\\Response;" : ""}${versioned || adminScoped ? "\nuse Illuminate\\Database\\Eloquent\\Builder;" : ""}${deletesDocument ? "\nuse Illuminate\\Support\\Facades\\DB;" : ""}${single && secured ? "\nuse Illuminate\\Support\\Facades\\Gate;" : ""}${single && localized ? "\nuse App\\Support\\StrapiLocales;" : ""}${navigation === undefined ? "" : "\nuse UnitEnum;"}
+use Filament\\Tables\\Table;${single && secured ? "\nuse Illuminate\\Auth\\Access\\Response;" : ""}${versioned || adminScoped || scope !== "" ? "\nuse Illuminate\\Database\\Eloquent\\Builder;" : ""}${deletesDocument ? "\nuse Illuminate\\Support\\Facades\\DB;" : ""}${single && secured ? "\nuse Illuminate\\Support\\Facades\\Gate;" : ""}${single && localized ? "\nuse App\\Support\\StrapiLocales;" : ""}${navigation === undefined ? "" : "\nuse UnitEnum;"}
 
 class ${n.resourceClass} extends Resource
 {
@@ -177,9 +183,13 @@ ${navigation === undefined ? "" : navigationProperties(navigation)}
     public static function getPages(): array
     {
         return [
-            'index' => ${listPage}::route('/'),
+            'index' => ${listPage}::route('/'),${
+              readOnly
+                ? ""
+                : `
             'create' => ${createPage}::route('/create'),
-            'edit' => ${editPage}::route('/{record}/edit'),${configure === undefined ? "" : `\n            'configure' => ${configure.cls}::route('/configure-the-view'),`}
+            'edit' => ${editPage}::route('/{record}/edit'),`
+            }${configure === undefined ? "" : `\n            'configure' => ${configure.cls}::route('/configure-the-view'),`}
         ];
     }${listQuery}${single ? singleEntry(n.model, localized, secured) : ""}${deletesDocument ? deleteEntry(n.model, localized) : ""}${
       cmForm === undefined
@@ -259,13 +269,25 @@ ${formReturn}
   const adminActions = contentManagerList
     ? { recordActions: [], bulkActions: [], imports: [] }
     : actionCode(ct, n, secured, options.embed === true);
+  // A shaped list names its own columns, filters, order and page size.
+  const shaped = contentManagerList
+    ? undefined
+    : listCode(
+        ct,
+        (f) => ownEmits[ownFields.findIndex((own) => own === f)],
+        options.embed === true,
+        listGaps,
+      );
   const usedIn = (body: string, imports: readonly string[]): string[] =>
     imports.filter((i) => body.includes(`${i.split("\\").pop()!}::`));
   const tableImports = useBlock([
     ...ownEmits.flatMap((e) => e.panelTableImports ?? []),
     ...adminActions.imports,
+    ...(shaped?.imports ?? []),
     ...(cmTable === undefined
-      ? emits.map((e) => e.tableImport)
+      ? shaped !== undefined
+        ? []
+        : emits.map((e) => e.tableImport)
       : [
           ...usedIn(cmTable, [
             ...CONTENT_MANAGER_TABLE_IMPORTS,
@@ -311,21 +333,30 @@ ${formReturn}
       : []),
     "Filament\\Tables\\Table",
   ]);
-  const tableColumns = [
-    ...ownEmits.map(
-      (e, i) =>
-        `            ${contentManagerList ? listedColumn(ownFields[i]!, e.column, e.tableColumn) : e.tableColumn},`,
-    ),
-    ...extraEmits.map((e) => `            ${e.tableColumn},`),
-    ...(versioned ? [`            ${statusColumn},`] : []),
-    ...(localized ? [`            ${localeColumn},`] : []),
-  ].join("\n");
+  const tableColumns = (shaped === undefined ? [] : shaped.columns.map((c) => `            ${c},`))
+    .concat(
+      shaped !== undefined
+        ? []
+        : [
+            ...ownEmits.map(
+              (e, i) =>
+                `            ${contentManagerList ? listedColumn(ownFields[i]!, e.column, e.tableColumn) : e.tableColumn},`,
+            ),
+            ...extraEmits.map((e) => `            ${e.tableColumn},`),
+            ...(versioned ? [`            ${statusColumn},`] : []),
+            ...(localized ? [`            ${localeColumn},`] : []),
+          ],
+    )
+    .join("\n");
   // One locale at a time, the default one first, as Strapi's content manager lists them.
-  const tableFilters = localized
-    ? `->filters([
-            ${localeFilter},
+  const filterList = [...(localized ? [localeFilter] : []), ...(shaped?.filters ?? [])];
+  const tableFilters = `${
+    filterList.length === 0
+      ? ""
+      : `->filters([
+${filterList.map((f) => `            ${f},`).join("\n")}
         ])`
-    : "";
+  }${shaped?.tail ?? ""}`;
   const actions = contentManagerList
     ? contentManagerActions(n, mainColumn, {
         versioned,
@@ -428,7 +459,7 @@ class ${cls} extends ${base}
   const transactional = options.transactional === true;
   const transaction = (checked: boolean): string => (transactional && !checked ? TRANSACTION : "");
 
-  return [
+  const files: GeneratedFile[] = [
     { path: `${dir}/${n.resourceClass}.php`, content: resource },
     { path: `${dir}/Schemas/${n.formClass}.php`, content: form },
     { path: `${dir}/Schemas/${n.tableClass}.php`, content: table },
@@ -482,6 +513,11 @@ class ${cls} extends ${base}
             ),
     },
   ];
+  return readOnly
+    ? files.filter(
+        (f) => !f.path.endsWith(`/${createPage}.php`) && !f.path.endsWith(`/${editPage}.php`),
+      )
+    : files;
 };
 
 type Names = ReturnType<typeof filamentNames>;

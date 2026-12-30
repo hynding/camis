@@ -121,6 +121,7 @@ import { emitStrapiStorage } from "./strapi-api/storage/emit";
 import { emitAdminAccessFiles } from "./admin-access";
 import { embedFiles, embedGaps } from "./embed";
 import { actionFiles } from "./admin-actions";
+import { listFiles, listPathGaps } from "./admin-lists";
 import { hostEnumGaps, panelFieldFiles } from "./panel-fields";
 import { zoneBuilder } from "./strapi-api/content-manager/zones-admin";
 import { prohibitedCloningFields } from "./strapi-api/content-manager/content-manager";
@@ -299,6 +300,9 @@ export const filamentAdapter: GenerateAdapter = {
     // Builtin content types (the target's native user model) map onto the stock Laravel
     // User/users table; the host app owns those files, so nothing is emitted for them.
     const emitted = doc.contentTypes.filter((ct) => ct.builtin === undefined);
+    // What the types' admin lists cannot say; an embedded panel's relations are the host model's.
+    const listGaps: CapabilityGap[] =
+      embed === undefined ? emitted.flatMap((ct) => listPathGaps(ct)) : [];
     // The Strapi storage layout emits no migrations (`emitStrapiStorage` owns its own schema),
     // so ordering create-table migrations only matters on the laravel storage layout.
     const { order: migrationTypeOrder, deferred } =
@@ -559,6 +563,7 @@ export const filamentAdapter: GenerateAdapter = {
             writtenChecks: writtenChecks(writePolicies, ct.name),
             transactional: rel.inverseHolders.has(ct.name),
             embed: embed !== undefined,
+            gaps: listGaps,
             media: [
               ...mediaOf.map((f) => ({
                 field: f.name,
@@ -767,6 +772,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...perm.files,
       ...panelFieldFiles(emitted, embed !== undefined),
       ...actionFiles(emitted),
+      ...listFiles(emitted),
       ...aiGenFiles,
       publicHtaccessFile(),
       failedQueriesFile(),
@@ -805,6 +811,7 @@ export const filamentAdapter: GenerateAdapter = {
         ...perm.gaps,
         ...aiGaps,
         ...embedGaps(doc, ir.roles, { apiStyle, storage }),
+        ...listGaps,
       ];
       if (rel.inverseHolders.size > 0) {
         embedded.push({
@@ -828,7 +835,14 @@ export const filamentAdapter: GenerateAdapter = {
       manifest: buildManifest(allFiles),
       gaps: {
         target: "filament",
-        gaps: [...gaps, ...hooks.gaps, ...perm.gaps, ...aiGaps, ...hostEnumGaps(emitted)],
+        gaps: [
+          ...gaps,
+          ...hooks.gaps,
+          ...perm.gaps,
+          ...aiGaps,
+          ...hostEnumGaps(emitted),
+          ...listGaps,
+        ],
       },
       ...(notices.length > 0 ? { notices } : {}),
     };

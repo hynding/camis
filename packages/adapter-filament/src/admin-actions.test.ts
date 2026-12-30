@@ -75,7 +75,9 @@ describe("admin actions in an embedded panel", () => {
   it("offers each action on the list's rows, behind its policy method", async () => {
     const table = content("app/Filament/Resources/Users/Schemas/UsersTable.php");
     expect(table).toContain("Action::make('deactivate')");
-    expect(table).toContain("->authorize(fn (User $record): bool => Gate::allows('deactivateAction', $record))");
+    expect(table).toContain(
+      "->authorize(fn (User $record): bool => Gate::allows('deactivateAction', $record))",
+    );
     await expect(table).toMatchFileSnapshot("./__golden__/embed/UsersTable.php");
   });
 
@@ -111,12 +113,16 @@ describe("admin actions in an embedded panel", () => {
     await expect(content("app/Filament/CamisPanel/PanelActions.php")).toMatchFileSnapshot(
       "./__golden__/embed/PanelActions.php",
     );
-    expect(content("app/Filament/CamisPanel/Contracts/AdminAction.php")).toContain("interface AdminAction");
+    expect(content("app/Filament/CamisPanel/Contracts/AdminAction.php")).toContain(
+      "interface AdminAction",
+    );
     expect(content("app/Filament/CamisPanel/ActionRefused.php")).toContain("class ActionRefused");
   });
 
   it("seeds each handler once", async () => {
-    const stub = result.files.find((f) => f.path === "app/Filament/CamisPanel/Actions/DeactivateUser.php");
+    const stub = result.files.find(
+      (f) => f.path === "app/Filament/CamisPanel/Actions/DeactivateUser.php",
+    );
     expect(stub?.mode).toBe("seed");
     await expect(stub!.content).toMatchFileSnapshot("./__golden__/embed/DeactivateUser.php");
   });

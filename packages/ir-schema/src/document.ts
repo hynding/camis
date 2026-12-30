@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { accounts, refineEmailChange } from "./accounts";
 import { adminAction, refineActions } from "./admin-actions";
+import { adminList, refineList } from "./admin-lists";
 import { componentField, field, fieldApiName } from "./fields";
 import {
   ACCOUNT_HOOK_FIELDS,
@@ -110,6 +111,8 @@ export const contentType = z
     fields: z.array(field),
     /** Buttons the admin offers on an entry, each running hand-written code (admin-actions). */
     actions: z.array(adminAction).optional(),
+    /** How the admin lists the type (admin-lists). */
+    list: adminList.optional(),
     options: z
       .object({
         draftPublish: z.boolean().optional(),
@@ -207,13 +210,16 @@ export const irDocument = z
     // An action's handler is a class of its own name, so handlers share one namespace.
     const handlers = new Set<string>();
     doc.contentTypes.forEach((ct, i) => {
-      if (ct.actions === undefined) return;
+      if (ct.actions === undefined && ct.list === undefined) return;
       const nested = {
         addIssue: (issue: z.IssueData) =>
           ctx.addIssue({ ...issue, path: ["contentTypes", i, ...(issue.path ?? [])] }),
         path: ctx.path,
       } as z.RefinementCtx;
-      refineActions(ct.name, new Set(ct.fields.map((f) => f.name)), ct.actions, nested, handlers);
+      const fields = new Set(ct.fields.map((f) => f.name));
+      if (ct.actions !== undefined) refineActions(ct.name, fields, ct.actions, nested, handlers);
+      if (ct.list !== undefined)
+        refineList(ct.name, fields, ct.options?.softDelete === true, ct.list, nested);
     });
     const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
     const unknownType = (list: string, i: number, name: string, contentType: string): void => {

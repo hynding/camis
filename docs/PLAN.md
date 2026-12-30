@@ -5981,6 +5981,27 @@ Delete account after typing the email; never on yourself or another admin (plan 
 Exit: `admin-actions.test.ts` (IR and adapter; goldens for a list with actions, the policy,
 `PanelActions`, a handler stub), `admin-features.test.ts`.
 
+## Phase 128 — admin list shaping (`ir-schema`, `adapter-filament`)
+
+Driver: 24 Hour Classroom's admin lists public tests with their author and question count, newest
+first, and comments by a status that is partly "deleted" (plan feature F4).
+
+- **IR.** `contentType.list`: `columns[]` (`path`: a field, a column the host keeps, or
+  `relation.field`, one hop at most; or `count: relation`), `sort { by, direction }`, `scope`
+  (Ring 1), `filters[]` (`{ field }` an enumeration or boolean, `{ kind: "trashed" }` on a
+  softDelete type, `{ query: Hook, options? }`), `perPage`, `readOnly`.
+- **Filament.** Columns as `TextColumn`s (a field keeps its own column code, host enumeration labels
+  included; `counts()` for a count). The scope goes through `toRecordFilter` to `where`/`orWhere`
+  in `getEloquentQuery`, which also bounds the record routes; anything else is a `listScope` error.
+  A query filter is `app/Filament/CamisPanel/Filters/<Hook>.php`, seeded behind
+  `Contracts\ListFilter::apply(Builder, mixed): Builder` (true for a switch, the chosen value
+  otherwise). `perPage` sets the default page size. `readOnly` drops the create and edit pages.
+  Embedded, the relations are the host model's; in an app of camis's own an undeclared relation is
+  a `listPath` error.
+
+Exit: `admin-lists.test.ts` (IR and adapter; goldens for the shaped table and resource, a filter
+stub).
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
