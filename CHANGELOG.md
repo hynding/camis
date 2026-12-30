@@ -7,6 +7,10 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- A relation's `includeDeleted` (a manyToOne or oneToOne to a type with `softDelete`) still reads
+  the linked entry once it is deleted: the Filament target's relation adds `withTrashed()`
+  (Phase 136).
+
 - A content type's `softDelete` works on the Filament target with Laravel storage: its table gets
   `deleted_at` and its model `SoftDeletes`, so a delete keeps the row and every read leaves it out.
   On Strapi's own storage it is a downgrade, beside draft and publish or localization an error, and

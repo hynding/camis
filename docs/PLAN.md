@@ -5959,6 +5959,21 @@ targets dropped it without a word, against "a target that can't represent a feat
 Exit: `soft-delete.test.ts` in adapter-filament (both API styles, the storage downgrade, the two
 errors) and adapter-express (the downgrade).
 
+## Phase 136 — a relation that reads deleted entries (`ir-schema`, `ir-core`, `adapter-filament`)
+
+Driver: 24 Hour Classroom's graded answers keep the question they answered after the teacher takes
+it out of the test (a soft delete), and a deleted comment's replies still name it. With Phase 134's
+soft delete, the generated relation hid those rows, and a hand-written model trait cannot put them
+back: the generated model's own method wins over a trait's.
+
+- **IR.** A relation field's `includeDeleted: true` (a content type's own manyToOne or oneToOne, to a
+  type with `softDelete`); anything else is `invalid_include_deleted`.
+- **Filament, Laravel storage.** The relation's `belongsTo` adds `->withTrashed()`. On Strapi's own
+  storage the target keeps no deleted rows (Phase 134's downgrade), so there is nothing to read.
+
+Exit: `fields.test.ts` (the flag), `invariants.test.ts` (both refusals), `soft-delete.test.ts` (the
+generated relation, beside one without the flag).
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
