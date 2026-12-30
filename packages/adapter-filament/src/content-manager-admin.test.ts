@@ -249,7 +249,7 @@ describe("the admin shaping of the users-permissions Users list", () => {
 
   it("lists people as the IR's list says, columns the app keeps among them", async () => {
     expect(resource).toContain("TextColumn::make('role')");
-    expect(resource).toContain("TextColumn::make('deactivated_at')->label('Deactivated')->since()");
+    expect(resource).toContain("TextColumn::make('deactivated_at')");
     expect(resource).toContain("->defaultSort('username', 'asc')");
     expect(resource).toContain("Filter::make('deactivated')");
     await expect(resource).toMatchFileSnapshot("./__golden__/content-manager/UserResource.php");

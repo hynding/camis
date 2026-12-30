@@ -6300,6 +6300,24 @@ apply. What the Content Manager leaves to its view configuration (columns, sort,
 **Exit criteria.** `content-manager-admin.test.ts`: goldens for the table and the view page, the
 filter, the hidden list, the gap, no `listPath` gap for an inverse.
 
+## Phase 144 — the admin shaping of the Users list (`adapter-filament`)
+
+**Why.** The same app's admin works on people: their role and when they were deactivated, columns
+of its own on `users`; Deactivate, Verify, Change role; a person's page with their tests and
+follows. The users-permissions Users list was fixed (username, email, confirmed, blocked) and took
+none of the builtin user's `list`, `actions` or `detail`.
+
+**What.** Where the builtin user has a `list`, the Users list is that list (columns, filters, order,
+page size, scope), its rows offer the type's actions (and "View" where it has a detail view), and
+its detail view is routed with its widgets and related lists, as in an embedded panel. Its paths
+may name the builtin user's fields the users do not hold: those stay out of the users' schema and
+API (the `builtinUserField` downgrade) and are read as the app's own columns, which a migration of
+its own adds, as Phase 128 reads a column the host keeps. Its relations are the app model's.
+Without a `list`, the Users list is Strapi's as before.
+
+**Exit criteria.** `content-manager-admin.test.ts`: the Users resource golden, the action's policy
+method reading the app's own column, the detail view, the field kept out of the serializer.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

@@ -19,6 +19,10 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- The users-permissions Users list takes the builtin user's admin `list`, `actions` and `detail`,
+  whose paths may name the app's own columns on `users` (fields the users do not hold, still kept
+  out of their schema and API) (Filament target, Strapi API style, Phase 144).
+
 - The Strapi API style's Content Manager offers a type's admin actions (rows and bulk), its detail
   view (with its widgets and related lists) and its `query` and `trashed` filters, and applies its
   list's `scope` and `hidden`; the list's columns, order, page size and `readOnly` are reported as

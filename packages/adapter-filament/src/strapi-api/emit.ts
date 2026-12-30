@@ -516,11 +516,18 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   files.push(
     { path: STRAPI_ACCOUNTS_PATH, content: emitStrapiAccounts() },
     { path: STRAPI_OWNED_ROWS_PATH, content: emitStrapiOwnedRows(doc, bundle.roles) },
-    ...usersPermissionsFiles(secured, guests, bundle.defaultRole, input.emailChange !== undefined, {
-      group: "CollectionTypes",
-      label: USER_DISPLAY_NAME,
-      sort: input.contentManager?.get(USER_DISPLAY_NAME) ?? 1,
-    }),
+    ...usersPermissionsFiles(
+      secured,
+      guests,
+      bundle.defaultRole,
+      input.emailChange !== undefined,
+      {
+        group: "CollectionTypes",
+        label: USER_DISPLAY_NAME,
+        sort: input.contentManager?.get(USER_DISPLAY_NAME) ?? 1,
+      },
+      usersShaping(bundle.document, gaps),
+    ),
     { path: STRAPI_NAVIGATION_PATH, content: emitStrapiNavigation() },
 
     ...emitContentTypeBuilder(
@@ -752,6 +759,18 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   return { files, gaps, scopeMethods, adminScoped, linkOrders };
 };
 
+/** The builtin user's admin shaping, read from the whole document (its own columns included). */
+const usersShaping = (
+  document: IrDocument,
+  gaps: CapabilityGap[],
+): { type: ContentType; types: readonly ContentType[]; gaps: CapabilityGap[] } | undefined => {
+  const type = document.contentTypes.find((ct) => ct.builtin === "user");
+  return type === undefined ||
+    (type.list === undefined && type.actions === undefined && type.detail === undefined)
+    ? undefined
+    : { type, types: document.contentTypes, gaps };
+};
+
 /** users-permissions beyond register and login: accounts, their settings and their admin. */
 const usersPermissionsFiles = (
   secured: boolean,
@@ -759,6 +778,7 @@ const usersPermissionsFiles = (
   defaultRole: string | undefined,
   emailChange: boolean,
   userNavigation: Navigation,
+  user?: { type: ContentType; types: readonly ContentType[]; gaps: CapabilityGap[] },
 ): GeneratedFile[] => [
   { path: "app/Support/StrapiUsers.php", content: emitStrapiUsers() },
   { path: "app/Http/Serializers/UserSerializer.php", content: emitUserSerializer(secured) },
@@ -796,7 +816,7 @@ const usersPermissionsFiles = (
   { path: "app/Support/StrapiOAuth.php", content: emitStrapiOAuth() },
   { path: "app/Http/Controllers/Api/ConnectController.php", content: emitConnectController() },
   { path: PASSWORDLESS_MIGRATION_PATH, content: emitPasswordlessMigration() },
-  ...emitUserResourceFiles(secured, userNavigation),
+  ...emitUserResourceFiles(secured, userNavigation, user),
   ...emitUsersPermissionsSettingsPages(secured),
 ];
 

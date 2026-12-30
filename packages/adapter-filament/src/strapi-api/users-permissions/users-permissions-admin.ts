@@ -5,6 +5,14 @@ import {
   SETTINGS,
   type Navigation,
 } from "../admin/admin-navigation";
+import type { CapabilityGap, ContentType } from "@camis/ir-schema";
+import type { GeneratedFile } from "@camis/adapter-kernel";
+import { actionCode } from "../../admin-actions";
+import { listCode, scopeCode } from "../../admin-lists";
+import { detailFiles, detailMembers } from "../../admin-pages";
+import { emitField } from "../../fields";
+import { filamentNames } from "../../names";
+import { panelFieldEmit } from "../../panel-fields";
 
 /**
  * The admin side of users-permissions in Filament: the Users resource (Strapi's content-manager
@@ -32,35 +40,138 @@ class ${cls} extends ${base}
 // The users table's own columns, which the host's User model does not list as fillable.
 const ACCOUNT_KEYS = "['username', 'email', 'password', 'confirmed', 'blocked']";
 
+/**
+ * The Users list as the builtin user's admin shaping says (Phases 128, 129, 143): its columns,
+ * filters and order, its actions and its detail view. Its paths may name the app's own columns
+ * (fields the users do not hold, which its own migration adds) and the app's model's relations.
+ */
+const shapedUsers = (
+  user: ContentType,
+  types: readonly ContentType[],
+  secured: boolean,
+  gaps: CapabilityGap[],
+) => {
+  const n = filamentNames(user);
+  const list = listCode(
+    user,
+    (f) => (user.fields.includes(f) ? panelFieldEmit(f, emitField(f), false) : undefined),
+    false,
+    gaps,
+  );
+  const actions = actionCode(user, n, secured, false);
+  const detail = detailMembers(user, n);
+  const scope = scopeCode(user, gaps);
+  const rows = [...(detail === undefined ? [] : ["ViewAction::make()"]), ...actions.recordActions];
+  const table =
+    list === undefined
+      ? undefined
+      : `        return $table->columns([
+${list.columns.map((c) => `            ${c},`).join("\n")}
+        ])${
+          list.filters.length === 0
+            ? ""
+            : `->filters([
+${list.filters.map((f) => `            ${f},`).join("\n")}
+        ])`
+        }${list.tail}${
+          rows.length === 0
+            ? ""
+            : `
+            ->recordActions([
+                ${rows.join(",\n                ")},
+            ])`
+        }${
+          actions.bulkActions.length === 0
+            ? ""
+            : `
+            ->toolbarActions([
+                BulkActionGroup::make([
+                    ${actions.bulkActions.join(",\n                    ")},
+                ]),
+            ])`
+        };`;
+  return {
+    imports: [
+      ...(list?.imports ?? []),
+      ...actions.imports,
+      ...(detail?.imports ?? []),
+      ...(detail === undefined ? [] : ["Filament\\Actions\\ViewAction"]),
+      ...(scope === "" ? [] : ["Illuminate\\Database\\Eloquent\\Builder"]),
+    ],
+    table,
+    route: detail?.route ?? "",
+    members: `${detail?.members ?? ""}${
+      scope === ""
+        ? ""
+        : `
+
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()${scope};
+    }`
+    }`,
+    files: detailFiles(user, types, secured, false),
+  };
+};
+
+const FIXED_USERS_TABLE = `        return $table->columns([
+            TextColumn::make('username')->searchable()->sortable(),
+            TextColumn::make('email')->searchable()->sortable(),
+            IconColumn::make('confirmed')->boolean(),
+            IconColumn::make('blocked')->boolean(),
+            TextColumn::make('created_at')->dateTime()->sortable(),
+        ])->defaultSort('username');`;
+
+const RESOURCE_IMPORTS = [
+  "App\\Filament\\Resources\\Users\\Pages\\CreateUser",
+  "App\\Filament\\Resources\\Users\\Pages\\EditUser",
+  "App\\Filament\\Resources\\Users\\Pages\\ListUsers",
+  "App\\Filament\\StrapiNavigation",
+  "App\\Models\\User",
+  "App\\Support\\CamisAccountAddresses",
+  "BackedEnum",
+  "Filament\\Forms\\Components\\Select",
+  "Filament\\Forms\\Components\\TextInput",
+  "Filament\\Forms\\Components\\Toggle",
+  "Filament\\Resources\\Resource",
+  "Filament\\Schemas\\Schema",
+  "Filament\\Tables\\Columns\\IconColumn",
+  "Filament\\Tables\\Columns\\TextColumn",
+  "Filament\\Tables\\Table",
+  "Illuminate\\Support\\Facades\\Hash",
+  "UnitEnum",
+];
+
 export const emitUserResourceFiles = (
   secured: boolean,
   navigation: Navigation,
-): { path: string; content: string }[] => [
-  {
-    path: "app/Filament/Resources/Users/UserResource.php",
-    content: `<?php
+  /** The builtin user with its admin shaping, and the document's types its detail lists. */
+  user?: { type: ContentType; types: readonly ContentType[]; gaps: CapabilityGap[] },
+): GeneratedFile[] => {
+  const shaped =
+    user === undefined ? undefined : shapedUsers(user.type, user.types, secured, user.gaps);
+  const table = shaped?.table;
+  const imports = [
+    ...new Set([
+      ...RESOURCE_IMPORTS,
+      ...(secured
+        ? ["Illuminate\\Auth\\Access\\Response", "Illuminate\\Database\\Eloquent\\Model"]
+        : []),
+      ...(shaped?.imports ?? []),
+    ]),
+  ]
+    .filter((i) => table === undefined || i !== "Filament\\Tables\\Columns\\IconColumn")
+    .sort((a, b) => a.localeCompare(b));
+  return [
+    {
+      path: "app/Filament/Resources/Users/UserResource.php",
+      content: `<?php
 
 declare(strict_types=1);
 
 namespace App\\Filament\\Resources\\Users;
 
-use App\\Filament\\Resources\\Users\\Pages\\CreateUser;
-use App\\Filament\\Resources\\Users\\Pages\\EditUser;
-use App\\Filament\\Resources\\Users\\Pages\\ListUsers;
-use App\\Filament\\StrapiNavigation;
-use App\\Models\\User;
-use App\\Support\\CamisAccountAddresses;
-use BackedEnum;
-use Filament\\Forms\\Components\\Select;
-use Filament\\Forms\\Components\\TextInput;
-use Filament\\Forms\\Components\\Toggle;
-use Filament\\Resources\\Resource;
-use Filament\\Schemas\\Schema;
-use Filament\\Tables\\Columns\\IconColumn;
-use Filament\\Tables\\Columns\\TextColumn;
-use Filament\\Tables\\Table;${secured ? "\nuse Illuminate\\Auth\\Access\\Response;\nuse Illuminate\\Database\\Eloquent\\Model;" : ""}
-use Illuminate\\Support\\Facades\\Hash;
-use UnitEnum;
+${imports.map((i) => `use ${i};`).join("\n")}
 
 class UserResource extends Resource
 {
@@ -95,13 +206,7 @@ ${navigationProperties(navigation)}
 
     public static function table(Table $table): Table
     {
-        return $table->columns([
-            TextColumn::make('username')->searchable()->sortable(),
-            TextColumn::make('email')->searchable()->sortable(),
-            IconColumn::make('confirmed')->boolean(),
-            IconColumn::make('blocked')->boolean(),
-            TextColumn::make('created_at')->dateTime()->sortable(),
-        ])->defaultSort('username');
+${table ?? FIXED_USERS_TABLE}
     }
 
 ${
@@ -134,38 +239,38 @@ ${
         return [
             'index' => ListUsers::route('/'),
             'create' => CreateUser::route('/create'),
-            'edit' => EditUser::route('/{record}/edit'),
+            'edit' => EditUser::route('/{record}/edit'),${shaped?.route ?? ""}
         ];
-    }
+    }${shaped?.members ?? ""}
 }
 `,
-  },
-  {
-    path: "app/Filament/Resources/Users/Pages/ListUsers.php",
-    content: page("ListUsers", "ListRecords", [CREATE_ACTION_IMPORT], createNewEntryActions),
-  },
-  {
-    path: "app/Filament/Resources/Users/Pages/CreateUser.php",
-    content: page(
-      "CreateUser",
-      "CreateRecord",
-      ["App\\Support\\StrapiUsers", "Illuminate\\Database\\Eloquent\\Model"],
-      `
+    },
+    {
+      path: "app/Filament/Resources/Users/Pages/ListUsers.php",
+      content: page("ListUsers", "ListRecords", [CREATE_ACTION_IMPORT], createNewEntryActions),
+    },
+    {
+      path: "app/Filament/Resources/Users/Pages/CreateUser.php",
+      content: page(
+        "CreateUser",
+        "CreateRecord",
+        ["App\\Support\\StrapiUsers", "Illuminate\\Database\\Eloquent\\Model"],
+        `
 
     /** An account made here is a local one, as one registered through the API is. */
     protected function handleRecordCreation(array $data): Model
     {
         return StrapiUsers::add($data);
     }`,
-    ),
-  },
-  {
-    path: "app/Filament/Resources/Users/Pages/EditUser.php",
-    content: page(
-      "EditUser",
-      "EditRecord",
-      ["Illuminate\\Database\\Eloquent\\Model"],
-      `
+      ),
+    },
+    {
+      path: "app/Filament/Resources/Users/Pages/EditUser.php",
+      content: page(
+        "EditUser",
+        "EditRecord",
+        ["Illuminate\\Database\\Eloquent\\Model"],
+        `
 
     protected function handleRecordUpdate(Model $record, array $data): Model
     {
@@ -176,9 +281,11 @@ ${
 
         return $record;
     }`,
-    ),
-  },
-];
+      ),
+    },
+    ...(shaped?.files ?? []),
+  ];
+};
 
 const emailTemplate = (key: string, title: string): string => `
             Section::make('${title}')->statePath('email.${key}')->schema([
