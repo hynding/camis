@@ -19,7 +19,7 @@ describe("admin actions in an embedded panel", () => {
   it("asks for the record's own value before a typed confirmation", () => {
     const table = content("app/Filament/Resources/Users/Schemas/UsersTable.php");
     expect(table).toContain(
-      "TextInput::make('confirmation')->label('Type the email to confirm')->required()->in(fn (User $record): array => [(string) $record->email])",
+      "TextInput::make('confirmation')->label('Type the email to confirm')->trim()->required()->in(fn (User $record): array => [(string) $record->email])->validationMessages(['in' => 'That is not its email.'])",
     );
   });
 
