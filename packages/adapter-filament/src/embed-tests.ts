@@ -103,7 +103,14 @@ it('sends a guest to sign in', function () {
 it('opens every list and page to an admin', function (string $role) {
     $this->actingAs(camisPanelUser($role));
     foreach (camisPanelUrls() as $url) {
-        $this->get($url)->assertOk();
+        $response = $this->get($url);
+        // A single type's list opens its one entry: a redirect within the resource, to a page that opens.
+        if ($response->isRedirect()) {
+            $location = (string) $response->headers->get('Location');
+            expect($location)->toStartWith($url, "{$url} sent an admin to {$location}");
+            $response = $this->get($location);
+        }
+        $response->assertOk();
     }
 })->with(${list(admins.map((r) => `[${phpSingleQuoted(r)}]`))});
 ${

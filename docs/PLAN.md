@@ -6056,7 +6056,8 @@ Found by the site's settings screen, built on the kit:
 - A field's `label` is the words the admin names it by, on its form and in its errors (Strapi and
   Express report `adminLabel` downgrades).
 - An embedded panel's single type opens its one entry from its list, as the Strapi-like admin's
-  does, so a host's settings row is one form.
+  does, so a host's settings row is one form; the kit's admin test follows a list's redirect when
+  it stays within the list's resource.
 
 ## Sequencing rationale (quick reference)
 
