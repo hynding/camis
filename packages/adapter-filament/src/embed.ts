@@ -9,7 +9,8 @@ import { phpSingleQuoted } from "./php-literal";
  * them and what those read. The host owns its models, tables, routes, config, sign-in and API, so
  * nothing else camis writes for an app of its own is written into it.
  */
-const PANEL_FILE = /^app\/Filament\/Resources\/|^app\/Policies\/|^app\/Support\/Ring1\.php$/;
+const PANEL_FILE =
+  /^app\/Filament\/Resources\/|^app\/Filament\/CamisPanel\/|^app\/Policies\/|^app\/Support\/Ring1\.php$/;
 
 export const PANEL_ROLE_PATH = "app/Filament/CamisPanel/PanelRole.php";
 export const PANEL_ACCESS_PATH = "app/Filament/CamisPanel/PanelAccess.php";

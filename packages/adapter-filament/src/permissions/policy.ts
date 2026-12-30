@@ -10,6 +10,7 @@ import {
   type RecordVariable,
 } from "@camis/permissions";
 import { filamentNames, snakeColumn } from "../names";
+import { readsHostEnum } from "../panel-fields";
 import { phpSingleQuoted } from "../php-literal";
 import type { PolicyMethodSpec, PolicySpec } from "./project";
 
@@ -62,13 +63,16 @@ const recordData = (
   layout: StorageLayout,
   creator: boolean,
   sharesRole: boolean,
+  source: RoleSource,
 ): string[] => [
   ...ct.fields
     .filter((f) => f.type !== "relation" && f.type !== "component")
-    .map(
-      (f) =>
-        `            ${phpSingleQuoted(`record.${f.name}`)} => $record->${snakeColumn(f.name)},`,
-    ),
+    .map((f) => {
+      const read = `$record->${snakeColumn(f.name)}`;
+      // A host's model casts its own enumeration's column to a case; a condition compares values.
+      const value = source === "host" && readsHostEnum(f) ? `PanelValue::of(${read})` : read;
+      return `            ${phpSingleQuoted(`record.${f.name}`)} => ${value},`;
+    }),
   // Owning relations expose their FK as record.<name>Id so conditions can express ownership.
   // On the Strapi layout the FK is a link-table row, not a column, so the model's accessor is
   // the only way to reach it.
@@ -186,7 +190,7 @@ const method = (
   const sharesRole = groups.some((g) => freeVars(g.condition).includes(CREATOR_SHARES_ROLE));
   const data = [
     ...(guests ? guestData(source) : userData(source)),
-    ...(m.record ? recordData(ct, layout, creator, sharesRole) : []),
+    ...(m.record ? recordData(ct, layout, creator, sharesRole, source) : []),
     ...(m.record
       ? relationData(
           ct,
@@ -242,8 +246,13 @@ export const emitPolicy = (
   source: RoleSource = roleSourceOf(layout),
 ): string => {
   const hasCondition = spec.methods.some((m) => evaluatesCondition(m));
+  const readsEnum =
+    source === "host" &&
+    spec.methods.some((m) => m.record && evaluatesCondition(m)) &&
+    ct.fields.some(readsHostEnum);
   const supportUses = [
     ...(source === "host" ? ["use App\\Filament\\CamisPanel\\PanelRole;\n"] : []),
+    ...(readsEnum ? ["use App\\Filament\\CamisPanel\\PanelValue;\n"] : []),
     ...(guests ? ["use App\\Support\\PublicRole;\n"] : []),
     ...(hasCondition ? ["use App\\Support\\Ring1;\n"] : []),
   ].join("");

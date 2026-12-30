@@ -120,6 +120,7 @@ import { linkOrdersConstant } from "./strapi-api/core/link-order";
 import { emitStrapiStorage } from "./strapi-api/storage/emit";
 import { emitAdminAccessFiles } from "./admin-access";
 import { embedFiles, embedGaps } from "./embed";
+import { hostEnumGaps, panelFieldFiles } from "./panel-fields";
 import { zoneBuilder } from "./strapi-api/content-manager/zones-admin";
 import { prohibitedCloningFields } from "./strapi-api/content-manager/content-manager";
 
@@ -556,6 +557,7 @@ export const filamentAdapter: GenerateAdapter = {
             adminScoped: strapi?.adminScoped?.has(ct.name) === true,
             writtenChecks: writtenChecks(writePolicies, ct.name),
             transactional: rel.inverseHolders.has(ct.name),
+            embed: embed !== undefined,
             media: [
               ...mediaOf.map((f) => ({
                 field: f.name,
@@ -762,6 +764,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...routeHooks.files,
       ...emitScheduleFiles(doc),
       ...perm.files,
+      ...panelFieldFiles(emitted, embed !== undefined),
       ...aiGenFiles,
       publicHtaccessFile(),
       failedQueriesFile(),
@@ -821,7 +824,10 @@ export const filamentAdapter: GenerateAdapter = {
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),
-      gaps: { target: "filament", gaps: [...gaps, ...hooks.gaps, ...perm.gaps, ...aiGaps] },
+      gaps: {
+        target: "filament",
+        gaps: [...gaps, ...hooks.gaps, ...perm.gaps, ...aiGaps, ...hostEnumGaps(emitted)],
+      },
       ...(notices.length > 0 ? { notices } : {}),
     };
   },

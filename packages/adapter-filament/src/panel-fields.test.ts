@@ -60,11 +60,15 @@ describe("host enumerations and help text in an embedded panel", () => {
     const test = content("app/Filament/Resources/Tests/Schemas/TestForm.php");
     expect(test).toContain("->helperText('Public tests are listed in the library.')");
     const site = content("app/Filament/Resources/SiteSettings/Schemas/SiteSettingForm.php");
-    expect(site).toContain("->helperText(fn (): ?string => app(MaterialsMaxFilesHint::class)->text())");
+    expect(site).toContain(
+      "->helperText(fn (): ?string => app(MaterialsMaxFilesHint::class)->text())",
+    );
   });
 
   it("seeds each hint once, as hand-written code behind a generated contract", async () => {
-    const stub = result.files.find((f) => f.path === "app/Filament/CamisPanel/Hints/MaterialsMaxFilesHint.php");
+    const stub = result.files.find(
+      (f) => f.path === "app/Filament/CamisPanel/Hints/MaterialsMaxFilesHint.php",
+    );
     expect(stub?.mode).toBe("seed");
     await expect(stub!.content).toMatchFileSnapshot("./__golden__/embed/MaterialsMaxFilesHint.php");
     expect(content("app/Filament/CamisPanel/Contracts/Hint.php")).toContain("interface Hint");
@@ -96,8 +100,8 @@ describe("host enumerations and help text in an app of camis's own", () => {
     expect(form).toContain("Select::make('default_role')->options(['teacher' => 'teacher'");
     const gaps = result.gaps.gaps.filter((g) => g.feature === "hostEnum");
     expect(gaps.map((g) => [g.location.contentType, g.location.field, g.severity])).toEqual([
-      ["SiteSetting", "defaultRole", "downgrade"],
       ["Test", "visibility", "downgrade"],
+      ["SiteSetting", "defaultRole", "downgrade"],
     ]);
   });
 });

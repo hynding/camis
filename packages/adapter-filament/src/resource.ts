@@ -3,6 +3,7 @@ import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { RepeaterEmit } from "./components";
 import { emitField, type FieldEmit } from "./fields";
 import { filamentNames } from "./names";
+import { panelFieldEmit, type PanelFieldEmit } from "./panel-fields";
 import { mediaPickerArguments } from "./strapi-api/upload/media";
 import {
   CREATE_ACTION_IMPORT,
@@ -65,6 +66,8 @@ export const emitResourceFiles = (
     writtenChecks?: readonly ("store" | "update")[];
     /** Its create and edit pages write in a transaction (a save that moves other rows, checked one by one). */
     transactional?: boolean;
+    /** A panel embedded in an existing app, whose enumerations a field may name. */
+    embed?: boolean;
   } = {},
 ): GeneratedFile[] => {
   const versioned = options.versioned === true;
@@ -77,7 +80,9 @@ export const emitResourceFiles = (
   const dir = `app/Filament/Resources/${n.resourceDir}`;
   const ns = `App\\Filament\\Resources\\${n.resourceDir}`;
   const ownFields = ct.fields.filter((f) => f.type !== "relation" && f.type !== "component");
-  const ownEmits = ownFields.map((f) => emitField(f));
+  const ownEmits: PanelFieldEmit[] = ownFields.map((f) =>
+    panelFieldEmit(f, emitField(f), options.embed === true),
+  );
   const emits = [...ownEmits, ...extraEmits];
 
   // Page class names follow v5's make:filament-resource convention: List<plural>, Create<singular>, Edit<singular>.
@@ -190,6 +195,7 @@ ${navigation === undefined ? "" : navigationProperties(navigation)}
   const SELECT = "Filament\\Forms\\Components\\Select";
   const formImports = useBlock([
     ...emits.map((e) => e.formImport),
+    ...ownEmits.flatMap((e) => e.panelFormImports ?? []),
     ...(relationFields.length > 0 || localized ? [SELECT] : []),
     ...(localized ? ["App\\Models\\Locale", "App\\Support\\StrapiLocales"] : []),
     ...((options.media ?? []).length > 0 ? ["App\\Filament\\Support\\MediaPicker"] : []),
@@ -251,6 +257,7 @@ ${formReturn}
   const usedIn = (body: string, imports: readonly string[]): string[] =>
     imports.filter((i) => body.includes(`${i.split("\\").pop()!}::`));
   const tableImports = useBlock([
+    ...ownEmits.flatMap((e) => e.panelTableImports ?? []),
     ...(cmTable === undefined
       ? emits.map((e) => e.tableImport)
       : [
