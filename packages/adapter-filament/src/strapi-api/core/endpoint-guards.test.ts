@@ -20,7 +20,11 @@ const unguarded: IrBundle = {
     ...authorRoleBundle.document,
     endpoints: (authorRoleBundle.document.endpoints ?? [])
       .filter((e) => !["MemoIngest", "MemoRestate", "MemoTally"].includes(e.name))
-      .map(({ throttle: _throttle, ...e }) => e),
+      .map((e) => {
+        const copy = { ...e };
+        delete copy.throttle;
+        return copy;
+      }),
   },
 };
 
