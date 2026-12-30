@@ -22,6 +22,13 @@ describe("the embedded panel's test kit", () => {
     await expect(access).toMatchFileSnapshot("./__golden__/embed/tests/PanelAccessTest.php");
   });
 
+  it("lets an admin's list follow a redirect within its own resource, as a single type's opens its entry", () => {
+    const access = file("tests/Feature/CamisPanel/PanelAccessTest.php")!.content;
+    expect(access).toContain(
+      "expect($location)->toStartWith($url, \"{$url} sent an admin to {$location}\");",
+    );
+  });
+
   it("proves every action is refused to every role but the admins'", async () => {
     const actions = file("tests/Feature/CamisPanel/PanelActionsTest.php")!.content;
     expect(actions).toContain("'deactivateAction'");
