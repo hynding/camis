@@ -2070,6 +2070,11 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/SignUpCaptchaTest.php tests/Feature/
           php artisan test tests/Feature/SignUpCaptchaTest.php
+      - name: The sign-up screen sees a password's sign-up and a provider's first before any account is made, refuses or chooses the role, and keeps none of its fields (${{ matrix.db }})
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/SignUpScreenTest.php tests/Feature/
+          php artisan test tests/Feature/SignUpScreenTest.php
       - name: Cloudflare itself accepts and refuses a sign-up's token (its published test keys)
         # One database is enough to ask it.
         if: matrix.db == 'sqlite'
