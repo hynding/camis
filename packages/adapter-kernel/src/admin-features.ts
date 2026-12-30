@@ -1,0 +1,43 @@
+import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
+
+/** The admin features a target does not generate, by IR feature. */
+export type AdminFeature = "help" | "hostEnum" | "actions";
+
+/**
+ * A downgrade per use of an admin feature the target's admin lacks: help text (not shown), an
+ * enumeration's host source (its IR values are offered), an admin action (not offered).
+ */
+export const adminFeatureGaps = (
+  doc: IrDocument,
+  target: string,
+  lacks: readonly AdminFeature[],
+): CapabilityGap[] => {
+  const gaps: CapabilityGap[] = [];
+  for (const ct of doc.contentTypes) {
+    for (const f of ct.fields) {
+      if (lacks.includes("help") && "help" in f && f.help !== undefined)
+        gaps.push({
+          feature: "adminHelp",
+          location: { contentType: ct.name, field: f.name },
+          severity: "downgrade",
+          message: `${target}'s admin shows no help text under a field`,
+        });
+      if (lacks.includes("hostEnum") && f.type === "enumeration" && f.source !== undefined)
+        gaps.push({
+          feature: "hostEnum",
+          location: { contentType: ct.name, field: f.name },
+          severity: "downgrade",
+          message: `${target} has no enumeration of a host app to read: its admin offers the IR's values`,
+        });
+    }
+    if (lacks.includes("actions"))
+      for (const a of ct.actions ?? [])
+        gaps.push({
+          feature: "adminAction",
+          location: { contentType: ct.name },
+          severity: "downgrade",
+          message: `${target}'s admin does not offer the action "${a.name}": run ${a.handler}'s work another way`,
+        });
+  }
+  return gaps;
+};

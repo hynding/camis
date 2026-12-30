@@ -56,3 +56,5 @@ export {
 export type { Accounts, EmailChange, EmailChangeMailKind, MailText } from "./accounts";
 export { ai, aiPlaceholders, AI_TRIGGERS } from "./ai";
 export type { Ai, AiTrigger } from "./ai";
+export { ACTION_COLORS, ACTION_GRANTS, ACTION_INPUT_TYPES, adminAction } from "./admin-actions";
+export type { AdminAction } from "./admin-actions";

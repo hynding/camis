@@ -5959,6 +5959,28 @@ and its role picker must never offer `admin` (plan features F6 and F7).
 Exit: `panel-fields.test.ts` (goldens: a host-enum form, `PanelEnum`, a hint stub) and the IR's
 `panel-fields.test.ts`.
 
+## Phase 127 — admin actions (`ir-schema`, `adapter-filament`, `adapter-kernel`)
+
+Driver: 24 Hour Classroom's admin is mostly buttons with rules: Unpublish, Approve, Deactivate,
+Delete account after typing the email; never on yourself or another admin (plan feature F3).
+
+- **IR.** `contentType.actions[]`: `name`, `label`, `handler` (a class name, unique in the
+  document), `bulk`, `requires` (a grant, default `update`), `confirm`, `confirmWith` (a field of
+  the type), `allowWhen` (Ring 1; only `record.*` and `user.*`), `input` (plain fields), `color`.
+- **Filament.** A `Filament\Actions\Action` per action on the list's rows (`BulkAction` too with
+  `bulk`, `authorizeIndividualRecords`), its inputs as form fields (host enumerations as in Phase
+  126) and a typed confirmation `in` the record's own value. The policy gets `<name>Action`, the
+  `requires` record method's roles and conditions each ANDed with `allowWhen` (`record.id` is the
+  model's key). `PanelActions::run` asks that ability again before the seeded handler
+  (`Contracts\AdminAction::handle(Model, array, Authenticatable): ?string`); `ActionRefused`
+  shows why nothing was done. A project without roles runs actions unguarded. The Strapi-style
+  Content Manager list keeps Strapi's own actions.
+- **Other targets.** `adminFeatureGaps` (kernel): Strapi and Express report help, host enumerations
+  and actions as downgrades.
+
+Exit: `admin-actions.test.ts` (IR and adapter; goldens for a list with actions, the policy,
+`PanelActions`, a handler stub), `admin-features.test.ts`.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

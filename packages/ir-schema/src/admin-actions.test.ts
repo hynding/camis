@@ -8,18 +8,16 @@ const doc = (actions: unknown, fields: unknown[] = []) => ({
     {
       name: "User",
       kind: "collection",
-      fields: [
-        { type: "email", name: "email" },
-        { type: "string", name: "role" },
-        ...fields,
-      ],
+      fields: [{ type: "email", name: "email" }, { type: "string", name: "role" }, ...fields],
       actions,
     },
   ],
 });
 const codes = (v: unknown): unknown[] => {
   const r = irDocument.safeParse(v);
-  return r.success ? [] : r.error.issues.map((i) => i.params?.irCode ?? i.message);
+  return r.success
+    ? []
+    : r.error.issues.map((i) => ("params" in i ? i.params?.irCode : undefined) ?? i.message);
 };
 
 const deactivate = {
@@ -29,8 +27,16 @@ const deactivate = {
   allowWhen: {
     kind: "and",
     args: [
-      { kind: "ne", left: { kind: "var", name: "record.id" }, right: { kind: "var", name: "user.id" } },
-      { kind: "ne", left: { kind: "var", name: "record.role" }, right: { kind: "lit", value: "admin" } },
+      {
+        kind: "ne",
+        left: { kind: "var", name: "record.id" },
+        right: { kind: "var", name: "user.id" },
+      },
+      {
+        kind: "ne",
+        left: { kind: "var", name: "record.role" },
+        right: { kind: "lit", value: "admin" },
+      },
     ],
   },
   handler: "DeactivateUser",
@@ -56,7 +62,9 @@ describe("a content type's admin actions", () => {
             name: "changeRole",
             handler: "ChangeRole",
             bulk: true,
-            input: [{ type: "enumeration", name: "role", values: ["teacher", "student"], required: true }],
+            input: [
+              { type: "enumeration", name: "role", values: ["teacher", "student"], required: true },
+            ],
           },
         ]),
       ),
@@ -65,15 +73,23 @@ describe("a content type's admin actions", () => {
 
   it("refuses two actions of one name, and two actions sharing a handler", () => {
     expect(codes(doc([deactivate, deactivate]))).toContain("duplicate_action");
-    expect(codes(doc([deactivate, { ...deactivate, name: "suspend" }]))).toContain("duplicate_action_handler");
+    expect(codes(doc([deactivate, { ...deactivate, name: "suspend" }]))).toContain(
+      "duplicate_action_handler",
+    );
   });
 
   it("refuses a typed confirmation of a field the type does not have", () => {
-    expect(codes(doc([{ ...deactivate, confirmWith: "phone" }]))).toContain("unknown_action_confirm_field");
+    expect(codes(doc([{ ...deactivate, confirmWith: "phone" }]))).toContain(
+      "unknown_action_confirm_field",
+    );
   });
 
   it("refuses a condition reading anything but the record and the user", () => {
-    const allowWhen = { kind: "eq", left: { kind: "var", name: "env.debug" }, right: { kind: "lit", value: true } };
+    const allowWhen = {
+      kind: "eq",
+      left: { kind: "var", name: "env.debug" },
+      right: { kind: "lit", value: true },
+    };
     expect(codes(doc([{ ...deactivate, allowWhen }]))).toContain("action_condition_variable");
   });
 

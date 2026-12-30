@@ -19,6 +19,13 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   the host app's own enumeration: an embedded panel offers its cases by their labels, limited by the
   `allowedBy` static method, lists the value by its label, and its policies compare the value of an
   enumeration-cast column, not the case (Phase 126).
+- A content type's `actions`: a button on the Filament list's rows (and selected rows with `bulk`)
+  with a `confirm` text or a `confirmWith` field the user types, `input` fields, a `color`, the
+  grant it `requires` (default `update`) and an `allowWhen` condition (Ring 1 over `record.*`,
+  `record.id` and `user.*`). It runs a seeded handler (`app/Filament/CamisPanel/Actions/`) through
+  `PanelActions`, which asks the type's policy method `<name>Action` again first, so a hidden action
+  is refused on the server too. Strapi and Express report each action, help text and host
+  enumeration as a downgrade (Phase 127).
 
 ## [0.3.0] - 2026-12-29
 

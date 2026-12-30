@@ -15,6 +15,7 @@ import {
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
+  adminFeatureGaps,
 } from "@camis/adapter-kernel";
 import { normalize } from "@camis/ir-core";
 import type { CapabilityGap, Component, ContentType, IrDocument } from "@camis/ir-schema";
@@ -290,6 +291,7 @@ export const strapiAdapter: GenerateAdapter = {
         target: "strapi",
         gaps: [
           ...strapiReservedNameGaps(doc),
+          ...adminFeatureGaps(doc, "Strapi", ["help", "hostEnum", "actions"]),
           ...accountHookGaps(doc),
           ...strapiDecimalGaps(doc),
           ...strapiStringLengthGaps(doc),

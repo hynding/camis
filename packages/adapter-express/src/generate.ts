@@ -17,6 +17,7 @@ import {
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
+  adminFeatureGaps,
 } from "@camis/adapter-kernel";
 import { decimalsBeyondDouble, normalize } from "@camis/ir-core";
 import { isTrimmed, type CapabilityGap, type IrDocument } from "@camis/ir-schema";
@@ -99,6 +100,7 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     const linkTables = manyToManyTables(doc, snakeColumn);
     const gaps: CapabilityGap[] = [
       ...expressReservedNameGaps(doc),
+      ...adminFeatureGaps(doc, "Express", ["help", "hostEnum", "actions"]),
       ...relationKeyGaps(doc, {
         toOne: (f) => toOneKeyColumn(f.name),
         oneToMany: (type, f) => oneToManyKeyColumn(type, f.inverse),

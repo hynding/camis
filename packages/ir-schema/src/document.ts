@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { accounts, refineEmailChange } from "./accounts";
+import { adminAction, refineActions } from "./admin-actions";
 import { componentField, field, fieldApiName } from "./fields";
 import {
   ACCOUNT_HOOK_FIELDS,
@@ -107,6 +108,8 @@ export const contentType = z
     /** What the type is for, as the admin shows it; no name or table is derived from it. */
     description: z.string().optional(),
     fields: z.array(field),
+    /** Buttons the admin offers on an entry, each running hand-written code (admin-actions). */
+    actions: z.array(adminAction).optional(),
     options: z
       .object({
         draftPublish: z.boolean().optional(),
@@ -201,6 +204,17 @@ export const irDocument = z
   })
   .superRefine((doc, ctx) => {
     if (doc.accounts?.emailChange !== undefined) refineEmailChange(doc, ctx);
+    // An action's handler is a class of its own name, so handlers share one namespace.
+    const handlers = new Set<string>();
+    doc.contentTypes.forEach((ct, i) => {
+      if (ct.actions === undefined) return;
+      const nested = {
+        addIssue: (issue: z.IssueData) =>
+          ctx.addIssue({ ...issue, path: ["contentTypes", i, ...(issue.path ?? [])] }),
+        path: ctx.path,
+      } as z.RefinementCtx;
+      refineActions(ct.name, new Set(ct.fields.map((f) => f.name)), ct.actions, nested, handlers);
+    });
     const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
     const unknownType = (list: string, i: number, name: string, contentType: string): void => {
       if (byName.has(contentType)) return;

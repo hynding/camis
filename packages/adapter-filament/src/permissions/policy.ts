@@ -64,6 +64,8 @@ const recordData = (
   creator: boolean,
   sharesRole: boolean,
   source: RoleSource,
+  /** A condition reads the entry's own key (an admin action's "not yourself"). */
+  readsId: boolean,
 ): string[] => [
   ...ct.fields
     .filter((f) => f.type !== "relation" && f.type !== "component")
@@ -87,6 +89,7 @@ const recordData = (
           layout === "strapi" ? `${f.name}Id` : `${snakeColumn(f.name)}_id`
         },`,
     ),
+  ...(readsId ? ["            'record.id' => $record->getKey(),"] : []),
   ...(creator && !ct.fields.some((f) => `record.${f.name}` === CREATED_BY) ? [creatorData] : []),
   ...(sharesRole && !ct.fields.some((f) => `record.${f.name}` === CREATOR_SHARES_ROLE)
     ? [sharesRoleData]
@@ -190,7 +193,16 @@ const method = (
   const sharesRole = groups.some((g) => freeVars(g.condition).includes(CREATOR_SHARES_ROLE));
   const data = [
     ...(guests ? guestData(source) : userData(source)),
-    ...(m.record ? recordData(ct, layout, creator, sharesRole, source) : []),
+    ...(m.record
+      ? recordData(
+          ct,
+          layout,
+          creator,
+          sharesRole,
+          source,
+          groups.some((g) => freeVars(g.condition).includes("record.id")),
+        )
+      : []),
     ...(m.record
       ? relationData(
           ct,

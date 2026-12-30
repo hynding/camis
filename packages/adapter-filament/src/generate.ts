@@ -120,6 +120,7 @@ import { linkOrdersConstant } from "./strapi-api/core/link-order";
 import { emitStrapiStorage } from "./strapi-api/storage/emit";
 import { emitAdminAccessFiles } from "./admin-access";
 import { embedFiles, embedGaps } from "./embed";
+import { actionFiles } from "./admin-actions";
 import { hostEnumGaps, panelFieldFiles } from "./panel-fields";
 import { zoneBuilder } from "./strapi-api/content-manager/zones-admin";
 import { prohibitedCloningFields } from "./strapi-api/content-manager/content-manager";
@@ -765,6 +766,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...emitScheduleFiles(doc),
       ...perm.files,
       ...panelFieldFiles(emitted, embed !== undefined),
+      ...actionFiles(emitted),
       ...aiGenFiles,
       publicHtaccessFile(),
       failedQueriesFile(),

@@ -3,6 +3,7 @@ import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { RepeaterEmit } from "./components";
 import { emitField, type FieldEmit } from "./fields";
 import { filamentNames } from "./names";
+import { actionCode, tableActions } from "./admin-actions";
 import { panelFieldEmit, type PanelFieldEmit } from "./panel-fields";
 import { mediaPickerArguments } from "./strapi-api/upload/media";
 import {
@@ -254,10 +255,15 @@ ${formReturn}
           [...(versioned ? [statusColumn] : []), ...(localized ? [localeColumn] : [])],
           localized ? [localeFilter] : [],
         );
+  // A Content Manager list keeps Strapi's own actions; any other list offers the type's actions.
+  const adminActions = contentManagerList
+    ? { recordActions: [], bulkActions: [], imports: [] }
+    : actionCode(ct, n, secured, options.embed === true);
   const usedIn = (body: string, imports: readonly string[]): string[] =>
     imports.filter((i) => body.includes(`${i.split("\\").pop()!}::`));
   const tableImports = useBlock([
     ...ownEmits.flatMap((e) => e.panelTableImports ?? []),
+    ...adminActions.imports,
     ...(cmTable === undefined
       ? emits.map((e) => e.tableImport)
       : [
@@ -331,7 +337,7 @@ ${formReturn}
     cmTable === undefined
       ? `        return $table->columns([
 ${tableColumns}
-        ])${tableFilters}${actions};`
+        ])${tableFilters}${actions}${tableActions(adminActions)};`
       : `        return ${cmTable}${actions};`;
   const table = `<?php
 
