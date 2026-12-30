@@ -95,8 +95,9 @@ export const emitResourceFiles = (
   const listPage = `List${n.resourceDir}`;
   const createPage = `Create${n.subject}`;
   const editPage = `Edit${n.subject}`;
-  // On a Strapi-like admin a single type opens its one entry, as Strapi's Content Manager does.
-  const single = navigation !== undefined && ct.kind === "single";
+  // On a Strapi-like admin a single type opens its one entry, as Strapi's Content Manager does,
+  // and so does an embedded panel's (a host's settings row).
+  const single = (navigation !== undefined || options.embed === true) && ct.kind === "single";
   // A Strapi-like collection type lists as the Content Manager does.
   const contentManagerList = navigation !== undefined && !single;
   // A draft-and-publish entry is deleted with every version of it, as Strapi deletes a document.

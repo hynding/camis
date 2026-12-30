@@ -70,6 +70,11 @@ const common = {
    * each time the form opens (a value the server only knows at run time, such as a default).
    */
   help: z.union([z.string().min(1), z.object({ hint: typeName }).strict()]).optional(),
+  /**
+   * The admin's form requires the field while a boolean field of the same type is on (a banner's
+   * text while the banner is shown); the type's own refinement checks the switch.
+   */
+  requiredWhen: z.object({ on: fieldName }).strict().optional(),
 };
 /** A field type's keys: any other is a mistake (a misspelt bound, say), refused rather than dropped. */
 const fieldVariant = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();

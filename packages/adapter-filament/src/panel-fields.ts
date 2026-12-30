@@ -2,6 +2,7 @@ import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { CapabilityGap, ContentType, Field } from "@camis/ir-schema";
 import type { FieldEmit } from "./fields";
 import { PHP_MARKER } from "./hooks/names";
+import { snakeColumn } from "./names";
 import { phpSingleQuoted } from "./php-literal";
 
 /** A field's emit with the classes its admin code names beyond its own component's. */
@@ -54,6 +55,11 @@ export const panelFieldEmit = (f: Field, emit: FieldEmit, embed: boolean): Panel
     formImports.push(hostEnumClass(source), PANEL_ENUM_CLASS);
     tableImports.push(hostEnumClass(source), PANEL_ENUM_CLASS);
   }
+  const on = "requiredWhen" in f ? f.requiredWhen?.on : undefined;
+  if (on !== undefined)
+    formComponent = `${formComponent}->requiredIfAccepted(${phpSingleQuoted(snakeColumn(on))})`;
+  const bounds = boundsOf(f);
+  if (bounds !== "") formComponent = `${formComponent}${bounds}`;
   if (help !== undefined) {
     if (typeof help === "string") {
       formComponent = `${formComponent}->helperText(${phpSingleQuoted(help)})`;
@@ -71,6 +77,12 @@ export const panelFieldEmit = (f: Field, emit: FieldEmit, embed: boolean): Panel
     ...(formImports.length > 0 ? { panelFormImports: formImports } : {}),
     ...(tableImports.length > 0 ? { panelTableImports: tableImports } : {}),
   };
+};
+
+/** A number's bounds, which Filament's numeric input checks (and its browser input offers). */
+const boundsOf = (f: Field): string => {
+  if (f.type !== "integer" && f.type !== "bigInteger" && f.type !== "float") return "";
+  return `${f.min === undefined ? "" : `->minValue(${f.min})`}${f.max === undefined ? "" : `->maxValue(${f.max})`}`;
 };
 
 const hintNames = (types: readonly ContentType[]): string[] => [

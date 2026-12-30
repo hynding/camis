@@ -47,6 +47,9 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   to each role without the grant it needs) and `PanelSchemaTest.php` (the app's tables hold every
   column, and its models every relation, the panel reads), over helpers in `tests/CamisPanel.php`
   seeded once for the app to fill in (Phase 130).
+- A field may be required while a boolean field of its type is on (`requiredWhen: {on}`), which the
+  Filament admin's form enforces; the Filament admin's forms now hold numbers to their `min` and
+  `max`; and an embedded panel opens a single type's one entry, as a settings form (Phase 130).
 
 ## [0.3.0] - 2026-12-29
 

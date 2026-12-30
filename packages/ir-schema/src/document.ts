@@ -136,6 +136,7 @@ export const contentType = z
   })
   .superRefine((ct, ctx) => {
     nodeRefine(ct.fields as RefinedField[], ctx);
+    refineRequiredWhen(ct.name, ct.fields, ctx);
     const plural = ct.names?.plural;
     if (plural !== undefined && routablePlural(plural) === undefined) {
       ctx.addIssue({
@@ -195,6 +196,26 @@ export const component = z
     fields: z.array(componentField),
   })
   .superRefine((c, ctx) => nodeRefine(c.fields as RefinedField[], ctx));
+
+/** A field required while a switch is on names a boolean field of its own type, not itself. */
+const refineRequiredWhen = (
+  typeName: string,
+  fields: readonly { name: string; type: string; requiredWhen?: { on: string } | undefined }[],
+  ctx: z.RefinementCtx,
+): void => {
+  fields.forEach((f, i) => {
+    const on = f.requiredWhen?.on;
+    if (on === undefined) return;
+    const target = fields.find((other) => other.name === on);
+    if (target !== undefined && target.type === "boolean" && on !== f.name) return;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `field "${f.name}" of "${typeName}" is required while "${on}" is on, which needs "${on}" to be another boolean field of the type`,
+      params: { irCode: "required_when_field" },
+      path: ["fields", i, "requiredWhen", "on"],
+    });
+  });
+};
 
 export const irDocument = z
   .object({

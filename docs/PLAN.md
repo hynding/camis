@@ -6046,6 +6046,16 @@ of F1 as a test the app runs instead: the app's database is there, Node's is not
 
 Exit: `embed-tests.test.ts` goldens; the kit passes inside 24 Hour Classroom's API.
 
+Found by the site's settings screen, built on the kit:
+
+- A field's `requiredWhen: {on}` names a boolean field of its own type (`required_when_field`
+  otherwise); the admin form requires the field while that switch is on (`requiredIfAccepted`).
+  Strapi and Express report `adminRequiredWhen` downgrades.
+- An integer or float field's `min`/`max` reach the admin form (`minValue`/`maxValue`): Filament's
+  forms checked neither before.
+- An embedded panel's single type opens its one entry from its list, as the Strapi-like admin's
+  does, so a host's settings row is one form.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
