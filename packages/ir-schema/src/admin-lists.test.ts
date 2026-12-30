@@ -19,7 +19,9 @@ const doc = (list: unknown) => ({
 });
 const codes = (v: unknown): unknown[] => {
   const r = irDocument.safeParse(v);
-  return r.success ? [] : r.error.issues.map((i) => ("params" in i ? i.params?.irCode : undefined) ?? i.message);
+  return r.success
+    ? []
+    : r.error.issues.map((i) => ("params" in i ? i.params?.irCode : undefined) ?? i.message);
 };
 
 const publicOnly = {
@@ -56,14 +58,25 @@ describe("a content type's admin list", () => {
 
   it("refuses a path of more than one relation, and a column that is both or neither", () => {
     expect(codes(doc({ columns: [{ path: "author.school.name" }] }))).toContain("list_path_depth");
-    expect(codes(doc({ columns: [{ path: "title", count: "questions" }] })).length).toBeGreaterThan(0);
+    expect(codes(doc({ columns: [{ path: "title", count: "questions" }] })).length).toBeGreaterThan(
+      0,
+    );
     expect(codes(doc({ columns: [{ label: "x" }] })).length).toBeGreaterThan(0);
   });
 
   it("refuses a filter on a field the type lacks, two filters of one name, and trashed without soft delete", () => {
-    expect(codes(doc({ filters: [{ name: "kind", field: "kind" }] }))).toContain("unknown_list_filter_field");
+    expect(codes(doc({ filters: [{ name: "kind", field: "kind" }] }))).toContain(
+      "unknown_list_filter_field",
+    );
     expect(
-      codes(doc({ filters: [{ name: "a", kind: "trashed" }, { name: "a", query: "A" }] })),
+      codes(
+        doc({
+          filters: [
+            { name: "a", kind: "trashed" },
+            { name: "a", query: "A" },
+          ],
+        }),
+      ),
     ).toContain("duplicate_list_filter");
     const hard = doc({ filters: [{ name: "trashed", kind: "trashed" }] });
     delete (hard.contentTypes[0] as { options?: unknown }).options;

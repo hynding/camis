@@ -122,6 +122,7 @@ import { emitAdminAccessFiles } from "./admin-access";
 import { embedFiles, embedGaps } from "./embed";
 import { actionFiles } from "./admin-actions";
 import { listFiles, listPathGaps } from "./admin-lists";
+import { detailFiles, pageFiles } from "./admin-pages";
 import { hostEnumGaps, panelFieldFiles } from "./panel-fields";
 import { zoneBuilder } from "./strapi-api/content-manager/zones-admin";
 import { prohibitedCloningFields } from "./strapi-api/content-manager/content-manager";
@@ -755,6 +756,12 @@ export const filamentAdapter: GenerateAdapter = {
         });
     }
 
+    const adminPages = pageFiles(
+      doc.pages ?? [],
+      doc.widgets ?? [],
+      embed,
+      ir.roles.filter((r) => r.admin === true).map((r) => r.name),
+    );
     const perm = emitPermissions(
       doc,
       ir.roles,
@@ -771,7 +778,14 @@ export const filamentAdapter: GenerateAdapter = {
       ...emitScheduleFiles(doc),
       ...perm.files,
       ...panelFieldFiles(emitted, embed !== undefined),
-      ...actionFiles(emitted),
+      ...actionFiles(
+        emitted,
+        (doc.pages ?? []).some((p) => (p.actions ?? []).length > 0),
+      ),
+      ...emitted.flatMap((ct) =>
+        detailFiles(ct, doc.contentTypes, ir.roles.length > 0, embed !== undefined),
+      ),
+      ...adminPages,
       ...listFiles(emitted),
       ...aiGenFiles,
       publicHtaccessFile(),
@@ -805,7 +819,7 @@ export const filamentAdapter: GenerateAdapter = {
       }),
     ];
     if (embed !== undefined) {
-      const panel = embedFiles(allFiles, embed, ir.roles);
+      const panel = embedFiles(allFiles, embed, ir.roles, adminPages);
       const embedded = [
         ...gaps,
         ...perm.gaps,

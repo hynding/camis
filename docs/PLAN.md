@@ -6002,6 +6002,33 @@ first, and comments by a status that is partly "deleted" (plan feature F4).
 Exit: `admin-lists.test.ts` (IR and adapter; goldens for the shaped table and resource, a filter
 stub).
 
+## Phase 129 — admin pages, detail views and widgets (`ir-schema`, `adapter-filament`)
+
+Driver: 24 Hour Classroom's user detail page (counts, follows and connections each removable, ten
+actions), its dashboard numbers, analytics report and seeded-courses launcher (plan feature F5).
+
+- **IR.** `contentType.detail { fields[], relations[{ relation, target, label, columns }] }`;
+  `list.hidden`; document `pages[{ name, title, icon, poll, widgets, actions }]` (a page action is
+  an admin action on no entry: `name`, `label`, `handler`, `confirm`, `input`, `color`) and
+  `widgets[{ name, kind: stats|table, title, poll, columns, dashboard }]`.
+- **Filament.** A detail view is `Pages/View<Type>` (`ViewRecord`, the type's actions as header
+  actions), the resource's `infolist()` of `TextEntry`s and `getRelations()`; each relation is a
+  `RelationManager` with the target type's columns and actions. A page is `app/Filament/Pages/<Name>`
+  over a seeded view `resources/views/filament/pages/<kebab>.blade.php` and a seeded
+  `CamisPanel/Pages/<Name>Data` (`Contracts\PageData::data(array $query): array`, the opening
+  query kept for each poll); page actions run through `PanelActions::runOnPage`, which asks the
+  page's access again. Widgets extend `StatsOverviewWidget` or `TableWidget` (`records()`), fed by
+  seeded `CamisPanel/Widgets/<Name>Data` (`StatsData`, `RowsData`); `$isDiscovered` puts them on
+  the dashboard.
+- **Embedded.** Pages and widgets are open only to the admin roles (`PanelRole`). The provider
+  discovers pages and widgets, serves Filament's dashboard, and marks the host middleware
+  persistent, so an account deactivated while a page is open can do nothing more. The app's own
+  built-in pages are not written.
+- **Other targets.** `adminFeatureGaps` adds `adminList` and `adminPages` downgrades.
+
+Exit: `admin-pages.test.ts` (IR and adapter; goldens for a view page, a relation manager, a page,
+a stats widget).
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

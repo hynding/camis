@@ -10,7 +10,7 @@ import { phpSingleQuoted } from "./php-literal";
  * nothing else camis writes for an app of its own is written into it.
  */
 const PANEL_FILE =
-  /^app\/Filament\/Resources\/|^app\/Filament\/CamisPanel\/|^app\/Policies\/|^app\/Support\/Ring1\.php$/;
+  /^app\/Filament\/(Resources|CamisPanel)\/|^app\/Policies\/|^app\/Support\/Ring1\.php$/;
 
 export const PANEL_ROLE_PATH = "app/Filament/CamisPanel/PanelRole.php";
 export const PANEL_ACCESS_PATH = "app/Filament/CamisPanel/PanelAccess.php";
@@ -128,6 +128,7 @@ namespace App\\Providers\\Filament;
 use Filament\\Http\\Middleware\\Authenticate;
 use Filament\\Http\\Middleware\\DisableBladeIconComponents;
 use Filament\\Http\\Middleware\\DispatchServingFilamentEvent;
+use Filament\\Pages\\Dashboard;
 use Filament\\Panel;
 use Filament\\PanelProvider;
 
@@ -143,14 +144,19 @@ class ${providerClass(embed)} extends PanelProvider
             ->id(${phpSingleQuoted(embed.panel)})
             ->path(${phpSingleQuoted(embed.panel)})
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\\\Filament\\\\Resources')
+            ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\\\Filament\\\\Pages')
+            ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\\\Filament\\\\Widgets')
+            ->pages([Dashboard::class])
             ->middleware([
                 'web',
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
+            // Persistent: Livewire's own requests from an open page (an action, a poll) pass the
+            // app's checks too, so an account deactivated meanwhile can do nothing more.
             ->authMiddleware([
                 Authenticate::class,${embed.middleware.map((alias) => `\n                ${phpSingleQuoted(alias)},`).join("")}
-            ]);
+            ], isPersistent: true);
     }
 }
 `;
@@ -212,11 +218,14 @@ export const embedFiles = (
   files: readonly GeneratedFile[],
   embed: EmbedOptions,
   roles: readonly Role[],
+  /** The IR's own admin pages and widgets, beside which an app's built-in pages are left out. */
+  pages: readonly GeneratedFile[] = [],
 ): { files: GeneratedFile[]; notices: string[] } => {
   const provider = `App\\Providers\\Filament\\${providerClass(embed)}`;
   return {
     files: [
       ...files.filter((f) => PANEL_FILE.test(f.path)),
+      ...pages,
       { path: panelProviderPath(embed), content: panelProvider(embed) },
       { path: PANEL_ROLE_PATH, content: panelRole(embed) },
       { path: PANEL_ACCESS_PATH, content: panelAccess(embed, roles) },

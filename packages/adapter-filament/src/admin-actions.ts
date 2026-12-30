@@ -54,6 +54,8 @@ export const actionCode = (
   n: FilamentNames,
   secured: boolean,
   embed: boolean,
+  /** How deep an action's own line sits; its chained calls sit four spaces deeper. */
+  indent = "                ",
 ): ActionCode => {
   const actions = ct.actions ?? [];
   const imports = new Set<string>();
@@ -88,7 +90,7 @@ export const actionCode = (
     const run = (record: string): string =>
       `PanelActions::run(${a.handler}::class, ${record}, $data, ${gate})`;
     recordActions.push(
-      chain("                    ", `Action::make('${a.name}')`, [
+      chain(`${indent}    `, `Action::make('${a.name}')`, [
         ...(secured
           ? [`->authorize(fn (${n.model} $record): bool => Gate::allows('${ability}', $record))`]
           : []),
@@ -98,7 +100,7 @@ export const actionCode = (
     imports.add("Filament\\Actions\\Action");
     if (a.bulk === true) {
       bulkActions.push(
-        chain("                        ", `BulkAction::make('${a.name}')`, [
+        chain(`${indent}        `, `BulkAction::make('${a.name}')`, [
           ...(secured ? [`->authorizeIndividualRecords('${ability}')`] : []),
           `->action(fn (Collection $records, array $data) => $records->each(fn (${n.model} $record) => ${run("$record")}))`,
         ]),
@@ -178,6 +180,7 @@ declare(strict_types=1);
 namespace App\\Filament\\CamisPanel;
 
 use App\\Filament\\CamisPanel\\Contracts\\AdminAction;
+use App\\Filament\\CamisPanel\\Contracts\\PageAction;
 use Filament\\Facades\\Filament;
 use Filament\\Notifications\\Notification;
 use Illuminate\\Database\\Eloquent\\Model;
@@ -213,6 +216,33 @@ final class PanelActions
 
         return true;
     }
+
+    /**
+     * Runs a page's action, once the user may open the page: Livewire calls an action on a page it
+     * has already opened, so the page's own check is asked again here.
+     *
+     * @param  class-string<PageAction>  $handler
+     * @param  array<string, mixed>  $input
+     */
+    public static function runOnPage(string $handler, array $input, bool $allowed): bool
+    {
+        $user = Filament::auth()->user();
+        if ($user === null || ! $allowed) {
+            Notification::make()->danger()->title('This action is unauthorized.')->send();
+
+            return false;
+        }
+        try {
+            $notice = app($handler)->handle($input, $user);
+        } catch (ActionRefused $refused) {
+            Notification::make()->danger()->title($refused->getMessage())->send();
+
+            return false;
+        }
+        Notification::make()->success()->title($notice ?? 'Done.')->send();
+
+        return true;
+    }
 }
 `;
 
@@ -238,11 +268,16 @@ final class ${a.handler} implements AdminAction
 `;
 
 /** The runner, its contract, and a seeded handler per action. */
-export const actionFiles = (types: readonly ContentType[]): GeneratedFile[] => {
+export const actionFiles = (
+  types: readonly ContentType[],
+  pageActions: boolean,
+): GeneratedFile[] => {
   const withActions = types.filter((ct) => (ct.actions ?? []).length > 0);
-  if (withActions.length === 0) return [];
+  if (withActions.length === 0 && !pageActions) return [];
   return [
-    { path: "app/Filament/CamisPanel/Contracts/AdminAction.php", content: contract },
+    ...(withActions.length > 0
+      ? [{ path: "app/Filament/CamisPanel/Contracts/AdminAction.php", content: contract }]
+      : []),
     { path: "app/Filament/CamisPanel/ActionRefused.php", content: refused },
     { path: "app/Filament/CamisPanel/PanelActions.php", content: runner },
     ...withActions.flatMap((ct) =>

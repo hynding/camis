@@ -5,6 +5,7 @@ import { emitField, type FieldEmit } from "./fields";
 import { filamentNames } from "./names";
 import { actionCode, tableActions } from "./admin-actions";
 import { listCode, scopeCode } from "./admin-lists";
+import { detailMembers } from "./admin-pages";
 import type { CapabilityGap } from "@camis/ir-schema";
 import { panelFieldEmit, type PanelFieldEmit } from "./panel-fields";
 import { mediaPickerArguments } from "./strapi-api/upload/media";
@@ -138,6 +139,9 @@ export const emitResourceFiles = (
   // A read-only list has no page to create or edit an entry on.
   const readOnly = ct.list?.readOnly === true && navigation === undefined;
   const scope = navigation === undefined ? scopeCode(ct, listGaps) : "";
+  // A detail view opens an entry read-only, with lists of its relations' entries under it.
+  const detail = navigation === undefined ? detailMembers(ct, n) : undefined;
+  const hidden = ct.list?.hidden === true && navigation === undefined;
   const ownQuery = `${scope}${versioned ? `->whereNull('published_at')${localized ? "" : "->with('publishedVersion')"}` : ""}${adminScoped ? "->forAdmin(Filament::auth()->user())" : ""}`;
   const listQuery =
     ownQuery === ""
@@ -157,7 +161,7 @@ namespace ${ns};
 
 use BackedEnum;
 ${readOnly ? "" : `use ${ns}\\Pages\\${createPage};\nuse ${ns}\\Pages\\${editPage};\n`}use ${ns}\\Pages\\${listPage};${configure === undefined ? "" : `\nuse ${ns}\\Pages\\${configure.cls};`}
-use ${ns}\\Schemas\\${n.formClass};
+${(detail?.imports ?? []).map((i) => `use ${i};\n`).join("")}use ${ns}\\Schemas\\${n.formClass};
 use ${ns}\\Schemas\\${n.tableClass};${navigation === undefined ? "" : `\nuse ${STRAPI_NAVIGATION_CLASS};`}
 use App\\Models\\${n.model};${cmCollection ? `\nuse App\\Http\\Serializers\\${n.model}Serializer;\nuse App\\Support\\StrapiDocuments;` : ""}
 ${adminScoped ? "use Filament\\Facades\\Filament;\n" : ""}use Filament\\Resources\\Resource;
@@ -169,7 +173,7 @@ class ${n.resourceClass} extends Resource
     protected static ?string $model = ${n.model}::class;
 
     protected static string | BackedEnum | null $navigationIcon = 'heroicon-o-rectangle-stack';
-${navigation === undefined ? "" : navigationProperties(navigation)}
+${hidden ? "\n    protected static bool $shouldRegisterNavigation = false;\n" : ""}${navigation === undefined ? "" : navigationProperties(navigation)}
     public static function form(Schema $schema): Schema
     {
         return ${n.formClass}::configure($schema);
@@ -189,9 +193,9 @@ ${navigation === undefined ? "" : navigationProperties(navigation)}
                 : `
             'create' => ${createPage}::route('/create'),
             'edit' => ${editPage}::route('/{record}/edit'),`
-            }${configure === undefined ? "" : `\n            'configure' => ${configure.cls}::route('/configure-the-view'),`}
+            }${detail?.route ?? ""}${configure === undefined ? "" : `\n            'configure' => ${configure.cls}::route('/configure-the-view'),`}
         ];
-    }${listQuery}${single ? singleEntry(n.model, localized, secured) : ""}${deletesDocument ? deleteEntry(n.model, localized) : ""}${
+    }${detail?.members ?? ""}${listQuery}${single ? singleEntry(n.model, localized, secured) : ""}${deletesDocument ? deleteEntry(n.model, localized) : ""}${
       cmForm === undefined
         ? ""
         : contentManagerResourceMembers(ct, cmForm.attributes, n, {

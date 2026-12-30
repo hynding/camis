@@ -2,6 +2,7 @@ import { z } from "zod";
 import { accounts, refineEmailChange } from "./accounts";
 import { adminAction, refineActions } from "./admin-actions";
 import { adminList, refineList } from "./admin-lists";
+import { adminDetail, adminPage, adminWidget, refineAdminPages } from "./admin-pages";
 import { componentField, field, fieldApiName } from "./fields";
 import {
   ACCOUNT_HOOK_FIELDS,
@@ -113,6 +114,8 @@ export const contentType = z
     actions: z.array(adminAction).optional(),
     /** How the admin lists the type (admin-lists). */
     list: adminList.optional(),
+    /** The admin's read-only view of one entry (admin-pages). */
+    detail: adminDetail.optional(),
     options: z
       .object({
         draftPublish: z.boolean().optional(),
@@ -204,6 +207,9 @@ export const irDocument = z
     schedules: z.array(schedule).optional(),
     endpoints: z.array(endpoint).optional(),
     accounts: accounts.optional(),
+    /** Admin pages beside the lists, and the widgets on them and the dashboard (admin-pages). */
+    pages: z.array(adminPage).optional(),
+    widgets: z.array(adminWidget).optional(),
   })
   .superRefine((doc, ctx) => {
     if (doc.accounts?.emailChange !== undefined) refineEmailChange(doc, ctx);
@@ -221,6 +227,7 @@ export const irDocument = z
       if (ct.list !== undefined)
         refineList(ct.name, fields, ct.options?.softDelete === true, ct.list, nested);
     });
+    refineAdminPages(doc, ctx, handlers);
     const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
     const unknownType = (list: string, i: number, name: string, contentType: string): void => {
       if (byName.has(contentType)) return;

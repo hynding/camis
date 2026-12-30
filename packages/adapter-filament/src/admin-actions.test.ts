@@ -1,72 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { IrBundle } from "@camis/permissions";
 import { filamentAdapter } from "./generate";
-import { embedBundle, embedOptions } from "./__fixtures__/embed";
-
-const v = (name: string) => ({ kind: "var", name });
-const lit = (value: unknown) => ({ kind: "lit", value });
-
-/** The host's Test gets Unpublish (only while public) and a typed Delete; its users, Deactivate. */
-export const withActions = (): IrBundle => {
-  const bundle = structuredClone(embedBundle);
-  const [user, test] = bundle.document.contentTypes as unknown as Record<string, unknown>[];
-  user!.builtin = undefined;
-  delete user!.builtin;
-  user!.fields = [
-    { type: "string", name: "name" },
-    { type: "email", name: "email" },
-    { type: "enumeration", name: "role", values: ["teacher", "admin"], source: { enum: "Role" } },
-  ];
-  user!.actions = [
-    {
-      name: "deactivate",
-      label: "Deactivate",
-      confirm: "They can no longer sign in.",
-      color: "danger",
-      allowWhen: {
-        kind: "and",
-        args: [
-          { kind: "ne", left: v("record.id"), right: v("user.id") },
-          { kind: "ne", left: v("record.role"), right: lit("admin") },
-        ],
-      },
-      handler: "DeactivateUser",
-    },
-    {
-      name: "deleteAccount",
-      label: "Delete account",
-      requires: "delete",
-      confirmWith: "email",
-      color: "danger",
-      handler: "DeleteAccount",
-    },
-    {
-      name: "changeRole",
-      label: "Change role",
-      input: [
-        {
-          type: "enumeration",
-          name: "role",
-          values: ["teacher", "admin"],
-          required: true,
-          source: { enum: "Role", allowedBy: "selfAssignableValues" },
-        },
-      ],
-      handler: "ChangeRole",
-    },
-  ];
-  test!.actions = [
-    {
-      name: "unpublish",
-      label: "Unpublish",
-      bulk: true,
-      allowWhen: { kind: "eq", left: v("record.visibility"), right: lit("public") },
-      handler: "UnpublishTest",
-    },
-  ];
-  bundle.roles[0]!.grants.push({ contentType: "User", actions: ["read", "update", "delete"] });
-  return bundle;
-};
+import { embedOptions } from "./__fixtures__/embed";
+import { withActions } from "./__fixtures__/panel";
 
 describe("admin actions in an embedded panel", () => {
   const result = filamentAdapter.generate(withActions(), embedOptions);

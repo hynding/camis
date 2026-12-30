@@ -6,6 +6,7 @@ declare(strict_types=1);
 namespace App\Filament\CamisPanel;
 
 use App\Filament\CamisPanel\Contracts\AdminAction;
+use App\Filament\CamisPanel\Contracts\PageAction;
 use Filament\Facades\Filament;
 use Filament\Notifications\Notification;
 use Illuminate\Database\Eloquent\Model;
@@ -32,6 +33,33 @@ final class PanelActions
         unset($input['confirmation']);
         try {
             $notice = app($handler)->handle($record, $input, $user);
+        } catch (ActionRefused $refused) {
+            Notification::make()->danger()->title($refused->getMessage())->send();
+
+            return false;
+        }
+        Notification::make()->success()->title($notice ?? 'Done.')->send();
+
+        return true;
+    }
+
+    /**
+     * Runs a page's action, once the user may open the page: Livewire calls an action on a page it
+     * has already opened, so the page's own check is asked again here.
+     *
+     * @param  class-string<PageAction>  $handler
+     * @param  array<string, mixed>  $input
+     */
+    public static function runOnPage(string $handler, array $input, bool $allowed): bool
+    {
+        $user = Filament::auth()->user();
+        if ($user === null || ! $allowed) {
+            Notification::make()->danger()->title('This action is unauthorized.')->send();
+
+            return false;
+        }
+        try {
+            $notice = app($handler)->handle($input, $user);
         } catch (ActionRefused $refused) {
             Notification::make()->danger()->title($refused->getMessage())->send();
 

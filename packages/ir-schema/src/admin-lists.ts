@@ -61,6 +61,8 @@ export const adminList = z
     perPage: z.number().int().min(1).max(500).optional(),
     /** Listed only: no create or edit page (actions still run). */
     readOnly: z.boolean().optional(),
+    /** Left out of the admin's menu: reached from another view (a detail view's relation list). */
+    hidden: z.boolean().optional(),
   })
   .strict();
 export type AdminList = z.infer<typeof adminList>;

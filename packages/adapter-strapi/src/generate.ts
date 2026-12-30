@@ -291,7 +291,7 @@ export const strapiAdapter: GenerateAdapter = {
         target: "strapi",
         gaps: [
           ...strapiReservedNameGaps(doc),
-          ...adminFeatureGaps(doc, "Strapi", ["help", "hostEnum", "actions"]),
+          ...adminFeatureGaps(doc, "Strapi", ["help", "hostEnum", "actions", "lists", "pages"]),
           ...accountHookGaps(doc),
           ...strapiDecimalGaps(doc),
           ...strapiStringLengthGaps(doc),

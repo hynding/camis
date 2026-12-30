@@ -100,7 +100,7 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     const linkTables = manyToManyTables(doc, snakeColumn);
     const gaps: CapabilityGap[] = [
       ...expressReservedNameGaps(doc),
-      ...adminFeatureGaps(doc, "Express", ["help", "hostEnum", "actions"]),
+      ...adminFeatureGaps(doc, "Express", ["help", "hostEnum", "actions", "lists", "pages"]),
       ...relationKeyGaps(doc, {
         toOne: (f) => toOneKeyColumn(f.name),
         oneToMany: (type, f) => oneToManyKeyColumn(type, f.inverse),

@@ -60,3 +60,5 @@ export { ACTION_COLORS, ACTION_GRANTS, ACTION_INPUT_TYPES, adminAction } from ".
 export type { AdminAction } from "./admin-actions";
 export { adminList, listColumn, listFilter } from "./admin-lists";
 export type { AdminList, ListColumn, ListFilter } from "./admin-lists";
+export { adminDetail, adminPage, adminWidget, pageAction } from "./admin-pages";
+export type { AdminDetail, AdminPage, AdminWidget, PageAction } from "./admin-pages";

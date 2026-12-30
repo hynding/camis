@@ -1,7 +1,7 @@
 import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
 
 /** The admin features a target does not generate, by IR feature. */
-export type AdminFeature = "help" | "hostEnum" | "actions";
+export type AdminFeature = "help" | "hostEnum" | "actions" | "lists" | "pages";
 
 /**
  * A downgrade per use of an admin feature the target's admin lacks: help text (not shown), an
@@ -38,6 +38,20 @@ export const adminFeatureGaps = (
           severity: "downgrade",
           message: `${target}'s admin does not offer the action "${a.name}": run ${a.handler}'s work another way`,
         });
+    if (lacks.includes("lists") && (ct.list !== undefined || ct.detail !== undefined))
+      gaps.push({
+        feature: "adminList",
+        location: { contentType: ct.name },
+        severity: "downgrade",
+        message: `${target}'s admin lists and opens "${ct.name}" its own way: the IR's list and detail view are not applied`,
+      });
   }
+  if (lacks.includes("pages") && ((doc.pages ?? []).length > 0 || (doc.widgets ?? []).length > 0))
+    gaps.push({
+      feature: "adminPages",
+      location: {},
+      severity: "downgrade",
+      message: `${target}'s admin has no pages or widgets of the IR's: their data hooks are not run`,
+    });
   return gaps;
 };

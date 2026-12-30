@@ -5,16 +5,22 @@ const parse = (v: unknown) => field.safeParse(v);
 
 describe("a field's help text", () => {
   it("is a sentence the admin shows under the field", () => {
-    expect(parse({ type: "integer", name: "maxFiles", help: "Blank keeps the default." }).success).toBe(true);
+    expect(
+      parse({ type: "integer", name: "maxFiles", help: "Blank keeps the default." }).success,
+    ).toBe(true);
   });
 
   it("or a hint, hand-written code that words it when the form opens", () => {
-    expect(parse({ type: "integer", name: "maxFiles", help: { hint: "MaxFilesHint" } }).success).toBe(true);
+    expect(
+      parse({ type: "integer", name: "maxFiles", help: { hint: "MaxFilesHint" } }).success,
+    ).toBe(true);
   });
 
   it("refuses empty help and a hint that is no class name", () => {
     expect(parse({ type: "integer", name: "maxFiles", help: "" }).success).toBe(false);
-    expect(parse({ type: "integer", name: "maxFiles", help: { hint: "maxFiles" } }).success).toBe(false);
+    expect(parse({ type: "integer", name: "maxFiles", help: { hint: "maxFiles" } }).success).toBe(
+      false,
+    );
   });
 });
 

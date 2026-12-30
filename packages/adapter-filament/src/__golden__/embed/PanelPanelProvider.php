@@ -8,6 +8,7 @@ namespace App\Providers\Filament;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
+use Filament\Pages\Dashboard;
 use Filament\Panel;
 use Filament\PanelProvider;
 
@@ -23,16 +24,21 @@ class PanelPanelProvider extends PanelProvider
             ->id('panel')
             ->path('panel')
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\Filament\\Resources')
+            ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\Filament\\Pages')
+            ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
+            ->pages([Dashboard::class])
             ->middleware([
                 'web',
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
+            // Persistent: Livewire's own requests from an open page (an action, a poll) pass the
+            // app's checks too, so an account deactivated meanwhile can do nothing more.
             ->authMiddleware([
                 Authenticate::class,
                 'verified',
                 'active',
                 'admin',
-            ]);
+            ], isPersistent: true);
     }
 }

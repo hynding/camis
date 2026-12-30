@@ -1,38 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { IrBundle } from "@camis/permissions";
 import { filamentAdapter } from "./generate";
-import { embedBundle, embedOptions } from "./__fixtures__/embed";
-
-/** The admin's public-test list: author, question count, newest first, filters, no editing. */
-export const withList = (): IrBundle => {
-  const bundle = structuredClone(embedBundle);
-  const test = bundle.document.contentTypes[1] as unknown as Record<string, unknown>;
-  test.options = { softDelete: true };
-  test.list = {
-    columns: [
-      { path: "title", searchable: true, sortable: true },
-      { path: "author.name", label: "Author", searchable: true },
-      { count: "questions", label: "Questions" },
-      { path: "visibility", format: "badge" },
-      { path: "createdAt", label: "Created", format: "since", sortable: true },
-    ],
-    sort: { by: "createdAt", direction: "desc" },
-    scope: {
-      kind: "eq",
-      left: { kind: "var", name: "record.visibility" },
-      right: { kind: "lit", value: "public" },
-    },
-    filters: [
-      { name: "visibility", field: "visibility" },
-      { name: "trashed", kind: "trashed" },
-      { name: "recent", label: "This week", query: "RecentTests" },
-      { name: "kind", label: "Kind", query: "TestKind", options: { quiz: "Quiz", exam: "Exam" } },
-    ],
-    perPage: 20,
-    readOnly: true,
-  };
-  return bundle;
-};
+import { embedOptions } from "./__fixtures__/embed";
+import { withList } from "./__fixtures__/panel";
 
 describe("a shaped admin list in an embedded panel", () => {
   const result = filamentAdapter.generate(withList(), embedOptions);

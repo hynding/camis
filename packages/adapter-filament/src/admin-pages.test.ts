@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { IrBundle } from "@camis/permissions";
 import { filamentAdapter } from "./generate";
 import { embedOptions } from "./__fixtures__/embed";
-import { withActions } from "./admin-actions.test";
+import { withActions } from "./__fixtures__/panel";
 
 /** A user's detail view with its follows (removable), an analytics page, dashboard widgets. */
 const withPages = (): IrBundle => {
@@ -18,16 +18,31 @@ const withPages = (): IrBundle => {
       { type: "relation", name: "followed", relationKind: "manyToOne", target: "User" },
     ],
     list: { hidden: true },
-    actions: [{ name: "remove", label: "Remove", requires: "delete", confirm: "Remove this follow?", handler: "RemoveFollow" }],
+    actions: [
+      {
+        name: "remove",
+        label: "Remove",
+        requires: "delete",
+        confirm: "Remove this follow?",
+        handler: "RemoveFollow",
+      },
+    ],
   });
   doc.contentTypes[0]!.detail = {
-    fields: [{ path: "name" }, { path: "email" }, { path: "createdAt", label: "Joined", format: "since" }],
+    fields: [
+      { path: "name" },
+      { path: "email" },
+      { path: "createdAt", label: "Joined", format: "since" },
+    ],
     relations: [
       {
         relation: "follows",
         target: "Follow",
         label: "Follows",
-        columns: [{ path: "followed.name", label: "Follows" }, { path: "createdAt", format: "since" }],
+        columns: [
+          { path: "followed.name", label: "Follows" },
+          { path: "createdAt", format: "since" },
+        ],
       },
     ],
   };
@@ -62,7 +77,10 @@ const withPages = (): IrBundle => {
       name: "RecentUsers",
       kind: "table",
       title: "Recent users",
-      columns: [{ key: "name", label: "Name" }, { key: "joined", label: "Joined" }],
+      columns: [
+        { key: "name", label: "Name" },
+        { key: "joined", label: "Joined" },
+      ],
       dashboard: true,
     },
   ];
@@ -86,7 +104,9 @@ describe("detail views, pages and widgets in an embedded panel", () => {
   });
 
   it("lists a relation's entries under it, with the related type's own actions", async () => {
-    const manager = content("app/Filament/Resources/Users/RelationManagers/FollowsRelationManager.php");
+    const manager = content(
+      "app/Filament/Resources/Users/RelationManagers/FollowsRelationManager.php",
+    );
     expect(manager).toContain("protected static string $relationship = 'follows';");
     expect(manager).toContain("TextColumn::make('followed.name')->label('Follows')");
     expect(manager).toContain("Action::make('remove')");
@@ -127,10 +147,16 @@ describe("detail views, pages and widgets in an embedded panel", () => {
   });
 
   it("lets only the panel's admins open a page, and discovers pages and widgets", async () => {
-    expect(content("app/Filament/Pages/Analytics.php")).toContain("public static function canAccess(): bool");
+    expect(content("app/Filament/Pages/Analytics.php")).toContain(
+      "public static function canAccess(): bool",
+    );
     const provider = content("app/Providers/Filament/PanelPanelProvider.php");
-    expect(provider).toContain("->discoverPages(in: app_path('Filament/Pages'), for: 'App\\\\Filament\\\\Pages')");
-    expect(provider).toContain("->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\\\Filament\\\\Widgets')");
+    expect(provider).toContain(
+      "->discoverPages(in: app_path('Filament/Pages'), for: 'App\\\\Filament\\\\Pages')",
+    );
+    expect(provider).toContain(
+      "->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\\\Filament\\\\Widgets')",
+    );
     expect(provider).toContain("Dashboard::class");
   });
 

@@ -33,6 +33,14 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
   or a seeded `query` hook, a switch or a choice of `options`), `perPage`, and `readOnly` (no
   create or edit page). In an app of camis's own a relation the IR does not declare is an error gap
   (Phase 128).
+- A content type's `detail` opens an entry on a read-only Filament view (its `fields`, then a
+  relation manager per `relations` entry listing the related type's rows with that type's own
+  actions; the type's actions in the header). The document's `pages` (a seeded data hook and Blade
+  view, `poll`, header `widgets`, record-less `actions` with seeded handlers) and `widgets` (`stats`
+  or `table`, fed by seeded hooks, on the dashboard with `dashboard`). `list.hidden` keeps a type out
+  of the menu. An embedded panel's pages and widgets open only to its admin roles, and its
+  middleware is persistent, so Livewire's requests from an open page pass the host's checks too
+  (Phase 129).
 
 ## [0.3.0] - 2026-12-29
 
