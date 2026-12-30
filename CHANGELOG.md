@@ -5,6 +5,12 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
+### Fixed
+
+- On the Laravel app's Strapi API style, a register key that `CAMIS_REGISTER_ALLOWED_FIELDS` allows
+  is stored on the new account where `users` has its column (the app's `name` among them), as
+  Strapi stores it; it was taken and dropped (Phase 135).
+
 ### Added
 
 - A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel

@@ -69,14 +69,15 @@ class AuthController extends Controller
         if (! $taken) {
             try {
                 // Its own savepoint, so a refused insert leaves an enclosing transaction usable.
+                $allowedValues = array_intersect_key($body, array_flip($allowed));
                 $user = DB::transaction(fn (): User => StrapiUsers::add([
-                    ...array_intersect_key($body, array_flip($allowed)),
+                    ...$allowedValues,
                     'provider' => 'local',
                     'username' => $username,
                     'email' => $email,
                     'password' => $password,
                     'confirmed' => ! $confirm,
-                ]));
+                ], array_diff_key($allowedValues, array_flip(self::ALWAYS_ALLOWED_KEYS))));
             } catch (UniqueConstraintViolationException) {
                 // A concurrent registration took the name after the check: it is a taken one.
                 if (! $hidden) {
