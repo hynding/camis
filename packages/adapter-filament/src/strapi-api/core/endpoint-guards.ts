@@ -66,6 +66,7 @@ const configEntry = (e: Endpoint): string => {
       ? []
       : [
           `'throttle_per_minute' => (static fn (mixed $value): int => is_string($value) && ctype_digit($value) ? max(1, (int) $value) : ${e.throttle.perMinute})(env(${phpSingleQuoted(endpointThrottleEnv(e.name))}))`,
+          ...(e.throttle.per === "account" ? [`'throttle_per' => 'account'`] : []),
         ]),
     ...(e.maxBodyBytes === undefined ? [] : [`'max_body_bytes' => ${e.maxBodyBytes}`]),
     ...(e.accepts === undefined ? [] : [`'accepts' => ${phpList(mediaTypes(e))}`]),
@@ -119,7 +120,7 @@ export const endpointGuardsDoc = (e: Endpoint): string[] => {
     ...(e.throttle === undefined
       ? []
       : [
-          `- the throttle: ${e.throttle.perMinute} requests a minute per client address (${endpointThrottleEnv(e.name)}), else 429;`,
+          `- the throttle: ${e.throttle.perMinute} requests a minute ${e.throttle.per === "account" ? "per account (a caller without one per client address)" : "per client address"} (${endpointThrottleEnv(e.name)}), else 429;`,
         ]),
     ...(e.accepts === undefined
       ? []

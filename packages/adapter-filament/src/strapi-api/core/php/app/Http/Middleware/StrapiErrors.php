@@ -58,6 +58,9 @@ class StrapiErrors
 
             return match (true) {
                 $e instanceof StrapiError => $this->error($e->status, $e->name, $e->getMessage(), $e->details),
+                // A hand-written endpoint's own validation names each field, as Strapi's validator
+                // does in details.errors; elsewhere the first message alone, as before.
+                $e instanceof ValidationException && $request->route('camis.endpoint') !== null => $this->error(400, 'ValidationError', collect($e->errors())->flatten()->first() ?? 'Validation failed', ['errors' => self::fieldErrors($e)]),
                 $e instanceof ValidationException => $this->error(400, 'ValidationError', collect($e->errors())->flatten()->first() ?? 'Validation failed'),
                 // The database cannot be reached or the deployment is unfinished: the client may try
                 // again, and is told nothing more. No input can cause one of these.
@@ -72,6 +75,24 @@ class StrapiErrors
                 default => $this->error(500, 'InternalServerError', 'Internal Server Error'),
             };
         });
+    }
+
+    /**
+     * Each failed rule as Strapi's validator lists it: the field's path, split at its dots, and
+     * the message.
+     *
+     * @return list<array{path: list<string>, message: string, name: string}>
+     */
+    private static function fieldErrors(ValidationException $e): array
+    {
+        $errors = [];
+        foreach ($e->errors() as $field => $messages) {
+            foreach ((array) $messages as $message) {
+                $errors[] = ['path' => explode('.', (string) $field), 'message' => (string) $message, 'name' => 'ValidationError'];
+            }
+        }
+
+        return $errors;
     }
 
     private const SQLSTATE_CLASSES_OF_AN_UNREACHABLE_DATABASE = [

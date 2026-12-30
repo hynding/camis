@@ -5,6 +5,18 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
+### Added
+
+- IR endpoint `throttle.per: "account"`: each signed-in account has its own budget, whatever address
+  it shares; a caller without one counts by address, as before. The Strapi target counts it per
+  address (a downgrade gap).
+
+### Changed
+
+- A validation error thrown in a hand-written endpoint of the Filament target's Strapi API style
+  answers each field in `details.errors` (`path`, `message`, `name`), as Strapi's validator does,
+  where `details` was empty. The message is the first error's, as before.
+
 ## [0.3.0] - 2026-12-29
 
 Run `camis upgrade`, then `camis build`, for every app built before (#147, #131).

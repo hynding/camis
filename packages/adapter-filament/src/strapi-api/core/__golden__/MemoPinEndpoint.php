@@ -12,6 +12,9 @@ interface MemoPinEndpoint
     /**
      * Answers POST /api/memos/:id/pin; $request->route('<param>') holds each of the path's :params. An array
      * or JsonSerializable is sent as JSON, a Response as it is; a StrapiError answers with its status.
+     *
+     * Its route has already checked, in this order (config/camis-endpoints.php):
+     * - the throttle: 30 requests a minute per account (a caller without one per client address) (CAMIS_ENDPOINT_MEMO_PIN_THROTTLE_PER_MINUTE), else 429.
      */
     public function handle(Request $request): mixed;
 }

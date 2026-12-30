@@ -36,7 +36,9 @@ const guardRow =
   (prefix: string) =>
   (e: Endpoint): string =>
     `| \`${e.name}\` | \`${e.method} ${prefix}${e.path}\` | ${
-      e.throttle === undefined ? "" : `${e.throttle.perMinute} (\`${endpointThrottleEnv(e.name)}\`)`
+      e.throttle === undefined
+        ? ""
+        : `${e.throttle.perMinute}${e.throttle.per === "account" ? " per account" : ""} (\`${endpointThrottleEnv(e.name)}\`)`
     } | ${e.maxBodyBytes ?? ""} | ${cell(e.accepts?.map((t) => t.toLowerCase()))} | ${
       e.crossOrigin?.headers.length === 0 ? "none" : cell(e.crossOrigin?.headers)
     } |`;

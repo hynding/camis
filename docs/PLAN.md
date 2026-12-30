@@ -5908,6 +5908,25 @@ app moves over unchanged. Strapi has no captcha, so nothing is asked unless the 
 error page, no connection. `SignUpCaptchaLiveTest.php` asks Cloudflare itself with its published test
 keys, in the `strapi-api` job.
 
+## Phase 133 — endpoint validation by field, and throttles per account (`ir-schema`, `adapter-kernel`, `adapter-filament`, `adapter-strapi`)
+
+Two things 24 Hour Classroom's web app needs from its hand-written endpoints once it runs on camis:
+its forms show each field's error, and a school's pupils share one address, so a signed-in user's
+budget must be their own.
+
+- **Validation by field.** A Laravel `ValidationException` thrown in an IR endpoint's handler (or
+  its middleware) answers Strapi's shape with `details.errors`: one entry per failed rule, its
+  `path` split at dots, its `message` and `name: "ValidationError"`; the error's `message` stays the
+  first one, as before. Elsewhere in the API nothing changes.
+- **`throttle.per: "account"`** on an endpoint counts each signed-in account on its own, keyed
+  `account:<id>` under the same HMAC as an address; a caller without an account (any caller of a
+  public endpoint) counts by its address, as `per: "address"`, the default, does. DEPLOY.md's table
+  and the contract say so. The Strapi target's guard runs before authentication, so there it counts
+  per address: a downgrade gap.
+
+**Tests.** `hooks.test.ts` (the IR), `endpoint-guards.test.ts` on both targets, `endpoints.test.ts`;
+`EndpointsTest.php` (field errors; two accounts behind one address; a public caller per address).
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
