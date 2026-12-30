@@ -83,6 +83,12 @@ export const loadConfig = async (io: Io, configPath: string): Promise<LoadResult
         error: `targets.${i}: modelTraits is the filament target's, not ${t.target}'s`,
       };
     }
+    if (t.modelTraits !== undefined && t.embed !== undefined) {
+      return {
+        ok: false,
+        error: `targets.${i}: modelTraits needs camis's own models, which embed does not write`,
+      };
+    }
     if (t.keptRegistrations !== undefined && t.target !== "strapi") {
       return {
         ok: false,
