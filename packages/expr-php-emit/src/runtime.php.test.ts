@@ -32,4 +32,10 @@ describe("PHP_RUNTIME", () => {
     // forbid a loose == (a == not part of === / !== / <= / >= / =>)
     expect(/(?<![=!<>])==(?!=)/.test(PHP_RUNTIME)).toBe(false);
   });
+  // A Laravel model casts a column to a PHP enumeration (a project's own model trait may): a
+  // condition compares the stored value, as the TS evaluator reads the same row as JSON.
+  it("reads a variable holding a PHP enumeration case as the case's value", () => {
+    expect(PHP_RUNTIME).toContain("$v instanceof \\BackedEnum ? $v->value");
+    expect(PHP_RUNTIME).toContain("$v instanceof \\UnitEnum ? $v->name");
+  });
 });
