@@ -19,6 +19,10 @@ export const emitStrapiDateTime = (): string =>
 export const emitStrapiRows = (): string =>
   runtimePhp(new URL("./php/app/Support/StrapiRows.php", import.meta.url));
 
+/** `App\Support\StrapiAccountStamps` — the stamps the Strapi project ends an account's sessions by. */
+export const emitStrapiAccountStamps = (): string =>
+  runtimePhp(new URL("./php/app/Support/StrapiAccountStamps.php", import.meta.url));
+
 /**
  * `App\Support\StrapiComponentAttributes` — the model trait that makes component storage look
  * like ordinary attributes and relations to everything downstream.

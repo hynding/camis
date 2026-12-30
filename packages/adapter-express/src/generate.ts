@@ -3,17 +3,23 @@ import { expressStringLengthGaps } from "./string-length-gaps";
 import { expressTextDefaultGaps } from "./text-defaults";
 import { apiActionGaps, customCodeGaps, publicApiActionGaps } from "./custom-code";
 import {
+  emailChangeGap,
   buildManifest,
   expandComponents,
+  manyToManyTables,
   mediaMimeTypesGaps,
   privateFieldGaps,
+  relationKeyGaps,
+  sharedLinkGaps,
+  tableClashGaps,
+  trimmedTextSource,
   type ExpandedContentType,
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
 } from "@camis/adapter-kernel";
 import { decimalsBeyondDouble, normalize } from "@camis/ir-core";
-import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
+import { isTrimmed, type CapabilityGap, type IrDocument } from "@camis/ir-schema";
 import { adminResourceFiles } from "./admin-resources";
 import { adminStaticFiles } from "./admin-app";
 import { aiColumnsOf, aiFiles, hasAiField } from "./ai";
@@ -22,7 +28,7 @@ import { authFiles } from "./auth";
 import { type Dialect } from "./dialect";
 import { isSupportedField } from "./fields";
 import { camisSchemaFile } from "./import";
-import { expressNames } from "./names";
+import { expressNames, snakeColumn } from "./names";
 import { emitEnforce } from "./permissions/enforce";
 import { emitRelated, readsRelationPaths } from "./permissions/related";
 import { projectExpressPermissions, type ExpressPermissions } from "./permissions/project";
@@ -34,11 +40,11 @@ import {
   type NamedCondition,
 } from "./permissions/ring1";
 import { emitMorphsFile, morphLinks } from "./morphs";
-import { resolveRelations } from "./relations";
+import { oneToManyKeyColumn, resolveRelations, toOneKeyColumn } from "./relations";
 import { emitRoutes } from "./routes";
 import { hasMaxLengths, lengthsFile } from "./lengths";
 import { valuesFile } from "./values";
-import { emitSchemaFile } from "./schema";
+import { emitSchemaFile, itemTable } from "./schema";
 import { skeletonFiles } from "./skeleton";
 import { expressReservedNameGaps } from "./reserved-names";
 
@@ -90,8 +96,18 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     const relationPathTypes = new Set(
       secured ? Object.keys(projectExpressPermissions(doc, ir.roles).paths ?? {}) : [],
     );
+    const linkTables = manyToManyTables(doc, snakeColumn);
     const gaps: CapabilityGap[] = [
       ...expressReservedNameGaps(doc),
+      ...relationKeyGaps(doc, {
+        toOne: (f) => toOneKeyColumn(f.name),
+        oneToMany: (type, f) => oneToManyKeyColumn(type, f.inverse),
+      }),
+      ...sharedLinkGaps(linkTables),
+      ...emailChangeGap(
+        ir.document,
+        "the Express target has no accounts that sign in over its API",
+      ),
       ...privateFieldGaps(doc, "the Express target"),
       ...customCodeGaps(doc),
       ...apiActionGaps(doc),
@@ -155,6 +171,23 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
       });
     });
 
+    gaps.push(
+      ...tableClashGaps(
+        linkTables,
+        new Map([
+          ...doc.contentTypes.map((ct) => [expressNames(ct).table, `"${ct.name}"`] as const),
+          ...doc.contentTypes.flatMap((ct) =>
+            (expansions.get(ct.name)?.tables ?? []).map(
+              (t) => [itemTable(ct, t.path), `a component of "${ct.name}"`] as const,
+            ),
+          ),
+          ...[...links.own.values()]
+            .flat()
+            .filter((link) => link.many)
+            .map((link) => [link.table, "a polymorphic relation"] as const),
+        ]),
+      ),
+    );
     files.push({
       path: "src/db/schema.ts",
       content: emitSchemaFile(doc.contentTypes, dialect, rel, expansions, links),
@@ -167,6 +200,8 @@ export const expressAdapterFor = (dialect: Dialect): GenerateAdapter => ({
     if (secured || links.own.size > 0) files.push(atomicFile(dialect));
     if (hasMaxLengths(doc.contentTypes)) files.push(lengthsFile());
     files.push(valuesFile(dialect));
+    if (doc.contentTypes.some((ct) => ct.fields.some(isTrimmed)))
+      files.push({ path: "src/trimmed-text.ts", content: trimmedTextSource() });
     files.push(camisSchemaFile(doc));
 
     if (hasAiField(doc)) files.push(...aiFiles(doc));

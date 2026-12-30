@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { NOTHING_MIRRORED } from "./io";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { materialize, mirrorProtected } from "@camis/adapter-kernel";
+import { materialize, mirrorProtected, protectedFiles } from "@camis/adapter-kernel";
 import type { Io } from "./io";
 import { run } from "./run";
 
@@ -24,7 +24,10 @@ const realIo = (cwd: string): Io => ({
   makeDir: async (p) => {
     await mkdir(p, { recursive: true });
   },
+  list: (dir) => readdir(dir),
+  remove: (p) => rm(p),
   mirror: mirrorProtected,
+  protectedFiles,
   exec: () => Promise.resolve(0),
   out: (l) => lines.push(l),
   cwd,
@@ -37,6 +40,8 @@ describe("run", () => {
       writeFile: () => Promise.resolve(),
       materialize: () => Promise.resolve(),
       makeDir: () => Promise.resolve(),
+      list: () => Promise.resolve([]),
+      remove: () => Promise.resolve(),
       mirror: () => Promise.resolve(NOTHING_MIRRORED),
       exec: () => Promise.resolve(0),
       out: (l) => lines.push(l),
@@ -360,6 +365,8 @@ describe("run — scaffold --storage", () => {
       writeFile: () => Promise.resolve(),
       materialize: () => Promise.resolve(),
       makeDir: () => Promise.resolve(),
+      list: () => Promise.resolve([]),
+      remove: () => Promise.resolve(),
       mirror: () => Promise.resolve(NOTHING_MIRRORED),
       exec: (cmd, args) => {
         execCalls.push([cmd, ...args]);
@@ -514,5 +521,69 @@ describe("run — upgrade", () => {
     const code = await run(["upgrade", "--config", join(tmp, "app.config.json"), "--dry"], io);
     expect(code).toBe(1);
     expect(lines.join("\n")).toContain("git");
+  });
+});
+
+// A protected file replaces the generated one once written: what camis registers in it is
+// registered elsewhere, and a copy of one nothing can stand in for stops the build (#156).
+describe("run — a protected folder and what camis registers", () => {
+  const MODULE = "src/api/camis-safeguards/index.ts";
+  const project = async (
+    protectedFile: string,
+    target: Record<string, unknown> = {},
+  ): Promise<{ code: number; out: string }> => {
+    tmp = await mkdtemp(join(tmpdir(), "camis-registrations-"));
+    const files: Record<string, unknown> = {
+      "camis.json": {
+        version: 1,
+        contentTypes: [
+          { name: "Note", kind: "collection", fields: [{ type: "text", name: "text" }] },
+        ],
+        components: [],
+      },
+      "roles.json": [{ name: "editor", grants: [{ contentType: "Note", actions: ["read"] }] }],
+      "camis.config.json": {
+        ir: "./camis.json",
+        roles: "./roles.json",
+        protected: "./protected",
+        targets: [{ target: "strapi", out: "./out", ...target }],
+      },
+    };
+    for (const [path, content] of Object.entries(files))
+      await writeFile(join(tmp, path), JSON.stringify(content));
+    await mkdir(dirname(join(tmp, "protected", protectedFile)), { recursive: true });
+    await writeFile(join(tmp, "protected", protectedFile), "export default {};\n");
+    const code = await run(["build", "--config", join(tmp, "camis.config.json")], realIo(tmp));
+    return { code, out: join(tmp, "out") };
+  };
+
+  it("keeps what a protected src/index.ts drops", async () => {
+    const { code, out } = await project("src/index.ts");
+    expect(code).toBe(0);
+    expect(await readFile(join(out, "src/index.ts"), "utf8")).toBe("export default {};\n");
+    expect(await readFile(join(out, MODULE), "utf8")).toContain("keepBootstrap(");
+  });
+
+  it("leaves it to the copy once the project says so", async () => {
+    const { code, out } = await project("src/index.ts", { keptRegistrations: ["src/index.ts"] });
+    expect(code).toBe(0);
+    await expect(readFile(join(out, MODULE), "utf8")).rejects.toThrow("ENOENT");
+  });
+
+  it("stops at a copy of an enforcing file, naming it, and writes nothing", async () => {
+    const path = "src/permissions/roles.json";
+    const { code, out } = await project(path);
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain(`protectedRegistration @ ${path} — the protected copy`);
+    await expect(readFile(join(out, "package.json"), "utf8")).rejects.toThrow("ENOENT");
+  });
+
+  it("refuses the statement on another target", async () => {
+    const { code } = await project("src/index.ts", {
+      target: "filament",
+      keptRegistrations: ["src/index.ts"],
+    });
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain("keptRegistrations is the strapi target's");
   });
 });

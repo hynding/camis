@@ -72,6 +72,9 @@ final class ConnectController extends Controller
             }
 
             return StrapiSessions::login($request, $user);
+        } catch (\PDOException $error) {
+            // A failed query's message holds its values: reported, and answered as any other.
+            throw $error;
         } catch (\Throwable $error) {
             // Strapi answers every failure here as an ApplicationError with its message.
             throw StrapiUsers::application($error->getMessage());

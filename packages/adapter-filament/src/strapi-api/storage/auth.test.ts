@@ -60,7 +60,9 @@ describe("emitStorageAuthController", () => {
     const php = emitStorageAuthController("authenticated");
     expect(php).not.toContain("unique:");
     expect(php).toContain("'username' => ['required', 'string', 'min:3']");
-    expect(php).toContain("'email' => ['required', 'email']");
+    expect(php).toContain(
+      "'email' => ['required', function (string $attribute, mixed $value, \\Closure $fail): void {",
+    );
     expect(php).toContain("'password' => ['required', 'string', 'min:6']");
   });
 

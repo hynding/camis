@@ -10,7 +10,7 @@ const schema = () =>
   generate().files.find((f) => f.path === "src/api/entry/content-types/entry/schema.json")!.content;
 
 describe("Strapi target: string columns sized by their bound (issue #126)", () => {
-  // Strapi 5.48's database layer makes a string a varchar(255) whatever its bound, and lays an
+  // Strapi 5.67's database layer makes a string a varchar(255) whatever its bound, and lays an
   // attribute's `column` over it; its validator checks maxLength on every database. A longtext for
   // every longer bound that is not unique: Strapi's MySQL schema inspector reads back only a
   // longtext as a text column, so a text or mediumtext one would be altered again on every start.

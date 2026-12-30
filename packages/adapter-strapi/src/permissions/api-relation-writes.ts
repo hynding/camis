@@ -7,7 +7,12 @@ import {
   type RelationKind,
 } from "@camis/ir-schema";
 import { freeVars } from "@camis/expr";
-import { recordVariables, relationPathVariables, type Role } from "@camis/permissions";
+import {
+  ownedRelations,
+  recordVariables,
+  relationPathVariables,
+  type Role,
+} from "@camis/permissions";
 import { dual, strapiNames } from "@camis/strapi-schema";
 import type { ApiRelationWrite, ApiTypeRules } from "./api-enforcement";
 import { codePointOrder } from "./code-point-order";
@@ -224,11 +229,14 @@ export const relationWriteGaps = (
 ): CapabilityGap[] => {
   const gaps: CapabilityGap[] = [];
   const rulesOf = new Map(types.filter((t) => t.own).map((t) => [t.contentType, t]));
+  const owned = ownedRelations(doc, [...roles]);
   for (const role of roles.filter((r) => r.admin !== true)) {
     for (const a of attributesOf(doc)) {
       const target = rulesOf.get(a.target.name);
       if (!a.mirrored || target === undefined) continue;
       if (a.holder.builtin === undefined && a.holder.kind !== "single") continue;
+      // The user API is sent no inverse of an assigned relation (runtime/owner-inverses.ts).
+      if (a.inverseOf !== undefined && owned.get(a.target.name)?.includes(a.inverseOf)) continue;
       const writes = role.grants.some(
         (g) =>
           g.contentType === a.holder.name &&

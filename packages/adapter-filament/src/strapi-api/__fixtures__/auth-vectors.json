@@ -436,6 +436,12 @@
       "as": "alice"
     },
     {
+      "name": "login after another address",
+      "path": "/auth/local",
+      "body": { "identifier": "robert", "password": "secret1" },
+      "save": "bob"
+    },
+    {
       "hook": ["block", "robert"]
     },
     {

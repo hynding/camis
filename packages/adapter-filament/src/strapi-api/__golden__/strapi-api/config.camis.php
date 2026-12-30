@@ -10,6 +10,17 @@ return [
     // account for a password change.
     'auth_throttle_per_minute' => max(1, (int) env('CAMIS_AUTH_THROTTLE_PER_MINUTE', 10)),
 
+    // Sign-ins an hour to one name, from whatever address, and requests an hour that check one
+    // account's password (a change of it, the account's deletion); 0, the default, counts none.
+    'sign_in_per_account_per_hour' => max(0, (int) env('CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR', 0)),
+    'password_per_account_per_hour' => max(0, (int) env('CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR', 0)),
+
+    // Cloudflare Turnstile's secret key: with it set, a sign-up must carry the token its widget gave
+    // the visitor, in the header X-Captcha-Token (CamisCaptcha). Empty asks for none.
+    'captcha' => [
+        'turnstile_secret' => trim((string) env('TURNSTILE_SECRET_KEY', '')),
+    ],
+
     // Strapi's api.rest config, as a new Strapi project ships it: the page size when a request
     // names none, the largest one allowed (0 = no cap), and whether lists count their total.
     'rest' => [

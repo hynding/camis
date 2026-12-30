@@ -47,8 +47,13 @@ describe("filamentAdapter apiStyle strapi", () => {
       ),
     ).toBe(true);
     // The project-wide gaps: remote transfer needs a WebSocket server (transfer-tokens.test.ts),
-    // and a Strapi project's roles are API roles, none of them flagged for the admin.
-    expect(result.gaps.gaps.map((g) => g.feature)).toEqual(["remoteDataTransfer", "adminRole"]);
+    // and a Strapi project's roles are API roles, none of them flagged for the admin. What an API
+    // token is held to is told per type (api-token-gaps.test.ts).
+    const [projectWide, ofTypes] = [undefined, "contentType"].map((located) =>
+      result.gaps.gaps.filter((g) => Object.keys(g.location)[0] === located),
+    );
+    expect(projectWide!.map((g) => g.feature)).toEqual(["remoteDataTransfer", "adminRole"]);
+    expect([...new Set(ofTypes!.map((g) => g.feature))]).toEqual(["apiCustomToken"]);
   });
   it("is idempotent", () => {
     expect(

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { expression } from "@camis/expr";
 import { apiName, fieldName, typeName } from "./identifiers";
 import { ai } from "./ai";
+import { patternOf } from "./pattern";
 
 export const FIELD_TYPES = [
   "string",
@@ -68,13 +69,17 @@ const common = {
 /** A field type's keys: any other is a mistake (a misspelt bound, say), refused rather than dropped. */
 const fieldVariant = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
 
-/** A regular expression's source (no delimiters or flags) the whole value must match. */
+/**
+ * A regular expression's source (no delimiters or flags) the value must match, anchored where it
+ * says so; `patternOf` tells how it is read.
+ */
 const pattern = z
   .string()
   .refine(
     (source) => {
       try {
-        new RegExp(source);
+        const pattern = patternOf(source);
+        new RegExp(pattern.source, pattern.flags);
         return true;
       } catch {
         return false;
@@ -92,6 +97,13 @@ const len = {
 };
 const bound = { min: z.number().optional(), max: z.number().optional() };
 
+/**
+ * The text is taken without the white space and invisible characters at its ends, before it is
+ * checked and stored, and as no value where it holds nothing else (adapter-kernel's TRIM_VECTORS
+ * say which). Not for rich text, whose Markdown gives leading and trailing spaces a meaning.
+ */
+const trim = { trim: z.boolean().optional() };
+
 const textLike = (type: "string" | "text" | "richText" | "email") =>
   fieldVariant({
     type: z.literal(type),
@@ -100,6 +112,7 @@ const textLike = (type: "string" | "text" | "richText" | "email") =>
     ...len,
     pattern,
     default: z.string().optional(),
+    ...(type === "richText" ? {} : trim),
     ...(type === "email" ? {} : { ai: ai.optional() }),
   });
 
@@ -128,6 +141,7 @@ const uidField = fieldVariant({
   ...common,
   unique: z.boolean().optional(),
   ...len,
+  ...trim,
   pattern,
   targetField: fieldName.optional(),
   default: z.string().optional(),
@@ -374,3 +388,6 @@ export const inverseApiName = (f: {
   inverse?: string | undefined;
   inverseNames?: { api: string } | undefined;
 }): string | undefined => f.inverseNames?.api ?? f.inverse;
+
+/** Whether the field's text is trimmed before it is checked and stored. */
+export const isTrimmed = (field: Field): boolean => "trim" in field && field.trim === true;

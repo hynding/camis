@@ -25,19 +25,26 @@ export const linkTable = (ct: ContentType, relation: string): string =>
   `${strapiTable(ct)}_${snakeCase(relation)}_lnk`;
 
 /**
- * Column names on a relation's link table. `ord` (the ordering column Strapi adds for the
- * inverse side of a relation) is present only when the field declares an `inverse` — omitted
- * entirely (not `undefined`) so it round-trips under `exactOptionalPropertyTypes`.
+ * Column names on a relation's link table, as Strapi's `createJoinTable` gives them: of a relation
+ * of a type to itself the target's side is prefixed `inv_`. `ord`, this row's place in the
+ * inverse's list, is there only where the inverse is a list, prefixed alike where the relation's
+ * own side is one too — omitted entirely (not `undefined`) otherwise so it round-trips under
+ * `exactOptionalPropertyTypes`.
  */
 export const linkColumns = (
   ct: ContentType,
   f: RelationField,
 ): { local: string; foreign: string; ord?: string } => {
-  const local = `${strapiSingular(ct)}_id`;
-  const foreign = `${snakeCase(f.target)}_id`;
-  return f.inverse !== undefined
-    ? { local, foreign, ord: `${strapiSingular(ct)}_ord` }
-    : { local, foreign };
+  const own = strapiSingular(ct);
+  const target = snakeCase(f.target);
+  const self = own === target;
+  const columns = { local: `${own}_id`, foreign: `${self ? "inv_" : ""}${target}_id` };
+  const listed = f.relationKind === "manyToOne" || f.relationKind === "manyToMany";
+  if (f.inverse === undefined || !listed) return columns;
+  return {
+    ...columns,
+    ord: `${self && f.relationKind === "manyToMany" ? "inv_" : ""}${own}_ord`,
+  };
 };
 
 /** One owning relation's Strapi link table, named by this module. */

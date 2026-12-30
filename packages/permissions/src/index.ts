@@ -14,6 +14,12 @@ export {
 } from "./model";
 export type { FieldRule, Grant, Role, RolesFile, Service } from "./model";
 export { ownedRelations } from "./owned-relations";
+export {
+  assignedTokenGap,
+  tokenGap,
+  typesUnderCondition,
+  unconditionedTokenGap,
+} from "./token-gaps";
 export { validateBundle } from "./validate";
 export type { IrBundle } from "./validate";
 export { recordEquality, recordVariables, toRecordFilter, USER_VARIABLES } from "./record-filter";

@@ -19,10 +19,19 @@ export interface Io {
    * removes what an earlier mirror copied and is gone, names what replaces a generated file.
    */
   mirror(src: string, dest: string, generated: readonly ManifestEntry[]): Promise<MirrorReport>;
+  /** The files `mirror` copies from a protected folder; absent, a build knows of none beforehand. */
+  protectedFiles?(dir: string): Promise<string[]>;
   /** Create a directory and its parents; an existing directory is not an error. */
   makeDir(path: string): Promise<void>;
-  /** Run a child process (stdio inherited); resolves with its exit code. */
-  exec(cmd: string, args: string[], cwd: string): Promise<number>;
+  /** The names in a directory. */
+  list(dir: string): Promise<string[]>;
+  /** Delete a file. */
+  remove(path: string): Promise<void>;
+  /**
+   * Run a child process (stdio inherited), `env` over this one's variables; resolves with its exit
+   * code.
+   */
+  exec(cmd: string, args: string[], cwd: string, env?: Record<string, string>): Promise<number>;
   /** Run a child process and keep its standard output; absent where nothing may be run. */
   capture?(cmd: string, args: string[], cwd: string): Promise<{ code: number; stdout: string }>;
   out(line: string): void;

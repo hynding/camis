@@ -1,4 +1,10 @@
-import { endpointOnlyMiddlewares, type GeneratedFile } from "@camis/adapter-kernel";
+import {
+  endpointOnlyMiddlewares,
+  withKeptUserFields,
+  type EmailChangeSettings,
+  type GeneratedFile,
+} from "@camis/adapter-kernel";
+import { userFieldsOf } from "../builtin-user";
 import type { CapabilityGap, ContentType, Endpoint, IrDocument } from "@camis/ir-schema";
 import type { IrBundle } from "@camis/permissions";
 import { strapiAdminFiles } from "./admin/admin-api";
@@ -94,6 +100,7 @@ import {
 } from "./core/rest-runtime";
 import { emitApiConfig, emitStrapiRoutes } from "./core/routes";
 import { emitCorsConfig } from "./core/cors";
+import { signUpCaptchaFiles } from "./core/sign-up-captcha";
 import { httpSecurityFiles } from "./core/http-security";
 import { emitStrapiMimeTypes } from "./upload/upload-security";
 import { emitAdminScopeMethod } from "./core/admin-scope";
@@ -135,14 +142,12 @@ import {
 import { componentUid, kebab } from "./core/names";
 import {
   emitEmitsStrapiEvents,
-  emitStrapiWebhooks,
   emitWebhookModel,
   emitWebhookResourceFiles,
   emitWebhooksMigration,
   WEBHOOKS_MIGRATION_PATH,
   type WebhookContentType,
 } from "./core/webhooks";
-import { emitStrapiGraphqlPlugins } from "./graphql/graphql-plugins-runtime";
 import {
   DOCUMENTATION_PAGE_PATH,
   emitDocumentationPage,
@@ -189,6 +194,7 @@ import {
   TRANSFER_ROUTES_PATH,
   TRANSFER_TOKENS_MIGRATION_PATH,
 } from "./admin/transfer-tokens";
+import { apiTokenGaps } from "./admin/api-token-gaps";
 import {
   DATA_TRANSFER_PAGE_PATH,
   emitDataTransferPage,
@@ -230,7 +236,7 @@ import { wireShape, type WireShape } from "./core/wire-shape";
 import { emitMorphTypes, emitStrapiMorphs, type MorphPlan } from "./core/morphs";
 import { emitStrapiZones } from "./core/zones-runtime";
 import { emitStrapiItems, ITEMS_PATH, writesItems } from "./core/items-runtime";
-import { emitStrapiValidator } from "./core/validation-runtime";
+import { emitStrapiValidator, type ValidatorNeeds } from "./core/validation-runtime";
 import { emitStrapiUpserts, upserts, UPSERTS_PATH } from "./core/upserts-runtime";
 import { entityRules, VALIDATOR_PATH } from "./core/validation";
 import {
@@ -258,6 +264,13 @@ import {
   emitMillisecondTimestampsMigration,
   millisecondRoleFiles,
 } from "./users-permissions/users-permissions";
+import {
+  accountCredentials,
+  EMAIL_CHANGE_HANDLERS,
+  emailChangeFiles,
+  graphqlPlugins,
+  webhooks,
+} from "./users-permissions/email-change";
 import { emitStrapiServices, STRAPI_SERVICES_PATH } from "./users-permissions/services";
 import { emitStrapiRestThrottle, REST_THROTTLE_PATH } from "./users-permissions/rest-throttle";
 
@@ -301,6 +314,10 @@ export interface StrapiApiInput {
   contentManager?: ReadonlyMap<string, number> | undefined;
   /** Content types whose routes run the IR's route policies and middlewares (`emitRouteHookFiles`). */
   routeHooked?: ReadonlySet<string>;
+  /** The project's document as written, which the Content-Type Builder edits (`bundle`'s unless given). */
+  written?: IrDocument;
+  /** accounts.emailChange, where the app serves it (`emailChangeSettings`). */
+  emailChange?: EmailChangeSettings | undefined;
   /** The polymorphic relations served, each type's own and its inverses (`morphPlan`). */
   morphs?: Pick<MorphPlan, "owners" | "inverses" | "order">;
 }
@@ -374,7 +391,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     }
   }
   const shapes = new Map<string, WireShape>();
-  let uniqueDigits = false;
+  const needs: ValidatorNeeds = {};
   for (const ct of emitted) {
     const names = filamentNames(ct);
     const shape: WireShape = {
@@ -384,7 +401,9 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     };
     shapes.set(ct.name, shape);
     const entity = entityRules(ct, doc, shape, "laravel", perm.assigns.get(ct.name) ?? []);
-    uniqueDigits ||= entity.uniqueDigits;
+    needs.uniqueDigits ||= entity.uniqueDigits;
+    needs.pcre ||= entity.pcre;
+    needs.trim ||= entity.trim;
     gaps.push(...entity.gaps);
     files.push({
       path: `app/Http/Serializers/${names.model}Serializer.php`,
@@ -440,7 +459,18 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   const linkOrder = linkOrderColumns(shapes.values());
   if (linkOrder.length > 0)
     files.push({ path: LINK_ORDER_MIGRATION_PATH, content: emitLinkOrderMigration(linkOrder) });
-  files.push(...emitEndpointFiles(endpoints, bundle.roles, secured, endpointOnlyMiddlewares(doc)));
+  files.push(
+    ...emitEndpointFiles(
+      endpoints,
+      bundle.roles,
+      secured,
+      endpointOnlyMiddlewares(doc),
+      input.emailChange === undefined ? undefined : EMAIL_CHANGE_HANDLERS,
+    ),
+    ...(input.emailChange === undefined
+      ? []
+      : emailChangeFiles(input.emailChange, input.graphql === true)),
+  );
   files.push(...emitEndpointGuardFiles(endpoints));
   files.push({
     path: "routes/api.php",
@@ -457,7 +487,11 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       endpoints,
     ),
   });
-  files.push({ path: "config/cors.php", content: emitCorsConfig() }, ...httpSecurityFiles());
+  files.push(
+    { path: "config/cors.php", content: emitCorsConfig() },
+    ...httpSecurityFiles(),
+    ...signUpCaptchaFiles(),
+  );
   files.push({
     path: "config/camis.php",
     content: emitApiConfig(
@@ -479,14 +513,17 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   files.push(
     { path: STRAPI_ACCOUNTS_PATH, content: emitStrapiAccounts() },
     { path: STRAPI_OWNED_ROWS_PATH, content: emitStrapiOwnedRows(doc, bundle.roles) },
-    ...usersPermissionsFiles(secured, guests, bundle.defaultRole, {
+    ...usersPermissionsFiles(secured, guests, bundle.defaultRole, input.emailChange !== undefined, {
       group: "CollectionTypes",
       label: USER_DISPLAY_NAME,
       sort: input.contentManager?.get(USER_DISPLAY_NAME) ?? 1,
     }),
     { path: STRAPI_NAVIGATION_PATH, content: emitStrapiNavigation() },
 
-    ...emitContentTypeBuilder(bundle.document, secured),
+    ...emitContentTypeBuilder(
+      withKeptUserFields(input.written ?? bundle.document, userFieldsOf("strapi")),
+      secured,
+    ),
   );
   if (secured) {
     files.push(
@@ -535,6 +572,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       })),
       fileModel,
       secured,
+      input.emailChange !== undefined,
     ),
   );
   files.push({
@@ -564,7 +602,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
     path: "app/Support/StrapiRelationsOrderer.php",
     content: emitStrapiRelationsOrderer(),
   });
-  files.push({ path: VALIDATOR_PATH, content: emitStrapiValidator(uniqueDigits) });
+  files.push({ path: VALIDATOR_PATH, content: emitStrapiValidator(needs) });
   if (emitted.some((ct) => ct.fields.some((f) => f.type === "dynamicZone")))
     files.push({
       path: "app/Support/StrapiZones.php",
@@ -631,12 +669,16 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       media: input.media !== undefined,
       roles: bundle.roles,
       morphs: input.morphs ?? { owners: new Map(), order: new Map() },
+      emailChange: input.emailChange !== undefined,
     });
     gaps.push(...schema.gaps);
     files.push(
       { path: GRAPHQL_SCHEMA_PATH, content: schema.sdl },
       { path: "app/GraphQL/StrapiGraphql.php", content: emitStrapiGraphql() },
-      { path: "app/GraphQL/StrapiGraphqlPlugins.php", content: emitStrapiGraphqlPlugins() },
+      {
+        path: "app/GraphQL/StrapiGraphqlPlugins.php",
+        content: graphqlPlugins(input.emailChange !== undefined),
+      },
       {
         path: "app/GraphQL/StrapiGraphqlTypes.php",
         content: emitStrapiGraphqlTypes(schema, secured),
@@ -656,6 +698,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
           localized,
           media: input.media !== undefined,
           email: secured,
+          emailChange: input.emailChange !== undefined,
           projectName,
         }),
       },
@@ -702,6 +745,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
       content: emitMediaLibrarySettingsPage(secured),
     });
   gaps.push(remoteTransferGap);
+  if (secured) gaps.push(...apiTokenGaps(doc, bundle.roles));
   return { files, gaps, scopeMethods, adminScoped, linkOrders };
 };
 
@@ -710,6 +754,7 @@ const usersPermissionsFiles = (
   secured: boolean,
   guests: boolean,
   defaultRole: string | undefined,
+  emailChange: boolean,
   userNavigation: Navigation,
 ): GeneratedFile[] => [
   { path: "app/Support/StrapiUsers.php", content: emitStrapiUsers() },
@@ -736,6 +781,10 @@ const usersPermissionsFiles = (
   { path: USERS_PERMISSIONS_MIGRATION_PATH, content: emitUsersPermissionsMigration() },
   { path: SETTINGS_MIGRATION_PATH, content: emitSettingsMigration() },
   { path: "app/Support/StrapiSessions.php", content: emitStrapiSessions() },
+  {
+    path: "app/Support/StrapiAccountCredentials.php",
+    content: accountCredentials(emailChange),
+  },
   { path: "app/Http/Controllers/Api/SessionController.php", content: emitSessionController() },
   { path: "app/Http/Controllers/Api/RoleController.php", content: emitRoleController() },
   { path: STRAPI_SERVICES_PATH, content: emitStrapiServices(secured, guests) },
@@ -784,12 +833,13 @@ const webhookFiles = (
   contentTypes: WebhookContentType[],
   fileModel: string | undefined,
   secured: boolean,
+  emailChange: boolean,
 ): GeneratedFile[] => [
   { path: WEBHOOKS_MIGRATION_PATH, content: emitWebhooksMigration() },
   { path: "app/Models/StrapiWebhook.php", content: emitWebhookModel() },
   {
     path: "app/Support/StrapiWebhooks.php",
-    content: emitStrapiWebhooks({ contentTypes, fileModel }),
+    content: webhooks({ contentTypes, fileModel }, emailChange),
   },
   { path: "app/Models/Concerns/EmitsStrapiEvents.php", content: emitEmitsStrapiEvents() },
   ...emitWebhookResourceFiles(secured),

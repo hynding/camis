@@ -169,6 +169,8 @@ const fakeIo = (files: Record<string, string>, porcelain = "") => {
     materialize: () => Promise.resolve(),
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
     makeDir: () => Promise.resolve(),
+    list: () => Promise.resolve([]),
+    remove: () => Promise.resolve(),
     exec: (cmd, args) => {
       execs.push([cmd, ...args].join(" "));
       return Promise.resolve(0);
@@ -190,6 +192,15 @@ const APP_FILES = {
   "/proj/app/bootstrap/app.php": OLD_BOOTSTRAP,
   "/proj/app/routes/console.php": CONSOLE,
   "/proj/app/composer.json": JSON.stringify({ require: {} }),
+};
+
+/** What an app on Laravel storage has besides. */
+const LARAVEL_FILES = {
+  "/proj/app/app/Models/User.php":
+    "<?php\nclass User extends Authenticatable\n{\n    use HasFactory, Notifiable;\n}\n",
+  "/proj/app/app/Providers/Filament/AdminPanelProvider.php": "<?php\n            ->login()\n",
+  "/proj/app/bootstrap/providers.php":
+    "<?php\n\nreturn [\n    App\\Providers\\Filament\\AdminPanelProvider::class,\n];\n",
 };
 
 describe("upgradeCommand", () => {
@@ -234,6 +245,92 @@ describe("upgradeCommand", () => {
       camis: "0.2.0",
     });
     expect(lines.join("\n")).toContain("php artisan migrate");
+  });
+
+  // Laravel's other migrations would make tables of its own among Strapi's.
+  it("migrates the cache tables alone on Strapi's storage", async () => {
+    const migrate = [
+      "artisan",
+      "migrate",
+      "--force",
+      "--path=database/migrations/0001_01_01_000001_create_cache_table.php",
+    ];
+    const printed = fakeIo(APP_FILES);
+    await upgradeCommand("camis.config.json", printed.io, { version: "0.2.0", build });
+    expect(printed.lines).toContain(`  next, in app: php ${migrate.join(" ")}`);
+    const { io } = fakeIo(APP_FILES);
+    const ran: string[][] = [];
+    io.exec = (cmd, args) => {
+      if (cmd === "php") ran.push(args);
+      return Promise.resolve(0);
+    };
+    await upgradeCommand("camis.config.json", io, { version: "0.2.0", build, migrate: true });
+    expect(ran).toEqual([migrate]);
+  });
+
+  describe("a project's own migrations", () => {
+    const STOCK = [
+      "0001_01_01_000000_create_users_table.php",
+      "0001_01_01_000001_create_cache_table.php",
+      "0001_01_01_000002_create_jobs_table.php",
+    ];
+    const OWN = ["2026_03_01_000000_add_audits.php", "2026_02_01_000000_create_audits_table.php"];
+    const upgrade = async (
+      files: string[],
+      { migrate, exit = 0, config = CONFIG }: { migrate: boolean; exit?: number; config?: string },
+    ): Promise<string[]> => {
+      const { io, lines } = fakeIo({
+        ...APP_FILES,
+        ...LARAVEL_FILES,
+        "/proj/camis.config.json": config,
+      });
+      io.list = (dir) => Promise.resolve(dir === "/proj/app/database/migrations" ? files : []);
+      io.exec = (cmd) => Promise.resolve(cmd === "php" ? exit : 0);
+      await upgradeCommand("camis.config.json", io, { version: "0.2.0", build, migrate });
+      return lines;
+    };
+    const named = (lines: string[]): string[] =>
+      lines.filter((line) => /own migrations|audits/.test(line));
+    const NAMED = [
+      "⚠ app: the project's own migrations are not run by this command. Run each that the database has not had, in app:",
+      "    php artisan migrate --force --path=database/migrations/2026_02_01_000000_create_audits_table.php",
+      "    php artisan migrate --force --path=database/migrations/2026_03_01_000000_add_audits.php",
+    ];
+
+    it.each([true, false])(
+      "are named on Strapi's storage, each with its command (--migrate: %s)",
+      async (migrate) => {
+        const files = [...OWN, ".gitkeep", ...STOCK];
+        expect(named(await upgrade(files, { migrate }))).toEqual(NAMED);
+      },
+    );
+    it("are quoted where a shell would read the name as more than one word", async () => {
+      const files = ["2026_01_01_000000_audits (copy).php", "2026_01_02_000000_audits$(id);id.php"];
+      expect(named(await upgrade(files, { migrate: true })).slice(1)).toEqual([
+        '    php artisan migrate --force "--path=database/migrations/2026_01_01_000000_audits (copy).php"',
+        '    php artisan migrate --force "--path=database/migrations/2026_01_02_000000_audits\\$(id);id.php"',
+      ]);
+    });
+    it("leave out a file Laravel does not take for one, which has no underscore", async () => {
+      expect(named(await upgrade([...OWN, "audits.php"], { migrate: true }))).toEqual(NAMED);
+    });
+    it("are named where the cache tables' migration fails too", async () => {
+      expect(named(await upgrade(OWN, { migrate: true, exit: 1 }))).toEqual(NAMED);
+    });
+    it("are not mentioned where there are none, or no folder of them", async () => {
+      expect(named(await upgrade(STOCK, { migrate: true }))).toEqual([]);
+      const { io, lines } = fakeIo(APP_FILES);
+      io.list = () => Promise.reject(Object.assign(new Error("no folder"), { code: "ENOENT" }));
+      expect(await upgradeCommand("camis.config.json", io, { version: "0.2.0", build })).toBe(0);
+      expect(named(lines)).toEqual([]);
+    });
+    it("are not mentioned on Laravel storage, whose migrate runs them", async () => {
+      const config = CONFIG.replace('storageLayout":"strapi"', 'storageLayout":"laravel"');
+      expect(config).not.toBe(CONFIG);
+      const lines = await upgrade(OWN, { migrate: false, config });
+      expect(lines).toContain("  next, in app: php artisan migrate");
+      expect(named(lines)).toEqual([]);
+    });
   });
 
   it("names the rollback when the build fails after files were written, and records no version", async () => {

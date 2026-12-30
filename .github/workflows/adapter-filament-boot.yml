@@ -257,6 +257,17 @@ jobs:
             if ($seen !== [true, true, false, false, false, false, "admin", false, true]) { fwrite(STDERR, "ADMIN ACCESS MISMATCH ".json_encode($seen)."\n"); exit(1); }
             echo "ADMIN ACCESS OK\n";
           '
+      - name: Each migration's rollback leaves what the migration found, and all of them migrate again (${{ matrix.db }})
+        run: |
+          cd app
+          # phpunit.xml names an in-memory sqlite database; the environment's database wins over it.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          cp ../packages/adapter-filament/scripts/php/MigrationsRoundTripTest.php tests/Feature/
+          php artisan test tests/Feature/MigrationsRoundTripTest.php
   runtime-phpstan:
     # The runtime PHP the generator copies (src/strapi-api/<package>/php/ and the shared src/php/),
     # analysed inside the Laravel app it runs in so Eloquent, Filament and the generated classes it
@@ -306,6 +317,18 @@ jobs:
           pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app-storage" --style strapi --storage strapi
       - name: PHPStan over the runtime PHP
         run: bash packages/adapter-filament/scripts/runtime-phpstan.sh app app-storage
+      - name: The Strapi storage layout keeps to the stamps the Strapi project ends sessions by
+        run: |
+          cd app-storage
+          export DB_CONNECTION=sqlite DB_DATABASE=:memory:
+          cp ../packages/adapter-filament/scripts/php/StorageAccountStampsTest.php tests/Feature/
+          php artisan test tests/Feature/StorageAccountStampsTest.php
+      - name: The Strapi storage layout asks a sign-up for its captcha
+        run: |
+          cd app-storage
+          export DB_CONNECTION=sqlite DB_DATABASE=:memory:
+          cp ../packages/adapter-filament/scripts/php/StorageSignUpCaptchaTest.php tests/Feature/
+          php artisan test tests/Feature/StorageSignUpCaptchaTest.php
   author-role:
     # Strapi's default Author and Editor admin roles: the Author is held to the entries it created
     # (admin::is-creator). The test runs on :memory: sqlite, so one database is enough.
@@ -700,7 +723,7 @@ jobs:
           composer require webonyx/graphql-php:"^15.19" --no-interaction
           cd "$GITHUB_WORKSPACE"
           pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
-            import { isPatchedUserModel, patchAdminPanelProvider, patchUserModel } from './src/commands/scaffold';
+            import { isPatchedUserModel, patchAdminPanelProvider, patchBootstrapProviders, patchUserModel } from './src/commands/scaffold';
             const f = process.env.GITHUB_WORKSPACE + '/app/app/Models/User.php';
             const patched = patchUserModel(readFileSync(f, 'utf8'));
             if (!isPatchedUserModel(patched)) { console.error('User model patch did not apply'); process.exit(1); }
@@ -708,7 +731,11 @@ jobs:
             const p = process.env.GITHUB_WORKSPACE + '/app/app/Providers/Filament/AdminPanelProvider.php';
             const panel = patchAdminPanelProvider(readFileSync(p, 'utf8'));
             if (!panel.includes(\"->authGuard('admin')\")) { console.error('admin panel patch did not apply'); process.exit(1); }
-            writeFileSync(p, panel);"
+            writeFileSync(p, panel);
+            const b = process.env.GITHUB_WORKSPACE + '/app/bootstrap/providers.php';
+            const providers = patchBootstrapProviders(readFileSync(b, 'utf8'));
+            if (!providers.includes('CamisAuthServiceProvider')) { console.error('bootstrap/providers.php patch did not apply'); process.exit(1); }
+            writeFileSync(b, providers);"
       - name: Overlay (apiStyle strapi, the account-deletion fixture)
         run: pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app" --style strapi --bundle account-deletion
       - name: Patch bootstrap/app.php as camis scaffold does
@@ -728,8 +755,162 @@ jobs:
             mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
             pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
           esac
-          cp ../packages/adapter-filament/scripts/php/AccountDeletionTest.php tests/Feature/
+          cp ../packages/adapter-filament/scripts/php/AccountDeletionTest.php ../packages/adapter-filament/scripts/php/AccountHooksTest.php tests/Feature/
           php artisan test tests/Feature/AccountDeletionTest.php
+          php artisan test tests/Feature/AccountHooksTest.php
+  rescaffold:
+    # A deployment that scaffolds the app anew on each build (issue #167): `camis scaffold filament`
+    # itself, twice, and one database migrated by the one app and then by the other. What a second
+    # create of a table answers is each database's own, so it runs on all three.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mysql, pgsql]
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_DATABASE: camis
+          MYSQL_ROOT_PASSWORD: camis
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: camis
+          POSTGRES_PASSWORD: camis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: gd
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Migrate one database with one build of the app after another (${{ matrix.db }})
+        env:
+          DB_CONNECTION: ${{ matrix.db }}
+        run: |
+          case "${{ matrix.db }}" in
+            sqlite) export DB_DATABASE="$RUNNER_TEMP/rescaffold.sqlite"; touch "$DB_DATABASE" ;;
+            mysql)  export DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          packages/cli/scripts/rescaffold.sh "$RUNNER_TEMP/builds"
+  email-change:
+    # An account changes its address by a mailed link (issue #162): the answers the Strapi target gives
+    # too (EMAIL_CHANGE_VECTORS), and writes at the same moment, which each database's locks and
+    # unique index decide, so it runs on all three; then real requests in parallel to a served app.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mysql, pgsql]
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_DATABASE: camis
+          MYSQL_ROOT_PASSWORD: camis
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: camis
+          POSTGRES_PASSWORD: camis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: gd
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Scaffold Laravel 12 + Filament v5 + API + Spatie + GraphQL
+        run: |
+          composer create-project laravel/laravel:^12 app --no-interaction
+          cd app
+          composer require filament/filament:"^5.0" --no-interaction
+          php artisan filament:install --panels --no-interaction
+          php artisan install:api --no-interaction
+          composer require spatie/laravel-permission --no-interaction
+          php artisan vendor:publish --provider="Spatie\Permission\PermissionServiceProvider" --no-interaction
+          composer require webonyx/graphql-php:"^15.19" --no-interaction
+          cd "$GITHUB_WORKSPACE"
+          pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
+            import { isPatchedUserModel, patchAdminPanelProvider, patchBootstrapProviders, patchUserModel } from './src/commands/scaffold';
+            const f = process.env.GITHUB_WORKSPACE + '/app/app/Models/User.php';
+            const patched = patchUserModel(readFileSync(f, 'utf8'));
+            if (!isPatchedUserModel(patched)) { console.error('User model patch did not apply'); process.exit(1); }
+            writeFileSync(f, patched);
+            const p = process.env.GITHUB_WORKSPACE + '/app/app/Providers/Filament/AdminPanelProvider.php';
+            const panel = patchAdminPanelProvider(readFileSync(p, 'utf8'));
+            if (!panel.includes(\"->authGuard('admin')\")) { console.error('admin panel patch did not apply'); process.exit(1); }
+            writeFileSync(p, panel);
+            const b = process.env.GITHUB_WORKSPACE + '/app/bootstrap/providers.php';
+            const providers = patchBootstrapProviders(readFileSync(b, 'utf8'));
+            if (!providers.includes('CamisAuthServiceProvider')) { console.error('bootstrap/providers.php patch did not apply'); process.exit(1); }
+            writeFileSync(b, providers);"
+      - name: Overlay (apiStyle strapi, the email-change fixture)
+        run: pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app" --style strapi --bundle email-change
+      - name: Patch bootstrap/app.php as camis scaffold does
+        run: >-
+          pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
+          const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
+      - name: The answers and mails of every target, failures, races, GraphQL and the admin (${{ matrix.db }})
+        run: |
+          cd app
+          # phpunit.xml names an in-memory sqlite database; the environment's database wins over it.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          cp ../packages/adapter-filament/scripts/php/EmailChangeTest.php ../packages/adapter-filament/scripts/php/EmailChangeDatabaseTest.php tests/Feature/
+          php artisan test tests/Feature/EmailChangeTest.php tests/Feature/EmailChangeDatabaseTest.php
+      - name: Confirmations, asks and changes of password sent at once to a served app (${{ matrix.db }})
+        if: matrix.db != 'sqlite'
+        run: |
+          cd app
+          case "${{ matrix.db }}" in
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          php artisan migrate:fresh --force
+          php artisan db:seed --class=RolePermissionSeeder --force
+          export PHP_CLI_SERVER_WORKERS=4 CACHE_STORE=file MAIL_MAILER=log MAIL_LOG_CHANNEL=single LOG_LEVEL=debug
+          export CAMIS_EMAIL_CHANGE_URL=https://site.camis.test/account/confirm CAMIS_EMAIL_CHANGE_PER_HOUR=100000
+          export CAMIS_AUTH_THROTTLE_PER_MINUTE=100000 CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE=100000
+          export CAMIS_ENDPOINT_REQUEST_EMAIL_CHANGE_THROTTLE_PER_MINUTE=100000 CAMIS_ENDPOINT_CONFIRM_EMAIL_CHANGE_THROTTLE_PER_MINUTE=100000
+          rm -f storage/logs/laravel.log
+          (php artisan serve --no-reload --host=127.0.0.1 --port=8781 > serve.log 2>&1 &)
+          for _ in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8781/api/_health && break; sleep 1; done
+          node ../packages/adapter-filament/scripts/email-change-race.mjs http://127.0.0.1:8781/api storage/logs/laravel.log
+      - name: Server log on failure
+        if: failure()
+        run: cat app/serve.log app/storage/logs/laravel.log || true
   relation-conditions:
     # A condition one owning relation deep (issue #99) lists through a join each database plans on its
     # own, and a refused create or move must roll back whole, so it runs on all three.
@@ -888,6 +1069,125 @@ jobs:
           esac
           cp ../packages/adapter-filament/scripts/php/InverseWritesTest.php tests/Feature/
           php artisan test tests/Feature/InverseWritesTest.php
+  self-relations:
+    # Many-to-many relations of a type to itself (issue #170) on both API styles: what a second column
+    # or table of one name answers is each database's own.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mysql, pgsql]
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_DATABASE: camis
+          MYSQL_ROOT_PASSWORD: camis
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: camis
+          POSTGRES_PASSWORD: camis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: gd
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Scaffold Laravel 12 + Filament v5 + API + Spatie + GraphQL
+        run: |
+          composer create-project laravel/laravel:^12 app --no-interaction
+          cd app
+          composer require filament/filament:"^5.0" --no-interaction
+          php artisan filament:install --panels --no-interaction
+          php artisan install:api --no-interaction
+          composer require spatie/laravel-permission --no-interaction
+          php artisan vendor:publish --provider="Spatie\Permission\PermissionServiceProvider" --no-interaction
+          composer require webonyx/graphql-php:"^15.19" --no-interaction
+          cd "$GITHUB_WORKSPACE"
+          pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
+            import { isPatchedUserModel, patchAdminPanelProvider, patchUserModel } from './src/commands/scaffold';
+            const f = process.env.GITHUB_WORKSPACE + '/app/app/Models/User.php';
+            const patched = patchUserModel(readFileSync(f, 'utf8'));
+            if (!isPatchedUserModel(patched)) { console.error('User model patch did not apply'); process.exit(1); }
+            writeFileSync(f, patched);
+            const p = process.env.GITHUB_WORKSPACE + '/app/app/Providers/Filament/AdminPanelProvider.php';
+            const panel = patchAdminPanelProvider(readFileSync(p, 'utf8'));
+            if (!panel.includes(\"->authGuard('admin')\")) { console.error('admin panel patch did not apply'); process.exit(1); }
+            writeFileSync(p, panel);"
+      - name: Overlay (apiStyle laravel, the self-relations fixture)
+        run: |
+          # An app is of one style: the other's routes would stay behind.
+          cp -a app app-laravel
+          pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app-laravel" --bundle self-relations
+      - name: The models and the admin's forms link an entry to its own type from both sides (${{ matrix.db }})
+        run: |
+          cd app-laravel
+          # phpunit.xml names an in-memory sqlite database; the environment's database wins over it.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          cp ../packages/adapter-filament/scripts/php/SelfRelationsTest.php ../packages/adapter-filament/scripts/php/MigrationsRoundTripTest.php tests/Feature/
+          php artisan test tests/Feature/SelfRelationsTest.php tests/Feature/MigrationsRoundTripTest.php
+      - name: Relations added, moved, removed and renamed beside one keep its links over migrate (${{ matrix.db }})
+        run: |
+          cd app-laravel
+          # Each step is served, as a deployed app is: not phpunit's database in memory.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          ../packages/adapter-filament/scripts/self-relations-steps.sh "$PWD" migrate
+      - name: Overlay (apiStyle strapi, the self-relations fixture)
+        run: pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app" --style strapi --bundle self-relations
+      - name: Patch bootstrap/app.php as camis scaffold does
+        run: >-
+          pnpm --filter @camis/cli exec tsx -e "import { readFileSync, writeFileSync } from 'node:fs';
+          import { patchBootstrapForCamis } from './src/commands/scaffold';
+          const f = process.env.GITHUB_WORKSPACE + '/app/bootstrap/app.php';
+          const patched = patchBootstrapForCamis(readFileSync(f, 'utf8'), { storage: 'laravel', graphql: true });
+          if (!patched.ok) { console.error('bootstrap/app.php patch did not apply: ' + patched.error); process.exit(1); }
+          writeFileSync(f, patched.source);"
+      - name: REST, GraphQL, MCP and the admin keep both sides' order, publishing copies the links, conditions hold through them, and an archive, Strapi's own too, carries them (${{ matrix.db }})
+        run: |
+          cd app
+          # phpunit.xml names an in-memory sqlite database; the environment's database wins over it.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          for t in SelfRelationsTest SelfRelationsApiTest MigrationsRoundTripTest; do cp ../packages/adapter-filament/scripts/php/$t.php tests/Feature/; done
+          php artisan test tests/Feature/SelfRelationsTest.php tests/Feature/SelfRelationsApiTest.php tests/Feature/MigrationsRoundTripTest.php
+      - name: The same over camis:schema-sync (${{ matrix.db }})
+        run: |
+          cd app
+          # Each step is served, as a deployed app is: not phpunit's database in memory.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          ../packages/adapter-filament/scripts/self-relations-steps.sh "$PWD" schema-sync
+          # And with a prefix, which the database's own names carry and the migrations' do not.
+          sed -i "s/'prefix' => '',/'prefix' => env('DB_PREFIX', ''),/" config/database.php
+          php artisan db:wipe --force
+          DB_PREFIX=kin_ ../packages/adapter-filament/scripts/self-relations-steps.sh "$PWD" schema-sync
   on-delete:
     # A relation's onDelete (issue #100): each database applies the foreign key's rule, and a refused
     # delete must roll back the cascade before it whole, so it runs on all three.
@@ -1220,6 +1520,18 @@ jobs:
           esac
           cp ../packages/adapter-filament/scripts/php/StringSizesTest.php tests/Feature/
           php artisan test tests/Feature/StringSizesTest.php
+      - name: Overlay (apiStyle strapi, the trimmed-texts fixture)
+        run: pnpm --filter @camis/adapter-filament overlay "$GITHUB_WORKSPACE/app" --style strapi --bundle trimmed-texts
+      - name: A trimmed text is checked and stored without its ends' white space, by the API, its MCP tools and the admin form, and a pattern names characters beyond U+FFFF (${{ matrix.db }})
+        run: |
+          cd app
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          cp ../packages/adapter-filament/scripts/php/TrimmedTextTest.php tests/Feature/
+          php artisan test tests/Feature/TrimmedTextTest.php
   strapi-api:
     runs-on: ubuntu-latest
     # The REST and populate vectors build SQL per dialect (LIKE escapes, casts, relation
@@ -1582,7 +1894,9 @@ jobs:
           node ../packages/adapter-filament/scripts/strapi-transfer-compare.mjs \
             $F/view-config-export.tar.gz $RUNNER_TEMP/camis-view-config.tar.gz
           tar xzOf $RUNNER_TEMP/camis-view-config.tar.gz configuration/configuration_00001.jsonl \
-            | grep -q '"key":"plugin_content_manager_configuration_content_types::api::post.post".*"Headline"'
+            > $RUNNER_TEMP/camis-view-config.jsonl
+          grep -q '"key":"plugin_content_manager_configuration_content_types::api::post.post".*"Headline"' \
+            $RUNNER_TEMP/camis-view-config.jsonl
       - name: Strapi data import and export keep components' files (a strapi-php archive whose frames, seo and zone items link images)
         run: |
           cd app
@@ -1749,8 +2063,20 @@ jobs:
       - name: Credential routes are throttled per group (a password change per account) with their Retry-After, the refresh cookie is refused cross-site and set narrowly, CORS credentials go to listed origins only
         run: |
           cd app
-          cp ../packages/adapter-filament/scripts/php/AuthSecurityTest.php tests/Feature/
-          php artisan test tests/Feature/AuthSecurityTest.php
+          cp ../packages/adapter-filament/scripts/php/AuthSecurityTest.php ../packages/adapter-filament/scripts/php/AccountLimitsTest.php tests/Feature/
+          php artisan test tests/Feature/AuthSecurityTest.php tests/Feature/AccountLimitsTest.php
+      - name: With a Turnstile secret set, no account is made over REST or GraphQL without a token Cloudflare accepts; without one nothing is asked
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/SignUpCaptchaTest.php tests/Feature/
+          php artisan test tests/Feature/SignUpCaptchaTest.php
+      - name: Cloudflare itself accepts and refuses a sign-up's token (its published test keys)
+        # One database is enough to ask it.
+        if: matrix.db == 'sqlite'
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/SignUpCaptchaLiveTest.php tests/Feature/
+          php artisan test tests/Feature/SignUpCaptchaLiveTest.php
       - name: API answers carry the security headers and admin pages not the JSON policy, CAMIS_FORCE_HTTPS redirects reads and refuses writes, the content API throttle counts per address or per token, camis:token makes and rotates a token (${{ matrix.db }})
         run: |
           cd app
@@ -1785,12 +2111,50 @@ jobs:
           esac
           cp ../packages/adapter-filament/scripts/php/AccountExistenceTest.php tests/Feature/
           php artisan test tests/Feature/AccountExistenceTest.php
+      - name: Every change of an account's password or address ends its sessions, and nothing racing it outlives it; a failed query is reported without its values; an account is given only an address that reads as no other (${{ matrix.db }})
+        run: |
+          cd app
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          cp ../packages/adapter-filament/scripts/php/AccountSessionsTest.php ../packages/adapter-filament/scripts/php/AccountIsolationTest.php ../packages/adapter-filament/scripts/php/FailedQueryReportsTest.php ../packages/adapter-filament/scripts/php/AccountAddressesTest.php tests/Feature/
+          php artisan test tests/Feature/AccountSessionsTest.php tests/Feature/AccountIsolationTest.php tests/Feature/FailedQueryReportsTest.php tests/Feature/AccountAddressesTest.php
+      - name: The same races sent to an app of several workers, with either kind of token (${{ matrix.db }})
+        run: |
+          cd app
+          php artisan config:clear
+          php artisan migrate:fresh --force
+          php artisan db:seed --class="Database\\Seeders\\RolePermissionSeeder" --force
+          export PHP_CLI_SERVER_WORKERS=4 CAMIS_AUTH_THROTTLE_PER_MINUTE=100000
+          export CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE=100000 CAMIS_REFRESH_THROTTLE_PER_MINUTE=100000
+          # The throttle's counts in SQLite's one file would be refused as locked, not the races.
+          export CACHE_STORE=file
+          port=8770
+          for mode in legacy-support refresh; do
+            port=$((port + 1))
+            (CAMIS_JWT_MANAGEMENT=$mode php artisan serve --no-reload --host=127.0.0.1 --port=$port > "race-$mode.log" 2>&1 &)
+            for _ in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:$port/api/_health && break; sleep 1; done
+            node ../packages/adapter-filament/scripts/account-race.mjs http://127.0.0.1:$port/api $mode
+          done
       - name: camis:schema-sync brings the database up to the generated migrations and keeps its rows (${{ matrix.db }})
         run: |
           cd app
           php artisan migrate:fresh --force
           php artisan tinker --execute='require "../packages/adapter-filament/scripts/php/schema-sync-check.php";' | tee "$RUNNER_TEMP/schema-sync.log"
           grep -q "SCHEMA SYNC OK" "$RUNNER_TEMP/schema-sync.log"
+      - name: Each migration's rollback leaves what the migration found, and all of them migrate again (${{ matrix.db }})
+        run: |
+          cd app
+          # phpunit.xml names an in-memory sqlite database; the environment's database wins over it.
+          case "${{ matrix.db }}" in
+            sqlite) export DB_CONNECTION=sqlite DB_DATABASE=:memory: ;;
+            mysql)  export DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=camis DB_USERNAME=root DB_PASSWORD=camis ;;
+            pgsql)  export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=camis DB_USERNAME=postgres DB_PASSWORD=camis ;;
+          esac
+          cp ../packages/adapter-filament/scripts/php/MigrationsRoundTripTest.php ../packages/adapter-filament/scripts/php/MigrationsRollbackRowsTest.php tests/Feature/
+          php artisan test tests/Feature/MigrationsRoundTripTest.php tests/Feature/MigrationsRollbackRowsTest.php
       - name: Server log on failure
         if: failure()
         run: cat app/serve.log app/storage/logs/laravel.log "$RUNNER_TEMP/oauth/serve.log" || true

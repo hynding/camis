@@ -1,4 +1,9 @@
-import { expandComponents, type ExpandedTable } from "@camis/adapter-kernel";
+import {
+  expandComponents,
+  manyToManyTable,
+  manyToManyTables,
+  type ExpandedTable,
+} from "@camis/adapter-kernel";
 import { decimalDigits, type DecimalDigits } from "@camis/ir-core";
 import { componentDisplayName } from "@camis/strapi-schema";
 import { beyondPhpFloat } from "../../decimals";
@@ -127,6 +132,8 @@ export interface WireRelation {
 export interface LinkOrder {
   table: string;
   column: string;
+  /** Its table's own migration makes the column, not the one adding order columns to the others. */
+  withTable?: true;
 }
 const exactness = (field: Field | ComponentFieldT): { digits?: DecimalDigits; exact?: true } => {
   const digits = decimalDigits(field);
@@ -468,19 +475,20 @@ const wireRelations = (
     ...order,
   });
   const table = (c: ContentType): string => filamentNames(c).table;
-  // A many-to-many keeps both sides' orders on its pivot, as Strapi's link table does: the
-  // column named for a side holds that side's place in the other's list.
+  // A many-to-many keeps both sides' orders on its table, as Strapi's link table does.
+  const linkTables = manyToManyTables(doc, snake);
   const pivotOrder = (
-    self: ContentType,
-    target: ContentType,
+    holder: ContentType,
+    field: Field,
+    fromTarget: boolean,
   ): Pick<WireRelation, "order" | "inverseOrder"> => {
-    const [a, b] = [snake(self.name), snake(target.name)];
-    if (a === b) return { order: null, inverseOrder: null };
-    const pivot = a < b ? `${a}_${b}` : `${b}_${a}`;
-    return {
-      order: { table: pivot, column: `${b}_ord` },
-      inverseOrder: { table: pivot, column: `${a}_ord` },
-    };
+    const link = manyToManyTable(linkTables, holder.name, field);
+    const kept = link.own ? { withTable: true as const } : {};
+    const targets = { table: link.table, column: link.targetOrder, ...kept };
+    const owners = { table: link.table, column: link.ownerOrder, ...kept };
+    return fromTarget
+      ? { order: owners, inverseOrder: targets }
+      : { order: targets, inverseOrder: owners };
   };
   const own: WireRelation[] = [];
   for (const f of ct.fields) {
@@ -515,7 +523,7 @@ const wireRelations = (
           target,
           null,
           "self",
-          pivotOrder(ct, target),
+          pivotOrder(ct, f, false),
         ),
       );
     }
@@ -549,7 +557,15 @@ const wireRelations = (
           );
         } else {
           inverse.push(
-            entry(key, g.inverse, "belongsToMany", other, null, "target", pivotOrder(ct, other)),
+            entry(
+              key,
+              g.inverse,
+              "belongsToMany",
+              other,
+              null,
+              "target",
+              pivotOrder(other, g, true),
+            ),
           );
         }
       }

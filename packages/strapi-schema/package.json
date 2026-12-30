@@ -1,6 +1,6 @@
 {
   "name": "@camis/strapi-schema",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -15,6 +15,7 @@
     "@camis/adapter-kernel": "workspace:*",
     "@camis/ir-core": "workspace:*",
     "@camis/ir-schema": "workspace:*",
-    "@camis/permissions": "workspace:*"
+    "@camis/permissions": "workspace:*",
+    "regexpu-core": "6.6.0"
   }
 }

@@ -1,0 +1,21 @@
+{
+  "minutes": 30,
+  "mails": {
+    "link": {
+      "subject": "Confirm your new address",
+      "text": "Someone, most likely you, asked to make this the address of an account at {{site}}.\n\nTo make the change, open this link within {{minutes}} minutes:\n\n{{url}}\n\nThe link works once. If you did not ask for this, ignore this mail: nothing changes.\n"
+    },
+    "taken": {
+      "subject": "Your address was given for an account change",
+      "text": "Someone asked to make this the address of an account at {{site}}, but an account already uses this address, so nothing has changed.\n\nIf it was you, sign in with this address instead. If not, ignore this mail.\n"
+    },
+    "asked": {
+      "subject": "A change of your account's address was asked for",
+      "text": "Someone signed in to your account at {{site}} asked to change its address to {{newEmail}}.\n\nThe change happens only if the link sent to that address is opened within {{minutes}} minutes. If this was not you, change your password now: that cancels the change and signs out every other session.\n"
+    },
+    "changed": {
+      "subject": "Your account's address has changed",
+      "text": "The address of your account at {{site}} is now {{newEmail}}, and every session was signed out. Mail about the account goes to that address from now on.\n\nIf you did not make this change, someone else may hold your account: contact the site's operator.\n"
+    }
+  }
+}

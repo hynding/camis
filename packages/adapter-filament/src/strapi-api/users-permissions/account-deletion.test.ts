@@ -55,19 +55,19 @@ describe("DELETE /api/users/me", () => {
     expect(destroyMe).toContain(
       "throw StrapiError::validation('The provided current password is invalid');",
     );
-    expect(destroyMe).toContain("StrapiAccounts::delete($user);");
+    expect(destroyMe).toContain("fn () => StrapiAccounts::delete($user));");
     // Read before the delete, as DELETE /users/:id answers.
     expect(destroyMe.indexOf("StrapiUsers::wire($user)")).toBeLessThan(
       destroyMe.indexOf("StrapiAccounts::delete($user)"),
     );
     expect(destroyMe).not.toContain("$id");
     expect(method(emitUserController(false), "destroyMe")).toContain(
-      "StrapiAccounts::delete($user);",
+      "fn () => StrapiAccounts::delete($user));",
     );
   });
   it("lets an administrator delete a user who owns rows, with those rows", () => {
     const destroy = method(emitUserController(true), "destroy");
-    expect(destroy).toContain("StrapiAccounts::delete($user);");
+    expect(destroy).toContain("fn () => StrapiAccounts::delete($user));");
     expect(destroy).not.toContain("$user->delete()");
   });
   it("reads the password setting from CAMIS_ACCOUNT_DELETION_REQUIRES_PASSWORD, on by default", () => {
@@ -97,10 +97,10 @@ describe("StrapiAccounts", () => {
   it("deletes in one transaction, in order", () => {
     const php = emitStrapiAccounts();
     const order = [
-      "DB::transaction(",
+      "CamisAccountRow::transaction(",
+      "StrapiAccountCredentials::lock($user->getKey());",
       "StrapiOwnedRows::TYPES",
-      "DB::table('strapi_sessions')",
-      "$user->tokens()->delete();",
+      "StrapiSessions::end($user);",
       "$user->delete();",
     ].map((part) => php.indexOf(part));
     expect(order.every((at) => at !== -1)).toBe(true);

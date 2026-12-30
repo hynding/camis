@@ -5,8 +5,6 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ## [Unreleased]
 
-Run `camis upgrade`, then `camis build`, for every app built before (#147, #131).
-
 ### Added
 
 - A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel
@@ -15,18 +13,96 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   `app/Filament/CamisPanel/{PanelRole,PanelAccess}.php`. Policies read the role from the user's own
   attribute instead of Spatie. `camis build` refuses to write over a file the app holds that no
   earlier build wrote, and prints the wiring left to do. Components, dynamic zones, json, blocks,
-  custom editors, `onDelete` and keyless-side relations are error gaps there (Phase 116).
+  custom editors, `onDelete` and keyless-side relations are error gaps there (Phase 125).
+
+## [0.3.0] - 2026-12-29
+
+Run `camis upgrade`, then `camis build`, for every app built before (#147, #131).
+
+### Added
+
+- A captcha on sign-up, on the Laravel app's Strapi API style with either storage layout: with
+  `TURNSTILE_SECRET_KEY` set, `POST /api/auth/local/register` and GraphQL's `register` need the token
+  Cloudflare Turnstile's widget gave the visitor, in the header `X-Captcha-Token`, which CORS then
+  allows. A missing token answers 400 `Please complete the captcha.`; one Cloudflare refuses, or that
+  cannot be checked, 400 `The captcha was not accepted. Please try again.` An app that does not set
+  it answers as before (DEPLOY.md, Sign-up captcha). An app whose environment already had the
+  variable, unread until now, asks for the token from its next build on.
+- IR `accounts.emailChange`: an account changes its address by a link mailed to the new one (#162).
+  The Strapi target and the Strapi API style generate the same routes and answers:
+  `POST /api/account/email-change` (with the current password), `/resend` and `/confirm`, and the
+  type `EmailChange` a waiting change is looked up and cancelled as; the Laravel app adds three
+  GraphQL mutations and the OpenAPI paths. Whether an address is taken is in no answer, only the
+  code's hash is kept, a waiting change ends with the password or address it was asked with, and
+  confirming ends every session and tells the old address. The server alone writes a waiting change,
+  whatever a token or an administrator's role may do, and no webhook has its address.
+  `expiresInMinutes` and the `mails`' texts
+  are the IR's; `CAMIS_EMAIL_CHANGE_URL` (required) and `CAMIS_EMAIL_CHANGE_PER_HOUR` the
+  environment's. A Laravel app that stops asking for it keeps the table `email_changes`: that
+  `camis build` prints the statements that drop it, to run before the option is turned on again (a
+  link mailed before would still work, whatever became of the password). The Laravel API style and
+  Express report `emailChange`; the Strapi storage layout
+  leaves the routes to the Strapi app (`endpoint`). A project that does not ask for it is
+  generated as before.
+- Expired changes of address are deleted each day at 03:41 too, not only by the next ask (#167). The
+  Strapi target adds the task to Strapi's cron, whatever the project's `cron` settings; the Laravel
+  app to Laravel's scheduler, which needs `php artisan schedule:run` called every minute (DEPLOY.md
+  has the line). The project's own tasks run as before, also when the sweep fails.
+- The Laravel app begins a confirmation, an ask or a resend again when the database ended it for a
+  deadlock, up to 8 times; if it stays so the answer is 503 and the link still works (#167).
+- `camis scaffold filament` gives the migrations Sanctum and Spatie publish the same names each time
+  (`0001_01_04_000000_create_personal_access_tokens_table`, `0001_01_04_000001_create_permission_tables`),
+  where they had the build's time (#167): a project whose deployment scaffolds the app anew failed at
+  `php artisan migrate` from the second one on, the tables being there already. A database deployed to
+  before needs no step: the next `migrate` records the two under their new names and changes no table.
+  An app scaffolded once and kept is as it was. The scaffold no longer migrates: composer's
+  `create-project` and `install:api` did, on whatever database the environment named. Run
+  `php artisan migrate` after the build.
+- **Deploying a Laravel app on Strapi's storage (`storageLayout: "strapi"`):** once its `.env` names
+  Strapi's database, run
+  `php artisan migrate --force --path=database/migrations/0001_01_01_000001_create_cache_table.php`,
+  or set `CACHE_STORE` to `redis` or `memcached` (#167). The throttles count in Laravel's cache, by
+  default in tables Strapi does not make, and without them every sign-in answers 503. An app had them
+  only if the environment named that database while it was scaffolded; there the command does nothing.
+  `camis scaffold`, `camis upgrade` (`--migrate` too) and `DEPLOY.md` give it in place of a plain
+  `migrate`, which adds Laravel's other tables to Strapi's database.
+- **Changed for a project on Strapi's storage with migrations of its own:** `camis upgrade --migrate`
+  ran them and no longer does (#167). Run each by itself:
+  `php artisan migrate --force --path=database/migrations/<file>`. `camis upgrade`, with `--migrate`
+  or without, names each file with its command.
+- **Upgrading a Laravel app that has a table `email_changes`:** the first `php artisan migrate` with the
+  flow drops it and makes the flow's, if it is empty or has exactly the flow's columns (#167). The
+  links waiting in it stop working, so whoever had asked asks once more; this goes for projects
+  already built from `master` with `accounts.emailChange` too. A table with other columns and rows, an
+  audit of your own say, is not touched: `migrate` (and `camis:schema-sync`) fails, naming the rows
+  and the columns that differ. Copy what you want to keep to a table of another name, empty this one
+  (`DELETE FROM email_changes;`), and run it again.
+- Ending an account's sessions from a project's own code, on both targets (#159):
+  `endSessions(strapi, userId)` from `src/accounts/sessions`, and
+  `\App\Support\StrapiSessions::end($user)`.
+- IR hook trigger `afterPasswordChange`, on the built-in User only, whoever sets the password (#159).
+  It is given the fields it names, `id` among them, never the password or its hash (`hook_field_secret`)
+  nor another field its target keeps private (`accountHookSecret`, an error),
+  and runs in the write's transaction: one that throws undoes the change.
+- The Strapi target reads users-permissions' session settings from the `CAMIS_*` variables the
+  Laravel app reads (`CAMIS_JWT_MANAGEMENT`, `CAMIS_JWT_LIFESPAN`, `CAMIS_ACCESS_TOKEN_LIFESPAN`,
+  `CAMIS_MAX_REFRESH_TOKEN_LIFESPAN`, `CAMIS_IDLE_REFRESH_TOKEN_LIFESPAN`, `CAMIS_SESSIONS_*`), each
+  Strapi's default when unset (#159).
+- Limits an hour per account, whatever address the caller has, each off unless set (#159):
+  `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR` (sign-ins to one name) and
+  `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR` (changes of password and account deletions) on both
+  targets, and `CAMIS_ACCOUNT_MAIL_PER_HOUR`, which the Laravel app had, on Strapi too.
 - IR `writable: false` on a content type's own scalar field: the server alone writes it. Strapi
   gets a non-writable attribute; the Strapi API style refuses it in a body with 400
   `Invalid key <field>`; the Laravel API style leaves it out of the input; the admin form shows it
-  disabled; Express refuses it in any write with 400 `Invalid key <column>` (#100). Strapi's
-  Content Manager reports `serverOwnedField`.
+  disabled; Express refuses it in any write with 400 `Invalid key <column>` (#100). On Strapi
+  the Content Manager is held to it too (#160, under Changed).
 - IR `writable: "create"` on a content type's own scalar field: a client gives it when the entry is
   created and never changes it (#100). The Strapi API style and Express refuse it in an update with
   400 `Invalid key`; the Laravel API style takes it on create alone; the admin form takes it on
-  create (required there when the field is) and shows it disabled on edit. A field keying an upsert cannot be create-only. Strapi (its
-  update and Content Manager take a new value) and the Filament MCP server's update tool report
-  `createOnlyField`.
+  create (required there when the field is) and shows it disabled on edit. A field keying an upsert cannot be create-only. The
+  Filament MCP server's update tool reports `createOnlyField`; Strapi is held to it (#160, under
+  Changed).
 - IR `onDelete` on a content type's own manyToOne or oneToOne relation: `restrict` refuses deleting
   the linked entry while a row links to it (409, nothing deleted), `cascade` deletes the linking
   rows with it, `setNull` empties their link (an optional relation only); unset keeps each target's
@@ -123,8 +199,190 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
 - The Strapi and Filament targets report `unreadableRelationWrite` for each relation a role writes
   to a type it cannot read, whatever the type: Strapi's sanitizer drops such a relation from the
   write (#100).
+- IR `trim: true` on a `string`, `text`, `email` or `uid` field, a component's included: white
+  space and the characters that show as nothing (no-break, zero-width and other Unicode spaces,
+  soft hyphens, byte order marks: the 65 code points Laravel's `Str::trim` takes off) come off the
+  value's ends before it is checked and stored, and a value holding nothing else is no value (null,
+  refused where the field is required) (#160). Strapi trims every write through its document
+  service (the content API, the Content Manager, the project's own code), Filament in the admin
+  form, the API's validator and the model's cast (`app/Casts/TrimmedText.php`), Express in the
+  body. Strapi's admin form no longer checks such a text's pattern and maximum length in the
+  browser, on the text as typed, and shows the server's answer instead; it still checks an e-mail
+  address there (`trimForm`, a downgrade). One set of vectors (`TRIM_VECTORS`) holds the targets to
+  the same characters. The builtin user's fields cannot be trimmed so (`builtinUserRule`).
+- `keptRegistrations` on a Strapi target in `camis.config.json`: the protected files that do
+  themselves what the generated file they replace does (#156, under Changed).
 
 ### Changed
+
+- **A field a grant assigns from the session user is no role's to write on Strapi, as on the Laravel
+  targets (#136).** A role that may update a type without assigning its owner named itself the owner
+  of another's row, and deleted it with its own account. What any caller sends there is now dropped,
+  an administrator role's and a token's too; the role whose grant assigns it still owns what it
+  creates. Such a role is no longer given `user.find` for it, so `GET /api/users` answers it 403 and
+  a populate of the owner is empty, unless another grant asks for them; the first boot takes the
+  permission back where a boot of camis recorded giving it. **Upgrading:** a client that set or
+  moved an owner through the API does it in the admin panel or by a hook; the request is still
+  answered 200, with the owner as it was. The boot's log names each permission it takes back, and the
+  role: one an administrator ticked for a role camis had given it to is ticked again there.
+- **Nor is it written from the user's side of the relation (#136).** `POST` and `PUT /api/users` took
+  the user's inverse of an assigned relation, `{"memos": [7]}`, and made memo 7 that user's, for a
+  role, an administrator's included, or an API token that may write users. It is dropped there too,
+  from every caller, and from a registration whose `allowedFields` names it. The Content Manager
+  writes it as before.
+- **On Strapi a custom API token now acts on the routes camis serves, as far as its scopes go
+  (#115).** Each answered it 403. It stays refused an action some role holds under a condition, any
+  type from which a file or a polymorphic relation is reached, and the upload API; entries a role
+  reads under a condition stay out of what it populates and filters, and the owner a grant assigns
+  is not its to write. The build reports each as `apiCustomToken` (downgrade), with what a
+  full-access or read-only token is not held to. The Strapi API style of the Laravel target holds no
+  token to a condition, a custom one included, and its build now reports that by the same name; it
+  serves them as before. **Upgrading:** review the scopes of the custom tokens a project has: one
+  that was refused may now read and write what they name.
+- **On Strapi a filter or a sort inside a populate needs the `find` of what it goes through (#113,
+  #111).** `populate[writer][filters][role][type]=x` told which role a user has, and the like
+  whether an entry of any type, one the caller may not read included, held a value: for a role and
+  for a custom API token, in every project. Each is now 400 `Invalid key`, as Strapi answers one
+  outside a populate. On a content type's route open to anyone every one through a relation is
+  refused, as Strapi refuses those outside a populate there; on a users-permissions action the
+  project opens, only those inside a populate are: Strapi holds nothing of it to a grant.
+  **Upgrading:** a client that filters a populate through a relation needs the grant to read its type, and the
+  project's own code that validates a query by `strapi.contentAPI` hands it the request's `auth`.
+- A generated Strapi project reads `ENCRYPTION_KEY` in `config/admin.ts` (`secrets.encryptionKey`),
+  and its `.env` is seeded with one (#115). **Upgrading:** camis leaves a `.env` that is there
+  alone, so add the line; without it Strapi warns, as before, and shows an API token only when it is
+  made.
+- **Generated Strapi projects run on Strapi 5.67.0, from 5.48.0 (#165).** On PostgreSQL, updates of
+  an entry sent together with its deletion ended the 5.48 server's process; the update now answers
+  404 and the server goes on. `package.json` also pins `@strapi/admin` and `@strapi/data-transfer`:
+  Strapi's packages take any 5.x of them, so npm put a newer release beside the pinned one. The
+  generated project's guards follow what Strapi changed: the new `GET /api/upload/files/page` is held
+  to the rules of the media library's list, and an entry a write links by its row id is checked in
+  every version, since Strapi now links the version in the written entry's own status.
+  **Upgrading** a project built before: back up its database, run `camis upgrade` (or `camis build`),
+  then `npm install` and `npm run build` in the project, on Node.js 22 or later; Strapi migrates its
+  database at the first start, and tokens issued before still hold. A project that protects its own
+  `package.json` moves its `@strapi/*` versions by hand. What Strapi itself does otherwise since:
+  - With `CAMIS_JWT_MANAGEMENT=refresh`: a logout ends the sign-in it is sent with, and every one
+    only with the body `{"scope": "all"}`; a refresh token already used is refused, where it gave the
+    same new one again; and an account may list and end its own sessions (`/api/auth/sessions`).
+    Either way camis ends the whole sign-in: every token given before and after a refresh, one under
+    way included, where Strapi ends the one session named; the account's other sign-ins go on. A
+    logout ends the sign-in of its access token always, and that of the refresh token in its cookie
+    or body as well, another account's only by a token still good; Strapi ended the refresh token's
+    alone, or neither where it was another account's (#167). One the database refuses, of all
+    sessions or a device's too, answers an error and keeps the cookie, no longer 200. Strapi gives the
+    authenticated role that in a new database only, so an administrator turns it on in an existing one
+    (Users & Permissions, `getSessions` and `revokeSession`).
+  - A project's hook on the built-in User must await its database work: what it leaves for later
+    fails, as the change's transaction is over.
+  - Deleting only the draft of an entry answers 400 rather than 500. A filter on a boolean by what is
+    none answers 400, where it read as `false`, and one Strapi would have dropped (an object where a
+    value goes) 400, where it gave every row. Other values PostgreSQL cannot read still answer 500: a
+    filter on `id` by `abc` or `99999999999`, a NUL character, `$startsWith` on a boolean.
+  - A sign-in provider's callback works only in the browser session that began it.
+  - Several files that are none read `[]`, not `null`; `populate=genres,price` is taken as a list,
+    and `populate=true` is refused with 400.
+  - A `string` over 255 characters is refused with 400 on SQLite too, which stored it.
+
+  What it does otherwise and camis keeps as it was, or mends:
+  - Registrations and changes of accounts through users-permissions (a forgotten or reset password,
+    `PUT /api/users/:id`) would now be sent to every webhook on `entry.create` or `entry.update`, the
+    account's related entries whole. They are sent only to a webhook that names accounts:
+    `"contentTypeEvents": { "plugin::users-permissions.user": ["entry.create", "entry.update"] }`, on
+    a webhook of its own (Strapi drops it where the same one listens to the event for every type).
+    A related entry is there by its `id` and `documentId` alone. Edits in the Content Manager are
+    sent as before.
+  - An admin role camis seeds holds its permissions on a type that keeps locales: they now name every
+    field (or the one a rule names) and every locale, where they named none. On 5.48 such a role could
+    create an entry of the type, but its list was empty and it could neither open, edit, publish nor
+    delete one; 5.67 would have deleted the permissions at each start. **An upgraded project's
+    administrators therefore gain, in every locale, what the IR grants their role on these types**;
+    take out of the IR, before the first start, what one should not have. A locale added later is
+    theirs after the next start.
+  - The Content Manager answers a write of an entry, and any read of a single type, with the entry's
+    other locales whole, so such a role would read there the fields it may not read. In a project
+    whose roles are seeded, the admin's answers tell of the other locales of a type of the project's
+    by their ids, locale, status and dates alone, as its list does.
+- A change of an account's password, or of its address, ends every session and token the account
+  has, whoever makes it (its owner, a reset, an administrator's edit, the project's code), on both
+  targets, and no sign-in, refresh or second change that began before it outlives it (#159). The
+  request that made the change is answered with a new session; codes mailed before it are taken
+  back, and a request whose session has ended meanwhile neither edits nor deletes its own account.
+  Strapi's default token is stateless: a random stamp per account, in the table
+  `camis_account_stamps`, is carried by its tokens and renewed by a change, so an upgrade signs
+  nobody out. With `CAMIS_JWT_MANAGEMENT=refresh` an access token is refused as soon as its session
+  has ended, a logout included, rather than when it expires. A write past the query engine or the
+  model's events (SQL, `saveQuietly()`, a data transfer) ends nothing: DEPLOY.md says which.
+  **Upgrading:** clients must keep the token a password change answers with. Every Strapi project
+  now has `src/accounts/`, `src/database/failed-queries.ts`, a users-permissions extension and a
+  `DEPLOY.md`; where a project's protected folder holds that extension, camis registers what it does
+  in `src/api/camis-safeguards/index.ts` (#156), so nothing need be copied into it. A token from
+  before a password change made before the upgrade stays valid until the account's next change:
+  `endSessions` ends it. Laravel needs `CamisAuthServiceProvider` in
+  `bootstrap/providers.php`, as before.
+- A failed query's error keeps none of its values: the log, an error tracker and, on Strapi, the
+  answers of users-permissions' controllers have the statement with its placeholders and the
+  driver's code (#159). A statement that may hold a value of its own is withheld but for its first
+  word, and a number written into one shows as `?`. A job's row in Laravel's `failed_jobs` keeps them.
+- An account is given only an address that every mailer sends as it stands and every database
+  compares alike, at registration, through `/api/users`, in the admin and by a sign-in provider, on
+  both targets, and on Strapi in every write through the document service (#159): printable ASCII, at most 254 characters, no quoted local part, address literal
+  or single-label domain, an international domain in its `xn--` form; anything else answers 400
+  "email must be a valid email". An account that already has another keeps it and signs in. A
+  provider's sign-in no longer finds an account whose address only looks like the provider's (a
+  Kelvin sign for a k, or, on MySQL, an é for an e).
+- A project's hooks on the built-in User run, on both targets (#159): Strapi emitted them for a
+  content type no project has. A hook on publishing an account is reported (`hook`).
+- **What a protected file replaced is no longer dropped on the Strapi target (#156).** A protected
+  copy of `src/index.ts`, `config/middlewares.ts`, `config/server.ts` or the users-permissions or
+  i18n extension replaced the generated file whole, and with it the roles' seeding, the endpoints'
+  guards, the scheduled tasks, relations' inverses on the user, `DELETE /api/users/me` and
+  `onDelete`, without a word. camis now registers what the copy may have dropped in
+  `src/api/camis-safeguards/index.ts`, an API module Strapi always runs; a copy that kept the
+  generated lines has each run once. A protected copy of a file that itself enforces (under
+  `src/permissions/`, `src/on-delete/` or `src/safeguards/`, an enforced controller, the endpoint
+  guards' middlewares, the upload extension) cannot be made up for: it fails the build with a
+  `protectedRegistration` error naming the file. **Upgrading:** remove such a copy, or, where it
+  does all the generated file does, name it in the target's `keptRegistrations`. A project that
+  protects none of these files is generated as before.
+- **Strapi's Content Manager is held to a field stated as `writable: false` or `"create"`**
+  (#160): a create, update or clone that would change it is refused with 400 `ValidationError` at
+  the field, and the form shows a server-owned one as not editable; the content API's update
+  refuses a create-only one with 400 `Invalid key`, as the Strapi API style does. In a localized
+  type the first version of an entry in a locale is a create for what each locale keeps, and holds
+  to the entry's value of what they share; of two sent at a time the second is refused as an
+  update is. The builtin user's fields are not held to it: a `writable` stated there is a
+  `builtinUserRule` gap. The project's own code writes both as before. `serverOwnedField` and `createOnlyField` stay downgrades there for
+  what goes round it (restoring a version from content history, a data transfer).
+- The Strapi and Filament targets read a pattern alike (#160). The Filament admin form ran it
+  without PHP's `u` flag, byte by byte, so `^[äöü]+$` refused or let through the wrong text; the form and the API now
+  run one PCRE reading what JavaScript reads (`\d`, `\w`, `\s`, `\b` and `.` as JavaScript's, so
+  `\d` no longer matches an Arabic digit). Strapi compiles a pattern without JavaScript's `u` flag,
+  so one naming a character beyond U+FFFF, or a Unicode property (`\p{L}`), answered 500 or matched
+  the wrong text: it is written out for Strapi. A pattern naming half of a surrogate pair, which
+  PCRE cannot, is a `patternSurrogate` error on Filament, and one PCRE does not compile (a
+  lookbehind for text of no one length, such as `(?<=a+)b`) a `patternSyntax` error; every write
+  of such a field failed there. Two differences are left. A pattern that names no such
+  character or property counts one in the text as two on Strapi and as one on Filament, so `^.$`
+  refuses an emoji on Strapi alone. And a reference to a group inside a repeated part
+  (`^(?:(a)|b)*\1$`) may match other text, as JavaScript empties the group each time round and
+  PCRE does not. Express still enforces no pattern.
+- A content type's plural that no path can hold as stated (a space, an accent, punctuation) is
+  written in kebab-case, the same on every target (`Field Devices` is served at
+  `/api/field-devices`) (#160); Strapi refused to start on it. One nothing can be derived from is
+  the IR error `invalid_plural_name`, naming the content type. **A plural beginning with a digit
+  (`3d-models`, `2024s`) is such an error now:** `camis build` took it before, but Strapi refused to
+  start on it, and the classes and variables named by it are no PHP or TypeScript, so that neither
+  the Filament app nor the Express one ran; state another in `names.plural`. Two types whose
+  plurals are written as one (`Data points` and `data_points`, or `café items` and `cafe items`)
+  would overwrite each other's files and are the IR error `duplicate_plural_name`, as is a plural
+  another type is named by, on which Strapi refused to start.
+- A field the IR puts on the builtin user that a target's own users do not hold is a
+  `builtinUserField` gap naming it (an error for a relation another type's side names, which kept
+  Strapi from starting), and a rule stated there that the target does not apply a `builtinUserRule`
+  one; both were dropped without a word (#160). The Filament app's Content-Type Builder no longer
+  lists such a field.
 
 - The Strapi target applies a relation's `restrict` and `cascade` instead of reporting an error
   gap, so a project stating them builds for Strapi and both targets answer alike (#155). The
@@ -236,8 +494,90 @@ Run `camis upgrade`, then `camis build`, for every app built before (#147, #131)
   project's migration has it; on an existing PostgreSQL database change the three columns by hand
   (`ALTER TABLE files ALTER COLUMN formats TYPE jsonb USING formats::jsonb`, and the others).
 
+### Fixed
+
+- `php artisan migrate:rollback` works on SQLite in the Strapi API style (#169): undoing
+  `add_username_to_users_table` failed there, as the column went before its unique index. Rebuild the
+  app before rolling one back. Two rollbacks mind the rows now:
+  - `allow_users_without_password` refuses while an account has no password (made by a sign-in
+    provider), and changes nothing itself. In a full rollback the migrations after it are undone by
+    then: `php artisan migrate` makes their tables again, empty.
+  - `add_admin_tokens_to_strapi_api_tokens_table` deletes the admin tokens, which stayed as read-only
+    tokens of the content API.
+
+  A SQLite database on which an earlier build failed at such an account keeps a table
+  `__temp__users`: drop it (`DROP TABLE __temp__users;`), then roll back again. Undoing
+  `add_users_permissions_to_users_table` and `add_username_to_users_table` and migrating again leaves
+  every account confirmed and unblocked, and without a username.
+- On Strapi, `DELETE /api/users/me` that the database gives up for another write of the same rows
+  begins again, up to five times, then answers 400 to try again, no longer 500 (#159). The project's
+  delete hooks run again with each attempt.
+- **A Strapi restart no longer deletes permissions of users-permissions' roles (#159).** This
+  concerns projects built from master since #161 (`16e0fa16`) only; 0.2.0 and master before it are
+  not affected. There each start of Strapi deleted one role's permission, so in time every role's, of
+  each action it no longer found on a controller camis extends:
+  - of a type with a trimmed text, `find`, `findOne` and `delete`; of one with a create-only field
+    and no trimmed text, `create` too;
+  - of users-permissions' `user`, where a protected copy of its extension left account deletion to
+    camis, every action but `destroyMe`: `me`, `find`, `findOne`, `count`, `create`, `update` and
+    `destroy`.
+
+  **Upgrading:** run `camis upgrade` and `camis build`, build Strapi and restart it. What the IR
+  grants is seeded again at that start. What Strapi gives by default (`user.me`) or an administrator
+  ticked is not: tick it again under Settings, Users & Permissions plugin, Roles.
+- Filament: a many-to-many relation of a type to itself (`Source.kin` to `Source`) made a table with
+  one key column twice, so `php artisan migrate` failed (#170). It has a table of its own now, named
+  by its field (`source_source_kin_lnk`), whose target's side is `inv_source_id`, as Strapi prefixes
+  it, and is served from both sides, in link order, by the admin and by both API styles. Another
+  relation beside it, before or after, changes nothing of it; DEPLOY.md says what renaming it does.
+- Two many-to-many relations between the same two types (`Post.tags` and `Post.featured`, both to
+  `Tag`) keep their links in one table, `post_tag`, on Filament and on Express, so each reads and
+  writes the other's (#170). They still do; `camis build` now says so (`sharedLinks`). Where they are
+  two sides of one relation, declare one with an `inverse` and drop the other.
+- `strapi:import` left out, without a word, every link from a type to itself in an archive Strapi
+  exported: a category's parent, a folder's place in another, and now `Source.kin` (#170). It took
+  them for the links Strapi keeps between an entry's locales. They are imported, and one that has no
+  place in the project is listed under what was not. Where a link names an entry the archive lacks,
+  a many-to-many one is listed too; a to-one (a parent), whose key is on the row, stops the import,
+  which then changes nothing, as such a link to another type did. An app that imported an archive
+  before has to import it again to have them. `strapi:export` gives such a link the kind Strapi does
+  (`relation.circular`).
+- `camis:schema-sync` on PostgreSQL stopped at a type or a relation taken out of the model: at a
+  table another one to be dropped still named, where a type had been put before it since, and at the
+  column of a one-to-one relation, whose unique constraint it tried to drop as an index (#170). It
+  drops the tables that refer to others first, by the database's own foreign keys.
+- Filament on Strapi's storage layout: a to-one relation of a type to itself was read by one column
+  for both sides, so by the entry's own id, and a one-to-one with an inverse by an order column
+  Strapi does not make, which `camis:strapi-schema-check` refused. Both are named as Strapi names
+  them (`inv_category_id`; no order column).
+- Filament: a one-to-many whose key is the column another relation keeps its own in, whose migration
+  failed, is a `relationKey` error (#110), at which `camis build` stops. Declare it from its other
+  side, as a many-to-one with an `inverse`; where the other relation is that side already
+  (`Author.posts` and `Post.author`), drop the first and give the second the inverse.
+- Filament: `camis build` reports a one-to-many to the built-in user, whose key no generated
+  migration makes (#110). It names the column and the migration to add under
+  `protected/database/migrations`; many-to-many needs none. A project that has made the column
+  itself builds as before. It is an error where the users have that column already: on the Strapi API
+  style a type named `Document`, or an inverse `document`, whose key would be the users'
+  `document_id`, which each link wrote over. Give it an inverse of another name.
+- Express: a many-to-many relation of a type to itself had one key column twice, which does not
+  typecheck and, run all the same, kept only one side of each link (#170). It has a table of its own
+  now, named as the Laravel app's is. A database that has the old table (`source_source`):
+  `npm run db:push` asks whether the new one is that one renamed. Answer "create table"; the old one
+  held no whole link. If it has rows, a second question asks whether to remove it, with "No, abort"
+  chosen: answer yes. Both need a terminal: without one, `--force` too, nothing is changed.
+- Express: two relations that keep their key in one column of a type are `relationKey` errors (#110),
+  at which `camis build` stops. The schema named the column twice: it did not typecheck, and run all
+  the same, both relations read the same links.
+- Filament and Express: a many-to-many relation whose table has the name of another relation's
+  between other types, of a type's or of a component's is an error (`relationTable`). The app did
+  not migrate, or read the wrong links.
+
 ### Security
 
+- On Laravel, a sign-in that stores the password it checked again at the configured cost (after an
+  import, or a change of `BCRYPT_ROUNDS`) no longer writes it over one changed meanwhile, which
+  brought the old password back; it is written only where the hash checked is still there (#159).
 - On the Strapi API style a create condition was not enforced at all: any role holding create
   under a condition created whatever entry it sent. The policy's new `store` ability checks it on
   the entry as written, inside the create's transaction (403, nothing kept), on the API, GraphQL,

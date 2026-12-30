@@ -1,5 +1,11 @@
-import { basename } from "node:path";
-import { PROTECTED_RECORD_PATH, type GenerationResult } from "@camis/adapter-kernel";
+import { basename, join } from "node:path";
+import { emailChangeLeft } from "@camis/adapter-filament";
+import {
+  MANIFEST_PATH,
+  PROTECTED_RECORD_PATH,
+  type GenerationResult,
+  type Manifest,
+} from "@camis/adapter-kernel";
 import type { CapabilityGap } from "@camis/ir-schema";
 import { validate } from "@camis/ir-core";
 import { parseRolesFile, validateBundle, type Role } from "@camis/permissions";
@@ -26,6 +32,16 @@ export const printGaps = (io: Io, gaps: CapabilityGap[]): boolean => {
     io.out(`  ⚠ ${g.feature} @ ${locStr(g.location)} — ${g.message}`);
   }
   return hasError;
+};
+
+/** The paths the build in a directory generated; none where there is no build, or it cannot be read. */
+const generatedBefore = async (io: Io, dir: string): Promise<string[]> => {
+  try {
+    const { files } = JSON.parse(await io.readFile(join(dir, MANIFEST_PATH))) as Manifest;
+    return files.map((file) => file.path);
+  } catch {
+    return [];
+  }
 };
 
 export const generateCommand = async (
@@ -88,6 +104,9 @@ export const generateCommand = async (
   let exit = 0;
   for (const t of cfg.value.targets) {
     const projectName = t.projectName ?? basename(t.out);
+    const protectedDir = t.protected ?? cfg.value.protected;
+    const protectedPaths =
+      protectedDir === undefined ? [] : ((await io.protectedFiles?.(protectedDir)) ?? []);
     const result = adapterFor(t).generate(
       { document, roles, ...(defaultRole !== undefined ? { defaultRole } : {}) },
       {
@@ -99,6 +118,8 @@ export const generateCommand = async (
           : {}),
         ...(t.graphql !== undefined ? { graphql: t.graphql } : {}),
         ...(t.documentation !== undefined ? { documentation: t.documentation } : {}),
+        ...(protectedPaths.length > 0 ? { protectedPaths } : {}),
+        ...(t.keptRegistrations !== undefined ? { keptRegistrations: t.keptRegistrations } : {}),
         ...(t.embed !== undefined ? { embed: t.embed } : {}),
       },
     );
@@ -111,6 +132,10 @@ export const generateCommand = async (
     }
     await opts.onResult?.(t, result);
     if (opts.write) {
+      const left = emailChangeLeft(
+        await generatedBefore(io, t.out),
+        result.files.map((file) => file.path),
+      );
       if (t.embed === undefined) {
         await io.materialize(result, t.out);
       } else {
@@ -123,7 +148,7 @@ export const generateCommand = async (
           continue;
         }
       }
-      const protectedDir = t.protected ?? cfg.value.protected;
+      if (left !== undefined) printNotices(io, t.target, [left]);
       if (protectedDir !== undefined) {
         const mirrored = await io.mirror(protectedDir, t.out, result.manifest.files);
         io.out(

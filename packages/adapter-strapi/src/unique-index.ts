@@ -11,6 +11,10 @@ const isText = (field: ContentType["fields"][number]): boolean =>
 const isIndexed = (field: ContentType["fields"][number]): boolean =>
   isUnique(field) && !isText(field);
 
+/** The types whose schema camis writes: a builtin type's is its plugin's. */
+const ownTypes = (doc: IrDocument): ContentType[] =>
+  doc.contentTypes.filter((ct) => ct.builtin === undefined);
+
 /** Whether one row holds each entry: no draft beside its published version, no row per locale. */
 const oneRowPerEntry = (ct: ContentType): boolean =>
   ct.options?.draftPublish !== true && ct.options?.localized !== true;
@@ -49,7 +53,7 @@ const gap = (location: CapabilityGap["location"], why: string): CapabilityGap =>
  * fails (Strapi with it) while rows already repeat a value, which an existing project must fix first.
  */
 export const uniqueIndexNotices = (doc: IrDocument): readonly string[] =>
-  doc.contentTypes
+  ownTypes(doc)
     .filter(oneRowPerEntry)
     .flatMap((ct) =>
       ct.fields
@@ -62,7 +66,7 @@ export const uniqueIndexNotices = (doc: IrDocument): readonly string[] =>
 
 /** One gap per unique field that gets no unique index. */
 export const uniqueIndexGaps = (doc: IrDocument): CapabilityGap[] => [
-  ...doc.contentTypes
+  ...ownTypes(doc)
     .filter(oneRowPerEntry)
     .flatMap((ct) =>
       ct.fields
@@ -74,7 +78,7 @@ export const uniqueIndexGaps = (doc: IrDocument): CapabilityGap[] => [
           ),
         ),
     ),
-  ...doc.contentTypes
+  ...ownTypes(doc)
     .filter((ct) => !oneRowPerEntry(ct))
     .flatMap((ct) =>
       ct.fields

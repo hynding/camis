@@ -100,7 +100,10 @@ describe("Strapi data import", () => {
     for (const entity of lines("entities").filter((e) => String(e.type).startsWith("api::")))
       for (const key of Object.keys(entity.data as object))
         expect(map, `${String(entity.type)}.${key}`).toContain(`'${key}' => `);
-    for (const link of lines("links").filter((l) => l.kind !== "relation.circular")) {
+    // Strapi's own link between an entry's locales, which its documentId gives.
+    for (const link of lines("links").filter(
+      (l) => (l.left as { field: string }).field !== "localizations",
+    )) {
       const left = link.left as { type: string; field: string };
       if (left.type.startsWith("api::"))
         expect(map, `${left.type}.${left.field}`).toContain(`'${left.field}' => `);

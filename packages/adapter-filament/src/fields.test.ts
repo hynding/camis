@@ -189,10 +189,10 @@ describe("emitField", () => {
   it("checks a pattern in the admin form, as a PCRE whose delimiter cannot clash", () => {
     expect(
       emitField({ type: "string", name: "code", pattern: "^[A-Z]{3}$" } as Field).formComponent,
-    ).toBe("TextInput::make('code')->regex('~^[A-Z]{3}$~D')");
+    ).toBe("TextInput::make('code')->regex('~^[A-Z]{3}$~uD')");
     expect(
       emitField({ type: "text", name: "path", pattern: "^a~b\\~c/d'$" } as Field).formComponent,
-    ).toBe("Textarea::make('path')->regex('~^a\\\\~b\\\\~c/d\\'$~D')");
+    ).toBe("Textarea::make('path')->regex('~^a\\\\~b\\\\~c/d\\'$~uD')");
   });
   // Without D, PCRE's `$` matches before a final newline, which JavaScript's never does (#131).
   it.runIf(hasPhp())(

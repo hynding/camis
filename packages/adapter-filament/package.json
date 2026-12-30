@@ -1,6 +1,6 @@
 {
   "name": "@camis/adapter-filament",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -21,6 +21,7 @@
     "@camis/ir-schema": "workspace:*",
     "@camis/permissions": "workspace:*",
     "@camis/strapi-schema": "workspace:*",
+    "regjsparser": "1.0.2",
     "zod": "^3.25.76"
   },
   "devDependencies": {

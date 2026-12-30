@@ -66,6 +66,70 @@ describe("lifecycle hooks", () => {
   });
 });
 
+// The built-in User declares only what the project adds to it, so a hook on it may also name what
+// every target keeps of an account, but never what proves who it is (issue #159).
+describe("hooks on the built-in User", () => {
+  const user = { name: "User", kind: "collection", builtin: "user", fields: [] };
+  const doc = (hooks: unknown[]) => ({
+    ...base,
+    contentTypes: [...base.contentTypes, user],
+    hooks,
+  });
+  const onUser = (trigger: string, input: string[], contentType = "User") => ({
+    name: "TellOwner",
+    trigger,
+    contentType,
+    input: input.map((name) => ({ name, type: name === "id" ? "integer" : "string" })),
+    output: [],
+  });
+
+  it("run after a password change, and on the record's own triggers", () => {
+    for (const trigger of ["afterPasswordChange", "afterCreate", "beforeDelete", "afterDelete"])
+      expect(issues(doc([onUser(trigger, ["id", "username", "email"])])), trigger).toEqual([]);
+  });
+
+  it("refuses a password trigger on any other type", () => {
+    expect(issues(doc([onUser("afterPasswordChange", ["title"], "Article")]))).toEqual([
+      { code: "password_hook_not_user", path: ["hooks", 0, "trigger"] },
+    ]);
+  });
+
+  it("refuses an output, since the change is written", () => {
+    const hooks = [
+      { ...onUser("afterPasswordChange", ["id"]), output: [{ name: "id", type: "integer" }] },
+    ];
+    expect(issues(doc(hooks)).map(({ code }) => code)).toContain("hook_output_not_written");
+  });
+
+  it("never hands a hook the password, declared or not", () => {
+    const declared = {
+      ...user,
+      fields: [{ name: "password", type: "string", required: false }],
+    };
+    for (const type of [user, declared])
+      expect(
+        issues({
+          ...base,
+          contentTypes: [...base.contentTypes, type],
+          hooks: [onUser("afterUpdate", ["password"])],
+        }).map(({ code }) => code),
+      ).toEqual(["hook_field_secret"]);
+  });
+
+  // What else proves an account is a field of the target's own users, for its adapter to refuse.
+  it("knows no other field a target keeps of an account", () => {
+    expect(issues(doc([onUser("afterUpdate", ["resetPasswordToken"])]))).toEqual([
+      { code: "unknown_hook_field", path: ["hooks", 0, "input", 0, "name"] },
+    ]);
+  });
+
+  it("names no id on another type, as before", () => {
+    expect(issues(doc([onUser("afterCreate", ["id"], "Article")]))).toEqual([
+      { code: "unknown_hook_field", path: ["hooks", 0, "input", 0, "name"] },
+    ]);
+  });
+});
+
 describe("route policies and middlewares", () => {
   it("accepts a policy and a middleware on some or all of a type's actions", () => {
     expect(

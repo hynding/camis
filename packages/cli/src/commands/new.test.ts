@@ -32,6 +32,16 @@ const memoryIo = (opts: { files?: Record<string, string>; execResults?: number[]
       return Promise.resolve();
     },
     makeDir: () => Promise.resolve(),
+    list: (dir) =>
+      Promise.resolve(
+        Object.keys(files).flatMap((p) =>
+          p.startsWith(`${dir}/`) ? [p.slice(dir.length + 1)] : [],
+        ),
+      ),
+    remove: (p) => {
+      delete files[p];
+      return Promise.resolve();
+    },
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
     exec: (cmd, args, cwd) => {
       calls.push({ cmd, args, cwd });
@@ -417,6 +427,14 @@ return Application::configure(basePath: dirname(__DIR__))
     })->create();
 `;
 
+// What `install:api` and Spatie's `vendor:publish` leave.
+const PUBLISHED_MIGRATIONS = Object.fromEntries(
+  ["create_personal_access_tokens_table", "create_permission_tables"].map((name) => [
+    `/work/p/generated/filament/database/migrations/2026_12_26_035643_${name}.php`,
+    "    public function up(): void\n    {\n    }\n    public function down(): void\n    {\n    }\n",
+  ]),
+);
+
 describe("newCommand — scaffold and build", () => {
   it("builds every target into generated/", async () => {
     const { io, materialized } = memoryIo();
@@ -429,6 +447,7 @@ describe("newCommand — scaffold and build", () => {
     files["/work/p/generated/filament/app/Models/User.php"] =
       "class User extends Authenticatable\n{\n    use HasFactory, Notifiable;\n}\n";
     files["/work/p/generated/filament/bootstrap/app.php"] = STOCK_BOOTSTRAP;
+    Object.assign(files, PUBLISHED_MIGRATIONS);
     files["/work/p/generated/filament/bootstrap/providers.php"] =
       "<?php\n\nreturn [\n    App\\Providers\\AppServiceProvider::class,\n    App\\Providers\\Filament\\AdminPanelProvider::class,\n];\n";
     files["/work/p/generated/filament/app/Providers/Filament/AdminPanelProvider.php"] =
@@ -452,6 +471,7 @@ describe("newCommand — scaffold and build", () => {
     files["/work/p/generated/filament/app/Models/User.php"] =
       "class User extends Authenticatable\n{\n    use HasFactory, Notifiable;\n}\n";
     files["/work/p/generated/filament/bootstrap/app.php"] = STOCK_BOOTSTRAP;
+    Object.assign(files, PUBLISHED_MIGRATIONS);
     files["/work/p/generated/filament/bootstrap/providers.php"] =
       "<?php\n\nreturn [\n    App\\Providers\\AppServiceProvider::class,\n    App\\Providers\\Filament\\AdminPanelProvider::class,\n];\n";
     files["/work/p/generated/filament/app/Providers/Filament/AdminPanelProvider.php"] =

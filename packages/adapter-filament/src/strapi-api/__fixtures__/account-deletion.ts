@@ -22,7 +22,8 @@ const owner = {
  * (Recipe) go with it, while a Comment, which names a user no grant assigns, is nobody's. A
  * comment's link to a diary is set to null when the diary goes (a draft-and-publish target's key
  * removes); its link to a note refuses the note's delete (a plain target's key restricts). A
- * manager deletes any account. CI's account-deletion job overlays it (scripts/overlay.ts --bundle
+ * manager deletes any account. Hooks on the account hear of a new password and of its deletion
+ * (issue #159, AccountHooksTest). CI's account-deletion job overlays it (scripts/overlay.ts --bundle
  * account-deletion) and runs AccountDeletionTest on SQLite, MySQL and PostgreSQL.
  */
 export const accountDeletionBundle: IrBundle = {
@@ -71,6 +72,28 @@ export const accountDeletionBundle: IrBundle = {
       },
     ],
     components: [],
+    hooks: [
+      {
+        name: "TellOwner",
+        trigger: "afterPasswordChange",
+        contentType: "User",
+        input: [
+          { name: "id", type: "integer" },
+          { name: "email", type: "string" },
+        ],
+        output: [],
+      },
+      {
+        name: "CloseAccount",
+        trigger: "beforeDelete",
+        contentType: "User",
+        input: [
+          { name: "id", type: "integer" },
+          { name: "email", type: "string" },
+        ],
+        output: [],
+      },
+    ],
   },
   roles: [
     {

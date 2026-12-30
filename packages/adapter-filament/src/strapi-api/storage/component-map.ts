@@ -1,4 +1,10 @@
-import type { Component, ContentType, FieldType, IrDocument } from "@camis/ir-schema";
+import {
+  isTrimmed,
+  type Component,
+  type ContentType,
+  type FieldType,
+  type IrDocument,
+} from "@camis/ir-schema";
 import { camelPath } from "../../components";
 import { snakeColumn } from "../../names";
 import { cmpsTable, componentTable, componentType, strapiTable } from "./names";
@@ -12,6 +18,8 @@ export interface MappedScalar {
   /** The scalar's own column name in its component's Strapi table. */
   column: string;
   type: FieldType;
+  /** Set for a text stated as trimmed. */
+  trim?: true;
 }
 
 /** One IR component field, resolved to Strapi's physical names and Phase 16's Filament names. */
@@ -88,6 +96,7 @@ export const componentMap = (doc: IrDocument, ct: ContentType): MappedComponent[
         flatAttribute,
         column: snakeColumn(f.name),
         type: f.type,
+        ...(isTrimmed(f) ? { trim: true as const } : {}),
       });
     }
 

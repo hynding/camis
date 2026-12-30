@@ -38,10 +38,11 @@ describe("users-permissions sessions", () => {
     );
     const sessions = content("app/Support/StrapiSessions.php");
     expect(sessions).toContain(
-      "return $user->createToken(self::LEGACY, ['*'], $lifespan > 0 ? now()->addSeconds($lifespan) : null)->plainTextToken;",
+      "return self::whileHeld($user, fn (): string => $user->createToken(self::LEGACY, ['*'], $lifespan > 0 ? now()->addSeconds($lifespan) : null)->plainTextToken);",
     );
-    expect(sessions).toMatch(
-      /public static function reissue\(User \$user\): array\n {4}\{\n {8}\$wire = \['user' => StrapiUsers::wire\(\$user\)\];\n {8}if \(! self::refreshMode\(\)\) \{\n {12}\$user->tokens\(\)->where\('name', self::LEGACY\)->delete\(\);/,
+    // The write that changes the password ends every token (AccountSessionsTest); reissue adds one.
+    expect(content("app/Http/Controllers/Api/AuthController.php")).toMatch(
+      /StrapiAccountCredentials::save\(\$user, \['password' => \$password\]\);\n\n +return StrapiSessions::reissue\(\$user\);/,
     );
   });
 

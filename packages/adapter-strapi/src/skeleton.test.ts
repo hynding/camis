@@ -38,6 +38,46 @@ describe("skeletonFiles", () => {
     expect(pkg.dependencies["@strapi/strapi"]).toMatch(/^5\.\d+\.\d+$/);
   });
 
+  // Without it Strapi warns at every boot, and shows no API token again once made.
+  it("reads the key that encrypts API tokens from the environment, a development one seeded", () => {
+    const content = (path: string) => skeletonFiles("blog").find((f) => f.path === path)!;
+    expect(content("config/admin.ts").content).toContain(
+      "  secrets: {\n    encryptionKey: env('ENCRYPTION_KEY'),\n  },\n",
+    );
+    expect(content(".env").content).toMatch(/^ENCRYPTION_KEY=.+$/m);
+    expect(content(".env").mode).toBe("seed");
+  });
+
+  // #165: an update beside a deletion of its entry ended the server's process before 5.59.
+  // scripts/write-race-smoke.ts sends them.
+  it("pins a Strapi that survives an update beside a deletion", () => {
+    const pkg = JSON.parse(skeletonFiles("blog").find((f) => f.path === "package.json")!.content);
+    const minor = Number(pkg.dependencies["@strapi/strapi"].split(".")[1]);
+    expect(minor).toBeGreaterThanOrEqual(59);
+  });
+
+  // Strapi's packages name these two as peers of any 5.x: left out, npm puts the newest release of
+  // them beside the pinned one, and the admin panel is made of two.
+  it("pins the packages Strapi's own only have as peers to the same release", () => {
+    const { dependencies } = JSON.parse(
+      skeletonFiles("blog").find((f) => f.path === "package.json")!.content,
+    );
+    for (const peer of ["@strapi/admin", "@strapi/data-transfer"])
+      expect(dependencies[peer], peer).toBe(dependencies["@strapi/strapi"]);
+  });
+
+  it("runs on the Node.js releases that Strapi takes, compiled with their types", () => {
+    const pkg = JSON.parse(skeletonFiles("blog").find((f) => f.path === "package.json")!.content);
+    expect(pkg.engines.node).toBe(">=22.0.0 <=26.x.x");
+    expect(pkg.devDependencies["@types/node"]).toBe("^22");
+  });
+
+  // Strapi writes types and the admin's client there, which the server's build is not to compile.
+  it("leaves .strapi/ out of the build", () => {
+    const tsconfig = skeletonFiles("blog").find((f) => f.path === "tsconfig.json")!;
+    expect(JSON.parse(tsconfig.content).exclude).toContain(".strapi/");
+  });
+
   it("depends on the color-picker plugin only when a field is a color", () => {
     const deps = (plugins: readonly string[] = []) =>
       JSON.parse(skeletonFiles("blog", { plugins }).find((f) => f.path === "package.json")!.content)
@@ -71,7 +111,7 @@ describe("skeletonFiles", () => {
 
   // #100: the Strapi target set no upload security, so Strapi let any MIME type through while the
   // Filament target refused what CAMIS_UPLOAD_ALLOWED_TYPES and CAMIS_UPLOAD_DENIED_TYPES did not
-  // allow. Strapi reads them from plugin::upload's security (mime-validation, @strapi/upload 5.48).
+  // allow. Strapi reads them from plugin::upload's security (mime-validation, @strapi/upload 5.67).
   it("sets the upload plugin's security from the CAMIS_UPLOAD_* variables the Filament target reads", async () => {
     const plugins = skeletonFiles("blog").find((f) => f.path === "config/plugins.ts")!;
     const dir = await mkdtemp(join(tmpdir(), "camis-plugins-"));
@@ -79,10 +119,12 @@ describe("skeletonFiles", () => {
       await writeFile(join(dir, "plugins.mjs"), plugins.content);
       const config = (
         (await import(join(dir, "plugins.mjs"))) as {
-          default: (helpers: { env: (name: string) => string | undefined }) => unknown;
+          default: (helpers: { env: (name: string) => string | undefined }) => { upload: unknown };
         }
       ).default;
-      const withEnv = (vars: Record<string, string>) => config({ env: (name) => vars[name] });
+      const withEnv = (vars: Record<string, string>) => ({
+        upload: config({ env: (name) => vars[name] }).upload,
+      });
       expect(withEnv({})).toEqual({ upload: { config: { security: {} } } });
       expect(
         withEnv({
@@ -103,6 +145,67 @@ describe("skeletonFiles", () => {
       expect(withEnv({ CAMIS_UPLOAD_ALLOWED_TYPES: "" })).toEqual({
         upload: { config: { security: { allowedTypes: [] } } },
       });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // #159: the Strapi target could not set users-permissions' jwtManagement or sessions, which the
+  // Laravel app reads from CAMIS_* variables. Unset leaves each to Strapi's own default.
+  it("sets users-permissions' sessions from the CAMIS_* variables the Laravel app reads", async () => {
+    const plugins = skeletonFiles("blog").find((f) => f.path === "config/plugins.ts")!;
+    const dir = await mkdtemp(join(tmpdir(), "camis-plugins-"));
+    try {
+      await writeFile(join(dir, "sessions.mjs"), plugins.content);
+      const config = (
+        (await import(join(dir, "sessions.mjs"))) as {
+          default: (helpers: { env: (name: string) => string | undefined }) => {
+            "users-permissions": { config: unknown };
+          };
+        }
+      ).default;
+      const withEnv = (vars: Record<string, string>) =>
+        config({ env: (name) => vars[name] })["users-permissions"].config;
+      expect(withEnv({})).toEqual({});
+      // An empty variable, and a number that is none, are as unset.
+      expect(withEnv({ CAMIS_JWT_MANAGEMENT: "", CAMIS_ACCESS_TOKEN_LIFESPAN: "soon" })).toEqual(
+        {},
+      );
+      expect(
+        withEnv({
+          CAMIS_JWT_MANAGEMENT: "refresh",
+          CAMIS_JWT_LIFESPAN: "3600",
+          CAMIS_ACCESS_TOKEN_LIFESPAN: "300",
+          CAMIS_MAX_REFRESH_TOKEN_LIFESPAN: "86400",
+          CAMIS_IDLE_REFRESH_TOKEN_LIFESPAN: "7200",
+          CAMIS_SESSIONS_HTTP_ONLY: "true",
+          CAMIS_SESSIONS_COOKIE_NAME: "refresh",
+          CAMIS_SESSIONS_COOKIE_SECURE: "false",
+          CAMIS_SESSIONS_COOKIE_SAME_SITE: "none",
+          CAMIS_SESSIONS_COOKIE_PATH: "/api/auth",
+          CAMIS_SESSIONS_COOKIE_DOMAIN: "example.test",
+        }),
+      ).toEqual({
+        jwtManagement: "refresh",
+        jwt: { expiresIn: 3600 },
+        sessions: {
+          accessTokenLifespan: 300,
+          maxRefreshTokenLifespan: 86400,
+          idleRefreshTokenLifespan: 7200,
+          httpOnly: true,
+          cookie: {
+            name: "refresh",
+            secure: false,
+            sameSite: "none",
+            path: "/api/auth",
+            domain: "example.test",
+          },
+        },
+      });
+      // 0 is no expiry on the Laravel app; jsonwebtoken has none for a number, so a century.
+      expect(withEnv({ CAMIS_JWT_LIFESPAN: "0" })).toEqual({ jwt: { expiresIn: 3153600000 } });
+      // Neither mode: Strapi would fall back to the legacy tokens without a word.
+      expect(() => withEnv({ CAMIS_JWT_MANAGEMENT: "refersh" })).toThrow("CAMIS_JWT_MANAGEMENT");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

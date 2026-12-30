@@ -10,8 +10,8 @@ import type { Endpoint } from "@camis/ir-schema";
  * The paragraphs that differ per storage layout: what the overlay contains, who owns the database
  * it points at, and what the first deploy actually runs. On the Strapi layout camis emits no
  * migrations and no seeder at all — Strapi's own boot creates and alters every table — so the
- * guide has to say where the schema comes from and how to check it, or an operator would look for
- * a `php artisan migrate` step that does not exist.
+ * guide has to say where the schema comes from and how to check it. The one migration to run there
+ * is the Laravel skeleton's own, of the cache tables.
  */
 const intro = (layout: StorageLayout): string =>
   layout === "strapi"
@@ -52,27 +52,59 @@ envelope.
 
 Sessions are the JWT Strapi's users-permissions plugin issues, so \`JWT_SECRET\` must hold the
 same HS256 secret as the Strapi instance — a session minted by either app is then accepted by
-both. It must be **at least 32 bytes**: firebase/php-jwt rejects a shorter HMAC key, and because
+both. As on Strapi, a change of an account's password or address ends its sessions: the token carries
+the account's stamp from the Strapi project's \`camis_account_stamps\` table, a change made through
+this app's \`User\` model renews it, and a token of another stamp is refused. An account is
+registered only with an address that every mailer sends as it stands and every database compares
+alike, as on Strapi: printable ASCII, no quoted local part or address literal. The secret must be
+**at least 32 bytes**: firebase/php-jwt rejects a shorter HMAC key, and because
 that failure looks exactly like a bad token, every authenticated request would answer 401 with no
 other clue. Strapi imposes no such minimum, so a secret that works there can still be too short
 here. \`CAMIS_EMAIL_CONFIRMATION\` mirrors Strapi's "Enable email confirmation" advanced
 setting, and \`CAMIS_AUTH_THROTTLE_PER_MINUTE\` (default 10, floored at 1) sets the request rate
 allowed on \`/auth/local\` and \`/auth/local/register\` — each route in a bucket of its own per
-client address. The throttle is read through the generated \`config/camis.php\`; after changing
+client address. \`CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR\` (off unless set) bounds the sign-ins to one
+name as well, from any address, counted apart from the Strapi instance's. The throttle is read through the generated \`config/camis.php\`; after changing
 it re-run \`php artisan config:cache\`, and \`php artisan route:cache\` too if routes are cached —
 the rate is baked into the cached route definition.
+
+The throttles, and the lock of a write that may create its entry, are kept in Laravel's cache. Its
+default \`CACHE_STORE\`, \`database\`, needs the tables \`cache\` and \`cache_locks\`, which neither
+Strapi nor \`camis scaffold\` makes: without them every sign-in answers 503. Once \`.env\` names
+Strapi's database, the \`migrate\` below adds the two and Laravel's own \`migrations\`, and nothing
+else; run again, it does nothing. Strapi leaves the three alone (its own are \`strapi_migrations\` and
+\`strapi_migrations_internal\`). Leave the line out with \`CACHE_STORE\` \`redis\` or \`memcached\`, as
+you must where a content type is stored in a table of one of those three names: the \`migrate\` then
+fails, and changes no table of Strapi's. A plain \`php artisan migrate\` would add Laravel's \`users\`,
+\`sessions\` and \`jobs\` tables too. The API needs none, but a page of your own (Laravel's \`/\` too)
+needs \`SESSION_DRIVER=file\` without them.
 
 \`\`\`sh
 composer install --no-dev --optimize-autoloader
 php artisan key:generate
 # Strapi created the schema; verify this app's view of it before serving traffic:
 php artisan camis:strapi-schema-check
+# only with CACHE_STORE=database (Laravel's default):
+php artisan migrate --force --path=database/migrations/0001_01_01_000001_create_cache_table.php
 php artisan config:cache
 php artisan route:cache
+\`\`\`
+
+These steps run no migration of the project's own. Run each one in \`database/migrations\` that you
+wrote by itself, oldest first; \`camis upgrade\` runs none of them either, and names them:
+
+\`\`\`sh
+php artisan migrate --force --path=database/migrations/<file>
 \`\`\``
     : `The generated JSON API in \`routes/api.php\` requires Laravel's API layer
 (\`php artisan install:api\`) — \`camis scaffold filament\` runs it for you; add it manually on
 an existing app. Custom endpoints belong in \`routes/api-custom.php\` (never overwritten).
+
+A deployment may scaffold the app anew each time: the migrations Sanctum and Spatie publish have the
+same names in every scaffold (\`0001_01_04_000000_create_personal_access_tokens_table\`,
+\`0001_01_04_000001_create_permission_tables\`), so \`php artisan migrate\` runs them once. A database an
+earlier camis deployed to has them under the time of that build: they are recorded once more under
+these names, and the tables and their rows stay. Nothing is to be done by hand.
 
 With the Strapi API style, \`camis scaffold filament\` also prepends the generated
 \`StrapiErrors\` middleware to the \`api\` group in \`bootstrap/app.php\`; on an existing app add
@@ -183,10 +215,56 @@ origin with credentials instead, which lets any site read what a visitor's cooki
 
 Re-run \`php artisan config:cache\` after changing them.`;
 
+/** The captcha of a sign-up (CamisCaptcha): the Strapi API style, on either storage layout. */
+const captchaSection = (graphql: boolean): string => `
+
+## Sign-up captcha
+
+A sign-up (\`POST /api/auth/local/register\`${graphql ? " and GraphQL's `register`" : ""}) can ask for a Cloudflare Turnstile token. It is
+off unless \`TURNSTILE_SECRET_KEY\` is set.
+
+- \`TURNSTILE_SECRET_KEY\`: the secret key of the site's Turnstile widget. Re-run
+  \`php artisan config:cache\` after changing it. The widget's site key, which is public, belongs in
+  the frontend: with the secret set and no widget in the sign-up form, nobody can sign up.
+- The frontend sends the token the widget gives it in the header \`X-Captcha-Token\`, not in the
+  body. A token is good once and for five minutes, so the form asks the widget for another after
+  each refused sign-up. The header needs no place in \`CAMIS_CORS_HEADERS\`: with the secret set
+  CORS allows it.
+
+A sign-up without a token answers 400 \`Please complete the captcha.\`, and one whose token
+Cloudflare does not accept 400 \`The captcha was not accepted. Please try again.\` So does every
+sign-up while Cloudflare cannot be reached or refuses the secret, and the log then says which, so
+the server must be able to call \`https://challenges.cloudflare.com\`. The registration throttle
+counts first. Signing in, recovering a password, a sign-in provider's accounts and
+\`POST /api/users\` ask for no token.
+
+Cloudflare publishes secret keys for testing, which accept or refuse every token of its test
+widgets: never set one in production.`;
+
 /** users-permissions' credential routes, its refresh cookie and what an upgrade changes. */
 const sessionsSection = `
 
 ## Sign-in sessions
+
+A change of an account's password or address (compared without case) ends every session and token
+it has, whoever makes it: the account's owner, a reset, an administrator in the panel or the API,
+the project's own code saving the \`User\` model. No sign-in, refresh or second change that began
+before the change outlives it, whatever isolation level the database defaults to, and the request
+that made the change answers with a new session. A request whose session has ended meanwhile neither
+edits nor deletes its own account: it answers 401. What the database refuses because two changes of
+one account met answers 400 "The account was changed at the same time: try again". A
+code mailed before the change is taken back. A hook, or any code of the project's, ends an account's
+sessions for another reason with \`\\App\\Support\\StrapiSessions::end($user)\`.
+
+The \`User\` model's events say when: \`saveQuietly()\`, \`User::query()->update()\` and SQL raise
+none, so end the sessions beside them. \`CamisAuthServiceProvider\` listens for them, so
+\`bootstrap/providers.php\` must list it; the API's and the panel's own changes do not depend on
+that. Every token of the account goes, one the project made with \`createToken()\` too.
+
+An account is given only an address that every mailer sends as it stands and every database
+compares alike, at registration, through \`/api/users\`, in the admin panel and by a sign-in
+provider: printable ASCII, no quoted local part or address literal, and an international domain in
+its \`xn--\` form. An account that already has another keeps it and signs in.
 
 Every route that checks a password or a refresh token is throttled, each group of routes in a
 bucket of its own so a flood of one never locks out another. A sign-in, recovery mail or
@@ -201,6 +279,16 @@ folding keeps), so the per-address ceiling is the bound:
 \`CAMIS_AUTH_ADDRESS_THROTTLE_PER_MINUTE\` (default 50, never below the credential rate) turns a
 minute across every name one address tries. A password change counts per account: a stolen access
 token gets no more guesses from more addresses. Every other group counts per client address.
+
+Two limits an hour bound what is asked of one account from however many addresses; each is off
+unless set. \`CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR\` counts the sign-ins to one name: whoever knows it
+can use its turns up, which keeps the account's owner from signing in with it meanwhile, so set it
+well above what a person needs (30, say). With it set, a name the database takes for an account's
+though it is counted as another (MySQL's collation ignores control characters) finds no account.
+\`CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR\` counts the changes
+of password and the account deletions of one account together. A turn the throttle refused is not
+counted in them, and a refusal answers 429 with \`Retry-After\`, as the throttle's does.
+
 The cache holds no address, name or mail address in the clear: each is keyed by an HMAC of it
 under \`APP_KEY\`, so changing \`APP_KEY\` starts every count afresh, and with no \`APP_KEY\` a
 throttled route answers 500.
@@ -621,7 +709,15 @@ php artisan camis:token ingest --type=custom --permissions=ingest-actions.json -
 A name already taken is refused unless \`--regenerate\` is given: the token then gets a new key, its
 old one stops working at once, the settings given replace its own (the others are kept), and its
 lifespan starts again. Rotate a token by running the same command with \`--regenerate\` and handing
-the new key to its client. It exits non-zero with a message on stderr on any problem.`;
+the new key to its client. It exits non-zero with a message on stderr on any problem.
+
+A token stands for no role and no user, so it is held to no condition a role's grant carries: a
+custom one too reads and writes every entry of the types its scopes name, where the Strapi target
+refuses it such a type. A full-access token's write of one type can also move entries of another,
+through a relation that shows on both; a custom one is refused that (403) whatever its scopes, and
+writes the relation from the side of the entry that moves. A field a grant assigns from the session
+user stays empty on what a token creates. The gap report lists the types (\`apiCustomToken\`); give a
+client that should see only some entries an account with a role.`;
 
 const productionSection = ({
   strapiApi,
@@ -629,12 +725,14 @@ const productionSection = ({
   tokens,
   graphql,
   adminPanel,
+  layout,
 }: {
   strapiApi: boolean;
   restThrottle: boolean;
   tokens: boolean;
   graphql: boolean;
   adminPanel: boolean;
+  layout: StorageLayout;
 }): string => `## Production settings
 
 Set these in the production \`.env\` before the app takes public traffic, then run
@@ -646,7 +744,7 @@ Set these in the production \`.env\` before the app takes public traffic, then r
 | \`APP_DEBUG\` | \`false\` | With \`true\` an error answers with its stack trace, the environment and the queries${strapiApi ? "; `CamisBootstrap` keeps it off outside `local`, `development` and `testing` whatever it says" : ""} |
 | \`APP_KEY\` | \`php artisan key:generate\` once, then kept | ${tokens ? "It encrypts sessions and cookies and the copy of each API token's key; a new one signs the admin panel out, loses those copies and, while `API_TOKEN_SALT` / `TRANSFER_TOKEN_SALT` are unset, makes every API and transfer token stop verifying, since the app key salts their hashes." : adminPanel ? "It encrypts sessions and cookies; a new one signs the admin panel out." : "It encrypts sessions and cookies; a new one makes those already set unreadable."} |${tokens ? "\n| `API_TOKEN_SALT` | a long random value: set once and keep (`TRANSFER_TOKEN_SALT` too) | It salts each API token's hash in place of the app key; a new one makes every API token stop verifying |" : ""}
 | \`APP_URL\` | \`https://\` and the site's own address | Links, mails and redirects are built from it |
-| \`CACHE_STORE\` | \`database\` (Laravel's default), \`redis\` or \`memcached\` | Throttles count in the cache and must count atomically for parallel requests: not \`file\`, which does not, nor \`array\`, which keeps nothing between requests |${strapiApi ? "\n| `CAMIS_CORS_ORIGIN` | the frontends' origins, never `*` | `*` lets any site's pages call the API from a visitor's browser (see CORS) |" : ""}${restThrottle ? "\n| `CAMIS_JWT_LIFESPAN` | seconds a sign-in's token lasts | The Strapi API style signs its own tokens; Sanctum's expiry is not what bounds them |" : ""}
+| \`CACHE_STORE\` | \`database\` (Laravel's default), \`redis\` or \`memcached\` | Throttles count in the cache and must count atomically for parallel requests: not \`file\`, which does not, nor \`array\`, which keeps nothing between requests${layout === "strapi" ? "; `database` needs its tables, which First deploy makes" : ""} |${strapiApi ? "\n| `CAMIS_CORS_ORIGIN` | the frontends' origins, never `*` | `*` lets any site's pages call the API from a visitor's browser (see CORS) |" : ""}${restThrottle ? "\n| `CAMIS_JWT_LIFESPAN` | seconds a sign-in's token lasts | The Strapi API style signs its own tokens; Sanctum's expiry is not what bounds them |" : ""}
 
 The web server's user must be able to write \`storage/\` and \`bootstrap/cache\` (Laravel's logs,
 sessions, compiled views and caches${graphql ? ", and GraphQL's parsed schema" : ""}), and nothing else in the app:
@@ -699,16 +797,35 @@ export interface DeployExtras {
   cors?: boolean;
   /** users-permissions' sessions and credential routes: the Strapi API style over Laravel storage. */
   sessions?: boolean;
+  /** The project has hooks on its accounts. */
+  accountHooks?: boolean;
+  /** The section on changes of address, where the app serves them. */
+  emailChange?: string | undefined;
   /** The served endpoints, whose declared guards their routes check (config/camis-endpoints.php). */
   endpoints?: Endpoint[];
   /** A type's PUT creates its entry when none has the key (upsertBy): StrapiUpserts locks it. */
   upserts?: boolean;
   /** API tokens and camis:token: the Strapi API style over Laravel storage, with roles. */
   apiTokens?: boolean;
+  /** Each many-to-many relation of a type to itself, by its name, and its table. */
+  selfRelations?: readonly (readonly [string, string])[];
 }
 
 // Where Laravel serves routes/api.php, which camis writes the endpoints into.
 const LARAVEL_API_PREFIX = "/api";
+
+/** What a type's many-to-many relations to itself keep, and lose; `tables` by relation. */
+const selfRelationsParagraph = (tables: readonly (readonly [string, string])[]): string => `
+A many-to-many relation of a type to itself has a table of its own, named by its field:
+
+${tables.map(([name, table]) => `- \`${name}\`: \`${table}\``).join("\n")}
+
+Each stands alone: two sides declared as two fields do not follow each other. Where they are one
+relation, declare one field and name the other side as its \`inverse\`. Renaming the field starts an
+empty table, as renaming any field starts an empty column. \`php artisan migrate\` leaves the old table,
+whose links \`INSERT INTO <new table> SELECT * FROM <old table>;\` then copies;
+\`php artisan camis:schema-sync\`, which the Strapi API style has, drops it and says so.
+`;
 
 /** The IR endpoints' declared guards, checked at their routes before their handlers run. */
 const endpointGuardsSection = (guarded: Endpoint[]): string => `
@@ -787,6 +904,19 @@ sees the Content Manager's and the Media Library's tools its permissions reach, 
 the token's owner holds. Each request is answered on its own, so it needs no sticky sessions
 behind a load balancer; set \`CAMIS_MCP_ENABLED\` before \`php artisan config:cache\`.`;
 
+const accountHooksSection = `
+
+## Hooks on accounts
+
+A hook on the built-in User runs from \`app/Observers/CamisUserObserver.php\`, whichever code saves
+the \`User\` model. \`CamisAuthServiceProvider\` registers it, so \`bootstrap/providers.php\` must
+list that provider (with the Strapi storage layout the generated model declares it instead).
+\`afterPasswordChange\` runs once an account's stored password is another one, in the same
+transaction where the write has one, and throwing there undoes the change. What cannot be undone (a
+mail, a call to another service) belongs after the commit, or it is sent for a change that was
+rolled back: \`DB::afterCommit(fn () => ...)\`, or a job dispatched with \`->afterCommit()\`. A hook is given only the fields it names, never the password. \`saveQuietly()\`,
+\`User::query()->update()\` and SQL run none.`;
+
 const schedulesSection = `
 
 ## Scheduled tasks
@@ -820,9 +950,12 @@ export const deployFile = (
     mcp = false,
     cors = false,
     sessions = false,
+    accountHooks = false,
+    emailChange,
     endpoints = [],
     upserts = false,
     apiTokens = false,
+    selfRelations = [],
   }: DeployExtras = {},
 ): GeneratedFile => ({
   path: "DEPLOY.md",
@@ -862,12 +995,21 @@ A relation's \`onDelete\` is stated on the foreign key its table's create migrat
 database an earlier build migrated keeps the constraint it had when \`onDelete\` is set or
 changed later: \`camis build\` prints, for each such relation, the migration of your own (under
 \`protected/database/migrations\`) that drops the foreign key and adds it again.
-
+${selfRelations.length === 0 ? "" : selfRelationsParagraph(selfRelations)}
 ## First deploy
 
 ${firstDeploy(layout)}
 
-${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi" })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Shared hosting (no shell)
+${productionSection({ strapiApi: cors, restThrottle: sessions, tokens: apiTokens, graphql, adminPanel: layout !== "strapi", layout })}${layout === "strapi" ? "" : adminSection}${cors ? corsSection.slice(2) + "\n\n" + captchaSection(graphql).slice(2) + "\n\n" : ""}${sessions ? sessionsSection.slice(2) + "\n\n" + accountDeletionSection.slice(2) + "\n\n" : ""}${accountHooks ? accountHooksSection.slice(2) + "\n\n" : ""}${emailChange === undefined ? "" : emailChange + "\n"}${graphql ? graphqlSection.slice(2) + "\n\n" : ""}${documentation ? documentationSection.slice(2) + "\n\n" : ""}${transfer ? transferSection.slice(2) + "\n\n" : ""}${schedules ? schedulesSection.slice(2) + "\n\n" : ""}${mcp ? mcpSection.slice(2) + "\n\n" : ""}${upserts ? upsertsSection.slice(2) + "\n\n" : ""}${guardSection(endpoints)}## Failed queries in the log
+
+Laravel writes a failed query's values into the exception it reports, and MySQL and PostgreSQL quote
+the one they refused: an address or a password's hash in the log. \`CamisFailedQueries\` takes them
+out before the log, or an error tracker, is given the exception: what is left is the SQLSTATE, the
+driver's code, the connection and the statement with its placeholders, or the statement's first word
+where it may hold a value of its own. To see the values, repeat the query in development. A failed
+queue job's row in \`failed_jobs\` is Laravel's own, and keeps them.
+
+## Shared hosting (no shell)
 
 Build locally (scaffold + \`camis build\` + \`composer install\`), upload the whole app
 directory, and point the document root at \`public/\` (or see Document root at the app directory). camis

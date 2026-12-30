@@ -7,8 +7,12 @@ export {
   field,
   fieldApiName,
   inverseApiName,
+  isTrimmed,
 } from "./fields";
 export type { ComponentFieldT, Field, FieldType, OnDelete, RelationKind } from "./fields";
+export { patternOf } from "./pattern";
+export type { Pattern } from "./pattern";
+export { routablePlural } from "./plural-name";
 export { component, contentType, irDocument, isPublicApiAction, servesApiAction } from "./document";
 export type { Component, ContentType, IrDocument } from "./document";
 export { parseDocument } from "./parse";
@@ -18,6 +22,7 @@ export {
   HOOK_SCALARS,
   HOOK_TRIGGERS,
   LIFECYCLE_TRIGGERS,
+  PASSWORD_TRIGGER,
   ENDPOINT_METHODS,
   ROUTE_ACTIONS,
   WRITING_TRIGGERS,
@@ -38,5 +43,16 @@ export type {
   Schedule,
   ShapeField,
 } from "./hooks";
+export {
+  DEFAULT_EMAIL_CHANGE_MINUTES,
+  EMAIL_CHANGE_ENDPOINTS,
+  EMAIL_CHANGE_MAIL_KINDS,
+  EMAIL_CHANGE_MAILS,
+  EMAIL_CHANGE_CONFIRMED,
+  EMAIL_CHANGE_SENT,
+  EMAIL_CHANGE_TYPE,
+  emailChangeType,
+} from "./accounts";
+export type { Accounts, EmailChange, EmailChangeMailKind, MailText } from "./accounts";
 export { ai, aiPlaceholders, AI_TRIGGERS } from "./ai";
 export type { Ai, AiTrigger } from "./ai";

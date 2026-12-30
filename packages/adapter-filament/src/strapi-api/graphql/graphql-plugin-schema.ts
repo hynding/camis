@@ -1,3 +1,4 @@
+import { EMAIL_CHANGE_CONFIRMED, EMAIL_CHANGE_SENT } from "@camis/ir-schema";
 import {
   listArguments,
   PUBLICATION_ARGUMENTS,
@@ -20,7 +21,8 @@ export type PluginAction =
   | `locales.${"find" | "findOne" | "connection"}`
   | `users.${"find" | "findOne" | "connection" | "create" | "update" | "delete"}`
   | `roles.${"find" | "findOne" | "connection" | "create" | "update" | "delete"}`
-  | `auth.${"me" | "login" | "register" | "forgotPassword" | "resetPassword" | "changePassword" | "emailConfirmation"}`;
+  | `auth.${"me" | "login" | "register" | "forgotPassword" | "resetPassword" | "changePassword" | "emailConfirmation"}`
+  | `emailChange.${"request" | "resend" | "confirm"}`;
 
 export interface PluginApis {
   queries: Member[];
@@ -30,6 +32,7 @@ export interface PluginApis {
 
 export interface PluginApisInput {
   media: boolean;
+  emailChange?: boolean;
 }
 
 /** One attribute of a plugin's content type: a scalar, or a relation to another of its types. */
@@ -308,6 +311,40 @@ const usersPermissions = (b: DefinitionSink, apis: PluginApis): void => {
   );
 };
 
+/** camis's own, beside users-permissions': an account's change of address by a mailed link. */
+const emailChange = (b: DefinitionSink, apis: PluginApis): void => {
+  b.scalar("DateTime");
+  const sent = payload(b, EMAIL_CHANGE_SENT, [
+    { name: "email", type: "String!" },
+    { name: "expiresAt", type: "DateTime!" },
+  ]);
+  const confirmed = payload(b, EMAIL_CHANGE_CONFIRMED, [{ name: "email", type: "String!" }]);
+  apis.mutations.push(
+    {
+      name: "requestEmailChange",
+      description: "Mail a link that changes the account's address to the new address",
+      args: strings("email", "password"),
+      type: `${sent}!`,
+    },
+    {
+      name: "resendEmailChange",
+      description: "Mail another link for the change of address that waits",
+      type: `${sent}!`,
+    },
+    {
+      name: "confirmEmailChange",
+      description: "Change the address by the code of a mailed link, which ends every session",
+      args: strings("token"),
+      type: `${confirmed}!`,
+    },
+  );
+  apis.fields.push(
+    ["requestEmailChange", "emailChange.request"],
+    ["resendEmailChange", "emailChange.resend"],
+    ["confirmEmailChange", "emailChange.confirm"],
+  );
+};
+
 const locales = (b: DefinitionSink, apis: PluginApis): void => {
   contentType(b, "I18NLocale", LOCALE);
   apis.queries.push(...shadowQueries(b, "I18NLocale", "i18NLocale", "i18NLocales"));
@@ -344,5 +381,6 @@ export const definePluginApis = (b: DefinitionSink, options: PluginApisInput): P
   if (options.media) files(b, apis);
   locales(b, apis);
   usersPermissions(b, apis);
+  if (options.emailChange === true) emailChange(b, apis);
   return apis;
 };

@@ -1,4 +1,4 @@
-// ctx.state as Strapi 5.48 leaves it for a content API token: the auth middleware sets
+// ctx.state as Strapi 5.67 leaves it for a content API token: the auth middleware sets
 // `{ strategy, credentials, ability }` (@strapi/core services/auth), the strategy is @strapi/admin's
 // `content-api-token`, and `credentials` is the stored token, whose `type` is one of
 // `full-access`, `read-only` or `custom` (only a custom token carries an ability).

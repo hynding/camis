@@ -23,7 +23,7 @@ describe("Strapi target: decimals stating their digits (issue #104)", () => {
     expect(generate()).toEqual(generate());
   });
 
-  // Strapi 5.48's database layer reads and writes a decimal as a JavaScript number (NumberField's
+  // Strapi 5.67's database layer reads and writes a decimal as a JavaScript number (NumberField's
   // toDB and fromDB), and its REST API validates one as z.number(), on every database.
   it("reports, located, each decimal stating more digits than a double keeps", () => {
     expect(generate().gaps.gaps.filter((g) => g.feature === "decimalPrecision")).toEqual([

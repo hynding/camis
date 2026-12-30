@@ -11,6 +11,10 @@ const snakePath = (path: string[]): string => path.map(snakeColumn).join("_");
 /** The key an item table's rows keep to their entry, beside the item's own columns. */
 export const itemEntryKey = (ct: ContentType): string => `${snakeColumn(ct.name)}_id`;
 
+/** The table of a component's items. */
+export const itemTable = (ct: ContentType, path: string[]): string =>
+  `${expressNames(ct).table}_${snakePath(path)}`;
+
 const camelPath = (path: string[]): string =>
   path.map((seg, i) => (i === 0 ? seg : seg.charAt(0).toUpperCase() + seg.slice(1))).join("");
 
@@ -63,7 +67,7 @@ ${body}
 });`);
     const childRel: string[] = [];
     for (const t of expansion?.tables ?? []) {
-      const childTable = `${n.table}_${snakePath(t.path)}`;
+      const childTable = itemTable(ct, t.path);
       const fkCol = itemEntryKey(ct);
       importNames.add(fkImport);
       const childCols = t.scalars.map((s) =>
@@ -93,13 +97,14 @@ ${relBlocks.join("\n")}
   }
   blocks.push(...childBlocks);
 
-  for (const [key, lines] of rel.fkColumns) {
-    if (!key.startsWith("__pivot__")) continue;
+  for (const pivot of rel.pivots) {
     importNames.add(fkImport);
-    const name = key.slice("__pivot__".length);
-    blocks.push(`export const ${name} = ${spec.tableFn}("${name}", {
-${lines.join("\n")}
-});`);
+    if (pivot.namedKeys.length > 0) importNames.add("foreignKey");
+    const named =
+      pivot.namedKeys.length > 0 ? `, (table) => [\n${pivot.namedKeys.join("\n")}\n]` : "";
+    blocks.push(`export const ${pivot.table} = ${spec.tableFn}("${pivot.table}", {
+${pivot.columns.join("\n")}
+}${named});`);
   }
 
   for (const ct of cts) {

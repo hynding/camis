@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { stableJson, type GeneratedFile } from "@camis/adapter-kernel";
 import type { CapabilityGap, IrDocument } from "@camis/ir-schema";
 import type { Role } from "@camis/permissions";
@@ -19,7 +20,7 @@ export interface PermissionEmission {
   files: GeneratedFile[];
   gaps: CapabilityGap[];
   /** Replacement bootstrap when permissions are emitted (else undefined → keep skeleton default). */
-  indexContent?: string;
+  index?: { content: string; conditions: boolean };
   /** Replacement controller per content type uid whose content API actions are enforced. */
   controllers: Map<string, string>;
 }
@@ -70,11 +71,18 @@ export const emitPermissions = (doc: IrDocument, roles: Role[]): PermissionEmiss
     path: "src/permissions/conditions.ts",
     content: conditions.length > 0 ? emitConditionsModule(conditions) : NO_CONDITIONS,
   });
+  files.push({
+    path: "src/permissions/admin-properties.ts",
+    content: readFileSync(new URL("./runtime/admin-properties.ts", import.meta.url), "utf8"),
+  });
   files.push(...emitApiEnforcementFiles(enforcement));
   return {
     files,
     gaps: [...gaps, ...apiRoles.gaps, ...enforcement.gaps],
-    indexContent: permissionsIndexTs(conditions.length > 0),
+    index: {
+      content: permissionsIndexTs(conditions.length > 0),
+      conditions: conditions.length > 0,
+    },
     controllers: controllersOf(enforcement),
   };
 };

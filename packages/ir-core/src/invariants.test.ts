@@ -121,6 +121,118 @@ describe("reference invariants", () => {
   });
 });
 
+// Each target names a path, a table, a class or a file by the plural once its words are parted by
+// hyphens or underscores, so two types whose plurals only differ in how they are written would
+// overwrite each other's files, and Strapi does not start (#160).
+describe("two types with one plural", () => {
+  const withTypes = (
+    ...types: [name: string, plural?: string | undefined, more?: object][]
+  ): IrDocument => ({
+    version: 1,
+    contentTypes: types.map(([name, plural, more]) => ({
+      name,
+      kind: "collection",
+      ...(plural === undefined ? {} : { names: { plural } }),
+      fields: [],
+      ...more,
+    })),
+    components: [],
+  });
+  const collisions = (doc: IrDocument) =>
+    validateInvariants(doc).filter((e) => e.code === "duplicate_plural_name");
+
+  it.each([
+    // Strapi parts a digit from a letter as it compares them, and a class name does not.
+    [
+      ["Point", "point-2s"],
+      ["Dot", "point2s"],
+    ],
+    [
+      ["Point", "level1-points"],
+      ["Dot", "level1points"],
+    ],
+    [
+      ["Point", "level-1-2s"],
+      ["Dot", "level-12s"],
+    ],
+    [
+      ["Point", "Data points"],
+      ["Dot", "data_points"],
+    ],
+    [
+      ["Point", "DataPoints"],
+      ["Dot", "data points"],
+    ],
+    [
+      ["Snack", "café items"],
+      ["Meal", "cafe items"],
+    ],
+    [["DataPoint"], ["Dot", "data points"]],
+    [["Dot", "data-points"], ["DataPoint"]],
+    [["Data_Point"], ["DataPoint"]],
+    [
+      ["Point", "points"],
+      ["Score", "Points", { kind: "single" }],
+    ],
+    [
+      ["Account", "users"],
+      ["User", undefined, { builtin: "user" }],
+    ],
+  ] as [name: string, plural?: string | undefined, more?: object][][])(
+    "is refused: %j and %j",
+    (a, b) => {
+      const errors = collisions(withTypes(a!, b!));
+      expect(errors.map((e) => e.location)).toEqual([{ contentType: b![0] }]);
+      expect(errors[0]!.message).toContain(`"${a![0]}"`);
+    },
+  );
+
+  it("says what each is written as and the one they become", () => {
+    expect(collisions(withTypes(["Point", "Data points"], ["DataPoint"]))[0]!.message).toBe(
+      'the plural "DataPoints" of content type "DataPoint" becomes "data-points", as "Data points" of "Point" does; both would name one API path and one table, so state another in names.plural',
+    );
+  });
+
+  it("lets apart what stays apart, and the media library's own type", () => {
+    expect(
+      collisions(
+        withTypes(
+          ["Point"],
+          ["DataPoint"],
+          ["Datapoint"],
+          ["Document", "files"],
+          ["File", undefined, { builtin: "file" }],
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  // Strapi compares every type's singular and plural names with every other's.
+  it("refuses a plural another type is named by, whichever comes first", () => {
+    const named: [string, string] = ["DataPoint", "samples"];
+    const stated: [string, string] = ["Dot", "data point"];
+    for (const doc of [withTypes(named, stated), withTypes(stated, named)]) {
+      const errors = collisions(doc);
+      expect(errors.map((e) => e.location)).toEqual([{ contentType: "Dot" }]);
+      expect(errors[0]!.message).toBe(
+        'the plural "data point" of content type "Dot" becomes "data-point", which "DataPoint" is named by; Strapi does not start on two such names, so state another in names.plural',
+      );
+    }
+  });
+
+  it("takes a type's own name as its plural, and a builtin type's as another's", () => {
+    expect(
+      collisions(
+        withTypes(["News", "news"], ["Account", "user"], ["User", undefined, { builtin: "user" }]),
+      ),
+    ).toEqual([]);
+  });
+
+  it("leaves one name used twice to its own error", () => {
+    expect(collisions(withTypes(["Point"], ["Point"]))).toEqual([]);
+  });
+});
+
 describe("uniqueness, acyclic, inverse collision", () => {
   it("flags duplicate content type names (C3)", () => {
     const doc: IrDocument = {
@@ -495,5 +607,41 @@ describe("onDelete invariants", () => {
         ],
       } as never).map((e) => [e.code, e.location.component]),
     ).toEqual([["invalid_on_delete", "Stay"]]);
+  });
+});
+
+// accounts.emailChange adds a type of its own to the project, whose names clash as any other's do.
+describe("the names a change of address takes", () => {
+  const withType = (more: object, accounts: object = { emailChange: {} }): IrDocument => ({
+    version: 1,
+    contentTypes: [
+      { name: "User", kind: "collection", builtin: "user", fields: [] },
+      { name: "Letter", kind: "collection", fields: [], ...more },
+    ],
+    components: [],
+    accounts,
+  });
+  const refusals = (doc: IrDocument) =>
+    validateInvariants(doc).map(({ code, location }) => ({ code, location }));
+
+  it.each([
+    ["a plural of the same path", { names: { plural: "EmailChanges" } }, "Letter"],
+    ["a plural written otherwise", { names: { plural: "email-changes" } }, "Letter"],
+    ["a plural that is the type's own name", { names: { plural: "EmailChange" } }, "Letter"],
+    ["a type named as its plural", { name: "EmailChanges" }, "EmailChanges"],
+    [
+      "a type named as its plural, with another plural",
+      { name: "EmailChanges", names: { plural: "Letters" } },
+      "EmailChanges",
+    ],
+  ])("refuses %s, at the project's type", (_, more, contentType) => {
+    expect(refusals(withType(more))).toEqual([
+      { code: "email_change_name_taken", location: { contentType } },
+    ]);
+  });
+
+  it("takes them in a project that does not ask for it", () => {
+    expect(refusals(withType({ names: { plural: "EmailChanges" } }, {}))).toEqual([]);
+    expect(refusals(withType({}))).toEqual([]);
   });
 });

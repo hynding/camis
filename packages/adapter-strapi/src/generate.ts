@@ -1,12 +1,17 @@
 import { emitDeploy } from "./deploy";
+import { STRAPI_USER_FIELDS } from "./builtin-user";
 import { ADMIN_ROLES_DEPLOY } from "./permissions/admin-roles-deploy";
 import {
   buildManifest,
+  builtinUserGaps,
   createOnlyFieldGaps,
+  emailChangeSettings,
+  emailChangeWithoutRolesGap,
   jsonMaxBytesGaps,
   mediaMimeTypesGaps,
   serverOwnedFieldGaps,
   stableJson,
+  withEmailChange,
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
@@ -15,7 +20,14 @@ import { normalize } from "@camis/ir-core";
 import type { CapabilityGap, Component, ContentType, IrDocument } from "@camis/ir-schema";
 import { aiFieldContentTypes, aiLifecycleFile, aiProviderFile, hasAiField } from "./ai";
 import { apiFactoryFiles } from "./api-files";
+import { API_TOKENS_DEPLOY } from "./api-tokens";
 import { i18nExtensionFile, usersPermissionsExtensionFile } from "./extensions";
+import {
+  accountHookFiles,
+  accountHookGaps,
+  accountHooks,
+  accountHooksDeploy,
+} from "./hooks/account-hooks";
 import { emitHookFiles } from "./hooks/emit";
 import { emitRouteHookFiles, routerConfig } from "./hooks/route-hooks";
 import { emitEndpointFiles } from "./hooks/endpoints";
@@ -26,11 +38,29 @@ import {
   endpointGuardMiddlewares,
 } from "./hooks/endpoint-guards";
 import { emitScheduleFiles } from "./hooks/schedules";
+import {
+  ACCOUNTS_DEPLOY,
+  accountFiles,
+  emailChangeDeploy,
+  FAILED_QUERIES_DEPLOY,
+  failedQueriesFile,
+  POPULATE_FILTERS_DEPLOY,
+  ownerInversesFiles,
+  populateFiltersFile,
+} from "./accounts";
 import { ACCOUNT_EXISTENCE_GAP } from "./account-existence";
 import { CONTENT_API_THROTTLE_GAP, SECURITY_HEADERS_GAP } from "./http-security";
 import { uniqueIndexGaps, uniqueIndexNotices, withUniqueIndexes } from "./unique-index";
 import { accountDeletionPlan } from "./permissions/account-deletion";
+import { userInversesOfAssigned } from "./permissions/owner-inverses";
 import { emitPermissions } from "./permissions/emit";
+import {
+  enforcingFiles,
+  keptRegistrationNotices,
+  protectedEnforcementGaps,
+  safeguardsPlan,
+  trimGaps,
+} from "./safeguards";
 import { skeletonFiles } from "./skeleton";
 import {
   guardsLocaleDeletion,
@@ -112,7 +142,10 @@ const fieldPlugins = (doc: IrDocument): string[] =>
 
 export const strapiAdapter: GenerateAdapter = {
   target: "strapi",
-  generate: (ir, options): GenerationResult => {
+  generate: (written, options): GenerationResult => {
+    const emailChange = emailChangeSettings(written);
+    // Strapi stamps an account's credentials, so what waits for them holds the stamp.
+    const ir = withEmailChange(written, { stamp: true });
     const doc = normalize(ir.document);
     const inverses = synthesizedInverses(doc);
     const builtinUsers = new Set(
@@ -125,13 +158,38 @@ export const strapiAdapter: GenerateAdapter = {
       {},
     );
     const accountDeletion = accountDeletionPlan(doc, ir.roles);
+    const ownerInverses = userInversesOfAssigned(doc, ir.roles);
     const onDelete = hasOnDeleteRules(doc);
+    const onDeleteUser = onDelete ? { guardsUser: guardsUserRemoval(doc) } : undefined;
+    const endpointGuards = endpointGuardMiddlewares(doc);
+    const cron = (doc.schedules ?? []).length > 0;
+    const perm = emitPermissions(doc, ir.roles);
+    const protectedPaths = options.protectedPaths ?? [];
+    const keptRegistrations = options.keptRegistrations ?? [];
+    const safeguards = safeguardsPlan(
+      doc,
+      {
+        roles: perm.index,
+        endpointGuards,
+        cron,
+        users: {
+          hooked: accountHooks(doc).length > 0,
+          emailChange: emailChange !== undefined,
+          ownerInverses,
+          attributes: userInverses,
+          owned: accountDeletion.owned,
+          onDelete: onDeleteUser,
+        },
+        localeDeletion: guardsLocaleDeletion(doc),
+      },
+      protectedPaths,
+      keptRegistrations,
+    );
     const files: GeneratedFile[] = [
       ...skeletonFiles(options.projectName, {
-        cron: (doc.schedules ?? []).length > 0,
+        cron,
         plugins: fieldPlugins(doc),
-        endpointGuards: endpointGuardMiddlewares(doc),
-        utils: onDelete,
+        endpointGuards,
       }),
       ...doc.contentTypes
         .filter((ct) => ct.builtin === undefined)
@@ -145,20 +203,24 @@ export const strapiAdapter: GenerateAdapter = {
           ),
         ),
       ...doc.components.map((c) => componentFile(c, builtinUsers, uids)),
-      ...(Object.keys(userInverses).length > 0 || accountDeletion.owned !== undefined || onDelete
-        ? [
-            usersPermissionsExtensionFile(
-              userInverses,
-              accountDeletion.owned,
-              onDelete ? { guardsUser: guardsUserRemoval(doc) } : undefined,
-            ),
-          ]
-        : []),
+      usersPermissionsExtensionFile(
+        userInverses,
+        accountDeletion.owned,
+        onDeleteUser,
+        accountHooks(doc).length > 0,
+        emailChange !== undefined,
+        ownerInverses,
+      ),
+      ...accountFiles(emailChange),
+      failedQueriesFile(),
+      populateFiltersFile(),
+      ...ownerInversesFiles(ownerInverses),
+      ...accountHookFiles(doc),
       ...accountDeletion.files,
       ...onDeleteFiles(doc),
       ...(guardsLocaleDeletion(doc) ? [i18nExtensionFile()] : []),
+      ...safeguards,
     ];
-    const perm = emitPermissions(doc, ir.roles);
     const controllerPaths = new Map<string, string>(
       doc.contentTypes
         .filter((ct) => perm.controllers.has(strapiNames(ct).uid))
@@ -172,7 +234,7 @@ export const strapiAdapter: GenerateAdapter = {
     );
     const withPerm = files.map((f) => {
       if (f.path === "src/index.ts") {
-        const index = perm.indexContent ?? f.content;
+        const index = perm.index?.content ?? f.content;
         return { ...f, content: index };
       }
       const controller = controllerPaths.get(f.path);
@@ -201,9 +263,15 @@ export const strapiAdapter: GenerateAdapter = {
       ...perm.files,
       ...emitHookFiles(doc),
       ...emitRouteHookFiles(doc),
-      ...emitEndpointFiles(doc),
+      ...emitEndpointFiles(doc, emailChange !== undefined),
       ...emitEndpointGuardFiles(doc),
       ...emitDeploy([
+        emailChange === undefined ? undefined : emailChangeDeploy(emailChange),
+        ACCOUNTS_DEPLOY,
+        accountHooksDeploy(doc),
+        FAILED_QUERIES_DEPLOY,
+        POPULATE_FILTERS_DEPLOY,
+        API_TOKENS_DEPLOY,
         endpointGuardsDeploy(doc),
         ir.roles.length > 0 ? ADMIN_ROLES_DEPLOY : undefined,
         onDeleteDeploy(doc),
@@ -211,7 +279,10 @@ export const strapiAdapter: GenerateAdapter = {
       ...emitScheduleFiles(doc),
       ...aiGenFiles,
     ];
-    const notices = uniqueIndexNotices(doc);
+    const notices = [
+      ...uniqueIndexNotices(doc),
+      ...keptRegistrationNotices(protectedPaths, keptRegistrations),
+    ];
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),
@@ -219,11 +290,14 @@ export const strapiAdapter: GenerateAdapter = {
         target: "strapi",
         gaps: [
           ...strapiReservedNameGaps(doc),
+          ...accountHookGaps(doc),
           ...strapiDecimalGaps(doc),
           ...strapiStringLengthGaps(doc),
           ...softDeleteGaps(doc),
+          ...builtinUserGaps(doc, "Strapi", STRAPI_USER_FIELDS),
           ...endpointGuardGaps(doc),
           ...uniqueIndexGaps(doc),
+          ...trimGaps(doc),
           ...strapiOnDeleteGaps(doc),
           ...jsonMaxBytesGaps(doc, "Strapi's API and Content Manager take a longer value"),
           ...mediaMimeTypesGaps(
@@ -232,14 +306,20 @@ export const strapiAdapter: GenerateAdapter = {
           ),
           ...createOnlyFieldGaps(
             doc,
-            "Strapi's content API and Content Manager take a new value for it on an update",
+            "Strapi's content history (a paid feature), data transfer and code calling its document service still write a new value",
           ),
           ...serverOwnedFieldGaps(
             doc,
-            "Strapi's content API refuses a client's value for it, but its admin panel (the Content Manager) still lets an editor change it",
+            "Strapi's content API and Content Manager refuse a value for it, but restoring a version from its content history (a paid feature) and a data transfer still write one",
           ),
           ...perm.gaps,
+          ...protectedEnforcementGaps(
+            enforcingFiles(allFiles, endpointGuards, new Set(controllerPaths.keys())),
+            protectedPaths,
+            keptRegistrations,
+          ),
           ...accountDeletion.gaps,
+          ...emailChangeWithoutRolesGap(written),
           ACCOUNT_EXISTENCE_GAP,
           SECURITY_HEADERS_GAP,
           CONTENT_API_THROTTLE_GAP,

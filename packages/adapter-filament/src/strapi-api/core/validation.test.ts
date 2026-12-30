@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { JSON_BYTES_VECTORS } from "@camis/adapter-kernel";
 import { filamentAdapter } from "../../generate";
+import { emitStrapiValidator } from "./validation-runtime";
 import { authorRoleBundle } from "../__fixtures__/author-role";
 import { jsonObjectsBundle } from "../__fixtures__/json-objects";
 import { nullClearsBundle } from "../__fixtures__/null-clears";
@@ -29,7 +30,9 @@ describe("entity validation", () => {
     expect(controller).toContain(
       "'title' => ['type' => 'string', 'required' => true, 'minLength' => 3, 'maxLength' => 20],",
     );
-    expect(controller).toContain("'code' => ['type' => 'string', 'regex' => '^[A-Z]{3}-\\\\d+$'],");
+    expect(controller).toContain(
+      "'code' => ['type' => 'string', 'regex' => '^[A-Z]{3}-\\\\d+$', 'pcre' => '^[A-Z]{3}-[0-9]+$'],",
+    );
     expect(controller).toContain(
       "'kind' => ['type' => 'enumeration', 'enum' => ['alpha', 'beta']],",
     );
@@ -249,6 +252,64 @@ echo json_encode($out);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/** The rule the Strapi-style API holds a string to, and what the project ships to read it. */
+const withPattern = (pattern: string, storage?: "strapi") => {
+  const { files, gaps } = filamentAdapter.generate(
+    {
+      document: {
+        version: 1,
+        contentTypes: [
+          {
+            kind: "collection",
+            name: "Part",
+            names: { plural: "parts" },
+            fields: [{ type: "string", name: "code", pattern }],
+          },
+        ],
+        components: [],
+      },
+      roles: [],
+    },
+    { projectName: "p", apiStyle: "strapi", ...(storage ? { storageLayout: storage } : {}) },
+  );
+  const at = (path: string) => files.find((f) => f.path === path)!.content;
+  return {
+    rule: /'code' => (\[[^\n]*\]),/.exec(
+      at("app/Http/Controllers/Api/Generated/PartApiController.php"),
+    )![1]!,
+    validator: at("app/Support/StrapiValidator.php"),
+    gaps: gaps.gaps.filter((gap) => gap.feature === "patternSurrogate"),
+  };
+};
+
+describe("a pattern PCRE reads otherwise than JavaScript", () => {
+  it("leaves the rule and the validator of a project without one as they were", () => {
+    const { rule, validator } = withPattern("^[A-Z]{3}$");
+    expect(rule).toBe("['type' => 'string', 'regex' => '^[A-Z]{3}$']");
+    expect(validator).toBe(emitStrapiValidator());
+  });
+
+  it.each([undefined, "strapi" as const])("is written apart for PHP (storage: %s)", (storage) => {
+    const { rule, validator, gaps } = withPattern("^\\w+$", storage);
+    expect(rule).toBe("['type' => 'string', 'regex' => '^\\\\w+$', 'pcre' => '^[A-Za-z0-9_]+$']");
+    expect(validator).toBe(emitStrapiValidator({ pcre: true }));
+    expect(validator).toContain("self::matches($rule['pcre'] ?? $rule['regex'], $value)");
+    expect(gaps).toEqual([]);
+  });
+
+  it("is named in a refusal as Strapi names it", () => {
+    expect(withPattern("^😀+$").rule).toBe(
+      "['type' => 'string', 'regex' => '^(?:\\\\uD83D\\\\uDE00)+$', 'pcre' => '^😀+$']",
+    );
+  });
+
+  it("is an error naming its field when it names half of a character", () => {
+    expect(withPattern("[\\ud800-\\udbff]").gaps).toMatchObject([
+      { severity: "error", location: { contentType: "Part", field: "code" } },
+    ]);
   });
 });
 

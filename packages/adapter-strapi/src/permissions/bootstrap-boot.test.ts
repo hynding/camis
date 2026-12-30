@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { IrBundle } from "@camis/permissions";
 import { strapiAdapter } from "../generate";
 import { publicReadBundle, someConditionsBundle } from "../__fixtures__/note-grants";
+import { fakeAdmin, type FakeContent } from "./runtime/__fixtures__/admin-permissions";
+import { adminPermissionForms } from "./runtime/admin-properties";
 
 const generatedFiles = (bundle: IrBundle) =>
   strapiAdapter.generate(bundle, { projectName: "notes" }).files;
@@ -43,6 +45,8 @@ interface Stored {
   store?: Map<string, unknown>;
   /** A role's code, which Strapi gives its own roles and those an administrator makes. */
   codes?: Map<string, string>;
+  /** The types and locales there are, for a test of what depends on them. */
+  content?: FakeContent;
   /** What the bootstrap logged as a warning. */
   warnings?: string[];
 }
@@ -60,7 +64,9 @@ const runBootstrap = async (
     })
     .outputText.replace(/^import .*$/gm, "")
     .replace("export default", "return");
-  const module = new Function("conditions", "roles", "apiRoles", js) as (...args: unknown[]) => {
+  const module = new Function("conditions", "roles", "apiRoles", "adminPermissionForms", js) as (
+    ...args: unknown[]
+  ) => {
     bootstrap: (p: { strapi: unknown }) => Promise<void>;
   };
   const created: Record<string, unknown>[] = [];
@@ -99,7 +105,13 @@ const runBootstrap = async (
       return row;
     },
   });
+  const { admin, ...content } = fakeAdmin(stored.content ?? { types: {} });
+  const permission = {
+    ...admin.services.permission,
+    conditionProvider: { registerMany: async () => {} },
+  };
   const strapi = {
+    ...content,
     query,
     log: { warn: (message: string) => (stored.warnings ??= []).push(message) },
     store: ({ name }: { name: string }) => ({
@@ -108,7 +120,7 @@ const runBootstrap = async (
         store.set(`${name}:${key}`, value);
       },
     }),
-    admin: { services: { permission: { conditionProvider: { registerMany: async () => {} } } } },
+    admin: { services: { ...admin.services, permission } },
   };
   const conditions = bundle.roles.some((r) => r.grants.some((g) => g.condition !== undefined))
     ? []
@@ -118,7 +130,7 @@ const runBootstrap = async (
   const saved = { ...process.env };
   Object.assign(process.env, env);
   try {
-    await module(conditions, roles, apiRoles).bootstrap({ strapi });
+    await module(conditions, roles, apiRoles, adminPermissionForms).bootstrap({ strapi });
   } finally {
     for (const key of Object.keys(env)) {
       if (saved[key] === undefined) delete process.env[key];
@@ -298,5 +310,163 @@ describe("generated bootstrap boots", () => {
     await runBootstrap(twoConditions(1, 2), stored, { CAMIS_ADOPT_ADMIN_PERMISSIONS: "true" });
     expect(readsOf(stored)).toHaveLength(3);
     expect(stored.warnings).toHaveLength(1);
+  });
+
+  // Strapi deletes at boot a permission on a type that keeps locales naming neither its fields nor
+  // its locales, and gives nothing in a locale it does not name (#165).
+  describe("on a type that keeps locales", () => {
+    const bundleOf = (grants: IrBundle["roles"][number]["grants"]): IrBundle => ({
+      document: someConditionsBundle.document,
+      roles: [{ name: "editor", grants }],
+    });
+    const editors = bundleOf([
+      {
+        contentType: "Note",
+        actions: ["read", "delete"],
+        fieldRules: [{ field: "title", access: "write" }],
+      },
+    ]);
+    const NOTE = "api::note.note";
+    const contentOf = (locales: string[], localized = true, ...fields: string[]): FakeContent => ({
+      types: {
+        [NOTE]: {
+          attributes: Object.fromEntries(
+            ["title", ...fields].map((name) => [name, { type: "string" }]),
+          ),
+          localized,
+        },
+      },
+      locales,
+    });
+    const database = (content: FakeContent): Stored => ({
+      roles: new Map(),
+      permissions: [],
+      content,
+    });
+    const held = ({ permissions }: Stored) =>
+      permissions
+        .map(({ action, properties }) => [String(action).split(".").at(-1), properties ?? {}])
+        .sort(([a], [b]) => (String(a) < String(b) ? -1 : 1));
+    const SEEDS = "camis:seeded-admin-permissions";
+    const every = (fields: string[], locales: string[]) => [
+      ["create", { fields: ["title"], locales }],
+      ["delete", { locales }],
+      ["read", { fields, locales }],
+      ["update", { fields: ["title"], locales }],
+    ];
+    /** The rows of an earlier camis, which named no locale, and its record of them. */
+    const before = (content: FakeContent): Stored => {
+      const stored: Stored = { ...database(content), roles: new Map([["editor", 1]]) };
+      const rows = [
+        ["create", { fields: ["title"] }],
+        ["delete", {}],
+        ["read", {}],
+        ["update", { fields: ["title"] }],
+      ] as const;
+      const keys = rows.map(([name, properties], id) => {
+        const action = `plugin::content-manager.explorer.${name}`;
+        stored.permissions.push({
+          id,
+          role: 1,
+          action,
+          subject: NOTE,
+          properties,
+          conditions: [],
+        });
+        return JSON.stringify([action, NOTE, properties, []]);
+      });
+      stored.store = new Map([[SEEDS, { editor: keys }]]);
+      return stored;
+    };
+
+    it("seeds each permission with its fields and locales, once", async () => {
+      const stored = database(contentOf(["en", "fr"], true, "text"));
+      await runBootstrap(editors, stored);
+      expect(held(stored)).toEqual(every(["title", "text"], ["en", "fr"]));
+      expect(await runBootstrap(editors, stored)).toEqual([]);
+      expect(stored.warnings).toBeUndefined();
+    });
+
+    it("replaces those an earlier camis seeded without them", async () => {
+      const stored = before(contentOf(["en", "fr"], true, "text"));
+      await runBootstrap(editors, stored);
+      expect(held(stored)).toEqual(every(["title", "text"], ["en", "fr"]));
+      expect(await runBootstrap(editors, stored)).toEqual([]);
+      expect(stored.warnings).toBeUndefined();
+    });
+
+    it("replaces those of a type that began to keep locales, which Strapi gave the default one", async () => {
+      const stored = before(contentOf(["en", "fr"]));
+      for (const row of stored.permissions)
+        row.properties = { ...(row.properties as object), locales: ["en"] };
+      await runBootstrap(editors, stored);
+      expect(held(stored)).toEqual(every(["title"], ["en", "fr"]));
+      expect(stored.warnings).toBeUndefined();
+    });
+
+    it("follows a locale and a field added, and a field Strapi took out of a row", async () => {
+      const stored = database(contentOf(["en"], true, "text"));
+      await runBootstrap(editors, stored);
+      stored.content = contentOf(["en", "fr"], true, "text", "note");
+      await runBootstrap(editors, stored);
+      expect(held(stored)).toEqual(every(["title", "text", "note"], ["en", "fr"]));
+      stored.content = contentOf(["en", "fr"]);
+      for (const row of stored.permissions) {
+        const properties = row.properties as { fields?: string[] };
+        if (properties.fields !== undefined) row.properties = { ...properties, fields: ["title"] };
+      }
+      await runBootstrap(editors, stored);
+      expect(held(stored)).toEqual(every(["title"], ["en", "fr"]));
+      // Its row all the same: taken from the IR, the grant is taken from the role.
+      await runBootstrap(bundleOf([{ contentType: "Note", actions: ["delete"] }]), stored);
+      expect(held(stored)).toEqual([["delete", { locales: ["en", "fr"] }]]);
+      expect(stored.warnings).toBeUndefined();
+    });
+
+    // Strapi rewrote a component's path in the row, so each boot of an earlier camis added another.
+    it("keeps one of the equal rows an earlier camis added at each boot", async () => {
+      const stored = before(contentOf(["en"], false));
+      stored.permissions.push({ ...stored.permissions[3]!, id: 7 });
+      await runBootstrap(editors, stored);
+      expect(held(stored)).toEqual([
+        ["create", { fields: ["title"] }],
+        ["delete", {}],
+        ["read", {}],
+        ["update", { fields: ["title"] }],
+      ]);
+    });
+
+    // As one made by hand while an earlier camis's rows gave nothing. It is not camis's, so it is
+    // named once the IR grants it no more.
+    it("does not question an administrator's row that the IR grants too", async () => {
+      const stored = database(contentOf(["en", "fr"]));
+      await runBootstrap(editors, stored);
+      stored.store = new Map();
+      await runBootstrap(editors, stored);
+      expect(stored.warnings).toBeUndefined();
+      stored.codes = new Map([["editor", "editor-made-by-hand"]]);
+      await runBootstrap(editors, stored);
+      expect(stored.warnings).toBeUndefined();
+      await runBootstrap(bundleOf([{ contentType: "Note", actions: ["delete"] }]), stored);
+      expect(held(stored)).toHaveLength(4);
+      expect(stored.warnings).toHaveLength(1);
+      expect(stored.warnings![0]).not.toContain("explorer.delete");
+    });
+
+    it("leaves an administrator's own row, in one locale", async () => {
+      const stored = database(contentOf(["en", "fr"]));
+      await runBootstrap(editors, stored);
+      const own = {
+        id: 1,
+        role: 1,
+        action: "plugin::content-manager.explorer.publish",
+        subject: NOTE,
+        properties: { locales: ["en"] },
+        conditions: [],
+      };
+      stored.permissions.push(own);
+      await runBootstrap(editors, stored);
+      expect(stored.permissions).toContainEqual(own);
+    });
   });
 });

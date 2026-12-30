@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\LocaleController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserController;
 use App\Models\User;
+use App\Support\CamisCaptcha;
 use App\Support\StrapiError;
 use App\Support\StrapiQuery;
 use App\Support\StrapiRateLimits;
@@ -92,6 +93,7 @@ final class StrapiGraphqlPlugins
                 return self::session(StrapiGraphql::dispatch($auth, 'login', [], $request, ['identifier' => $input['identifier'], 'password' => $input['password']], [], false));
             case 'register':
                 self::throttle($request, 'register');
+                CamisCaptcha::check($request);
                 $registered = StrapiGraphql::dispatch($auth, 'register', [], $request, $args['input'], [], false);
                 // A registration answered alike for every address (accounts hidden, email to
                 // confirm) has no user for the payload's non-null one to show: one error says so.
@@ -113,10 +115,9 @@ final class StrapiGraphqlPlugins
                 return self::session(StrapiGraphql::dispatch($auth, 'changePassword', [], $request, $args));
             default:
                 // Strapi's GraphQL answers a confirmation with a session where REST redirects.
-                $user = User::query()->where('confirmation_token', (string) $args['confirmation'])->first();
-                StrapiGraphql::dispatch($auth, 'emailConfirmation', ['confirmation' => $args['confirmation']], $request, null, [], false);
+                StrapiUsers::validate($args, ['confirmation' => ['string', 'required']]);
 
-                return $user === null ? null : self::session(StrapiSessions::registered($request, $user->refresh()));
+                return self::session(StrapiUsers::confirm((string) $args['confirmation'], fn (User $user): array => StrapiSessions::registered($request, $user)));
         }
     }
 

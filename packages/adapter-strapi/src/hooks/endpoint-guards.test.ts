@@ -148,7 +148,7 @@ describe("strapi endpoint guards: the generated project", () => {
       "before Strapi authenticates the caller and asks its role",
     ])
       expect(prose).toContain(statement);
-    expect(file(generate(customCodeDoc), "DEPLOY.md")).toBeUndefined();
+    expect(file(generate(customCodeDoc), "DEPLOY.md")!.content).not.toContain("APP_KEYS");
     expect(
       importDocument(guarded.files).gaps.gaps.filter((g) => g.location.file === "DEPLOY.md"),
     ).toEqual([]);

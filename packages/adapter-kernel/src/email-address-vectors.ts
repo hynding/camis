@@ -1,0 +1,86 @@
+const LOCAL = "l".repeat(64);
+const LABEL = "d".repeat(63);
+
+/**
+ * The addresses an account may be given, by example: what each target stores for one (in lower
+ * case), or null for one it refuses. Accepted is what every mailer sends as it stands and every
+ * database compares alike: printable ASCII, at most 254 characters; a dot-atom local part of at
+ * most 64; a domain of two or more labels of letters, digits and inner hyphens, at most 63 each,
+ * the last not a number. So no quoted local part, address literal or comment, and no letter
+ * outside ASCII, which a mailer or a collation may read as another (an international domain is
+ * written in its xn-- form). ASCII is checked before lowercasing: a Kelvin sign lowercases to k.
+ */
+export const EMAIL_ADDRESS_VECTORS: readonly { address: string; stored: string | null }[] = [
+  { address: "alice@example.com", stored: "alice@example.com" },
+  { address: "Alice.New+tag@Example.co.uk", stored: "alice.new+tag@example.co.uk" },
+  { address: "a@b.cd", stored: "a@b.cd" },
+  { address: "o'brien@example.com", stored: "o'brien@example.com" },
+  { address: "x{y}~|#$%&*/=?^_`!@example.com", stored: "x{y}~|#$%&*/=?^_`!@example.com" },
+  { address: "a@sub-domain.example-1.com", stored: "a@sub-domain.example-1.com" },
+  { address: "a@example.c0m", stored: "a@example.c0m" },
+  { address: "User@XN--Exmple-CUA.com", stored: "user@xn--exmple-cua.com" },
+  { address: `${LOCAL}@example.com`, stored: `${LOCAL}@example.com` },
+  { address: `a@${LABEL}.com`, stored: `a@${LABEL}.com` },
+  // 254 characters, and 255.
+  {
+    address: `${LOCAL}@${LABEL}.${LABEL}.${"d".repeat(61)}`,
+    stored: `${LOCAL}@${LABEL}.${LABEL}.${"d".repeat(61)}`,
+  },
+  { address: `${LOCAL}@${LABEL}.${LABEL}.${"d".repeat(62)}`, stored: null },
+  { address: `${LOCAL}l@example.com`, stored: null },
+  { address: `a@${LABEL}d.com`, stored: null },
+  { address: "", stored: null },
+  { address: "@", stored: null },
+  { address: "a@", stored: null },
+  { address: "example.com", stored: null },
+  { address: "@example.com", stored: null },
+  { address: "alice@example", stored: null },
+  { address: "alice@localhost", stored: null },
+  { address: "alice@.com", stored: null },
+  { address: "alice@example.", stored: null },
+  { address: "alice@example.com.", stored: null },
+  { address: "alice@example..com", stored: null },
+  { address: "alice@@example.com", stored: null },
+  { address: "al@ice@example.com", stored: null },
+  { address: ".a@example.com", stored: null },
+  { address: "a.@example.com", stored: null },
+  { address: "a..b@example.com", stored: null },
+  { address: "a@-ex.com", stored: null },
+  { address: "a@ex-.com", stored: null },
+  { address: "a@ex_ample.com", stored: null },
+  { address: "a@1.2.3.4", stored: null },
+  { address: "a@example.123", stored: null },
+  { address: "victim@[127.0.0.1]", stored: null },
+  { address: "victim@[IPv6:::1]", stored: null },
+  { address: '"victim"@example.com', stored: null },
+  { address: '"a b"@example.com', stored: null },
+  { address: '"victim@example.com"', stored: null },
+  { address: "<victim@example.com>", stored: null },
+  { address: "x,victim@example.com", stored: null },
+  { address: "a;b@example.com", stored: null },
+  { address: "a:b@example.com", stored: null },
+  { address: "a\\b@example.com", stored: null },
+  { address: "a(comment)@example.com", stored: null },
+  { address: "a b@example.com", stored: null },
+  { address: " alice@example.com", stored: null },
+  { address: "alice@example.com ", stored: null },
+  { address: "alice@example.com\n", stored: null },
+  { address: "alice@example.com\u0000", stored: null },
+  { address: "alice\r\nBcc: mallory@example.com", stored: null },
+  { address: "alice@exa\tmple.com", stored: null },
+  { address: "a\u007fb@example.com", stored: null },
+  { address: "alice@exa\u00a0mple.com", stored: null },
+  { address: "alice@exa\u200bmple.com", stored: null },
+  { address: "alice@example.com\u2028", stored: null },
+  // Look-alikes: composed, decomposed, a Kelvin sign, a dotted capital I, fullwidth, mathematical,
+  // and a Cyrillic a.
+  { address: "\u00e9lodie@example.com", stored: null },
+  { address: "e\u0301lodie@example.com", stored: null },
+  { address: "\u212aate@example.com", stored: null },
+  { address: "\u0130nci@example.com", stored: null },
+  { address: "user@\uff45\uff58ample.com", stored: null },
+  { address: "user\uff20example.com", stored: null },
+  { address: "user@\u{1d41e}xample.com", stored: null },
+  { address: "\u0430lice@example.com", stored: null },
+  { address: "user@ex\u00e4mple.com", stored: null },
+];

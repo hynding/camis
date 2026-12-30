@@ -45,7 +45,7 @@ class UsersAdminTest extends TestCase
 
     public function test_an_account_made_and_blocked_here_is_one_the_api_sees(): void
     {
-        $admin = $this->login(['user.read', 'user.create', 'user.update']);
+        $this->login(['user.read', 'user.create', 'user.update']);
         Livewire::test(CreateUser::class)
             ->fillForm(['username' => 'carol', 'email' => 'Carol@Example.test', 'password' => 'secret1', 'confirmed' => true])
             ->call('create')
@@ -57,7 +57,8 @@ class UsersAdminTest extends TestCase
         $wire = StrapiUsers::wire($carol);
         $this->assertSame(['local', true, false], [$wire['provider'], $wire['confirmed'], $wire['blocked']]);
         $this->assertSame(24, strlen($wire['documentId']));
-        Livewire::test(ListUsers::class)->assertCanSeeTableRecords([$admin, $carol]);
+        // An administrator is no account of the API's.
+        Livewire::test(ListUsers::class)->assertCanSeeTableRecords([$carol])->assertCountTableRecords(1);
 
         Livewire::test(EditUser::class, ['record' => $carol->getRouteKey()])
             ->fillForm(['blocked' => true, 'password' => ''])

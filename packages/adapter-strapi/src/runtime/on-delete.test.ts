@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Database, type Model } from "@strapi/database";
+import type { Database, Model } from "@strapi/database";
 import { errors } from "@strapi/utils";
 import {
   BATCH_SIZE,
@@ -15,12 +15,13 @@ import {
   guardedUserService,
   type OnDeleteRules,
 } from "./on-delete";
+import { openDatabase, SERVERS } from "./__fixtures__/servers";
 
 // The runtime runs on Strapi's own query engine, so its link tables, nested relation filters,
 // transactions and row locks are Strapi's: over a throwaway SQLite database, and over PostgreSQL and
 // MySQL where CAMIS_TEST_POSTGRES_URL and CAMIS_TEST_MYSQL_URL name a server (CI's
 // on-delete-databases job; unit tests reach no server without them). Strapi's document service is
-// not installed here: a small one stands in, built as Strapi 5.48's is, its methods wrapped by the
+// not installed here: a small one stands in, built as Strapi 5.67's is, its methods wrapped by the
 // middlewares `use` adds (ctx: uid, contentType, action, params), and its delete removing every
 // entry of the document in the locales asked for (each version), each in a transaction. CI's
 // strapi-enforcement-boot job runs scripts/on-delete-smoke.ts against a booted Strapi.
@@ -310,97 +311,13 @@ const refused = async (work: Promise<unknown>): Promise<unknown> => {
   throw new Error("the delete was not refused");
 };
 
-type Server = {
-  name: string;
-  client: "sqlite" | "postgres" | "mysql";
-  url: string | undefined;
-  /** The isolation level every transaction runs at, where not the server's default. */
-  isolation?: "READ COMMITTED" | "REPEATABLE READ";
-};
-
-// PostgreSQL defaults to read committed, MySQL to repeatable read: each runs at both.
-const SERVERS: Server[] = [
-  { name: "SQLite", client: "sqlite", url: "" },
-  { name: "PostgreSQL", client: "postgres", url: process.env.CAMIS_TEST_POSTGRES_URL },
-  {
-    name: "PostgreSQL, repeatable read",
-    client: "postgres",
-    url: process.env.CAMIS_TEST_POSTGRES_URL,
-    isolation: "REPEATABLE READ",
-  },
-  { name: "MySQL", client: "mysql", url: process.env.CAMIS_TEST_MYSQL_URL },
-  {
-    name: "MySQL, read committed",
-    client: "mysql",
-    url: process.env.CAMIS_TEST_MYSQL_URL,
-    isolation: "READ COMMITTED",
-  },
-];
-
-/** Each new connection set to the server's isolation level, as a deployment may configure it. */
-const isolated = ({ client, isolation }: Server) =>
-  isolation === undefined
-    ? {}
-    : {
-        afterCreate: (
-          connection: { query(sql: string, done: (error: Error | null) => void): void },
-          done: (error: Error | null, connection: unknown) => void,
-        ): void => {
-          // Not returned: the pool would await mysql2's query, which refuses to be awaited.
-          connection.query(
-            client === "postgres"
-              ? `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${isolation}`
-              : `SET SESSION TRANSACTION ISOLATION LEVEL ${isolation}`,
-            (error) => done(error, connection),
-          );
-        },
-      };
-
-const quiet = () => undefined;
-
-/** A server's URL as the connection Strapi's dialects take: they set options on it. */
-const serverConnection = (url: string) => {
-  const { hostname, port, username, password, pathname } = new URL(url);
-  return {
-    host: hostname,
-    port: Number(port),
-    user: decodeURIComponent(username),
-    password: decodeURIComponent(password),
-    database: pathname.slice(1),
-  };
-};
-
-/** A database over the server, its tables made (or brought up to date) from the models. */
-const open = async (server: Server, directory: string): Promise<Database> => {
-  const { client, url } = server;
-  const database = new Database({
-    connection:
-      client === "sqlite"
-        ? {
-            client,
-            connection: { filename: join(directory, "on-delete.db") },
-            useNullAsDefault: true,
-          }
-        : {
-            client,
-            connection: serverConnection(url!),
-            pool: { min: 0, max: 10, ...isolated(server) },
-          },
-    settings: { runMigrations: false, migrations: { dir: directory } },
-    logger: { info: quiet, warn: quiet, debug: quiet, error: quiet },
-  } as ConstructorParameters<typeof Database>[0]);
-  await database.init({ models });
-  await database.schema.sync();
-  return database;
-};
-
 describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", (server) => {
   let directory: string;
 
   beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), "camis-on-delete-"));
     (globalThis as { strapi?: unknown }).strapi = strapi;
-    db = await open(server, directory);
+    db = await openDatabase(server, directory, models);
     middlewares.length = 0;
     middlewares.push(async (ctx, next) => {
       if (ctx.uid === meeting.uid && ctx.action === "delete" && db.inTransaction()) {
@@ -994,7 +911,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
   );
 
   describe("i18n's delete of a locale", () => {
-    // i18n's locales service, as Strapi 5.48's: its delete removes every entry of the locale of
+    // i18n's locales service, as Strapi 5.67's: its delete removes every entry of the locale of
     // each localized type through the query engine, then the locale.
     const LOCALES: Record<number, string> = { 1: "en", 2: "fr" };
     const removed: string[] = [];
@@ -1013,6 +930,7 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       },
       getDefaultLocale: async () => "en",
     };
+    type Counted = typeof service & { count(): Promise<number> };
     const guarded = () => guardedLocaleService(strapi, service, RULES);
     const shelfIn = async (...locales: string[]): Promise<string> => {
       const shelf = `shelf-${++seq}`;
@@ -1024,6 +942,18 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
     beforeEach(() => {
       removed.length = 0;
       beforeDeleting = async () => undefined;
+    });
+
+    it("answers alike guarded twice", async () => {
+      const twice = guardedLocaleService(strapi, guarded(), RULES);
+      await shelfIn("en", "fr");
+      const held = await entry(SHELF, await shelfIn("fr"));
+      const crate = await create(CRATE, { shelf: held });
+      expect(await refused(twice.delete({ id: 2 }))).toMatchObject({ status: 409 });
+      await strapi.documents(CRATE).delete({ documentId: crate });
+      await twice.delete({ id: 2 });
+      expect(removed).toEqual(["fr"]);
+      expect(await count(SHELF)).toBe(1);
     });
 
     it.runIf(server.client !== "sqlite")(
@@ -1149,26 +1079,33 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await count(BOX)).toBe(1);
     });
 
-    it("lets the count i18n's delete leaves running, for its metrics, end after the delete's transaction", async () => {
-      await shelfIn("fr");
-      let counting: Promise<number> | undefined;
-      const wrapped = guardedLocaleService(
-        strapi,
-        {
-          ...service,
-          // As i18n's: its delete sends a metrics event it does not wait for, which counts locales.
-          async delete(params: { id: number }) {
-            const deleted = await service.delete(params);
-            counting = wrapped.count();
-            return deleted;
-          },
-          count: () => db.query(SHELF).count({}),
-        },
-        RULES,
-      );
-      await wrapped.delete({ id: 2 });
-      expect(await counting).toBe(0);
-    });
+    it.each([
+      ["guarded once", (own: Counted) => own],
+      // As by a protected copy of the i18n extension that kept the generated one's lines (#156).
+      ["guarded twice", (own: Counted) => guardedLocaleService(strapi, own, RULES)],
+    ])(
+      "lets the count i18n's delete leaves running, for its metrics, end after the delete's transaction (%s)",
+      async (_, inner) => {
+        await shelfIn("fr");
+        let counting: Promise<number> | undefined;
+        const wrapped: Counted = guardedLocaleService(
+          strapi,
+          inner({
+            ...service,
+            // As i18n's: its delete sends a metrics event it does not wait for, which counts locales.
+            async delete(params: { id: number }) {
+              const deleted = await service.delete(params);
+              counting = wrapped.count();
+              return deleted;
+            },
+            count: () => db.query(SHELF).count({}),
+          }),
+          RULES,
+        );
+        await wrapped.delete({ id: 2 });
+        expect(await counting).toBe(0);
+      },
+    );
 
     it("keeps the service's other methods, and a locale it does not know to the service", async () => {
       expect(await guarded().getDefaultLocale()).toBe("en");
@@ -1216,6 +1153,20 @@ describe.each(SERVERS.filter((server) => server.url !== undefined))("on $name", 
       expect(await count(USER)).toBe(0);
       expect((await db.query(NOTE).findMany({})).map((n) => n.documentId)).toEqual([others]);
       expect(guarded().fetch()).toBe("kept");
+    });
+
+    // A project's protected copy of the extension may guard what the safeguards module guards.
+    it("answers alike guarded twice", async () => {
+      const twice = guardedUserService(strapi, guarded(), RULES);
+      await create(USER, {}, "user-3");
+      const user = await entry(USER, "user-3");
+      await create(NOTE, { owner: user });
+      const contract = await create(CONTRACT, { signer: user });
+      expect(await refused(twice.remove({ id: user }))).toMatchObject({ status: 409 });
+      await strapi.documents(CONTRACT).delete({ documentId: contract });
+      await twice.remove({ id: user });
+      expect(removed).toEqual([{ id: user }]);
+      expect([await count(USER), await count(NOTE)]).toEqual([0, 0]);
     });
   });
 });

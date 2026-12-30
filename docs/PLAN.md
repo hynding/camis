@@ -2949,13 +2949,13 @@ relation write, and a database seeded once kept it.
     `documentId`, `createdAt`, `publishedAt` included) and on known relations, components and media
     pass, under `$or`, `$and` and `$not` too. These refusals hold on the paths the generated
     controllers walk: a served type's own query and its populates through graph links. Two paths
-    stay Strapi's own behaviour, tracked in issue #113: a type that links to the user but that camis
-    does not serve, and a populatable relation that is not a graph link
-    (`populate[ref][filters][writer][role][type]`, where `ref` leads to no conditioned type). On
-    those, a populate's filter or sort through the user's `role` (or an admin's
-    `createdBy`/`updatedBy`) reaches Strapi unchecked; what it exposes is which role a user has (or
-    which admin created or last updated an entry), not an entry the caller may not read. At top
-    level Strapi's validator already refuses a filter through `role` (400 "Invalid key role at
+    stayed Strapi's own behaviour until Phase 122 (issue #113), which refuses them everywhere: a
+    type that links to the user but that camis does not serve, and a populatable relation that is
+    not a graph link (`populate[ref][filters][writer][role][type]`, where `ref` leads to no
+    conditioned type). On those, a populate's filter or sort through the user's `role` (or an
+    admin's `createdBy`/`updatedBy`) reaches Strapi unchecked; what it exposes is which role a user
+    has (or which admin created or last updated an entry), not an entry the caller may not read. At
+    top level Strapi's validator already refuses a filter through `role` (400 "Invalid key role at
     writer.role"). Live on 5.48 with two built-in user types:
     - `GET /api/posts?populate[writer][filters][role][name][$eq]=viewer` and
       `[writer][sort]=role.name` are 400 for a role, and the same through an open route's `[owner]`
@@ -2964,17 +2964,19 @@ relation write, and a database seeded once kept it.
       200.
     - `populate[writer][populate][albums][populate]=art`, through the first user type's inverse, is
       200.
-  - **API tokens.** Strapi 5.48 authenticates a content API token with the strategy
-    `content-api-token` (`@strapi/admin` `strategies/content-api-token.js`) and leaves
-    `ctx.state.auth` as `{ strategy, credentials, ability }`, `credentials` the stored token, its
-    `type` `full-access`, `read-only` or `custom` (only a custom token carries an ability). camis
-    recognises exactly that (`TOKEN_STRATEGY`); `api-token` (the name older Strapi releases used;
-    camis pins 5.48.0, which does not) and a type Strapi does not issue are refused (403), as an
-    unknown strategy is. A full-access token and a read-only token pass unchanged: no row condition
-    applies (a token stands for no role and no user) and either reads every type, so Strapi's
-    sanitizer never meets a polymorphic list none of whose entries it may read (seen live: a
-    read-only token's `GET /api/boards?populate=subjects` returns the Secret it may read through
-    `/api/secrets` anyway, and its create is 403, Strapi's). **Custom tokens are not supported on
+  - **API tokens.** (Phase 122 changes this: a custom token acts on a served route no rule is
+    bypassed on, and Strapi 5.67 no longer keeps such a list whole.) Strapi 5.48 authenticates a
+    content API token with the strategy `content-api-token` (`@strapi/admin`
+    `strategies/content-api-token.js`) and leaves `ctx.state.auth` as `{ strategy, credentials,
+    ability }`, `credentials` the stored token, its `type` `full-access`, `read-only` or `custom`
+    (only a custom token carries an ability). camis recognises exactly that (`TOKEN_STRATEGY`);
+    `api-token` (the name older Strapi releases used; the release camis pins does not) and a type
+    Strapi does not issue are refused (403), as an unknown strategy is. A full-access token and a
+    read-only token pass unchanged: no row condition applies (a token stands for no role and no
+    user) and either reads every type, so Strapi's sanitizer never meets a polymorphic list none of
+    whose entries it may read (seen live: a read-only token's `GET /api/boards?populate=subjects`
+    returns the Secret it may read through `/api/secrets` anyway, and its create is 403, Strapi's).
+    **Custom tokens are not supported on
     enforced routes.** Strapi checks one against its own scopes, but its `handleMorphElements`
     checks each polymorphic entry against the token's ability and keeps the list whole when none
     passes, at any depth of any type: a populate check on served types alone was shown not to hold
@@ -3050,12 +3052,13 @@ relation write, and a database seeded once kept it.
   admin role's condition stays a downgrade (admin panel only). The admin-panel copy of a non-admin
   role cannot read `record.*`, so its condition there denies every entry: `conditionContext`
   (downgrade) says so, as the adapter already projects every role onto an admin role.
-- **users-permissions.** A role whose grants on a type assign every user relation of it no longer
-  gets `user.find` (nor the `userRelationWrite` gap). The bootstrap revokes every `api::` action it
-  no longer grants and a `plugin::` action only when an earlier boot of it created that action for
-  that role, as recorded in Strapi's core store (`strapi.store({ type: "plugin", name: "camis" })`,
-  key `granted-plugin-actions`); an action Strapi or an administrator granted is never touched,
-  even one camis also grants. The public role's registration actions and its IR grants are granted
+- **users-permissions.** A role whose grants on a type assign every user relation of it (since Phase
+  122, whichever role's do) no longer gets `user.find` (nor the `userRelationWrite` gap). The
+  bootstrap revokes every `api::` action it no longer grants and a `plugin::` action only when an
+  earlier boot of it created that action for that role, as recorded in Strapi's core store
+  (`strapi.store({ type: "plugin", name: "camis" })`, key `granted-plugin-actions`); an action
+  Strapi or an administrator granted is never touched, even one camis also grants.
+  The public role's registration actions and its IR grants are granted
   in one pass, so neither revokes the other. A role type the IR no longer has, found among those
   the record names, has every action camis granted it revoked and is dropped from the record; the
   role itself stays (users may hold it), and one already deleted is not created again.
@@ -4539,12 +4542,10 @@ without an owner.
   IR does not declare `authenticated`, the role users-permissions gives a new account: no grant
   gives it the action, so its users cannot delete their accounts until an administrator grants it.
   The Strapi storage layout of strapi-php adds account deletion to its users-permissions gap.
-- **Known limit (Strapi), issue #136.** A role that may update rows it does not own and whose own
-  grants do not assign the owner relation writes that relation itself on the Strapi target (the
-  `userRelationWrite` downgrade), so it can name itself the owner of such a row and then delete
-  the document with its account. The Strapi API style of strapi-php drops every assigned field
-  from every API write, so it cannot there. Until the Strapi target does the same, give such a
-  role no update over others' owned rows, or an assign of its own.
+- **The owner is no role's to write (issue #136).** A role that may update rows it does not own could
+  name itself the owner of one on the Strapi target, and then delete it with its account. Since
+  Phase 122 that target drops every assigned field from every API write, as the Strapi API style of
+  strapi-php does.
 
 **Tests:** `ownedRelations` in `permissions`; on strapi-php, the routes, `UserController`,
 `StrapiOwnedRows`, `StrapiAccounts`, the rate limit group, `config/camis.php` and DEPLOY.md pinned
@@ -5031,7 +5032,7 @@ test; what is not fixed is reported as a gap or left to its own issue.
   middleware could not be verified against a booted Strapi here. Phase 115 applies them.
 - **Create-only fields (100.4).** `writable: "create"`: the Strapi API style and Express refuse it
   in an update (`Invalid key`), the Laravel API style takes it on create alone, the admin form
-  disables it on edit; Strapi and the Filament MCP update tool report `createOnlyField`. Field
+  disables it on edit; Strapi (until Phase 116) and the Filament MCP update tool report `createOnlyField`. Field
   rules on Filament stay the `fieldRule` gap: a create-only field does not cover role-dependent
   access. Express now refuses a server-owned key as well.
 - **Per-target protected folders (100.5).** `targets[].protected` replaces the project's folder for
@@ -5184,23 +5185,730 @@ on-delete smoke in the `strapi-enforcement-boot` workflow; `OnDeleteTest` on all
 
 ---
 
-## Sequencing rationale (quick reference)
+## Phase 116 — modelling gaps and protected files (#156, #160) (`ir-schema`, `ir-core`, `strapi-schema`, `adapter-kernel`, `adapter-strapi`, `adapter-filament`, `adapter-express`, `cli`)
 
-1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
-2. **Import + round-trip early** — locks the IR's neutrality before targets multiply.
-3. **Ring 1 before second target** — the cross-language contract must exist before the PHP
-   adapter needs it.
-4. **Filament second** — highest value, hardest path; do it once Ring 1 is trustworthy.
-5. **Ring 2, Express, AI, CLI** — breadth and polish, each resting on a proven core.
+Gaps found while building an app on camis: what the IR states that a target let through without a
+gap, and what a project's protected file dropped without a word.
 
-## Definition of done (per package)
+- **Protected files on Strapi (#156).** `GenerateOptions.protectedPaths` (the CLI lists the folder)
+  tells the adapter which files a project replaces. What camis registers in a replaced file is
+  registered by `src/api/camis-safeguards/index.ts`: Strapi's register of an API module runs
+  whatever `src/index.ts`, `config/` and the plugins' extensions hold, after the plugins and before
+  the database, the routes and the global middlewares are set up. The runtime
+  (`adapter-strapi/src/runtime/registrations.ts`) leaves alone what the copy already does. Where a
+  file enforces by what it is (a controller, a rules file, a middleware), nothing can stand in for
+  it: `protectedRegistration`, an error located at the file, unless the target's
+  `keptRegistrations` names it.
+- **Read-only fields on Strapi (#160).** `runtime/read-only.ts` extends the Content Manager's
+  document-manager service, which its forms, single types, clones and MCP tools write through: the
+  form sends every attribute, so a value equal to the stored one is left out and another refused.
+  Its content-types service answers with `editable: false` for a server-owned field. An entry's
+  other locales are read with `findMany`: `locale: "*"` is every locale there, and one no entry is
+  in to `findFirst`. An editor who may change a field and not read it gets one answer to every
+  value, or the refusals would tell the stored one. The document
+  service is not guarded, a project's own code being what writes such a field.
+- **Trimmed text (#160).** `trim: true` is a property of a text field, not a Ring 1 expression.
+  `TRIM_VECTORS` and `trimmedText` (`adapter-kernel`) define it; the generated TypeScript projects
+  run that source and the Laravel app `app/Casts/TrimmedText.php`, compared over every code point.
+  On Strapi a document service middleware trims before the validator, the controllers trim the body
+  first so that a grant's condition reads what will be stored, and the admin form's model leaves out
+  the checks that must not run on the text as typed.
+- **Patterns (#160).** The IR's pattern is JavaScript's, read with the `u` flag where it names a
+  character beyond U+FFFF or a Unicode property (`patternOf`).
+  `strapi-schema/src/patterns.ts` writes one naming astral characters or properties without the
+  flag (regexpu-core); `adapter-filament/src/patterns.ts` writes its shorthands for PCRE and
+  reports what PCRE does not compile (regjsparser). Without the `u` flag JavaScript counts a
+  character beyond U+FFFF as two, which PCRE cannot be made to: that difference is documented.
+- **Plurals and the builtin user (#160).** `routablePlural` gives each target the same path, and
+  ir-core refuses two types one path would serve;
+  `adapter-kernel/src/builtin-user.ts` reports each field and rule a target's own users lack.
 
-- Tests written first; red→green→refactor visible in history.
-- Public API documented; no `any` leaks across package boundaries.
-- One responsibility; no sibling-adapter imports.
-- Golden/conformance tests where codegen or cross-language behavior is involved.
+Exit: unit tests per package; the trimming and pattern vectors in JavaScript and PHP; the
+safeguards smoke in the `strapi-enforcement-boot` workflow (a booted project protecting a copy of
+each file camis registers something in).
 
-## Phase 116 — a panel embedded in an existing Laravel app (`adapter-kernel`, `adapter-filament`, `cli`)
+---
+
+## Phase 117 — accounts: sessions, credential changes, addresses, limits (#159) (`adapter-kernel`, `ir-schema`, `adapter-strapi`, `adapter-filament`)
+
+A project that keeps accounts had to write by hand what the generated auth API leaves open: a
+password change ended no session on Strapi (and an administrator's edit none on either target), a
+sign-in checking the old password could outlive its change, a failed query's values reached the
+log, and an address such as `"a b"@[127.0.0.1]` registered. Safe defaults need no request: ending
+sessions, logs without values and strict addresses apply to every project (CHANGELOG says so as a
+behaviour change). Everything else is asked for and changes nothing until it is.
+
+**What says it.** Deployment settings, not the IR, for what differs between environments: the
+session settings and limits are `CAMIS_*` variables that both targets read by the same name. The IR
+says what is the project's own: a hook on the built-in User (`afterPasswordChange`, and the record
+triggers, which reached no User before).
+
+| Part | IR | Settings | Ring 2 |
+|---|---|---|---|
+| Sessions | – | `CAMIS_JWT_MANAGEMENT`, `CAMIS_JWT_LIFESPAN`, `CAMIS_ACCESS_TOKEN_LIFESPAN`, `CAMIS_SESSIONS_*` | `endSessions` |
+| Hooks | `hooks[].trigger: afterPasswordChange`; triggers on User | – | the hook |
+| Failed queries | – | – | – |
+| Addresses | – | – | – |
+| Limits | – | `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR`, `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR`, `CAMIS_ACCOUNT_MAIL_PER_HOUR` | – |
+
+### Ending every session
+
+A *credential change* is a write that changes an account's password or its address (compared
+without case), whoever makes it: the owner, a reset, an administrator, the project's own code. It
+ends every session the account has, and no sign-in may race it.
+
+**Strapi.** users-permissions' default token is stateless, so there is nothing to delete. Each
+account whose credentials have changed has a random *stamp* in a table of its own
+(`camis_account_stamps`, registered as a model, as Strapi's own core store is; no content type, so
+`strapi transfer`'s schema comparison does not see it, and no attribute on the user, which it would
+refuse). A token carries the stamp current when it was issued, and is accepted only while it still
+is. No clock is compared. An account with no stamp takes tokens that carry none, so upgrading signs
+nobody out. With `CAMIS_JWT_MANAGEMENT=refresh` Strapi keeps a row per session: the change deletes
+them, and an access token is accepted only while its session's row exists.
+
+- The change locks the user's row, renews the stamp, writes the row and deletes the sessions in one
+  transaction (users-permissions' `user.edit` is wrapped in one; the document service, which the
+  Content Manager uses, has its own). A bare `strapi.db.query(USER).update()` outside a transaction
+  renews the stamp both before the row is written and after.
+- A request that signs in learns the stamp together with the row whose password it checks: a
+  lifecycle on the user's `findOne` reads the stamp, then the row again, and only if the password
+  and address are still those found is the stamp the row's. (A password's hash never returns to an
+  earlier one, its salt being random.) The token carries that stamp, not the one current when it is
+  issued.
+- A session row (`generateRefreshToken`, `rotateRefreshToken`) is created in a transaction that
+  locks the user's row first, and only if the stamp is still the one learned.
+- A request that proves an old credential and then writes (change-password with the old password,
+  reset-password with a code, a mail code stored for the address found) is refused once the stamp
+  moved, so it cannot undo a change it raced. A change also clears an outstanding reset code.
+- So is a request that edits or deletes the account it is signed in to, once the stamp its token was
+  accepted with has moved: a `PUT /users/:id` in flight as the owner changes the password would
+  otherwise take the account over. Laravel checks, holding the row, that the caller's token exists.
+- Whatever holds the row to issue a session also writes it (`id = id`) on PostgreSQL. At repeatable
+  read a change begun before a sign-in it waited for cannot see that session to delete it; the row
+  written makes the database refuse the change instead. camis's own transactions run at read
+  committed, the document service's edits and removals of a user (the Content Manager's) in one of
+  them, and what a database refuses is answered 400, to try again, on both targets.
+- A write by a filter finds its accounts first and locks them by id. A call on one account changes
+  the one the engine's result names, which of several matches need not be the first found: only
+  that one's stamp moves, is forgotten, or has hooks run for it.
+- What a hook starts without waiting for it outlives the write's transaction, so the leave a change
+  has to write its own stamp holds only inside that transaction.
+
+The interleavings, S the sign-in with the old password and C the change:
+
+| Order | Result |
+|---|---|
+| S reads stamp and row, C commits, S issues | the token carries the old stamp: refused; with sessions, refused at the lock |
+| S reads the row, C commits, S reads the stamp | the row read again differs: a stamp no account has |
+| S creates its session row, C commits | C waited for the row's lock, then deletes the session |
+| C holds the lock, S creates its session | S waits, sees the new stamp, refuses |
+| a refresh token rotates while C commits | either C deletes the child, or the rotation finds no parent |
+| C commits, S reads | the old password does not match |
+
+**Laravel.** Sanctum tokens and `strapi_sessions` are rows. A sign-in creates its token in a
+transaction that locks the user's row and requires the stored password and address to be those it
+checked. The User model's `updating` and `updated` events, registered by the generated provider,
+delete every token and session, whichever code saved the model (both, since a save outside a
+transaction can be seen between them); the auth endpoints, the API and the panel do both in one
+transaction. SQLite, which has no row locks, takes the database's write lock with the transaction's
+first statement. A sign-in's rehash of an unchanged password writes only over the hash it read, is
+no change, and is left to the next sign-in where another write of the account comes first. In the Strapi-storage layout the token is Strapi's own JWT, and the app reads and
+renews the same stamps.
+
+**Hooks.** `endSessions(strapi, userId)` from `src/accounts/sessions` on Strapi, and
+`App\Support\StrapiSessions::end($user)` on Laravel, end every session without a change.
+
+### Hooks on an account
+
+`afterPasswordChange` runs once the password is written, on the built-in User only
+(`password_hook_not_user` otherwise), and gives the hook the fields it names, never the password or
+its hash (`hook_field_secret`). It runs in the write's transaction, so one that throws undoes the
+change; a mail belongs after the commit. camis's own listeners after a write run before the hooks,
+and those before it after them, so a hook that throws leaves no session unended. The codes a target
+keeps beside the password are fields of its own users, not the IR's: the adapter refuses a hook one
+that is private there (`accountHookSecret`). The record triggers now run on User too, on both targets: Strapi subscribes to the
+plugin's type, and Laravel observes the host's model. A hook on the User may name `id`, which it
+needs to call `endSessions`. Express runs no hooks (its `hook` gap).
+
+### Failed queries
+
+knex and Laravel both write a failed statement with its values into the error's message, which is
+logged and, on Strapi, answered to the client by users-permissions' own controllers. Both targets
+now keep the statement with its placeholders and the driver's code, and drop the driver's text,
+which quotes values on PostgreSQL and MySQL. A statement that may hold a value of its own (raw SQL
+with a string, a comment) is withheld but for its first word, and a number written into one shows as
+`?`. The error itself is changed, before
+its first reader: on Strapi by a listener of knex's `query-error`, which runs before the caller is
+given it; on Laravel by a reportable registered as the exception handler resolves, ahead of every
+other. A job's exception in `failed_jobs` is Laravel's own and keeps them (DEPLOY.md).
+
+### Addresses
+
+`EMAIL_ADDRESS_VECTORS` in `adapter-kernel` hold both targets to one rule at registration and
+wherever a user's address is written through the API: printable ASCII, at most 254 characters, a
+dot-atom local part of at most 64, a domain of two or more LDH labels whose last is not a number.
+ASCII is checked before lowercasing, since `K` (U+212A) lowercases to `k`. An account that already
+has another address keeps it and signs in, and an update that sends it back unchanged passes.
+
+Strapi checks it around users-permissions' controllers (register, the API's and the Content
+Manager's create and update), its providers registry, and in a document service middleware, which
+the admin's MCP server and a project's own `strapi.documents` pass; `strapi.db.query` is the
+project's own to check, since users-permissions itself writes accounts by it. Laravel in its validation, the panel's form
+and `StrapiProviders`. A provider's sign-in looks its account up by address, in lower case and as
+the database's collation compares, so an address that only looks like an account's would sign in as
+it: both targets compare the address found with the provider's themselves.
+
+### Limits per account
+
+They count beside the limits per caller address, by the same variables on both targets:
+
+- `CAMIS_SIGN_IN_PER_ACCOUNT_PER_HOUR` (off unless set): sign-ins per name given, from any address.
+  Off by default because whoever knows a name can use its turns up and keep its owner from signing
+  in; a project that faces guessing from many addresses sets it.
+- `CAMIS_PASSWORD_PER_ACCOUNT_PER_HOUR` (off unless set): change-password and account deletion per
+  account. The Laravel app also has its limit a minute per account, as before.
+- `CAMIS_ACCOUNT_MAIL_PER_HOUR`: reset and confirmation mail per recipient. The Laravel app has it
+  already (3 unless set); Strapi reads it where it is set.
+
+An unknown name or address is counted as a known one is, so a refusal does not tell them apart.
+Names are folded (case, width, accents) before they are counted. No folding is a database's
+collation: MySQL finds `ada` by `a` + U+200B + `da`, which would be fresh turns at one account. So
+where the limit is set, a name that finds an account whose own names fold to another finds none, and
+is answered as an unknown one is. Counting by the account found instead would tell which names have
+one. A mail over the bound is skipped and answered as one sent. Strapi counts in its process's
+memory, as users-permissions' own limit does: by a digest of the name under a key of the process,
+at most 100,000 a limit. Past that a hundredth goes, those asked least and longest ago first, so an
+account at its limit is pushed out only by 100,000 names asked as often. Laravel counts in its cache.
+
+### A protected copy of the extension
+
+What the extension registers (`hideQueryValues`, `guardAccounts` with the hooks, `guardAddresses`,
+`limitAccounts`) are functions of the Strapi instance, each run once per instance, so the safeguards
+module of phase 116 registers them too where a project's protected copy replaces the extension. The
+files under `src/accounts/` and `src/database/failed-queries.ts` themselves enforce: a protected copy
+of one is an error unless the project says it keeps it.
+
+### Left: the generated change of address
+
+An account changes its address through a request that names the current password, a one-time link
+mailed to the new address and a notice to the old. That is a surface of its own on each target (a
+table of pending changes, three routes with their grants, GraphQL and OpenAPI, mail templates and
+their settings, an IR option), and is not part of this phase. What it rests on is: `endSessions`, the
+strict address, the stamp a change must still match, and the limits per account. Until then a
+project writes it as hooks and endpoints.
+
+Tests: `email-address-vectors.ts` in `adapter-kernel`, held to by both targets; in
+`adapter-strapi`, `src/runtime/accounts.test.ts` (each interleaving held still on Strapi's own query
+engine, on SQLite, PostgreSQL and MySQL at read committed and repeatable read),
+`account-hooks.test.ts`, `failed-queries.test.ts`, `addresses.test.ts`, `limits.test.ts`, and
+`scripts/accounts-smoke.ts`, which boots the generated project with either kind of token and sends
+the races, the hooks, a refused insert, the addresses and the limit over HTTP; in
+`adapter-filament/scripts/php`, `AccountSessionsTest`, `FailedQueryReportsTest` and
+`AccountAddressesTest` on the three databases, `AccountIsolationTest` (transactions of its own, some on
+two connections), `AccountHooksTest`, `AccountLimitsTest`,
+`StorageAccountStampsTest`, and `scripts/account-race.mjs` against an app of several workers.
+
+Exit: the unit tests and goldens; the runtime tests on all three databases; the accounts smoke in
+the `strapi-enforcement-boot` workflow; the PHP tests and the races in `adapter-filament-boot`.
+
+---
+
+## Phase 118 — an account changes its address by a mailed link (#162) (`ir-schema`, `adapter-kernel`, `adapter-strapi`, `adapter-filament`, `adapter-express`)
+
+`PUT /api/users/:id` writes any address a caller names, so a project that wants the new address
+proved wrote the flow by hand, twice, on two sets of internals. A project now asks for it, and both
+targets serve the same routes with the same answers. One that does not ask gets the bytes it got.
+
+### What turns it on
+
+The IR: `accounts: { "emailChange": {} }` on the document.
+
+It adds routes, a content type, a table and grants, on every target alike, which is what the IR
+says of a project; a target's config would let two targets of one project disagree. What differs
+between environments is a variable both targets read by one name:
+
+| Where | What | Unset |
+|---|---|---|
+| IR `accounts.emailChange.expiresInMinutes` | how long a link is good, 5 to 1440 | 30 |
+| IR `accounts.emailChange.mails` | the texts, below | English ones |
+| `CAMIS_EMAIL_CHANGE_URL` | the site's page a link opens | asking answers 503 |
+| `CAMIS_EMAIL_CHANGE_PER_HOUR` | asks and resends an hour, per account | 5 |
+
+The document must have the built-in User (`email_change_without_user`), and may not itself use the
+names the flow takes (`email_change_name_taken`): the type `EmailChange`, its plural however it is
+written, its table `email_changes`, the endpoints below and their routes, and `EmailChangeSent` and
+`EmailChangeConfirmed`, which GraphQL answers with. The plural is checked where any two types' are
+(`validateInvariants`), with that type among the project's.
+
+### What it adds
+
+`withEmailChange(bundle)` in `adapter-kernel` adds IR to the IR, before an adapter reads it, so
+the routes, guards, migration, admin pages, private fields and deletion with the account come from
+what already does those for any type. Only the three handlers are new, and they are generated, not
+seeded: a project changes the texts and the settings, not the order of the checks.
+
+- The type `EmailChange` (table `email_changes`), one row per account: `owner`, `newEmail`,
+  `tokenHash` (the code's SHA-256, private), `expiresAt`. It serves list, read and delete, which
+  look a pending change up and cancel it. The server alone writes a row, below.
+- The endpoints, each with its declared guards (their `CAMIS_*_THROTTLE_PER_MINUTE` as any's):
+
+| Endpoint | Route under `/api` | Body | 200 |
+|---|---|---|---|
+| `RequestEmailChange` | `POST /account/email-change` | `{email, password}` | `{data: {email, expiresAt}}` |
+| `ResendEmailChange` | `POST /account/email-change/resend` | – | `{data: {email, expiresAt}}` |
+| `ConfirmEmailChange` | `POST /account/email-change/confirm`, public | `{token}` | `{data: {email}}` |
+| – | `GET /email-changes`, `DELETE /email-changes/:documentId` | – | the type's own |
+
+- Grants, on the roles the IR declares: each but `public` calls the first two, and reads and
+  deletes the rows it owns (`record.ownerId == user.id`), as each may delete its account. An admin
+  role that reads every user reads every row, and one that deletes them deletes every row. With no
+  roles, nobody could be granted it (Strapi) or anybody would be (Laravel), so it is not generated
+  and reported (`emailChange`).
+
+### Who writes a row
+
+The handlers, and nobody else: whoever could move a row's `owner` would give that account the
+address the row holds, by a link mailed to themselves. `writable: false` does not hold a relation,
+so the type refuses every write as a whole, with 403 `A change of address is written by the server
+alone`. Deleting one, which is a cancel, stays.
+
+- **Strapi**: the document service refuses `create`, `update`, `clone`, `publish`, `unpublish` and
+  `discardDraft` of the type, which is what the Content Manager and any content API route write by,
+  whatever the caller's role, a super admin's included. The row's `accountStamp` is besides a hash
+  of the account's id with its stamp, so a row moved by a database client or a transfer confirms
+  nothing for another account. Every account that never changed a credential has the same, empty
+  stamp, so the stamp alone would not tell them apart.
+- **Laravel**: the `EmailChange` model refuses to be saved, by a full-access API token's GraphQL
+  mutation, a hook or the admin. The runtime and a data transfer write by the query builder.
+  A row has no stamp here, so one moved by a database client is the client's doing.
+
+### The answers
+
+`EMAIL_CHANGE_VECTORS` in `adapter-kernel` are a script of requests, answers and mails that both
+targets' jobs run over HTTP.
+
+| Case | Answer |
+|---|---|
+| no session, or an API token | 403 `Forbidden` |
+| an address not to give an account (`EMAIL_ADDRESS_VECTORS`) | 400, on `email`; not counted |
+| over the account's hour, asks and resends together | 429 with `Retry-After` |
+| a wrong, missing or empty password, or one over 4096 bytes | 400 `The provided current password is invalid`; counted |
+| the account's own address | 400, on `email` |
+| nothing pending to resend | 404 `No change of address is waiting` |
+| a code used, replaced, expired, guessed, malformed, or whose address was taken since | 400 `This link is not valid, or has expired` |
+| no link URL, or a failed query or mail to the new address | 503, nothing kept, logged by its reason alone |
+| a failed notice to the old address | as if it was sent, logged by its reason alone |
+| a deadlock or serialization failure with a write of the same account, after the last of 8 tries | 503, the link good still (Laravel); 400 `The account was changed at the same time: try again` (Strapi) |
+
+An address another account has, as its address or its username, is answered as a free one and a row
+kept for it; it is sent a notice in place of the link, so no code exists that would confirm it. All
+answers of the handlers are `no-store`. Nor does the time tell: neither target has an index on the
+address in lower case, and the host's table gets none, so the lookup counts the accounts that have
+it, which reads them all either way, where one that stopped at the first match would answer sooner
+for an address in use. It runs before the account's row is held; confirming asks again with it held.
+
+- **The code** is 32 random bytes, only ever in the link mailed (`<url>?code=<code>`). The page
+  there posts it back, so a mail scanner following links changes nothing. The URL must be https, or
+  http to this machine, without query, fragment or credentials.
+- **Asking** checks the address's form, takes a turn, then checks the password, by one hash check.
+  A new ask replaces the row and its code; so does a resend, which does not tell the old address
+  again. Where `CAMIS_ACCOUNT_MAIL_PER_HOUR` has been reached for the new address the mail is
+  skipped and answered as sent, and a link already sent to it stays good.
+- **The old address** is told of the ask and of the change, and neither waits for it: a mailbox
+  that refuses the notice is one its owner has lost, which is a reason to change the address. Were
+  the change refused, the account would stay with whoever is given that mailbox next. The notice
+  proves nothing: the session, the password and the code do.
+- **Confirming** holds the account's row, deletes the pending row and, only if it was there to
+  delete, writes the address (`confirmed` with it, and the username where it was the old address).
+  That is a credential change (phase 117): every session ends, reset and confirmation codes go. The
+  old address is told once it is committed.
+
+### When a pending change dies
+
+With any credential change, whoever makes it, in the same transaction. Asking stores its row
+holding the account's row, and only while the credentials are those it checked. The order of the
+locks is everywhere the account's row, then its change's. An expired row is deleted by the next ask
+of any account, a hundred at most each time, and each day by a sweep (phase 120).
+
+Deleting an account on Strapi (`DELETE /api/users/me`) begins again, up to five times, when the
+database gives it up over a lock. The project's delete hooks run again with each attempt, so one that
+mails or calls another service may do so more than once; what it writes to the database is undone.
+
+- **Strapi** renews the account's stamp with each such change. A lifecycle on the stamps deletes
+  the account's row with it. The row also holds the hash above (`accountStamp`, private, a column
+  Strapi alone has), compared on confirming: during a data transfer Strapi runs no lifecycles.
+  Deleting accounts locks them by id first, then deletes their rows, and an ask that began before
+  finds its account gone; rows left without an owner are deleted with the expired ones. Strapi has no unique index on users, so confirmations of one address, in however many
+  processes, lock every pending row of that address first and check it again. A registration at that
+  same moment is not held off, as two registrations are not.
+- **Laravel** deletes it beside the sessions (`StrapiAccountCredentials`), and the table's foreign
+  key deletes it with its account, whoever deletes that. Any other write past Eloquent ends neither. The unique index on `users.email` decides between two that take one address.
+
+### On each target
+
+- **Strapi**: the handlers are `src/accounts/email-change.ts`, behind generated controllers, sending
+  by the email plugin. DEPLOY.md has the settings. A protected copy of the users-permissions
+  extension loses the lifecycle, so `camis-safeguards` registers it then, as phase 117's.
+- **Laravel, Strapi API style**: `App\Support\CamisEmailChanges`, behind `CamisEndpoints`, sending
+  by Laravel's mailer. The OpenAPI document has the three routes beside the type's; GraphQL has
+  `requestEmailChange(email, password)`, `resendEmailChange` and `confirmEmailChange(token)`, with
+  the same throttles, and the type's own query and delete.
+- **Strapi storage layout**: the Strapi app serves the flow and owns the table; the Laravel app
+  routes no endpoint there (the `endpoint` gap), and its credential changes renew the same stamps,
+  so a pending change dies with them.
+- **Laravel API style, Express**: neither has these accounts. A gap (`emailChange`), and nothing
+  is generated.
+
+One answer differs, as it does for any type: `DELETE /email-changes/:documentId` of a row the caller
+may not see is 404 on Strapi and 204 on Laravel. Neither deletes it.
+
+**The table.** Strapi makes it from the schema as it boots; Laravel by the type's migration. An
+existing project takes it as any new type. Once a project no longer asks for the flow, Strapi drops
+the table as it starts, as it does any removed type's; Laravel keeps it, as a migration that ran is
+never taken back, and its foreign key still lets accounts be deleted. Nothing there ends a waiting
+change with a new password any longer, so a link would work again if the flow came back within its
+lifetime (a day at most). The row binds to nothing that tells: the password's hash is all a change of
+password is sure to alter, and it may be put through no fast hash. So the build that stops the flow
+says to empty or drop the table, and how (DEPLOY.md of a build with the flow says it too). It is dropped by hand,
+with its migration's record: a migration that drops it would take the table of a flow turned on again.
+
+**The admin** sees the type as "Email change": the address, the owner and the expiry, to read or
+delete; nothing can be created or edited there, whoever asks. It lists addresses, so it is for those
+who see the users: on Strapi the stock Editor and Author, whom Strapi gives every type at its first start, get no
+permission on it, as they get none on the users, and any role can be granted it by hand; on Laravel
+a role has it as it has the users. As with any private field, each target's admin also
+shows the hash of the code (Strapi's that of the stamp too): neither opens a link.
+
+### Texts
+
+`mails` has four, each `{subject, text}`, plain text so that no address is read as markup: `link` (to the
+new address), `taken` (to one in use), `asked` and `changed` (to the old address). Each may name
+`{{site}}` (the link's host); `link` must name `{{url}}` in its text, and no other may; `link` and
+`asked` may name `{{minutes}}`, `asked` and `changed` `{{newEmail}}`. A subject names `{{site}}`
+alone. Any other name is refused (`email_change_mail_placeholder`), so `taken` cannot say more than
+it should. They are in the IR since both targets send them.
+
+### What a hook sees
+
+No new trigger. The confirmed change runs a hook on User (`beforeUpdate`, `afterUpdate`) in its
+transaction, so one that throws keeps the old address and the link. `EmailChange` is not in the
+project's document, so no hook, policy or role names it. No webhook tells an address nobody has
+proved: the server's own writes send none, and those that do, an owner's cancel or an
+administrator's delete, are sent as any type's are but without `newEmail`.
+
+## Phase 119 — generated Strapi projects on a current Strapi (#165) (`adapter-strapi`, `cli`)
+
+Generated projects were on Strapi 5.48.0. On PostgreSQL an update that finds its entry deleted by a
+request beside it returns nothing; 5.48 then read the entry's `id` in a promise no one awaits, to tell
+webhooks, and Node.js ended the process. SQLite runs one transaction at a time, and MySQL's repeatable
+read answers the update from its snapshot, so neither shows it.
+
+**The release.** The fix is in 5.59.0 (`@strapi/core`'s `events.js` catches and logs it). The project
+is on 5.67.0, the newest a week old when chosen: long enough for a bad release to be withdrawn. The
+pins are in `skeleton/templates.ts`; `@strapi/database` and `@strapi/utils`, which the runtime tests
+run on, move with them (a test compares).
+
+**One release in a project.** Strapi's packages name `@strapi/admin`, and that one
+`@strapi/data-transfer`, only as peers of `^5.0.0`. npm fills a peer nothing else pins with the newest
+5.x, so a project pinned to 5.67.0 got an admin panel of two releases. Both are dependencies now, and the
+enforcement smoke reads the lockfile it made.
+
+**What the runtime rests on, compared between the two releases:**
+
+- *Relations.* The document service maps a row id to the version of its document in the written
+  entry's own status, where both types draft. `writePlan`'s refs and the holders of an exclusive link
+  are therefore decided on every version of the document (`withDocuments`), as a documentId's are.
+- *Accounts.* `user.add` and `user.edit` go through the document service, so the runtime's own
+  transaction holds a savepoint. Strapi keeps handing that savepoint to work a hook leaves behind,
+  which then fails: DEPLOY.md says a hook awaits. The document service also tells every webhook of
+  these writes, with what each related entry holds: a guest's forgotten password sent another's private
+  entry through an inverse relation. The default stays 5.48's (`runtime/account-webhooks.ts`): a write
+  by the user service is sent only to a webhook naming the type in its `contentTypeEvents`, its related
+  entries cut to their ids. The webhook runner is wrapped, not the event hub, which the audit log
+  listens to; a Content Manager edit goes out as it did. Strapi sends the event after the outermost
+  transaction commits, outside the service's call, so what the write leaves for then is marked too.
+- *Sessions.* `generateRefreshToken`, `rotateRefreshToken` and the rows are as they were. Each refresh
+  leaves its row, `rotated`, naming the next; the new routes and the logout end one row, which leaves
+  the tokens before it and after it. So `invalidateRefreshToken` and `revokeSessionById` are wrapped
+  too: they hold the account's row, as a refresh does, and end every row of the sign-in.
+  `GET /api/auth/sessions` and `DELETE /api/auth/sessions/:id` reach the caller's own only
+  (`accounts-smoke.ts`), and a session ended there is refused at once.
+- *Uploads.* `GET /api/upload/files/page` populates as the list does, so it is guarded alike. No grant
+  gives it, nor the two folder routes. `folder` in an upload's body stays refused.
+- *Content Manager.* Every write, its MCP tools' too, still goes through the document-manager service
+  the read-only fields wrap, but for restoring a version from content history, a gap reported before.
+- *Admin permissions.* The boot now deletes a stored permission that lacks every property its action
+  takes. The roles' copies named none, which on a type that keeps locales is both `fields` and
+  `locales`: seeded and deleted at each boot. `runtime/admin-properties.ts` names them as Strapi's own
+  admin does, and names a component's fields within it, as the boot rewrites them. A row is still known
+  as camis's in the forms Strapi leaves it in: rewritten fields, or the default locale given to the
+  rows of a type that began to keep locales.
+- *Other locales.* The permissions manager takes out of an answer what a role may not read, except in
+  `localizations`, which the Content Manager loads whole after each write and for a single type. With
+  its permissions kept, a role that may read one field would read the other locales' rest.
+  `runtime/localizations.ts` cuts them to where they are, in the manager itself, which every route of
+  the Content Manager, its MCP tools and the releases answer through. It is in a project whose roles
+  are seeded and which has a type that keeps locales, and it is the same for every administrator.
+- *Unchanged:* the API tokens' strategies and types, the parameters the content API takes, the
+  options of a populate, the rate limit's key, the users-permissions sync.
+
+**Left as Strapi has them.** create-strapi now turns on `rest.strictParams`, `documents.strictParams`
+and `documents.strictRelations`, refresh tokens in cookies and lists of upload types in a new project;
+each would change what an existing project answers, so none is taken over. The MCP server gained
+tools for the media library, under the administrator's own upload permissions; it stays off unless
+`server.mcp.enabled` is set.
+
+**The Strapi API style** keeps its recorded answers. Its vectors, sent to a Strapi 5.67.0 and a 5.48.0
+project, differ between the two mostly in sessions, sign-in providers, populates and MCP; there the
+recordings, from strapi-php, already answer as 5.67.0 does. Where 5.67.0 and strapi-php still differ
+(the order of errors, a few messages, an unknown block's 500, MCP's metadata), strapi-php stays the
+reference: the daily replay compares with it.
+
+**Tests.** `scripts/write-race-smoke.ts` sends the race, with a webhook listening, and runs in the
+`strapi-enforcement-boot` workflow on each database; it fails on 5.48.0 on PostgreSQL.
+`scripts/admin-roles-smoke.ts` boots a project five times, once with the rows an earlier camis seeded,
+and works as an administrator of each role; `accounts-smoke.ts` has the sign-ins and the webhooks.
+
+**Next.** 5.68.0 was two days old. It hardens what a project stands on (a component's items sent as
+JSON strings, keys of raw database queries, the Content Manager's output), so the pins are to move to
+it once it has been out a week or two, with the comparison above made again.
+
+## Phase 120 — what a waiting change of address leaves behind (#167) (`adapter-strapi`, `adapter-filament`)
+
+**A daily sweep.** A waiting change holds an address nobody proved, and only an ask deleted the
+expired ones: in an app nobody asks in, they stayed. Each target now deletes them at 03:41 too, by
+its own scheduler: every row whose time is past, each by itself, so that the sweep waits for no two
+rows at once. A row that cannot be deleted is left for the next sweep, the others go, and the log says
+so without the address; the task itself never fails, so the scheduler's others run.
+
+- **Strapi**: `strapi.get("cron").add(...)` from the register, as Strapi's own daily tasks. Not
+  `cron.tasks` of `config/server`: it is run only where the project set `cron.enabled` (off by
+  default), and the file may be the project's own.
+- **Laravel**: `CamisAuthServiceProvider` adds the task to the `Schedule` as it is resolved. Not
+  `routes/schedule.php`, which a project may have written. As the IR's schedules, it needs
+  `schedule:run` called every minute (DEPLOY.md).
+
+**A table `email_changes` that was there before** (Laravel). A project whose own flow kept a type of
+the same name has the table, often by a migration of the very same file name, so the generated one
+never ran: each ask answered 503 for a column nothing writes, and no cascade deleted the row with its
+account. The generated migration now passes over a table that exists, and
+`9999_12_31_000002_replace_earlier_email_changes_table` drops it and makes it anew, once per
+database. Rows under the flow's own columns are links good for minutes, and are not carried over: only
+the earlier flow knew which of them a new password had ended. A table of other columns may hold
+anything, an audit say: with a row in it the migration throws before it changes anything, naming the
+rows, the columns that differ and what to do, and runs once the table is emptied. `camis:schema-sync`,
+which compares columns and keeps rows, runs a `replace_` migration that has not run before it compares.
+
+**A deadlock** (Laravel). `CamisAccountRow` answers what the database undid for another's work with
+400 `try again`, which whoever follows a link cannot act on. A confirmation, and an ask or resend,
+now begins again, up to 8 times as Strapi's does, after a short random wait, and for ten seconds at
+most since each wait for a lock may be long. The locks are taken in the same order. After the last
+try the answer is 503: nothing was written, so the link is good.
+
+**Tests.** `EmailChangeTest.php` (the sweep) and `EmailChangeDatabaseTest.php` (the table, the
+retries, a deadlock with another process) run in the email-change job on each database; Strapi's
+sweep in `runtime/email-change.test.ts` on each, and by Strapi's own cron in `email-change-smoke.ts`.
+
+**A logout with another sign-in's cookie** (Strapi, refresh mode). Strapi 5.67 ends the session of the
+refresh token sent along rather than the access token's, and looks for it among the caller's: with
+another tab's cookie the caller stayed signed in, with another account's nobody was signed out, while
+the cookie was cleared. The guarded auth controller now ends the access token's sign-in always, and
+the refresh token's too. Among the caller's own any token names it, spent or not, as the caller may
+end any of them by its id. Another account's is ended by a valid token alone: it is that sign-in's own
+secret, whose holder could refresh and sign out of it anyway, and with the cookie cleared nobody
+would be left to end the session. A token another refresh has spent by then proves nothing, so that
+sign-in goes on. `scope: "all"` and `deviceId` end what Strapi's do. All three are ended before
+Strapi's own action, which logs a failure, clears the cookie and answers 200 with the session alive:
+here the error is the answer. strapi-php ends the access token's own alone and keeps the other's
+cookie, so nothing is left behind there either.
+
+**An app scaffolded anew on each deployment** (`cli`). Sanctum's and Spatie's migrations are published
+under the time they are, and `migrate` knows a migration by its name, so the second deployment created
+their tables again and failed. `camis scaffold filament` now renames both (`published-migrations.ts`):
+after camis's create migrations, which do not need them, and before any a project dates. A database an
+earlier build migrated has them under that build's time; there they do nothing, up or down, as the
+migrations table says they ran. Going by that record rather than by the tables tells a finished run
+from one MySQL left half done, and no row of it is rewritten; and undoing the deployment does not drop
+roles an earlier one made. Every command of the scaffold is given a database in memory, as composer's
+`create-project` ends with a `migrate` of the skeleton's own. `rescaffold.sh` scaffolds twice and
+migrates one database with both, on each of the three.
+
+**The cache tables on Strapi's storage** (`cli`, `adapter-filament`). That accidental `migrate` was
+also all that made Laravel's `cache` table there, and only where the environment named Strapi's
+database at that moment. Laravel's default `CACHE_STORE` needs it, so each sign-in answered 503. The
+operator now runs the skeleton's one migration of it (`--path`), on a database known by then, as it
+may not have been to the scaffold. Strapi drops only tables it once kept a type in, so it leaves
+these. The crosscheck deploys the app by the commands of its own `DEPLOY.md`, on each of the three
+databases, and boots Strapi with a type more after.
+
+## Phase 121 — every migration can be undone (#169) (`adapter-filament`)
+
+`MigrationsRoundTripTest.php` runs an app's migrations one by one, noting the tables, columns, indexes
+and foreign keys before each, and rolls them back one by one: each `down` has to leave what its `up`
+found. Then all at once, and up again. It knows no migration by name, so one added later is held to it
+too. It runs on each database in the jobs `boot` (the Laravel API style), `strapi-api` (the widest
+Strapi one) and `rescaffold` (what `camis scaffold` publishes, and the change of address). Only the
+username's failed, on SQLite, which drops no column an index names. MySQL keeps the index it made for
+a foreign key when that goes (`add_…_foreign_keys`): it hinders nothing, so there it is left out of
+what is compared.
+
+`MigrationsRollbackRowsTest.php` has the two migrations whose rows do not fit the schema before them.
+Accounts without a password are refused, since camis cannot give them one (the migrations after it are
+undone by then, which the message says); admin tokens go, since without their kind they would open the
+content API. SQLite and MySQL keep what a cut-off rollback did, so the downs of the username and the
+admin tokens drop only what is there. Nothing else a migration did not add is lost, but for the
+milliseconds of the users' and roles' timestamps, which the earlier columns cannot hold. Undoing
+`replace_earlier_email_changes_table` still brings nothing back.
+
+## Phase 122 — what a role or a token reaches past its grants (#111, #113, #115, #136) (`adapter-strapi`, `adapter-filament`, `permissions`)
+
+Each was reproduced on a booted project first, on Strapi 5.67.
+
+**A polymorphic populate (#111)** no longer leaks. Since the issue was written against 5.48,
+Strapi's sanitizer rewrites a populate of a polymorphic relation to the types its caller may `find`,
+and drops a list it can read none of: 145 forms of the request (a file's `related`, zones,
+components, a single type, `/api/users`, the upload API, the answers of writes) showed a token
+scoped to one type nothing of another. `api-tokens-smoke.ts` asks a project without roles for a
+dozen of them, so a Strapi that goes back on it is noticed. What is left of the issue is the next one.
+
+**A filter inside a populate (#113)** told more than the issue says. Strapi checks the query's own
+filters and sorts against the caller's grants, and those inside a populate against none: any caller
+who may read an entry could ask, guess by guess, for a value of an entry of any type it links to,
+and not only for a user's role. `runtime/populate-filters.ts`, in every project as
+`src/content-api/populate-filters.ts` and registered by the users-permissions extension (or the
+safeguards module, where that extension is protected), has Strapi's own `throwRestrictedRelations`
+visit them, after `contentAPI.validate.query`: one place, which the core controllers,
+users-permissions' and upload's all call. No router changes, so an import of the project reads the
+same IR. On a route open to anyone (`auth: false`) Strapi's core controllers hand the validator an
+empty `auth`, which may `find` nothing: Strapi refuses every filter through a relation there, and
+this every one inside a populate. A query validated without an `auth` (a plugin's action on a route
+the project opens, its own code) is held to the same inside a populate; its own filters Strapi
+checks for no one, and a booted `user.find` opened so answers a populate of `role` outright, so what
+it tells is its opener's choice.
+
+**Custom API tokens (#115).** `api-custom-tokens.ts` opens a served type's actions to them:
+
+- none where the reach graph leads to a file or a polymorphic relation. Strapi 5.67 narrows those,
+  but camis's own rules do not, and they are what says so for the roles too;
+- otherwise each action no restricted role holds under a condition, and no update or delete of an
+  entry read under one. A token is no user, so no condition can be decided for it, and a role's
+  condition that a token went past would be one in name only;
+- on a single type, which Strapi's own controller answers, nothing if it reaches a type read under a
+  condition, and no update if a relation of it shows at the other end.
+
+At run time the token is a caller of its own kind, neither a role nor unrestricted: its query and
+body are checked as a role's are, a type closed to it is empty in a populate, a filter or a write's
+answer, a sort through it is 400 and a link to it 403, whether the entry exists or not. It writes no
+inverse any role is refused. Strapi has checked its scopes before, and checks its populate, filters
+and links against them, so it never gets more than Strapi alone would give. What it is refused, what
+it cannot be held to (`GET /api/users` is the plugin's own) and that a full-access or read-only
+token is held to no condition are in the report, one `apiCustomToken` entry each.
+
+**The owner (#136).** `withoutAssigned` drops what any grant on the type assigns, whoever writes,
+and a role creating a row fills only what its own grant assigns. `writesUserRelation` leaves those
+relations out, so `user.find` goes to no role on their account; the bootstrap's record revokes it,
+and its log names the role and what was taken. The record holds actions and no rows, so an
+administrator's tick made in place of camis's own is taken once too, and kept when made again.
+
+The relation has another side: users-permissions' `POST` and `PUT /api/users` write any attribute of
+the user's, an inverse too, for whoever may write users (an admin role, a token).
+`runtime/owner-inverses.ts`, in a project where an assigned relation has an inverse, drops it from
+both bodies, and from a registration's where the project's `allowedFields` lets it through. An
+assigned relation is a to-one one to the built-in user, so no other type, component or route holds
+its other side; the Content Manager is an administrator's, and stays. The Laravel targets'
+`UserController` writes named columns alone.
+
+**The Strapi API style of the Laravel target (#115)** acts for a token's scopes with no user, and so
+past every condition, a custom token's request included. That stays, and is reported: `permissions`
+words what both targets say of a token (`token-gaps.ts`).
+
+**Tests.** The runtimes on Strapi's own validators and on the fake core controller; the decisions
+per type in `api-custom-tokens.test.ts`; `api-tokens-smoke.ts` on a booted project, on each
+database, and `enforcement-smoke.ts` for a manager who tries to take a note and leave with it.
+
+## Phase 123 — many-to-many relations that shared a name (#170, #110) (kernel, Filament, Express)
+
+`many-to-many.ts` in `adapter-kernel` is the one place that names a many-to-many's table, keys and
+order columns on Laravel's storage layout and on Express; each adapter passes how it spells a name
+(`snake`). On Laravel `relations.ts` (migration, models, forms) and `wire-shape.ts` (what the Strapi
+API style's runtimes read) take them from it, where each had worked them out for itself.
+
+- **A type to itself.** The target's side is `inv_source_id` and its place `inv_source_ord`, as a
+  component's relation to the type holding it has been since Phase 46's link tables: an order column
+  is named for the side whose place it keeps, beside that side's key, which is what
+  `StrapiLinkPivot` reads. (Strapi swaps the two order columns' names; nothing here reads its own.)
+  No such relation ever migrated, so there was no name to keep: the table is
+  `<type>_<type>_<field>_lnk`, of the field alone, so what is declared beside it, and in which
+  order, changes nothing of it. For the same reason its migration takes no number among the others
+  (`0001_01_03_000002`), which would have moved the ones after it. A field renamed is another field:
+  `migrate` leaves the old table, `camis:schema-sync` drops it and says so, as a renamed column.
+- **Several between two types** share the types' plain table, as they always have, and the gap
+  `sharedLinks` says so. A table for each was tried and taken back: the one that keeps the plain
+  table would be told by the document's order, so adding, moving or removing a relation would hand
+  its links to another, and what an earlier build used is not known where a project is generated
+  afresh for each deployment.
+- **Names that meet.** `relationTable` is an error where two relations' names spell one table, or a
+  type or a component has it.
+- **Strapi's storage layout.** `linkColumns` follows Strapi's `createJoinTable`: `inv_` on the
+  target's side, an order column only where the inverse is a list, and on a many-to-many it is that
+  column which has the prefix. The cross-check boots Strapi with a type linked to itself three ways
+  and reads the rows it wrote by those names.
+- **Strapi's archives.** Strapi exports a link from a type to itself as `relation.circular`, the
+  kind it also gives the links between an entry's locales, which the documentId gives here. The
+  import left out the kind; it leaves out the field `localizations`.
+- **Express.** The tables and keys are Laravel's, without order columns, which Express never kept.
+  Drizzle names a key by its table, column and target, which for a table named by its relation can
+  pass MySQL's 64 characters: such a key is named in the table's configuration, on MySQL and
+  PostgreSQL. A plain table's keys keep Drizzle's name, which existing databases have.
+- **One-to-many keys (#110).** `relation-keys.ts` (`adapter-kernel`) reports a key with no place.
+  One a second relation holds is an error; the way out it names is a many-to-one with an inverse,
+  which Strapi boots too (a one-to-many with one it does not, #108), or, where the other relation is
+  this one's other side, to declare it there alone. One on a built-in type's table, which the app
+  brings itself, is a downgrade that names the column and the project's own migration for it: a
+  project may have made it already, so it is not stopped. Where the table has that column already
+  (`userColumnsOf`: on the Strapi API style a type `Document`'s key is the users' `document_id`) it
+  is an error. Express makes the users' table itself, so there only the first is reported.
+- **`camis:schema-sync` drops in the database's own order.** It went by the order of the
+  `migrations` rows, which a type put before another changes: the renumbered migration is recorded
+  anew, after that of a table naming the type's. `referringFirst` reads the foreign keys instead
+  and, of tables that name each other, drops those to one first. PostgreSQL drops a column's indexes
+  with it, a unique constraint's among them, which it does not let go by itself.
+- **Checks that read a pipe.** `grep -q` stops at its first match, and under `pipefail` the command
+  writing to it then fails or not by timing. The two checks that did so read a file, and
+  `shell-pipes.test.ts` refuses the pattern in every workflow and script.
+
+**Tests.** `self-relations.test.ts` on what is generated, both API styles; the `self-relations` job
+on each database: the models, the admin's forms and the rollback round trip on both styles, and on
+Strapi's REST, GraphQL and MCP, link order from both sides, publishing within a locale, a condition
+through the relation, a component's relation to its holder's type, an exported archive and one
+Strapi 5.67 exported (`self-relations-archive.ts` makes it); then one project whose relations are
+added, moved, removed and renamed with rows in place (`self-relations-steps.sh`), over `migrate` and
+over `camis:schema-sync`, which then also gets types put before the others and takes them all away.
+On Express, `self-relations.test.ts` there and the boot job's link smoke, which typechecks and
+pushes the schema and reads links written through it from both sides.
+
+## Phase 124 — a captcha on sign-up (`adapter-filament`)
+
+What Sitlab's strapi-php backend asked of a sign-up with a middleware of its own, in the generated
+app: the same variable (`TURNSTILE_SECRET_KEY`), header (`X-Captcha-Token`) and answers, so its web
+app moves over unchanged. Strapi has no captcha, so nothing is asked unless the secret is set.
+
+- **Where.** `CamisCaptcha` checks the token; `CamisSignUpCaptcha` calls it as the registration
+  route's last middleware, on both storage layouts, so a throttled request costs Cloudflare no call.
+  GraphQL's `register` runs no route of its own and calls it beside the same throttle. An account made
+  by a sign-in provider or by `POST /api/users` is not a guest's sign-up, and is asked for none.
+- **What cannot be checked is refused**, as a bad token is, and logged, with neither the secret nor
+  the token. A token Cloudflare calls invalid or spent is the visitor's to put right and is not logged.
+- **CORS** allows the header once the secret is set, whatever `CAMIS_CORS_HEADERS` lists: without it
+  no browser would send a sign-up from another origin.
+- **The Strapi target** is left as it is: a Strapi project adds a middleware in `config/middlewares`.
+
+**Tests.** `sign-up-captcha.test.ts` on what is generated. `SignUpCaptchaTest.php` and
+`StorageSignUpCaptchaTest.php` fake Cloudflare: off, accepted, missing, refused, a wrong secret, an
+error page, no connection. `SignUpCaptchaLiveTest.php` asks Cloudflare itself with its published test
+keys, in the `strapi-api` job.
+
+## Phase 125 — a panel embedded in an existing Laravel app (`adapter-kernel`, `adapter-filament`, `cli`)
 
 Driver: 24 Hour Classroom rebuilds its Inertia admin as a camis panel inside its own Laravel API
 app, at `/panel`, beside the old admin, which stays as the measure of what camis still lacks (plan:
@@ -5233,3 +5941,18 @@ Next (24 Hour Classroom plan): F3 admin actions, F4 list shaping, F5 pages and w
 enums (a condition over an enum-cast column reads a `BackedEnum`, which Ring 1 does not compare
 with a string yet), F7 field help, F8 an embed test kit.
 
+## Sequencing rationale (quick reference)
+
+1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.
+2. **Import + round-trip early** — locks the IR's neutrality before targets multiply.
+3. **Ring 1 before second target** — the cross-language contract must exist before the PHP
+   adapter needs it.
+4. **Filament second** — highest value, hardest path; do it once Ring 1 is trustworthy.
+5. **Ring 2, Express, AI, CLI** — breadth and polish, each resting on a proven core.
+
+## Definition of done (per package)
+
+- Tests written first; red→green→refactor visible in history.
+- Public API documented; no `any` leaks across package boundaries.
+- One responsibility; no sibling-adapter imports.
+- Golden/conformance tests where codegen or cross-language behavior is involved.

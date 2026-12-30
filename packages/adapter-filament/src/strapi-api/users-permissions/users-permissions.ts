@@ -229,6 +229,10 @@ ${
 }
 `;
 
+/** What ends an account's sessions with its password or address, and what a sign-in must still find. */
+export const emitStrapiAccountCredentials = (): string =>
+  runtimePhp(new URL("./php/app/Support/StrapiAccountCredentials.php", import.meta.url));
+
 /** users-permissions' strategy refuses a session whose user was blocked or is unconfirmed. */
 export const emitStrapiActiveUser = (): string =>
   runtimePhp(new URL("./php/app/Http/Middleware/StrapiActiveUser.php", import.meta.url));
@@ -280,6 +284,8 @@ namespace App\\Http\\Controllers\\Api;
 use App\\Http\\Controllers\\Controller;
 use App\\Http\\Serializers\\UserSerializer;
 use App\\Models\\User;${guests ? "\nuse App\\Support\\PublicRole;" : ""}
+use App\\Support\\CamisAccountAddresses;
+use App\\Support\\StrapiAccountCredentials;
 use App\\Support\\StrapiAccounts;${secured ? "\nuse App\\Support\\StrapiApiTokens;" : ""}
 use App\\Support\\StrapiError;
 use App\\Support\\StrapiPopulate;
@@ -354,7 +360,7 @@ final class UserController extends Controller
             }
         }
         $wire = StrapiUsers::wire($user);
-        StrapiAccounts::delete($user);
+        StrapiAccountCredentials::writing($request, $user, fn () => StrapiAccounts::delete($user));
         $response = response()->json($wire);
 
         return StrapiSessions::cookieMode($request) ? $response->withCookie(StrapiSessions::forget()) : $response;
@@ -363,7 +369,7 @@ final class UserController extends Controller
     public function create(Request $request): JsonResponse
     {${allow("user.create")}
         $body = $request->json()->all();
-        StrapiUsers::validate($body, ['email' => ['string', 'required', 'email', 'max:255'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required']${roleRule}]);
+        StrapiUsers::validate($body, ['email' => ['string', 'required', 'address'], 'username' => ['string', 'required', 'max:255'], 'password' => ['string', 'required']${roleRule}]);
         if ((bool) (StrapiUsers::advanced()['unique_email'] ?? false) && User::query()->where('email', mb_strtolower((string) $body['email']))->exists()) {
             throw StrapiUsers::application('Email already taken');
         }
@@ -380,7 +386,8 @@ ${assignRole}        $user = StrapiUsers::add([...$body, 'password' => Hash::mak
     {${allow("user.update")}
         $user = User::query()->find($id) ?? throw new StrapiError(404, 'NotFoundError', 'User not found');
         $body = $request->json()->all();
-        StrapiUsers::validate($body, ['email' => ['string', 'email', 'nonEmpty', 'max:255'], 'username' => ['string', 'nonEmpty', 'max:255'], 'password' => ['updatePassword']${secured ? ", 'role' => ['id']" : ""}]);
+        $address = CamisAccountAddresses::accepts($body['email'] ?? null, $user->email) ? ['string', 'nonEmpty'] : ['string', 'address', 'nonEmpty'];
+        StrapiUsers::validate($body, ['email' => $address, 'username' => ['string', 'nonEmpty', 'max:255'], 'password' => ['updatePassword']${secured ? ", 'role' => ['id']" : ""}]);
         if (($user->provider ?? 'local') === 'local' && array_key_exists('password', $body) && in_array($body['password'], [null, ''], true)) {
             throw StrapiError::validation('password.notNull');
         }
@@ -397,7 +404,9 @@ ${updateRole}        $changes = array_intersect_key($body, array_flip(['username
         if (isset($body['password'])) {
             $changes['password'] = Hash::make((string) $body['password']);
         }
-        $user->forceFill($changes)->save();${secured ? "\n        if ($role !== false) {\n            $user->syncRoles([$role]);\n        }" : ""}
+        StrapiAccountCredentials::writing($request, $user, function () use ($user, $changes${secured ? ", $role" : ""}): void {
+            StrapiAccountCredentials::save($user, $changes);${secured ? "\n            if ($role !== false) {\n                $user->syncRoles([$role]);\n            }" : ""}
+        });
 
         return response()->json(StrapiUsers::wire($user));
     }
@@ -409,7 +418,7 @@ ${updateRole}        $changes = array_intersect_key($body, array_flip(['username
             return response()->noContent();
         }
         $wire = StrapiUsers::wire($user);
-        StrapiAccounts::delete($user);
+        StrapiAccountCredentials::writing($request, $user, fn () => StrapiAccounts::delete($user));
 
         return response()->json($wire);
     }

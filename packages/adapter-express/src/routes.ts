@@ -1,5 +1,5 @@
 import { withMarker } from "@camis/adapter-kernel";
-import type { ContentType } from "@camis/ir-schema";
+import { isTrimmed, type ContentType } from "@camis/ir-schema";
 import type { Dialect } from "./dialect";
 import { isSupportedField } from "./fields";
 import { maxLengths } from "./lengths";
@@ -104,6 +104,15 @@ export const emitRoutes = (
     res.status(400).json({ error: \`Invalid key \${invalid}\` });
     return;
   }`;
+  // A text stated as trimmed is, before anything reads the body.
+  const trimmed = ct.fields.filter(isTrimmed).map((f) => snakeColumn(f.name));
+  const trimTexts =
+    trimmed.length === 0
+      ? ""
+      : `
+  for (const key of [${trimmed.map((k) => `"${k}"`).join(", ")}])
+    if (typeof req.body?.[key] === "string") req.body[key] = trimmedText(req.body[key]);`;
+  const trimImport = trimmed.length === 0 ? "" : `\nimport { trimmedText } from "../trimmed-text";`;
   const createKeyRefusal = refuseKeys(serverOwned);
   const updateKeyRefusal = refuseKeys([...serverOwned, ...createOnly]);
   const valuesNames = [
@@ -266,7 +275,7 @@ ${t}Router.param("id", routeId);`;
       : `${updateKeyRefusal}
   const id = Number(req.params.id);${readData(`pick(req.body, [${cols}])`)}${updatePop}${write("")}`;
     return withMarker(`import { Router } from "express";
-${header}${aiImport}${linksImport}${lengthsImport}${valuesImport}
+${header}${aiImport}${linksImport}${lengthsImport}${trimImport}${valuesImport}
 
 ${helpers}${own ? lockRow : ""}${boundsConstant}${valuesDeclaration}${links === "none" ? "" : `\n// Without grants every caller reads every entry a link names.\nconst allowed: Allowed = () => true;\n`}
 ${routerDeclaration}
@@ -286,7 +295,7 @@ ${route(
   "post",
   `"/"`,
   "req",
-  `${lengthCheck}${create}${createdReadBack}
+  `${trimTexts}${lengthCheck}${create}${createdReadBack}
   res.status(201).json(${readLinked("row")});`,
 )}
 
@@ -294,7 +303,7 @@ ${route(
   "patch",
   `"/:id"`,
   "req",
-  `${lengthCheck}${patch}${readBack}
+  `${trimTexts}${lengthCheck}${patch}${readBack}
   res.json(${readLinked("row")});`,
 )}
 
@@ -412,7 +421,7 @@ import {
   roleOf,
   sortColumn,
   stripWrites,
-} from "../permissions/enforce";${aiImport}${linksImport}${lengthsImport}${valuesImport}
+} from "../permissions/enforce";${aiImport}${linksImport}${lengthsImport}${trimImport}${valuesImport}
 
 ${helpers}${above}${lockRow}${boundsConstant}${valuesDeclaration}${
     links === "none"
@@ -460,7 +469,7 @@ ${route(
   "post",
   `"/"`,
   "req",
-  `${denied("create")}${createKeyRefusal}
+  `${denied("create")}${createKeyRefusal}${trimTexts}
   const proposed = pick(req.body, [${writable}]);${securedCreate}${createdReadBack}
   res.status(201).json(${shown("row")});`,
 )}
@@ -469,7 +478,7 @@ ${route(
   "patch",
   `"/:id"`,
   "req",
-  `${denied("update")}${updateKeyRefusal}
+  `${denied("update")}${updateKeyRefusal}${trimTexts}
   const id = Number(req.params.id);
   const incoming = keepOwners(req, "${typeName}", pick(req.body, [${writable}]));${securedPatch}${readBack}
   res.json(${shown("row")});`,

@@ -377,7 +377,15 @@ final class StrapiImport
                 $this->drafts[$entity['type']][$entity['id']] = ($entity['data']['publishedAt'] ?? null) === null;
             }
         }
-        $links = array_values(array_filter($this->lines('links'), fn (array $l): bool => ($l['kind'] ?? '') !== 'relation.circular'));
+        // Strapi links each entry to its own locales, which its documentId gives here. Any other link
+        // from a type to itself, "relation.circular" in an archive, is a relation as the others are.
+        $links = [];
+        foreach ($this->lines('links') as $link) {
+            if (($link['left']['field'] ?? null) === 'localizations') {
+                continue;
+            }
+            $links[] = ($link['kind'] ?? '') === 'relation.circular' ? ['kind' => 'relation.basic'] + $link : $link;
+        }
         $this->foreignKeys($links);
         $byType = [];
         foreach ($entities as $entity) {
@@ -722,11 +730,15 @@ final class StrapiImport
             'updated_at' => self::value($data['updatedAt'] ?? null, 'dateTime', $dateFormat),
         ];
         $table = (new User())->getTable();
-        $id = DB::table($table)->where('email', $email)->value('id');
-        if ($id === null) {
+        $account = User::query()->where('email', $email)->first();
+        $id = $account?->getKey();
+        if ($account === null) {
             $id = DB::table($table)->insertGetId($values);
         } else {
             DB::table($table)->where('id', $id)->update($values);
+            if ($values['password'] !== $account->getRawOriginal('password')) {
+                StrapiSessions::end($account);
+            }
         }
         $this->rows['plugin::users-permissions.user'][$ref] = (int) $id;
     }
@@ -911,6 +923,11 @@ final class StrapiImport
             if ($descriptor['kind'] !== 'belongsToMany' || ! $this->keeps($left['type'], $right['type'], $right['ref'])) {
                 continue;
             }
+            if (! isset($this->rows[$left['type']][$left['ref']], $this->rows[$right['type']][$right['ref']])) {
+                $this->skipped["{$left['type']}.{$left['field']}"] = 'a link there names an entry that is not in the archive';
+
+                continue;
+            }
             // Each side's place in the other's list, as the archive gives it; StrapiLinkPivot puts
             // a link without one at the end.
             $orders = [];
@@ -919,7 +936,7 @@ final class StrapiImport
                     $orders[$descriptor[$key]] = $side['pos'];
                 }
             }
-            $attach[] = [StrapiTransferMap::TYPES[$left['type']]['model'], $this->rows[$left['type']][$left['ref']] ?? null, $descriptor['relation'], $this->rows[$right['type']][$right['ref']] ?? null, $orders, $left['pos'] ?? 0, $index];
+            $attach[] = [StrapiTransferMap::TYPES[$left['type']]['model'], $this->rows[$left['type']][$left['ref']], $descriptor['relation'], $this->rows[$right['type']][$right['ref']], $orders, $left['pos'] ?? 0, $index];
         }
         // In each list's order: by position, then as the archive lists them.
         usort($attach, fn (array $a, array $b): int => [$a[0], $a[1], $a[2], $a[5], $a[6]] <=> [$b[0], $b[1], $b[2], $b[5], $b[6]]);

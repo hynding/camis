@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IrDocument } from "@camis/ir-schema";
-import { serverOwnedFieldGaps } from "./server-owned-fields";
+import { createOnlyFieldGaps, serverOwnedFieldGaps } from "./server-owned-fields";
 
 const doc: IrDocument = {
   version: 1,
@@ -38,5 +38,24 @@ describe("serverOwnedFieldGaps", () => {
         "x",
       ),
     ).toEqual([]);
+  });
+
+  it("leaves the builtin user's fields to builtinUserGaps, as nothing refuses a value there", () => {
+    const users: IrDocument = {
+      ...doc,
+      contentTypes: [
+        {
+          name: "User",
+          kind: "collection",
+          builtin: "user",
+          fields: [
+            { type: "string", name: "username", writable: "create" },
+            { type: "email", name: "email", writable: false },
+          ],
+        },
+      ],
+    };
+    expect(serverOwnedFieldGaps(users, "x")).toEqual([]);
+    expect(createOnlyFieldGaps(users, "x")).toEqual([]);
   });
 });

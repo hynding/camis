@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { EMAIL_CHANGE_VECTORS_BUNDLE } from "@camis/adapter-kernel";
 import { filamentAdapter } from "./generate";
 import { PHP_MARKER } from "./hooks/names";
 import { runtimePhp } from "./runtime-php";
@@ -56,6 +57,12 @@ describe("runtimePhp", () => {
       }),
       // An endpoint's guards are emitted only for a project that declares one.
       filamentAdapter.generate(authorRoleBundle, { projectName: "press", apiStyle: "strapi" }),
+      // As is what answers a change of an account's address.
+      filamentAdapter.generate(EMAIL_CHANGE_VECTORS_BUNDLE, {
+        projectName: "notes",
+        apiStyle: "strapi",
+        graphql: true,
+      }),
     ].flatMap((result) => result.files.map((file) => file.content));
     // A seeded file (hand-written once it is copied) goes without the generated marker.
     const unused = phpSources(strapiDir).filter(

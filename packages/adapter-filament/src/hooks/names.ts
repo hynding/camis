@@ -25,4 +25,6 @@ export const TRIGGER_DOC: Record<HookTrigger, string> = {
     "Runs after the record is updated. Throwing stops the request; the record is already written.",
   beforeDelete: "Runs before the record is deleted. Throwing stops the delete.",
   afterDelete: "Runs after the record is deleted.",
+  afterPasswordChange:
+    "Runs once an account's password is another one, in the write's own transaction where it has one: throwing there undoes the change.",
 };

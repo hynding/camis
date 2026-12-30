@@ -7,11 +7,13 @@ import type { StrapiApiEmission, StrapiApiInput } from "../emit";
 import { emitStrapiErrorsMiddleware, emitStrapiJsonBody } from "../core/errors";
 import { emitStrapiError } from "../core/rest-runtime";
 import { emitApiConfig, emitStrapiRoutes } from "../core/routes";
+import { hasAccountHooks } from "../../hooks/emit";
 import { emitCorsConfig } from "../core/cors";
+import { signUpCaptchaFiles } from "../core/sign-up-captcha";
 import { httpSecurityFiles } from "../core/http-security";
 import { emitScopeMethod } from "../core/scope";
 import { emitSerializer } from "../core/serializer";
-import { emitStrapiValidator } from "../core/validation-runtime";
+import { emitStrapiValidator, type ValidatorNeeds } from "../core/validation-runtime";
 import { emitStrapiUpserts, upserts, UPSERTS_PATH } from "../core/upserts-runtime";
 import { entityRules, VALIDATOR_PATH } from "../core/validation";
 import { wireShape } from "../core/wire-shape";
@@ -20,6 +22,7 @@ import { componentMap } from "./component-map";
 import { emitStorageModel, emitStorageUpRoleModel, emitStorageUserModel } from "./model";
 import { ownerLinks } from "./names";
 import {
+  emitStrapiAccountStamps,
   emitStrapiComponentAttributes,
   emitStrapiComponents,
   emitStrapiDateTime,
@@ -86,6 +89,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   const files: GeneratedFile[] = [];
   const gaps: CapabilityGap[] = [];
   const scopeMethods = new Map<string, string>();
+  const needs: ValidatorNeeds = {};
 
   for (const ct of emitted) {
     const names = filamentNames(ct);
@@ -94,6 +98,8 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
     const shape = wireShape(doc, ct, [], new Set(), new Set(), undefined, false);
     const entity = entityRules(ct, doc, shape, "strapi", perm.assigns.get(ct.name) ?? []);
     gaps.push(...entity.gaps);
+    needs.pcre ||= entity.pcre;
+    needs.trim ||= entity.trim;
     files.push({
       path: `app/Http/Serializers/${names.model}Serializer.php`,
       content: emitSerializer(shape, "strapi"),
@@ -147,18 +153,28 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   }
 
   // Strapi's users-permissions tables: the host Laravel app owns no `users` table here.
-  files.push({ path: "app/Models/User.php", content: emitStorageUserModel() });
+  files.push({
+    path: "app/Models/User.php",
+    content: emitStorageUserModel(hasAccountHooks(doc, observedModels ?? new Set())),
+  });
   files.push({ path: "app/Models/UpRole.php", content: emitStorageUpRoleModel() });
 
   files.push({ path: "app/Casts/StrapiDateTime.php", content: emitStrapiDateTime() });
   files.push({ path: "app/Support/StrapiRows.php", content: emitStrapiRows() });
-  files.push({ path: "app/Support/StrapiComponents.php", content: emitStrapiComponents() });
+  files.push({
+    path: "app/Support/StrapiComponents.php",
+    content: emitStrapiComponents(needs.trim),
+  });
   files.push({
     path: "app/Support/StrapiComponentAttributes.php",
     content: emitStrapiComponentAttributes(),
   });
+  files.push({ path: "app/Support/StrapiAccountStamps.php", content: emitStrapiAccountStamps() });
   files.push({ path: "app/Http/Middleware/StrapiJwtGuard.php", content: emitStrapiJwtGuard() });
-  files.push({ path: VALIDATOR_PATH, content: emitStrapiValidator() });
+  files.push({
+    path: VALIDATOR_PATH,
+    content: emitStrapiValidator(needs),
+  });
 
   files.push({
     path: "routes/api.php",
@@ -173,7 +189,11 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
       input.routeHooked,
     ),
   });
-  files.push({ path: "config/cors.php", content: emitCorsConfig() }, ...httpSecurityFiles());
+  files.push(
+    { path: "config/cors.php", content: emitCorsConfig() },
+    ...httpSecurityFiles(),
+    ...signUpCaptchaFiles(),
+  );
   files.push({ path: "config/camis.php", content: emitApiConfig("strapi") });
   files.push({
     path: "app/Http/Controllers/Api/AuthController.php",

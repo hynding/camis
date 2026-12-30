@@ -1,4 +1,4 @@
-import { fieldApiName, type ContentType } from "@camis/ir-schema";
+import { fieldApiName, isTrimmed, type ContentType } from "@camis/ir-schema";
 import { phpSingleQuoted } from "../../php-literal";
 
 /**
@@ -60,6 +60,18 @@ export const createCheck = (spec: CheckedSpec): string =>
     : authLine(spec.secured)(`$this->authorize('create', ${spec.shape.model}::class);`);
 export const madeCheck = (spec: CheckedSpec): string =>
   spec.ct.kind === "single" ? authLine(spec.secured)(`$this->authorize('update', $m);`) : "";
+
+/** The entry a PUT names, by its trimmed key: the key is stored so, and a blank one names none. */
+export const trimmedKey = (ct: ContentType): string => {
+  const field = ct.fields.find((f) => f.name === ct.options?.upsertBy);
+  return field === undefined || !isTrimmed(field)
+    ? ""
+    : `        $key = (string) \\App\\Casts\\TrimmedText::of($key);
+        if ($key === '') {
+            abort(404);
+        }
+`;
+};
 
 /** A put that creates its row takes the upsert key from the route, as a field it need not send. */
 export const routeKey = (ct: ContentType): string => {

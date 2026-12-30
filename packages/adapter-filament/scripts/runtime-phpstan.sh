@@ -47,9 +47,14 @@ done < <(shared_paths)
 # An endpoint's guards are emitted only for a project that declares one, and the admin's scoped
 # pickers only for a project whose admin role reads a type under a condition. The first app's
 # fixture has neither, so they are copied in as the shared PHP is.
-for path in app/Http/Middleware/StrapiEndpointGuard.php app/Http/Middleware/StrapiEndpointCors.php \
-  app/Support/AdminPickable.php; do
-  [ -f "$app/$path" ] || cp "$sources/core/php/$path" "$app/$path"
+# Nor does it ask for the change of an account's address (accounts.emailChange), whose runtime comes too.
+for source in core/php/app/Http/Middleware/StrapiEndpointGuard.php \
+  core/php/app/Http/Middleware/StrapiEndpointCors.php core/php/app/Support/AdminPickable.php \
+  users-permissions/php/app/Support/CamisEmailChanges.php \
+  users-permissions/php/database/migrations/9999_12_31_000002_replace_earlier_email_changes_table.php \
+  graphql/php/app/GraphQL/CamisEmailChangeMutations.php; do
+  path="${source#*/php/}"
+  [ -f "$app/$path" ] || cp "$sources/$source" "$app/$path"
 done
 
 st=0

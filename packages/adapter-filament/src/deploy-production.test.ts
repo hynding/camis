@@ -116,12 +116,26 @@ describe("DEPLOY.md's Production settings", () => {
     );
   });
 
+  // AccountSessionsTest and StorageAccountStampsTest hold the app to it.
+  it("say what ends an account's sessions, and what does not", () => {
+    const sessions = flat(section(strapi, "## Sign-in sessions"));
+    for (const needle of [
+      "whoever makes it",
+      "\\App\\Support\\StrapiSessions::end($user)",
+      "`saveQuietly()`",
+      "`CamisAuthServiceProvider`",
+    ])
+      expect(sessions, needle).toContain(needle);
+    expect(flat(storage)).toContain("`camis_account_stamps`");
+  });
+
   it("make and rotate an API token with camis:token where the app keeps API tokens", () => {
     const settings = section(strapi, "## Production settings");
     expect(settings).toContain(
       "php artisan camis:token ingest --type=custom --permissions=ingest-actions.json --lifespan=90",
     );
     expect(settings).toContain("--regenerate");
+    expect(settings).toContain("held to no condition");
     expect(settings).toContain("stdout");
     expect(open).not.toContain("camis:token");
     expect(storage).not.toContain("camis:token");

@@ -1,6 +1,6 @@
 {
   "name": "@camis/adapter-strapi",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -12,7 +12,13 @@
     "lint": "eslint .",
     "smoke": "tsx scripts/boot-smoke.ts",
     "enforcement-smoke": "tsx scripts/enforcement-smoke.ts",
-    "on-delete-smoke": "tsx scripts/on-delete-smoke.ts"
+    "on-delete-smoke": "tsx scripts/on-delete-smoke.ts",
+    "accounts-smoke": "tsx scripts/accounts-smoke.ts",
+    "email-change-smoke": "tsx scripts/email-change-smoke.ts",
+    "safeguards-smoke": "tsx scripts/safeguards-smoke.ts",
+    "admin-roles-smoke": "tsx scripts/admin-roles-smoke.ts",
+    "api-tokens-smoke": "tsx scripts/api-tokens-smoke.ts",
+    "write-race-smoke": "tsx scripts/write-race-smoke.ts"
   },
   "dependencies": {
     "@camis/adapter-kernel": "workspace:*",
@@ -26,8 +32,8 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
-    "@strapi/database": "5.48.0",
-    "@strapi/utils": "5.48.0",
+    "@strapi/database": "5.67.0",
+    "@strapi/utils": "5.67.0",
     "@types/pg": "^8.23.1",
     "better-sqlite3": "^12.11.1",
     "tsx": "^4.22.4"

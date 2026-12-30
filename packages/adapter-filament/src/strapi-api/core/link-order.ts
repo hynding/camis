@@ -5,13 +5,17 @@ import { runtimePhp } from "../../runtime-php";
 export const LINK_ORDER_MIGRATION_PATH =
   "database/migrations/0001_01_03_000000_add_link_order_columns.php";
 
-/** Every order column the shapes' to-many sides read, once each, by table then column. */
+/**
+ * Every order column the shapes' to-many sides read that is added to a table made without it, once
+ * each, by table then column.
+ */
 export const linkOrderColumns = (shapes: Iterable<WireShape>): LinkOrder[] => {
   const seen = new Map<string, LinkOrder>();
   for (const shape of shapes) {
     for (const r of shape.relations) {
       for (const order of [r.order, r.inverseOrder]) {
-        if (order !== null) seen.set(`${order.table}.${order.column}`, order);
+        if (order !== null && order.withTable !== true)
+          seen.set(`${order.table}.${order.column}`, order);
       }
     }
   }

@@ -31,7 +31,7 @@ export interface RoleRules {
   create?: Holding;
   update?: Holding;
   delete?: Holding;
-  /** Fields the server fills from the session user: a client never writes them. */
+  /** Fields the server fills from the session user when the role creates an entry. */
   assign: readonly string[];
   /**
    * Relations the role's update conditions read a path through. They are checked on the entry
@@ -79,12 +79,20 @@ export interface TypeRules {
   variables: Readonly<Record<string, RecordVariable>>;
   /** Core actions the router opens with `auth: false`: Strapi asks no role there. */
   open: readonly string[];
-  /** Every field a grant on the type assigns, for callers that hold no role. */
+  /** Every field a grant on the type assigns: no caller writes one (`withoutAssigned`). */
   assign: readonly string[];
   /** Roles flagged admin, which no condition restricts. */
   admins: readonly string[];
+  /**
+   * What a custom API token may do here, within its own scopes; absent or empty, nothing. An action
+   * a role holds under a condition is not among them, and a type that reaches entries no rule
+   * narrows (a file's related ones, a polymorphic relation's) names none.
+   */
+  tokens?: readonly TokenAction[];
   roles: Readonly<Record<string, RoleRules>>;
 }
+
+export type TokenAction = "read" | "create" | "update" | "delete";
 
 /**
  * How a type or component reaches a conditioned type: a relation, a component, a zone, or a media
@@ -187,6 +195,8 @@ export type Caller =
       rules: RoleRules | null;
       assign: readonly string[];
     }
+  /** A custom API token: Strapi holds it to its scopes, and camis to what the rules open to it. */
+  | { kind: "token"; user: null; assign: readonly string[]; may: readonly TokenAction[] }
   | { kind: "refused" };
 
 export type RecordAction = "read" | "update" | "delete";
@@ -239,7 +249,7 @@ const strategyOf = (state: unknown): unknown =>
   field(field(field(state, "auth"), "strategy"), "name");
 
 /**
- * The content API token strategy of Strapi 5.48 (@strapi/admin strategies/content-api-token),
+ * The content API token strategy of Strapi 5.67 (@strapi/admin strategies/content-api-token),
  * whose ctx.state.auth.credentials is the stored token, its `type` one of TOKEN_TYPES.
  */
 export const TOKEN_STRATEGY = "content-api-token";
@@ -250,30 +260,33 @@ const tokenType = (state: unknown): unknown =>
   field(field(field(state, "auth"), "credentials"), "type");
 
 /**
- * Whether the request carries a custom API token. Strapi checks one against its own scopes, and its
- * sanitizer keeps a polymorphic list whole when the token may read none of its entries, at any
- * depth of any type (the built-in user's inverses included): camis does not support one on a
- * route it serves.
+ * Whether the request carries a custom API token. Strapi checks one against its own scopes, but it
+ * is no role or user a condition could be decided for: camis serves it only the actions of a type
+ * the rules open to it (`TypeRules.tokens`), and the upload API not at all.
  */
 export const customToken = (state: unknown): boolean =>
   strategyOf(state) === TOKEN_STRATEGY && tokenType(state) === "custom";
 
-/** The 403 message for a custom API token on a route camis serves. */
+/** The 403 message for a custom API token whose action the rules do not open to it, or whose type. */
 export const CUSTOM_TOKEN_REFUSAL =
-  "A custom API token is not supported on this route: use a full-access or read-only token";
+  "A custom API token may not do this here, whatever its scopes: use an account whose role may, or a full-access token (or a read-only one, to read)";
 
 /**
  * Who is asking, from Strapi's ctx.state. A route opened with `auth: false` and a content API
  * token that reads every type (full-access, read-only; it stands for no role and no user) read
- * every row, as Strapi's own do; a custom token, or one of a type Strapi does not issue, is
- * refused; a session acts as
- * its users-permissions role, an admin role unrestricted; a request with no session acts as the
- * public role. Anything else — a session whose role was not loaded, an unknown strategy — is
+ * every row, as Strapi's own do; a custom token is held to what the rules open to it, and refused
+ * where that is nothing, as one of a type Strapi does not issue is; a session acts as its
+ * users-permissions role, an admin role unrestricted; a request with no session acts as the public
+ * role. Anything else — a session whose role was not loaded, an unknown strategy — is
  * refused rather than guessed at.
  */
 export const callerOf = (rules: TypeRules, state: unknown, action: string): Caller => {
   if (rules.open.includes(action))
     return { kind: "unrestricted", user: null, assign: rules.assign };
+  if (customToken(state))
+    return (rules.tokens ?? []).length > 0
+      ? { kind: "token", user: null, assign: [], may: rules.tokens! }
+      : { kind: "refused" };
   if (strategyOf(state) === TOKEN_STRATEGY)
     return READING_TOKENS.includes(tokenType(state) as string)
       ? { kind: "unrestricted", user: null, assign: rules.assign }
@@ -290,8 +303,7 @@ export const callerOf = (rules: TypeRules, state: unknown, action: string): Call
       role,
     };
     const roleRules = own(rules.roles, role) ?? null;
-    // A role the rules do not name keeps no field of the type's assigned ones either.
-    const assign = roleRules?.assign ?? rules.assign;
+    const assign = roleRules?.assign ?? [];
     if (rules.admins.includes(role)) return { kind: "unrestricted", user, assign };
     return { kind: "role", role, user, rules: roleRules, assign };
   }
@@ -302,7 +314,7 @@ export const callerOf = (rules: TypeRules, state: unknown, action: string): Call
       role: GUEST_ROLE,
       user: null,
       rules: roleRules,
-      assign: roleRules?.assign ?? rules.assign,
+      assign: roleRules?.assign ?? [],
     };
   }
   return { kind: "refused" };
@@ -372,6 +384,7 @@ const strapiFilter = (
 export const listFilter = (rules: TypeRules, caller: Caller): Record<string, unknown> | null => {
   if (caller.kind === "unrestricted" || !rules.own) return null;
   if (caller.kind === "refused") return NO_ROWS;
+  if (caller.kind === "token") return caller.may.includes("read") ? null : NO_ROWS;
   const holding = caller.rules?.read;
   if (holding === undefined) return NO_ROWS;
   if (holding === true) return null;
@@ -441,6 +454,7 @@ export const recordVerdict = (
   if (caller.kind === "unrestricted" || !rules.own) return "allow";
   if (caller.kind === "refused") return "forbidden";
   if (rows.length === 0) return "notFound";
+  if (caller.kind === "token") return caller.may.includes(action) ? "allow" : "forbidden";
   const user = userData(caller.user);
   const data = rows.map((row) => ({ ...recordData(rules, row), ...user }));
   const read = caller.rules?.read;
@@ -470,6 +484,7 @@ export const createVerdict = (
 ): "allow" | "forbidden" => {
   if (caller.kind === "unrestricted" || !rules.own) return "allow";
   if (caller.kind === "refused") return "forbidden";
+  if (caller.kind === "token") return caller.may.includes("create") ? "allow" : "forbidden";
   const holding = caller.rules?.create;
   if (holding === undefined) return "forbidden";
   if (holding === true) return "allow";
@@ -486,33 +501,41 @@ export const createVerdict = (
   return holds(holding, { ...record, ...userData(caller.user) }) ? "allow" : "forbidden";
 };
 
-/** The request's data without the fields the server assigns, so a client can neither set nor move them. */
+/**
+ * The request's data without the fields any grant on the type assigns, whoever writes: each names
+ * who made the row, so a caller whose own role assigns nothing (an admin role included) can neither
+ * set nor move one, or a row could be taken from its owner and go with the taker's account.
+ */
 export const withoutAssigned = (
-  caller: Caller,
+  rules: TypeRules,
   data: Record<string, unknown>,
-): Record<string, unknown> => {
-  if (caller.kind === "refused") return data;
-  return Object.fromEntries(Object.entries(data).filter(([key]) => !caller.assign.includes(key)));
-};
+): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(data).filter(([key]) => !rules.assign.includes(key)));
 
 /** Whether an update's data writes a relation the caller's update conditions read a path through. */
 export const movesPath = (caller: Caller, data: Record<string, unknown>): boolean =>
   caller.kind === "role" &&
   (caller.rules?.pathRelations ?? []).some((relation) => own(data, relation) !== undefined);
 
-/** Each assigned relation set to the session user; left unset when there is none. */
-/** Whether the data writes an inverse the caller's role may not write. */
+/**
+ * Whether the data writes an inverse the caller's role may not write; a custom token none that any
+ * role may not, since what it may update at the other end is not read off its scopes here.
+ */
 export const writesRefusedInverse = (
   rules: TypeRules,
   caller: Caller,
   data: Record<string, unknown>,
 ): boolean =>
-  caller.kind === "role" &&
-  Object.entries(rules.relations).some(
-    ([attribute, write]) =>
-      (write.refusedTo ?? []).includes(caller.role) && own(data, attribute) !== undefined,
-  );
+  Object.entries(rules.relations).some(([attribute, write]) => {
+    const refusedTo = write.refusedTo ?? [];
+    const refused =
+      caller.kind === "token"
+        ? refusedTo.length > 0
+        : caller.kind === "role" && refusedTo.includes(caller.role);
+    return refused && own(data, attribute) !== undefined;
+  });
 
+/** Each relation the caller's role assigns set to the session user; left unset when there is none. */
 export const assignedValues = (caller: Caller): Record<string, unknown> => {
   if (caller.kind === "refused" || caller.user === null || caller.user.documentId === null)
     return {};
@@ -845,7 +868,7 @@ const scopeEntry = (
 };
 
 /**
- * The query parameters Strapi 5.48's content API accepts (ALLOWED_QUERY_PARAM_KEYS) that a
+ * The query parameters Strapi 5.67's content API accepts (ALLOWED_QUERY_PARAM_KEYS) that a
  * restricted caller may send: all but `publicationFilter` and `hasPublishedVersion`, whose cohorts
  * compile to an EXISTS over the document's other version, one the caller may not read. Anything
  * else, a parameter a later Strapi adds included, is refused until reviewed.
@@ -866,7 +889,7 @@ const QUERY_PARAMETERS = [
   "count",
   "ordering",
 ];
-/** A populate's options Strapi 5.48 reads (convertNestedPopulate, and a zone's `on`). */
+/** A populate's options Strapi 5.67 reads (convertNestedPopulate, and a zone's `on`). */
 const POPULATE_PARAMETERS = [
   "sort",
   "filters",
@@ -971,7 +994,8 @@ export const rowId = (value: unknown): number | null => {
 /**
  * One entry named as Strapi's document service reads a shorthand: a number or plain digits as a
  * row id, any other string as a documentId. A string parseInt reads a number from ("5abc", " 5",
- * "-5") is refused: Strapi takes it for a row id, which MySQL compares as its leading number.
+ * "-5") is refused: no documentId Strapi makes starts like one, and MySQL compares such a string
+ * with a row id as its leading number.
  */
 const shorthand = (value: unknown, into: Linked): boolean => {
   const id = rowId(value);
@@ -986,7 +1010,7 @@ const shorthand = (value: unknown, into: Linked): boolean => {
 };
 
 /**
- * The keys of a relation item Strapi 5.48 reads to pick the entry and its place: the document
+ * The keys of a relation item Strapi 5.67 reads to pick the entry and its place: the document
  * service maps `documentId` (with `locale` and `status`) to row ids and `position` to anchors; the
  * database layer reads `id`, `position`, and also spreads `__pivot` into the join row after the
  * ids, so a `__pivot` would name another entry than the one checked. Only these pass; a media
@@ -1074,7 +1098,7 @@ const itemsOf = (value: unknown, form: ItemForm, entries: Linked, anchors: Linke
 };
 
 /**
- * A relation or media value as the change Strapi 5.48 makes to the attribute: on "replace" it
+ * A relation or media value as the change Strapi 5.67 makes to the attribute: on "replace" it
  * holds exactly `connect` afterwards, on "change" `connect` is added to what it holds and
  * `disconnect` taken from it. The only reading of a value camis has: the body check and the
  * write plan both take it, so neither can read a value otherwise than Strapi applies it.
@@ -1269,6 +1293,24 @@ export const writeShape = (
   return problem === undefined ? { ok: true, value: true } : refuse(problem);
 };
 
+/** What to load of the rows a write names by row id: the document each is a version of. */
+export const documentsQuery = (ids: readonly number[]): Record<string, unknown> => ({
+  where: { id: { $in: ids } },
+  select: ["id", "documentId"],
+});
+
+/**
+ * The entries a write names, each row id with its document (`rows` as `documentsQuery` loads
+ * them). Where both types draft, Strapi links a row id to the version of its document in the
+ * written entry's own status, so the row linked can be another than the one named.
+ */
+export const withDocuments = <T extends Linked>(entries: T, rows: readonly unknown[]): T => {
+  const documents = rows
+    .map((row) => field(row, "documentId"))
+    .filter((d) => typeof d === "string");
+  return { ...entries, documentIds: [...new Set([...entries.documentIds, ...documents])] };
+};
+
 /** What to load of the rows a write links, to decide on them. */
 export const refsQuery = (tables: Tables, ref: RelationRef): Record<string, unknown> => {
   const query = recordQuery(own(tables.rules, ref.target)!, "");
@@ -1282,7 +1324,7 @@ export const refsQuery = (tables: Tables, ref: RelationRef): Record<string, unkn
 /**
  * Whether the caller may link every entry `ref` names: each must exist and be one the caller may
  * read, or update where the link shows on it. A document id is decided on every row `refsQuery`
- * loads of it (each version and locale); a row id on that one row, the row the link is made to.
+ * loads of it (each version and locale), and so is a row id, whose document `withDocuments` adds.
  * One it cannot find is refused the same way, so the answer tells nothing of what exists.
  */
 export const refsVerdict = (

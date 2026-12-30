@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Casts\StrapiDateTime;
+use App\Support\StrapiAccountStamps;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 
@@ -37,6 +38,18 @@ class User extends Authenticatable
             'updated_at' => StrapiDateTime::class,
             'published_at' => StrapiDateTime::class,
         ];
+    }
+
+    /** Before the write as well as after it: a save outside a transaction is seen between them. */
+    protected static function booted(): void
+    {
+        $renew = static function (User $user): void {
+            if (StrapiAccountStamps::changing($user)) {
+                StrapiAccountStamps::renew($user);
+            }
+        };
+        static::updating($renew);
+        static::updated($renew);
     }
 
     public function roles(): BelongsToMany

@@ -472,6 +472,9 @@ const inverseEstatesBundle: IrBundle = {
 
 let dir: string;
 const controllers: Record<string, Controller> = {};
+/** The single type as if its rules opened reading it to a custom API token. */
+let frontOpenToRead: Controller;
+let pinningNotes: Controller;
 
 /** Strapi 5's createCoreController: the core's methods under the given ones, as its prototype. */
 const createCoreController = (uid: string, factory: (p: { strapi: typeof strapi }) => object) => {
@@ -483,33 +486,47 @@ const createCoreController = (uid: string, factory: (p: { strapi: typeof strapi 
   return own as unknown as Controller;
 };
 
-beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), "camis-enforcement-"));
-  const result = strapiAdapter.generate(ownershipBundle, { projectName: "notes" });
-  await mkdir(join(dir, "permissions"));
-  for (const name of [
+interface Enforcement {
+  enforcedController(s: typeof strapi, uid: string, tables: unknown): object;
+  checkedSingle(uid: string, tables: unknown): object;
+  TABLES: { rules: Record<string, object> };
+}
+
+/** The enforcement modules a bundle's project is generated with, run from a folder of their own. */
+const enforcementOf = async (name: string, bundle: IrBundle): Promise<Enforcement> => {
+  const { files } = strapiAdapter.generate(bundle, { projectName: "notes" });
+  await mkdir(join(dir, name));
+  for (const module of [
     "api-conditions.ts",
     "api-controller.ts",
     "api-uploads.ts",
     "api-upload-controller.ts",
-  ]) {
-    const content = result.files.find((f) => f.path === `src/permissions/${name}`)!.content;
-    await writeFile(join(dir, "permissions", name), content);
-  }
-  const { TABLES } = await import(
-    pathToFileURL(join(dir, "permissions", "api-conditions.ts")).href
-  );
-  const { enforcedController } = await import(
-    pathToFileURL(join(dir, "permissions", "api-controller.ts")).href
+  ])
+    await writeFile(
+      join(dir, name, module),
+      files.find((f) => f.path === `src/permissions/${module}`)!.content,
+    );
+  const load = async (module: string) =>
+    (await import(pathToFileURL(join(dir, name, module)).href)) as Enforcement;
+  const { enforcedController, checkedSingle } = await load("api-controller.ts");
+  return { enforcedController, checkedSingle, TABLES: (await load("api-conditions.ts")).TABLES };
+};
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "camis-enforcement-"));
+  const { enforcedController, checkedSingle, TABLES } = await enforcementOf(
+    "permissions",
+    ownershipBundle,
   );
   for (const uid of [NOTE, TAG, CATEGORY])
     controllers[uid] = createCoreController(uid, ({ strapi: s }) =>
       enforcedController(s, uid, TABLES),
     );
-  const { checkedSingle } = await import(
-    pathToFileURL(join(dir, "permissions", "api-controller.ts")).href
-  );
   controllers[FRONT] = createCoreController(FRONT, () => checkedSingle(FRONT, TABLES));
+  const readable = { ...TABLES.rules[FRONT], tokens: ["read"] };
+  frontOpenToRead = createCoreController(FRONT, () =>
+    checkedSingle(FRONT, { ...TABLES, rules: { ...TABLES.rules, [FRONT]: readable } }),
+  );
   // A type with no rules of its own and nothing it reaches, served only so a restricted write's
   // body is checked: members create and update bookmarks, each under a parent bookmark.
   const withBookmarks: IrBundle = {
@@ -539,67 +556,32 @@ beforeAll(async () => {
         : r,
     ),
   };
-  const bookmarks = strapiAdapter.generate(withBookmarks, { projectName: "notes" });
-  await mkdir(join(dir, "bookmarks"));
-  for (const name of [
-    "api-conditions.ts",
-    "api-controller.ts",
-    "api-uploads.ts",
-    "api-upload-controller.ts",
-  ]) {
-    const content = bookmarks.files.find((f) => f.path === `src/permissions/${name}`)!.content;
-    await writeFile(join(dir, "bookmarks", name), content);
-  }
-  const bookmarkTables = (
-    await import(pathToFileURL(join(dir, "bookmarks", "api-conditions.ts")).href)
-  ).TABLES;
-  const bookmarkController = (
-    await import(pathToFileURL(join(dir, "bookmarks", "api-controller.ts")).href)
-  ).enforcedController;
+  const bookmarks = await enforcementOf("bookmarks", withBookmarks);
   controllers[BOOKMARK] = createCoreController(BOOKMARK, ({ strapi: s }) =>
-    bookmarkController(s, BOOKMARK, bookmarkTables),
+    bookmarks.enforcedController(s, BOOKMARK, bookmarks.TABLES),
   );
-  const estates = strapiAdapter.generate(estatesBundle, { projectName: "estates" });
-  await mkdir(join(dir, "estates"));
-  for (const name of [
-    "api-conditions.ts",
-    "api-controller.ts",
-    "api-uploads.ts",
-    "api-upload-controller.ts",
-  ]) {
-    const content = estates.files.find((f) => f.path === `src/permissions/${name}`)!.content;
-    await writeFile(join(dir, "estates", name), content);
-  }
-  const estateTables = (await import(pathToFileURL(join(dir, "estates", "api-conditions.ts")).href))
-    .TABLES;
-  const estateController = (
-    await import(pathToFileURL(join(dir, "estates", "api-controller.ts")).href)
-  ).enforcedController;
+  const estates = await enforcementOf("estates", estatesBundle);
   controllers[EVENT] = createCoreController(EVENT, ({ strapi: s }) =>
-    estateController(s, EVENT, estateTables),
+    estates.enforcedController(s, EVENT, estates.TABLES),
   );
   controllers[TASK] = createCoreController(TASK, ({ strapi: s }) =>
-    estateController(s, TASK, estateTables),
+    estates.enforcedController(s, TASK, estates.TABLES),
   );
-  const inverse = strapiAdapter.generate(inverseEstatesBundle, { projectName: "estates" });
-  await mkdir(join(dir, "inverse"));
-  for (const name of [
-    "api-conditions.ts",
-    "api-controller.ts",
-    "api-uploads.ts",
-    "api-upload-controller.ts",
-  ]) {
-    const content = inverse.files.find((f) => f.path === `src/permissions/${name}`)!.content;
-    await writeFile(join(dir, "inverse", name), content);
-  }
-  const inverseTables = (
-    await import(pathToFileURL(join(dir, "inverse", "api-conditions.ts")).href)
-  ).TABLES;
-  const inverseController = (
-    await import(pathToFileURL(join(dir, "inverse", "api-controller.ts")).href)
-  ).enforcedController;
+  const inverse = await enforcementOf("inverse", inverseEstatesBundle);
+  // Members who update any tag, but notes of their own alone.
+  const pinning = await enforcementOf("pinning", {
+    ...ownershipBundle,
+    roles: ownershipBundle.roles.map((r) =>
+      r.name === "member"
+        ? { ...r, grants: [...r.grants, { contentType: "Tag", actions: ["update"] }] }
+        : r,
+    ),
+  });
+  pinningNotes = createCoreController(NOTE, ({ strapi: s }) =>
+    pinning.enforcedController(s, NOTE, pinning.TABLES),
+  );
   controllers[PROPERTY] = createCoreController(PROPERTY, ({ strapi: s }) =>
-    inverseController(s, PROPERTY, inverseTables),
+    inverse.enforcedController(s, PROPERTY, inverse.TABLES),
   );
 });
 afterAll(async () => {
@@ -864,6 +846,17 @@ describe("tags reach notes: a populate, a filter or a link carries the note's co
     await tags().create(ok);
     expect(ok.status).toBe(201);
   });
+  // Where both types draft, Strapi (5.67) links a row id to the version of its document in the
+  // written entry's own status, so another row than the one named: each must pass.
+  it("refuses a row id whose document has a version the caller may not read", async () => {
+    rowsOf(NOTE).push({ id: 9, documentId: "mine", title: "mine", owner: owner(11) });
+    for (const note of [1, "1", { id: 1 }, { connect: [1] }, { connect: [{ id: 1 }] }]) {
+      const ctx = context(member(), { request: { body: { data: { label: "x", note } } } });
+      await tags().create(ctx);
+      expect(ctx.status, JSON.stringify(note)).toBe(403);
+    }
+    expect(rowsOf(TAG)).toHaveLength(3);
+  });
   it("leaves a tag list alone for a caller no condition narrows", async () => {
     const body = await list(asToken, { populate: "note" });
     expect(field(body, "t1", "note")).toMatchObject({ documentId: "theirs" });
@@ -912,9 +905,79 @@ describe("a relation write needs update on every entry it changes", () => {
     expect(await write(notes(), member(), "mine", { pinned: { connect: ["t3"] } })).toBe(403);
     expect(calls).toEqual([]);
   });
+  // The note that holds the tag links one version of it; a row id may name another, and Strapi
+  // takes the tag from the note all the same.
+  it("refuses to take it whichever of the tag's versions a row id names", async () => {
+    rowsOf(TAG).push(
+      { id: 9, documentId: "t1", label: "t1", note: null, parent: null },
+      { id: 10, documentId: "t3", label: "t3", note: null, parent: null },
+    );
+    for (const pinned of [[1], [9], { connect: [9] }, { set: [{ id: 9 }] }])
+      expect(await write(pinningNotes, member(), "mine", { pinned }), JSON.stringify(pinned)).toBe(
+        403,
+      );
+    // A tag no note holds is taken from none.
+    expect(await write(pinningNotes, member(), "mine", { pinned: { connect: [10] } })).toBe(
+      undefined,
+    );
+  });
+  // One write may name some by row id and others by document id: each is decided on.
+  it("refuses a list that names one it may not take beside one it may, by either id", async () => {
+    rowsOf(TAG).push({ id: 9, documentId: "t1", label: "t1", note: null, parent: null });
+    for (const pinned of [
+      ["t1", 3],
+      ["t3", 9],
+      { connect: [{ documentId: "t1" }, { id: 3 }] },
+      { connect: [{ id: 9 }, { documentId: "t3" }] },
+    ])
+      expect(await write(pinningNotes, member(), "mine", { pinned }), JSON.stringify(pinned)).toBe(
+        403,
+      );
+    expect(await write(pinningNotes, member(), "mine", { pinned: ["t2", 3] })).toBe(undefined);
+    for (const notes of [["theirs", 1], ["mine", 2], { connect: ["theirs", 1] }])
+      expect(await write(categories(), reviewer(), "c2", { notes }), JSON.stringify(notes)).toBe(
+        403,
+      );
+    expect(await write(categories(), reviewer(), "c2", { notes: ["mine", 1] })).toBe(undefined);
+  });
   it("refuses a tag that pins itself on another member's note, which shows the link", async () => {
     expect(await write(tags(), member(), undefined, { label: "x", pinnedOn: "theirs" })).toBe(403);
     expect(await write(tags(), member(), undefined, { label: "x", pinnedOn: "mine" })).toBe(201);
+  });
+});
+
+// The member's grant assigns the owner. The reviewer updates its own notes and the manager every
+// note, neither assigning anything: were the owner theirs to write, a note could be taken from
+// its member, and deleting the taker's account would then delete it (issue #136).
+describe("the owner another role's grant assigns", () => {
+  const ownerOf = (documentId: string) => byDocument(NOTE, documentId)!.owner;
+  const update = async (state: unknown, id: string, data: object) => {
+    const ctx = context(state, { params: { id }, request: { body: { data } } });
+    await notes().update(ctx);
+    return ctx.status;
+  };
+  it("is dropped from an update by a role that assigns nothing, the rest written", async () => {
+    for (const value of [10, null, { connect: [{ documentId: "user-10" }] }, { set: [] }]) {
+      expect(await update(asUser(11, "reviewer"), "theirs", { title: "r", owner: value })).toBe(
+        undefined,
+      );
+      expect(ownerOf("theirs"), JSON.stringify(value)).toEqual(owner(11));
+      expect(byDocument(NOTE, "theirs")!.title).toBe("r");
+    }
+  });
+  it("is dropped from an admin role's create and update", async () => {
+    await update(asUser(12, "manager"), "theirs", { title: "m", owner: 12 });
+    expect(ownerOf("theirs")).toEqual(owner(11));
+    const ctx = context(asUser(12, "manager"), {
+      request: { body: { data: { title: "new", owner: 11 } } },
+    });
+    await notes().create(ctx);
+    expect(seenInput).toEqual([{ title: "new" }]);
+  });
+  it("is still the assigning role's own on create", async () => {
+    const ctx = context(member(), { request: { body: { data: { title: "n", owner: 11 } } } });
+    await notes().create(ctx);
+    expect(createdWith).toEqual({ title: "n", owner: { set: [{ documentId: "user-10" }] } });
   });
 });
 
@@ -951,10 +1014,10 @@ describe("callers no role restricts", () => {
 });
 
 // A content API token stands for no role: a full-access or read-only one reads every type, so its
-// requests are Strapi's as they come. A custom one is checked against its own scopes by Strapi,
-// whose sanitizer keeps a polymorphic list whole when the token may read none of its entries, at
-// any depth (the built-in user's inverses included): camis does not support it on a route it
-// serves, and refuses every action before Strapi reads anything.
+// requests are Strapi's as they come. A custom one is checked against its own scopes by Strapi: on
+// a type that reaches entries no rule narrows (a file's related ones, at any depth, the built-in
+// user's inverses included) camis refuses every action before Strapi reads anything, and an action
+// a role holds under a condition wherever it is.
 describe("API tokens, by their type", () => {
   const related = { attachment: { populate: { related: true } } };
   it("passes a full-access or read-only token's request to Strapi, related entries included", async () => {
@@ -965,9 +1028,9 @@ describe("API tokens, by their type", () => {
     }
     expect(calls).toEqual([`core.find ${NOTE}`, `core.find ${NOTE}`]);
   });
-  it("refuses a custom token every action on every served type, before Strapi", async () => {
+  it("refuses a custom token every action on a type that reaches a file, before Strapi", async () => {
     const custom = tokenState("custom");
-    for (const controller of [notes(), tags(), controllers[BOOKMARK]!] as const)
+    for (const controller of [notes(), tags()] as const)
       for (const method of ["find", "findOne", "create", "update", "delete"] as const) {
         const ctx = context(custom, {
           params: { id: "mine" },
@@ -977,6 +1040,50 @@ describe("API tokens, by their type", () => {
         expect(ctx.status, method).toBe(403);
       }
     expect(calls).toEqual([]);
+  });
+});
+
+// The estates reach no file: a custom token is refused only what a condition is on (issue #115).
+describe("a custom API token where nothing polymorphic is reached", () => {
+  const custom = tokenState("custom");
+  const as = async (uid: string, method: keyof Controller, extra: Partial<Context> = {}) => {
+    const ctx = context(custom, extra);
+    const body = await controllers[uid]![method](ctx);
+    return { status: ctx.status, body };
+  };
+  const write = (data: object, id?: string): Partial<Context> => ({
+    ...(id === undefined ? {} : { params: { id } }),
+    request: { body: { data } },
+  });
+  it("is Strapi's on a type with no rules and no reach", async () => {
+    expect((await as(BOOKMARK, "find")).status).toBeUndefined();
+    expect((await as(BOOKMARK, "create", write({ label: "by token" }))).status).toBe(201);
+    expect((await as(BOOKMARK, "delete", { params: { id: "b1" } })).status).toBeUndefined();
+    expect(calls).toEqual([`core.find ${BOOKMARK}`, `core.delete ${BOOKMARK}`]);
+  });
+  it("is refused what a role holds under a condition, reading and writing nothing", async () => {
+    for (const [uid, id] of [
+      [EVENT, "e1"],
+      [TASK, "k1"],
+    ] as const)
+      for (const method of ["find", "findOne", "update", "delete"] as const)
+        expect((await as(uid, method, write({ title: "t" }, id))).status, method).toBe(403);
+    expect(calls).toEqual([]);
+    expect(byDocument(EVENT, "e1")!.title).toBe("at home");
+  });
+  // No role creates an event: no rule is on it, and Strapi asks the token's own scope.
+  it("creates where no condition is on creating, linking only what it may see", async () => {
+    const made = await as(EVENT, "create", write({ title: "by token", property: "p2" }));
+    expect(made.status).toBe(201);
+    expect(byDocument(EVENT, "new-4")).toMatchObject({ title: "by token" });
+    const task = await as(TASK, "create", write({ title: "by token", parent: "k1" }));
+    expect(task.status).toBe(403);
+    expect(rowsOf(TASK)).toHaveLength(3);
+  });
+  it("sends no key Strapi reads and camis does not decide on", async () => {
+    const pivot = { connect: [{ id: 1, __pivot: { event_id: 1 } }] };
+    expect((await as(EVENT, "create", write({ title: "x", property: pivot }))).status).toBe(400);
+    expect((await as(EVENT, "create", write({ title: "x", documentId: "e1" }))).status).toBe(400);
   });
 });
 
@@ -1119,6 +1226,19 @@ describe("a single type a restricted role writes, over Strapi's single type cont
       expect(custom.status, method).toBe(403);
     }
     await front().find(context(tokenState("read-only"), { query: { populate: related } }));
+    expect(calls).toEqual([`core.find ${FRONT}`]);
+  });
+  it("lets a custom token do what the rules open to it, and nothing else", async () => {
+    const custom = () =>
+      context(tokenState("custom"), { request: { body: { data: { headline: "x" } } } });
+    for (const method of ["update", "delete"] as const) {
+      const ctx = custom();
+      await frontOpenToRead[method](ctx);
+      expect(ctx.status, method).toBe(403);
+    }
+    const ctx = custom();
+    await frontOpenToRead.find(ctx);
+    expect(ctx.status).toBeUndefined();
     expect(calls).toEqual([`core.find ${FRONT}`]);
   });
   it("leaves an admin role's and an API token's requests, and every delete, to Strapi", async () => {

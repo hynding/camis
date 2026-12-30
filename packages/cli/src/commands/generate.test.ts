@@ -29,6 +29,8 @@ const io = (lines: string[], materializeSpy = vi.fn(() => Promise.resolve())): I
   writeFile: () => Promise.resolve(),
   materialize: materializeSpy,
   makeDir: () => Promise.resolve(),
+  list: () => Promise.resolve([]),
+  remove: () => Promise.resolve(),
   mirror: () => Promise.resolve(NOTHING_MIRRORED),
   exec: () => Promise.resolve(0),
   out: (l) => lines.push(l),
@@ -65,6 +67,8 @@ describe("printGaps", () => {
       writeFile: () => Promise.resolve(),
       materialize: () => Promise.resolve(),
       makeDir: () => Promise.resolve(),
+      list: () => Promise.resolve([]),
+      remove: () => Promise.resolve(),
       mirror: () => Promise.resolve(NOTHING_MIRRORED),
       exec: () => Promise.resolve(0),
       out: (l) => lines.push(l),
@@ -115,6 +119,8 @@ describe("generateCommand — roles", () => {
     writeFile: () => Promise.resolve(),
     materialize: () => Promise.resolve(),
     makeDir: () => Promise.resolve(),
+    list: () => Promise.resolve([]),
+    remove: () => Promise.resolve(),
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
@@ -207,6 +213,8 @@ describe("generateCommand strapi style", () => {
     writeFile: () => Promise.resolve(),
     materialize: materializeSpy,
     makeDir: () => Promise.resolve(),
+    list: () => Promise.resolve([]),
+    remove: () => Promise.resolve(),
     mirror: mirrorSpy,
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
@@ -367,6 +375,8 @@ describe("generateCommand on a Filament app whose bootstrap/providers.php lost c
     writeFile: () => Promise.resolve(),
     materialize: () => Promise.resolve(),
     makeDir: () => Promise.resolve(),
+    list: () => Promise.resolve([]),
+    remove: () => Promise.resolve(),
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),
@@ -384,6 +394,8 @@ describe("generateCommand on a Filament app whose bootstrap/providers.php lost c
     expect(output).toContain(
       "⚠ filament: /p/out/admin/bootstrap/providers.php does not list CamisAuthServiceProvider",
     );
+    expect(output).toContain("hooks on the built-in User do not run");
+    expect(output).toContain("ends no session");
     expect(output).toContain(ENTRY);
   });
   it("is quiet when the file lists the provider, guarded or not", async () => {
@@ -400,6 +412,75 @@ describe("generateCommand on a Filament app whose bootstrap/providers.php lost c
     const lines: string[] = [];
     await generateCommand("camis.config.json", filamentIo(lines, undefined), { write: true });
     expect(lines.join("\n")).not.toContain("CamisAuthServiceProvider");
+  });
+});
+
+// Laravel keeps the table of accounts' waiting changes once a build no longer has the flow, and
+// that build's own DEPLOY.md cannot name what the project no longer asks for (#162).
+describe("generateCommand on a Filament app that no longer asks for changes of address", () => {
+  const appConfig = JSON.stringify({
+    ir: "./camis.json",
+    roles: "./roles.json",
+    targets: [{ target: "filament", out: "./out/admin", apiStyle: "strapi" }],
+  });
+  const documentWith = (accounts: object): string =>
+    JSON.stringify({
+      version: 1,
+      contentTypes: [{ name: "User", kind: "collection", builtin: "user", fields: [] }],
+      components: [],
+      accounts,
+    });
+  const manifestOf = (...paths: string[]): string =>
+    JSON.stringify({ files: paths.map((path) => ({ path, mode: "overwrite" })) });
+  const FLOW = "app/Support/CamisEmailChanges.php";
+  const outputOf = async (
+    manifest: string | undefined,
+    accounts: object = {},
+    write = true,
+  ): Promise<string> => {
+    const lines: string[] = [];
+    let written = false;
+    const code = await generateCommand(
+      "camis.config.json",
+      {
+        ...io(
+          lines,
+          vi.fn(async () => void (written = true)),
+        ),
+        readFile: async (path) => {
+          if (path.endsWith("camis.config.json")) return appConfig;
+          if (path.endsWith("roles.json")) return JSON.stringify([{ name: "member", grants: [] }]);
+          if (path.endsWith("camis.json")) return documentWith(accounts);
+          // The build before this one, until this one's takes its place.
+          if (path === "/p/out/admin/.camis/manifest.json" && manifest !== undefined)
+            return written ? manifestOf() : manifest;
+          throw new Error("ENOENT");
+        },
+      },
+      { write },
+    );
+    expect(code).toBe(0);
+    return lines.join("\n");
+  };
+
+  it("says what is left in the database, and how to drop it", async () => {
+    const output = await outputOf(manifestOf("composer.json", FLOW));
+    expect(output).toContain("⚠ filament: this build no longer changes accounts' addresses");
+    expect(output).toContain("DROP TABLE email_changes;");
+    expect(output).toContain(
+      "DELETE FROM migrations WHERE migration LIKE '%_email_changes_table';",
+    );
+  });
+
+  it("says nothing where there was none, where it stays, or where nothing is written", async () => {
+    for (const output of [
+      await outputOf(undefined),
+      await outputOf("no manifest"),
+      await outputOf(manifestOf("composer.json")),
+      await outputOf(manifestOf(FLOW), { emailChange: {} }),
+      await outputOf(manifestOf(FLOW), {}, false),
+    ])
+      expect(output).not.toContain("email_changes");
   });
 });
 
@@ -433,6 +514,8 @@ describe("generateCommand — names a target reserves", () => {
     writeFile: () => Promise.resolve(),
     materialize,
     makeDir: () => Promise.resolve(),
+    list: () => Promise.resolve([]),
+    remove: () => Promise.resolve(),
     mirror: () => Promise.resolve(NOTHING_MIRRORED),
     exec: () => Promise.resolve(0),
     out: (l) => lines.push(l),

@@ -11,6 +11,8 @@ export type IrErrorCode =
   | "empty_dynamic_zone"
   | "reserved_field_name"
   | "invalid_default_type"
+  | "invalid_plural_name"
+  | "duplicate_plural_name"
   | "unknown_uid_target"
   | "unknown_upsert_field"
   | "non_unique_upsert_field"
@@ -34,6 +36,8 @@ export type IrErrorCode =
   | "unknown_hook_content_type"
   | "duplicate_hook"
   | "unknown_hook_field"
+  | "password_hook_not_user"
+  | "hook_field_secret"
   | "cross_origin_not_public"
   | "duplicate_endpoint_middleware"
   | "endpoint_middleware_name_taken"
@@ -45,7 +49,11 @@ export type IrErrorCode =
   | "unwritable_field"
   | "builtin_file_fields"
   | "duplicate_builtin_file"
-  | "relation_to_builtin_file";
+  | "relation_to_builtin_file"
+  | "email_change_without_user"
+  | "email_change_name_taken"
+  | "email_change_mail_placeholder"
+  | "email_change_mail_link";
 
 export interface IrErrorLocation {
   contentType?: string;

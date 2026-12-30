@@ -434,6 +434,42 @@ describe("a reach the Strapi content API cannot narrow fails the build", () => {
       },
     ]);
   });
+  // The generated project takes the inverse of an assigned relation out of what it is sent.
+  it("a write of a user, but for the inverse of an assigned relation, which is dropped", () => {
+    const relations = (names: Record<string, string>): IrDocument => ({
+      version: 1,
+      components: [],
+      contentTypes: [
+        { name: "User", kind: "collection", builtin: "user", fields: [] },
+        {
+          name: "Memo",
+          kind: "collection",
+          fields: Object.entries(names).map(([name, inverse]) => ({
+            type: "relation",
+            name,
+            relationKind: "manyToOne",
+            target: "User",
+            inverse,
+          })),
+        },
+      ],
+    });
+    const roles: Role[] = [
+      { name: "clerk", grants: [{ contentType: "User", actions: ["update"] }] },
+      {
+        name: "member",
+        grants: [{ contentType: "Memo", actions: ["create"], assign: { owner: "user.id" } }],
+      },
+    ];
+    const reached = (names: Record<string, string>) =>
+      errors(relations(names), roles)
+        .filter((g) => g.feature === "apiRelationReach")
+        .map((g) => g.message);
+    expect(reached({ owner: "memos" })).toEqual([]);
+    expect(reached({ owner: "memos", reader: "readings" })).toEqual([
+      'role "clerk" writes "User", whose relation User.readings changes entries of "Memo", which it does not update outright; the users-permissions plugin serves that write unchecked',
+    ]);
+  });
   // The upload plugin serves a file's `related` entries, which may be notes, unnarrowed.
   it("a role reading the media library while a file can be attached to a type it reads under a condition", () => {
     const reader: Role[] = [
@@ -1090,7 +1126,10 @@ describe("writes the users-permissions and upload plugins serve unchecked fail t
       featured: "toOneRelation",
       headline: "scalar",
     });
-    expect(out.gaps.filter((g) => g.location.contentType === "Front")).toEqual([]);
+    // It reaches a file, so a custom API token is refused it; nothing else is said of it.
+    expect(
+      out.gaps.filter((g) => g.location.contentType === "Front").map((g) => g.feature),
+    ).toEqual(["apiCustomToken"]);
     const noWriter = roles.map((r) =>
       r.name === "reviewer"
         ? { ...r, grants: r.grants.filter((g) => g.contentType !== "Front") }

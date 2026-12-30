@@ -300,10 +300,21 @@ const openlyWritten = (role: Role, ct: ContentType): boolean =>
   role.name === PUBLIC_ROLE &&
   (ct.options?.publicApiActions ?? []).some((a) => a === "create" || a === "update");
 
+/** What a type reaches, through one link or more. */
+export interface Reached {
+  /** Entries of any type: a file's related ones, or a polymorphic relation's. */
+  anyType: boolean;
+  /** The types some role reads under a condition, by name, sorted. */
+  conditioned: string[];
+}
+
 export interface ApiReach {
   holders: Record<string, ApiHolder>;
   /** The nodes that reach a conditioned type. */
   reaching: ReadonlySet<NodeKey>;
+  reachedFrom(ct: { name: string }): Reached;
+  /** What the built-in user reaches through its inverses, which its plugin serves. */
+  reachedFromUser: Reached;
   gaps: CapabilityGap[];
 }
 
@@ -352,8 +363,17 @@ export const projectReach = (doc: IrDocument, roles: Role[], types: ApiTypeRules
   for (const ct of doc.contentTypes)
     if (ct.builtin === undefined) gaps.push(...openPolymorphicGaps(doc, ct));
 
+  const reached = (key: NodeKey): Reached => {
+    const names = [...(reach.get(key) ?? [])];
+    return {
+      anyType: names.includes(ANY_TYPE),
+      conditioned: names.filter((name) => name !== ANY_TYPE).sort(codePointOrder),
+    };
+  };
   return {
     holders: holdersOf(nodes, reach, conditioned),
+    reachedFrom: (ct) => reached(typeKey(ct)),
+    reachedFromUser: reached(USER),
     reaching: new Set(
       [...reach]
         .filter(([key, s]) => key !== FILE && key !== POLYMORPHIC && s.size > 0)

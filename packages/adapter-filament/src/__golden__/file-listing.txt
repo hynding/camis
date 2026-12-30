@@ -14,6 +14,7 @@ overwrite app/Models/AdminUser.php
 overwrite app/Models/Article.php
 overwrite app/Models/Concerns/AdminAccess.php
 overwrite app/Providers/CamisAuthServiceProvider.php
+overwrite app/Support/CamisFailedQueries.php
 overwrite app/Support/StrapiHashes.php
 overwrite config/auth.php
 overwrite config/camis-admin.php

@@ -1,18 +1,11 @@
 // Strapi v5 project skeleton templates.
-// Captured from a real Strapi 5.48.0 project on 2026-06-16.
+// Compared with the project create-strapi 5.67.0 makes.
 // config/database.ts defaults to sqlite; all other configs match Strapi v5 defaults.
 
-const STRAPI_VERSION = "5.48.0";
+const STRAPI_VERSION = "5.67.0";
 
-/**
- * `plugins` names the Strapi plugins the project's fields need beyond users-permissions; `utils`,
- * whether its own code imports @strapi/utils (the on-delete runtime's HttpError).
- */
-export const packageJson = (
-  projectName: string,
-  plugins: readonly string[] = [],
-  utils = false,
-): string =>
+/** `plugins` names the Strapi plugins the project's fields need beyond users-permissions. */
+export const packageJson = (projectName: string, plugins: readonly string[] = []): string =>
   JSON.stringify(
     {
       name: projectName,
@@ -28,20 +21,25 @@ export const packageJson = (
       dependencies: {
         ...Object.fromEntries(plugins.map((p) => [`@strapi/plugin-${p}`, STRAPI_VERSION])),
         "@strapi/plugin-users-permissions": STRAPI_VERSION,
+        // Peers of any 5.x to Strapi's own packages: left out, npm adds the newest release of each
+        // beside this one, and the admin panel is made of two.
+        "@strapi/admin": STRAPI_VERSION,
+        "@strapi/data-transfer": STRAPI_VERSION,
         "@strapi/strapi": STRAPI_VERSION,
-        ...(utils ? { "@strapi/utils": STRAPI_VERSION } : {}),
+        // The errors the project's own runtime answers with (accounts, a relation's onDelete).
+        "@strapi/utils": STRAPI_VERSION,
         "better-sqlite3": "^12.10.0",
         react: "^18.0.0",
         "react-dom": "^18.0.0",
-        "react-router-dom": "^6.0.0",
+        "react-router-dom": "^6.30.3",
         "styled-components": "^6.0.0",
       },
       devDependencies: {
-        "@types/node": "^20",
+        "@types/node": "^22",
         typescript: "^5",
       },
       engines: {
-        node: ">=18.0.0 <=22.x.x",
+        node: ">=22.0.0 <=26.x.x",
       },
     },
     null,
@@ -66,7 +64,7 @@ export const TSCONFIG_JSON = `{
     "rootDir": "."
   },
   "include": ["./", "./**/*.ts", "./**/*.js", "src/**/*.json"],
-  "exclude": ["node_modules/", "build/", "dist/", ".cache/", ".tmp/", "src/admin/", "**/*.test.*", "src/plugins/**"]
+  "exclude": ["node_modules/", "build/", "dist/", ".cache/", ".tmp/", ".strapi/", "src/admin/", "**/*.test.*", "src/plugins/**"]
 }`;
 
 /** With `cron`, Strapi runs config/cron-tasks.ts (the IR's schedules); CRON_ENABLED=false stops it. */
@@ -104,6 +102,9 @@ export const ADMIN_TS = `export default ({ env }) => ({
       salt: env('TRANSFER_TOKEN_SALT'),
     },
   },
+  secrets: {
+    encryptionKey: env('ENCRYPTION_KEY'),
+  },
   flags: {
     nps: env.bool('FLAG_NPS', true),
     promoteEE: env.bool('FLAG_PROMOTE_EE', true),
@@ -112,13 +113,57 @@ export const ADMIN_TS = `export default ({ env }) => ({
 `;
 
 /**
- * The upload plugin's security (plugin::upload's, which Strapi checks each upload's MIME type
- * against) from the CAMIS_UPLOAD_* variables the Filament target reads too: a comma-separated list
- * of types or patterns (image/*). Unset leaves the list out, as Strapi's default; set but empty
- * allows no type at all.
+ * From the CAMIS_* variables the Filament target reads too. The upload plugin's security, which
+ * Strapi checks each upload's MIME type against: a comma-separated list of types or patterns
+ * (image/*); unset leaves the list out, as Strapi's default; set but empty allows no type at all.
+ * And users-permissions' tokens and sessions: a variable unset, empty or no number leaves the
+ * setting to Strapi's default.
  */
 export const PLUGINS_TS = `const types = (value) =>
   value === undefined ? undefined : value.split(',').map((type) => type.trim()).filter((type) => type !== '');
+
+// The settings that are set: Strapi merges its defaults into what is left out.
+const present = (settings) =>
+  Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+
+const text = (value) => (value === undefined || value === '' ? undefined : value);
+const number = (value) =>
+  /^\\d+$/.test(String(value ?? '').trim()) ? Number(value) : undefined;
+const positive = (value) => (number(value) > 0 ? number(value) : undefined);
+const flag = (value) => (text(value) === undefined ? undefined : /^(true|1)$/i.test(value));
+
+const jwtManagement = (value) => {
+  const mode = text(value);
+  if (mode !== undefined && mode !== 'legacy-support' && mode !== 'refresh')
+    throw new Error("CAMIS_JWT_MANAGEMENT must be 'legacy-support' or 'refresh'");
+  return mode;
+};
+
+// jsonwebtoken reads a number as seconds and has no number for no expiry: 0 is a century.
+const CENTURY = 3153600000;
+
+const accounts = (env) => {
+  const lifespan = number(env('CAMIS_JWT_LIFESPAN'));
+  const cookie = present({
+    name: text(env('CAMIS_SESSIONS_COOKIE_NAME')),
+    secure: flag(env('CAMIS_SESSIONS_COOKIE_SECURE')),
+    sameSite: text(env('CAMIS_SESSIONS_COOKIE_SAME_SITE')),
+    path: text(env('CAMIS_SESSIONS_COOKIE_PATH')),
+    domain: text(env('CAMIS_SESSIONS_COOKIE_DOMAIN')),
+  });
+  const sessions = present({
+    accessTokenLifespan: positive(env('CAMIS_ACCESS_TOKEN_LIFESPAN')),
+    maxRefreshTokenLifespan: positive(env('CAMIS_MAX_REFRESH_TOKEN_LIFESPAN')),
+    idleRefreshTokenLifespan: positive(env('CAMIS_IDLE_REFRESH_TOKEN_LIFESPAN')),
+    httpOnly: flag(env('CAMIS_SESSIONS_HTTP_ONLY')),
+    cookie: Object.keys(cookie).length > 0 ? cookie : undefined,
+  });
+  return present({
+    jwtManagement: jwtManagement(env('CAMIS_JWT_MANAGEMENT')),
+    jwt: lifespan === undefined ? undefined : { expiresIn: lifespan === 0 ? CENTURY : lifespan },
+    sessions: Object.keys(sessions).length > 0 ? sessions : undefined,
+  });
+};
 
 export default ({ env }) => {
   const allowedTypes = types(env('CAMIS_UPLOAD_ALLOWED_TYPES'));
@@ -132,6 +177,7 @@ export default ({ env }) => {
         },
       },
     },
+    'users-permissions': { config: accounts(env) },
   };
 };
 `;
@@ -268,6 +314,7 @@ API_TOKEN_SALT=camisDevApiTokenSalt
 ADMIN_JWT_SECRET=camisDevAdminJwtSecret
 TRANSFER_TOKEN_SALT=camisDevTransferTokenSalt
 JWT_SECRET=camisDevJwtSecret
+ENCRYPTION_KEY=camisDevEncryptionKey
 `;
 
 const CONDITIONS_IMPORT = `import { conditions } from "./permissions/conditions";\n`;
@@ -281,6 +328,7 @@ export const permissionsIndexTs = (
   withConditions: boolean,
 ): string => `${withConditions ? CONDITIONS_IMPORT : ""}import roles from "./permissions/roles.json";
 import apiRoles from "./permissions/api-roles.json";
+import { adminPermissionForms } from "./permissions/admin-properties";
 
 export default {
   async register() {},
@@ -301,16 +349,26 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
     const named: Record<string, string[]> = storedNamed !== null && typeof storedNamed === "object" ? storedNamed : {};
     const storedSeeds = await store.get({ key: "seeded-admin-permissions" });
     const seeded: Record<string, string[]> = storedSeeds !== null && typeof storedSeeds === "object" ? storedSeeds : {};
+    // Each recorded permission in every form Strapi may have left its row in.
+    const forms = await adminPermissionForms(strapi);
+    const storedKeys = (recorded: string): string[] => {
+      const [action, subject, properties, conditions] = JSON.parse(recorded);
+      return forms.stored({ action, subject, properties, conditions }).map(permissionKey);
+    };
     const seededBy = (name: string): Set<string> =>
-      new Set(Object.prototype.hasOwnProperty.call(seeded, name) && Array.isArray(seeded[name]) ? seeded[name] : []);
+      new Set(Object.prototype.hasOwnProperty.call(seeded, name) && Array.isArray(seeded[name]) ? seeded[name].flatMap(storedKeys) : []);
     // Read once, at boot: a project upgraded from a camis that recorded nothing claims, for one
     // boot, every row of the roles camis made, so those the IR no longer grants are revoked.
     const adopt = process.env.CAMIS_ADOPT_ADMIN_PERMISSIONS === "true";
     const revoke = async (roleId: unknown, keys: Set<string>, keep: Set<string>) => {
       const rows = await strapi.query("admin::permission").findMany({ where: { role: roleId } });
+      const kept = new Set<string>();
       for (const row of rows) {
         const key = permissionKey(row);
-        if (keys.has(key) && !keep.has(key)) await strapi.query("admin::permission").delete({ where: { id: row.id } });
+        // One row of each kept: an earlier camis seeded another at every boot where Strapi had
+        // rewritten the last.
+        if (keys.has(key) && (!keep.has(key) || kept.has(key))) await strapi.query("admin::permission").delete({ where: { id: row.id } });
+        kept.add(key);
       }
     };
     for (const role of roles) {
@@ -324,11 +382,13 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       const camisMade = existing === null || !existing.code;
       const earlier = adopt && camisMade ? new Set([...seededBy(role.name), ...held]) : seededBy(role.name);
       const mine = new Set<string>();
+      const wanted = new Set<string>();
       for (const p of role.permissions) {
         // Explicit even when empty: Strapi 5's query engine binds the json default unserialised,
         // which sqlite refuses.
-        const data = { conditions: [], ...p };
+        const data = await forms.seeded({ conditions: [], ...p });
         const key = permissionKey(data);
+        wanted.add(key);
         if (held.has(key)) {
           if (earlier.has(key)) mine.add(key);
           continue;
@@ -346,7 +406,7 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       // named for the operator to review. A role carrying a code (Strapi's own, whose default rows
       // no boot recorded, or an administrator's) is never adopted: its rows are named once, and
       // again only when they change.
-      const unclaimed = [...held].filter((key) => !earlier.has(key) && !mine.has(key)).sort();
+      const unclaimed = [...held].filter((key) => !earlier.has(key) && !wanted.has(key)).sort();
       if (unclaimed.length > 0 && camisMade)
         strapi.log.warn(
           \`camis: admin role "\${role.name}" holds permissions the IR does not grant and camis did not record seeding: \${unclaimed.join(" ")}. Review them; if camis seeded them (a project built before camis recorded its seeds), boot once with CAMIS_ADOPT_ADMIN_PERMISSIONS=true to revoke them.\`,
@@ -391,13 +451,18 @@ ${withConditions ? REGISTER_CONDITIONS : ""}    const store = strapi.store({ typ
       // any database an earlier generation already seeded. Every "api::" row is camis's; a
       // "plugin::" row only when this bootstrap created it.
       const owned = await strapi.query("plugin::users-permissions.permission").findMany({ where: { role: role.id } });
+      const taken: string[] = [];
       for (const p of owned) {
         if (typeof p.action !== "string") continue;
         if (!p.action.startsWith("api::") && !mine.has(p.action)) continue;
         if (actions.includes(p.action)) continue;
         await strapi.query("plugin::users-permissions.permission").delete({ where: { id: p.id } });
-        mine.delete(p.action);
+        if (mine.delete(p.action)) taken.push(p.action);
       }
+      if (taken.length > 0)
+        strapi.log.warn(
+          \`camis: took from the API role "\${type}" what the IR no longer grants it: \${taken.sort().join(" ")}. If an administrator gave the role one of these, give it again in the Users & Permissions settings: camis then leaves it.\`,
+        );
       granted[type] = [...mine].sort();
     };
     // The public role in one pass: its registration actions beside its own grants, so neither

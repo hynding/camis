@@ -1,7 +1,19 @@
 import { z } from "zod";
+import { accounts, refineEmailChange } from "./accounts";
 import { componentField, field, fieldApiName } from "./fields";
-import { endpoint, hook, ROUTE_ACTIONS, routeHook, schedule, type RouteAction } from "./hooks";
+import {
+  ACCOUNT_HOOK_FIELDS,
+  ACCOUNT_SECRET,
+  endpoint,
+  hook,
+  PASSWORD_TRIGGER,
+  ROUTE_ACTIONS,
+  routeHook,
+  schedule,
+  type RouteAction,
+} from "./hooks";
 import { collectionName, fieldName, typeName } from "./identifiers";
+import { routablePlural } from "./plural-name";
 
 const RESERVED_FIELD_NAMES = new Set(["id"]);
 
@@ -115,6 +127,15 @@ export const contentType = z
   })
   .superRefine((ct, ctx) => {
     nodeRefine(ct.fields as RefinedField[], ctx);
+    const plural = ct.names?.plural;
+    if (plural !== undefined && routablePlural(plural) === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `the plural "${plural}" of content type "${ct.name}" names its API path and its table, which need words of a to z and 0 to 9 beginning with a letter`,
+        params: { irCode: "invalid_plural_name" },
+        path: ["names", "plural"],
+      });
+    }
     if (ct.kind === "single") {
       // A single type is one entry: there is no list of them, and nothing to create beside it.
       (ct.options?.apiActions ?? []).forEach((action, i) => {
@@ -176,8 +197,10 @@ export const irDocument = z
     middlewares: z.array(routeHook).optional(),
     schedules: z.array(schedule).optional(),
     endpoints: z.array(endpoint).optional(),
+    accounts: accounts.optional(),
   })
   .superRefine((doc, ctx) => {
+    if (doc.accounts?.emailChange !== undefined) refineEmailChange(doc, ctx);
     const byName = new Map(doc.contentTypes.map((ct) => [ct.name, ct]));
     const unknownType = (list: string, i: number, name: string, contentType: string): void => {
       if (byName.has(contentType)) return;
@@ -204,11 +227,30 @@ export const irDocument = z
     (doc.hooks ?? []).forEach((h, i) => {
       unknownType("hooks", i, h.name, h.contentType);
       unique("hooks", i, h.name);
-      const fields = new Set(byName.get(h.contentType)?.fields.map((f) => f.name) ?? []);
-      if (!byName.has(h.contentType)) return;
+      const type = byName.get(h.contentType);
+      if (type === undefined) return;
+      const isUser = type.builtin === "user";
+      if (h.trigger === PASSWORD_TRIGGER && !isUser)
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `hook "${h.name}" runs ${PASSWORD_TRIGGER}, which only the built-in User has`,
+          params: { irCode: "password_hook_not_user" },
+          path: ["hooks", i, "trigger"],
+        });
+      const fields = new Set(type.fields.map((f) => f.name));
       (["input", "output"] as const).forEach((shape) =>
         h[shape].forEach((f, j) => {
+          if (isUser && f.name === ACCOUNT_SECRET) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `hook "${h.name}" ${shape} names "${f.name}", which proves an account and is handed to no hook`,
+              params: { irCode: "hook_field_secret" },
+              path: ["hooks", i, shape, j, "name"],
+            });
+            return;
+          }
           if (fields.has(f.name)) return;
+          if (isUser && shape === "input" && ACCOUNT_HOOK_FIELDS.includes(f.name)) return;
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: `hook "${h.name}" ${shape} names "${f.name}", which "${h.contentType}" has no field of`,

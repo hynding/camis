@@ -1,6 +1,6 @@
 {
   "name": "@camis/adapter-express",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,6 +13,7 @@
     "smoke": "tsx scripts/boot-smoke.ts",
     "smoke:lengths": "tsx scripts/length-smoke.ts",
     "smoke:values": "tsx scripts/value-smoke.ts",
+    "smoke:links": "tsx scripts/link-smoke.ts",
     "smoke:relations": "tsx scripts/relation-smoke.ts"
   },
   "dependencies": {

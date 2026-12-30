@@ -3,6 +3,8 @@
 // src/extensions/users-permissions/strapi-server.ts routes it as users-permissions' user.destroyMe
 // behind the plugin's own rateLimit. It reads no id: the account is the session's.
 
+import { errors } from "@strapi/utils";
+
 /** The content type uid of each type whose rows a user owns → its fields a grant assigns. */
 export type OwnedRelations = Record<string, readonly string[]>;
 
@@ -11,8 +13,24 @@ interface Query {
   findMany(params: Record<string, unknown>): Promise<Record<string, unknown>[]>;
 }
 
+/** Strapi's query builder, which joins the transaction under way. */
+interface RowQuery {
+  select(columns: string[]): RowQuery;
+  where(where: Record<string, unknown>): RowQuery;
+  forUpdate(): RowQuery;
+  execute(): Promise<unknown>;
+}
+
 interface StrapiServices {
-  db: { query(uid: string): Query; transaction<T>(work: () => Promise<T>): Promise<T> };
+  db: {
+    query(uid: string): Query;
+    queryBuilder(uid: string): RowQuery;
+    transaction<T>(
+      work: (scope: { trx: { raw(sql: string): PromiseLike<unknown> } }) => Promise<T>,
+    ): Promise<T>;
+    inTransaction(): boolean;
+    dialect: { client: string };
+  };
   documents(uid: string): { delete(params: Record<string, unknown>): Promise<unknown> };
   plugin(name: string): {
     service(name: string): {
@@ -20,7 +38,6 @@ interface StrapiServices {
       remove?(params: { id: unknown }): Promise<Record<string, unknown>>;
     };
   };
-  sessionManager?(origin: string): { invalidateRefreshToken(userId: string): Promise<void> };
   contentAPI: {
     sanitize: { output(data: unknown, schema: unknown, options: unknown): Promise<unknown> };
   };
@@ -103,23 +120,68 @@ const ownedDocuments = async (
 };
 
 /**
+ * Holds the user's row until the transaction ends, before anything else in it is read or written:
+ * a sign-in, a refresh or a change of the account then waits, or was first and is seen.
+ */
+const holdAccount = async (strapi: StrapiServices, userId: unknown): Promise<void> => {
+  const account = strapi.db.queryBuilder(USER_UID).select(["id"]).where({ id: userId });
+  // SQLite runs one transaction at a time, and has no such lock.
+  await (strapi.db.dialect.client === "sqlite" ? account : account.forUpdate()).execute();
+};
+
+/** How often a deletion the database gave up for another transaction is begun. */
+const ATTEMPTS = 5;
+
+/** A short wait, longer each attempt and apart for each deletion, so two do not meet again. */
+const backOff = (attempt: number): Promise<void> =>
+  new Promise((done) => setTimeout(done, attempt * (10 + Math.random() * 40)));
+
+/** Whether the database gave the work up over a lock, or over what another transaction wrote. */
+const metAnother = (error: unknown): boolean =>
+  ["40P01", "40001", "55P03", "ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"].includes(
+    String((error as { code?: unknown } | null)?.code),
+  );
+
+/**
  * Every row the user owns (each document's every version and locale, through the document
- * service, as the content API deletes one), then the user's sessions, then the user, in one
- * transaction: Strapi 5's queries join the transaction their callback runs in.
+ * service, as the content API deletes one), then the user, whose service's remove ends its
+ * sessions, in one transaction: Strapi 5's queries join the transaction their callback runs in.
+ * On PostgreSQL its own is at read committed, whatever the server's default: at repeatable read
+ * its snapshot is from before the wait for the row, and a session refreshed meanwhile fails it.
+ *
+ * A write that sets an owned row's owner again holds that row and then wants the user's, the other
+ * way round, and the database gives one of the two up. The deletion then begins again, while the
+ * transaction is its own; otherwise, or when it keeps being the one, it asks to be sent again. The
+ * project's delete hooks run again with each attempt, up to five times: what one does in the
+ * database is undone with the attempt, what it does elsewhere (a mail, a request) is not.
  */
 export const deleteAccount = async (
   strapi: StrapiServices,
   owned: OwnedRelations,
   userId: unknown,
-): Promise<Record<string, unknown>> =>
-  strapi.db.transaction(async () => {
-    for (const [uid, fields] of Object.entries(owned)) {
-      for (const documentId of await ownedDocuments(strapi, uid, fields, userId))
-        await strapi.documents(uid).delete({ documentId, locale: "*" });
+): Promise<Record<string, unknown>> => {
+  const own = !strapi.db.inTransaction();
+  const remove = () =>
+    strapi.db.transaction(async ({ trx }) => {
+      if (own && strapi.db.dialect.client === "postgres")
+        await trx.raw("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+      await holdAccount(strapi, userId);
+      for (const [uid, fields] of Object.entries(owned)) {
+        for (const documentId of await ownedDocuments(strapi, uid, fields, userId))
+          await strapi.documents(uid).delete({ documentId, locale: "*" });
+      }
+      return strapi.plugin("users-permissions").service("user").remove!({ id: userId });
+    });
+  for (let attempt = 1; ; attempt += 1)
+    try {
+      return await remove();
+    } catch (error) {
+      if (!metAnother(error)) throw error;
+      if (!own || attempt === ATTEMPTS)
+        throw new errors.ApplicationError("The account was changed at the same time: try again");
+      await backOff(attempt);
     }
-    await strapi.sessionManager?.("users-permissions").invalidateRefreshToken(String(userId));
-    return strapi.plugin("users-permissions").service("user").remove!({ id: userId });
-  });
+};
 
 /** users-permissions' user.destroyMe: the session's own account, with the rows it owns. */
 export const accountDeletion =

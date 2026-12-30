@@ -284,7 +284,10 @@ describe("builtin user", () => {
     const migration = result.files.find((f) => f.path.includes("create_notes_table"))!;
     expect(migration.content).toContain("->constrained('users')");
     expect(migration.path).toBe("database/migrations/0001_01_02_000001_create_notes_table.php");
-    expect(result.gaps.gaps).toEqual([]);
+    // Laravel's users are known by their name: the IR's username is no column of theirs.
+    expect(result.gaps.gaps).toMatchObject([
+      { feature: "builtinUserField", location: { contentType: "User", field: "username" } },
+    ]);
   });
 });
 

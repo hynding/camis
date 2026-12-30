@@ -3,6 +3,7 @@ import { filamentStringLengthGaps } from "./string-columns";
 import { filamentTextDefaultGaps } from "./text-defaults";
 import {
   buildManifest,
+  builtinUserGaps,
   columnField,
   expandComponents,
   createOnlyFieldGaps,
@@ -10,13 +11,21 @@ import {
   jsonMaxBytesGaps,
   mediaMimeTypesGaps,
   privateFieldGaps,
+  emailChangeGap,
+  emailChangeSettings,
+  emailChangeWithoutRolesGap,
+  withEmailChange,
   type GenerateAdapter,
   type GeneratedFile,
   type GenerationResult,
+  manyToManyTables,
+  relationKeyGaps,
+  sharedLinkGaps,
+  tableClashGaps,
 } from "@camis/adapter-kernel";
 import { normalize } from "@camis/ir-core";
 import { strapiNames } from "@camis/strapi-schema";
-import type { CapabilityGap } from "@camis/ir-schema";
+import { EMAIL_CHANGE_TYPE, type CapabilityGap } from "@camis/ir-schema";
 import { CUSTOM_FIELD_REGISTRATIONS_PATH, emitCustomFields } from "./custom-fields";
 import { emitInverseLinks } from "./inverse-links";
 import { aiFieldContentTypes, aiProviderFile, emitAiObserver, hasAiField } from "./ai";
@@ -47,12 +56,19 @@ import { apiCustomSeed, emitApiController, emitApiRoutes } from "./api";
 import { emitBlocksFiles, hasBlocksFields } from "./blocks";
 import { emitJsonEditorFiles, hasJsonFields } from "./json-editor";
 import { jsonCastFiles } from "./json-cast";
+import { trimmedTextFiles } from "./trimmed-text";
 import { deployFile } from "./deploy";
 import { publicHtaccessFile } from "./htaccess";
 import { emitField, isSupportedField, type FieldEmit } from "./fields";
-import { emitHookFiles } from "./hooks/emit";
+import { accountAddressesFile } from "./account-addresses";
+import { accountLimitsFile } from "./account-limits";
+import { accountRowFile } from "./account-row";
+import { failedQueriesFile } from "./failed-queries";
+import { emitHookFiles, hasAccountHooks } from "./hooks/emit";
 import { emitRouteHookFiles } from "./hooks/route-hooks";
 import { emitScheduleFiles } from "./hooks/schedules";
+import { userColumnsOf, userFieldsOf } from "./builtin-user";
+import { patternGaps } from "./patterns";
 import { emitPermissions } from "./permissions/emit";
 import { projectFilamentPermissions, writtenChecks } from "./permissions/project";
 import { laravelApiConditionGaps } from "./laravel-api-conditions";
@@ -63,12 +79,18 @@ import {
   emitPivotMigration,
   foreignKeysMigrationFilename,
   migrationFilename,
+  ownPivotMigrationFilename,
   pivotMigrationFilename,
 } from "./migration";
 import { migrationOrder } from "./migration-order";
 import { emitModel } from "./model";
 import { filamentNames, snake, snakeColumn } from "./names";
-import { constrainedColumn, resolveRelations, type ForeignKeyColumn } from "./relations";
+import {
+  constrainedColumn,
+  oneToManyKeyColumn,
+  resolveRelations,
+  type ForeignKeyColumn,
+} from "./relations";
 import { filamentReservedNameGaps } from "./reserved-names";
 import { decimalDigitsFiles, filamentDecimalGaps } from "./decimals";
 import { emitResourceFiles } from "./resource";
@@ -85,6 +107,12 @@ import {
 } from "./strapi-api/upload/media";
 import { mediaRelationMethod } from "./strapi-api/upload/media-runtime";
 import { contentManagerSorts, USER_DISPLAY_NAME } from "./strapi-api/admin/admin-navigation";
+import {
+  authServiceProvider,
+  emailChangeDeploy,
+  emailChangeMigrations,
+  goingWithAccount,
+} from "./strapi-api/users-permissions/email-change";
 import { adminScopedTypes, emitStrapiApi } from "./strapi-api/emit";
 import { emitAdminPickable } from "./strapi-api/core/admin-pickable";
 import { emitMorphTableMigration, morphColumns, morphPlan } from "./strapi-api/core/morphs";
@@ -97,7 +125,7 @@ import { prohibitedCloningFields } from "./strapi-api/content-manager/content-ma
 
 export const filamentAdapter: GenerateAdapter = {
   target: "filament",
-  generate: (ir, options): GenerationResult => {
+  generate: (written, options): GenerationResult => {
     const apiStyle = options.apiStyle ?? "laravel";
     const requestedStorage = options.storageLayout ?? "laravel";
     // The Strapi storage layout is inseparable from the Strapi API style: its controllers,
@@ -106,6 +134,12 @@ export const filamentAdapter: GenerateAdapter = {
     // misconfigured build still produces a working app plus a report saying what was ignored.
     const storage =
       requestedStorage === "strapi" && apiStyle !== "strapi" ? "laravel" : requestedStorage;
+    // A Strapi API style app has Strapi's accounts; on Strapi's own tables the Strapi app serves the
+    // flow, and this one reads its rows, stamp and all.
+    const ir =
+      apiStyle === "strapi" ? withEmailChange(written, { stamp: storage === "strapi" }) : written;
+    const emailChange =
+      apiStyle === "strapi" && storage === "laravel" ? emailChangeSettings(written) : undefined;
     const normalized = normalize(ir.document);
     const draftPublish = draftPublishPlan(normalized, apiStyle, storage);
     const versioned = draftPublish.versioned;
@@ -142,6 +176,11 @@ export const filamentAdapter: GenerateAdapter = {
       apiStyle === "strapi" && storage !== "strapi",
       adminScoped,
     );
+    if (emailChange !== undefined)
+      rel.fkColumns.set(
+        EMAIL_CHANGE_TYPE,
+        goingWithAccount(rel.fkColumns.get(EMAIL_CHANGE_TYPE) ?? []),
+      );
     const hooks = emitHookFiles(doc);
     const routeHooks = emitRouteHookFiles(doc, apiStyle === "strapi");
     const files: GeneratedFile[] =
@@ -152,6 +191,9 @@ export const filamentAdapter: GenerateAdapter = {
             ...emitInverseLinks(rel.inverseHolders.size > 0),
             ...emitAdminPickable(adminScoped),
           ];
+    const linkTables = manyToManyTables(doc, snake);
+    const tableOf = (type: string): string =>
+      filamentNames(doc.contentTypes.find((ct) => ct.name === type)!).table;
     const gaps: CapabilityGap[] = [
       ...filamentReservedNameGaps(normalized, apiStyle, storage, fileModel !== undefined),
       ...draftPublish.gaps,
@@ -161,6 +203,12 @@ export const filamentAdapter: GenerateAdapter = {
       ...guestGaps,
       ...publicActions.gaps,
       ...endpoints.gaps,
+      ...(apiStyle === "strapi"
+        ? emailChangeWithoutRolesGap(written)
+        : emailChangeGap(
+            written.document,
+            "the Laravel API style has no accounts that sign in over its API",
+          )),
       ...(storage === "strapi"
         ? fieldEditorGaps(doc, "the Filament admin")
         : fieldEditorGaps(doc, "the Filament admin", CUSTOM_FIELD_REGISTRATIONS_PATH)),
@@ -176,6 +224,26 @@ export const filamentAdapter: GenerateAdapter = {
       ...(apiStyle === "strapi" && storage !== "strapi"
         ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
         : []),
+      ...(storage === "laravel"
+        ? relationKeyGaps(
+            doc,
+            {
+              toOne: (f) => `${snakeColumn(f.name)}_id`,
+              oneToMany: oneToManyKeyColumn,
+            },
+            {
+              // The IR lets no relation name the other built-in type, the media library's files.
+              types: new Map(
+                doc.contentTypes.flatMap((ct) =>
+                  ct.builtin === "user" ? [[ct.name, userColumnsOf(apiStyle)] as const] : [],
+                ),
+              ),
+              addColumn: (column, holder, names) =>
+                `add it in a migration of your own under protected/database/migrations, Schema::table('${tableOf(holder)}', fn (Blueprint $table) => $table->foreignId('${column}')->nullable()->constrained('${tableOf(names)}')->nullOnDelete());`,
+            },
+          )
+        : []),
+      ...(storage === "laravel" ? sharedLinkGaps(linkTables) : []),
       ...onDeleteGaps(doc, storage, (type) => versioned.has(type) || localized.has(type)),
       ...jsonMaxBytesGaps(
         doc,
@@ -183,6 +251,8 @@ export const filamentAdapter: GenerateAdapter = {
           ? "the Filament admin's form takes a longer value"
           : "the Laravel API style and the Filament admin's form take a longer value",
       ),
+      ...builtinUserGaps(normalized, "the Filament target", userFieldsOf(apiStyle)),
+      ...patternGaps(doc),
       ...filamentDecimalGaps(doc, apiStyle, storage),
       ...filamentTextLengthGaps(doc, storage),
       ...filamentStringLengthGaps(doc, storage),
@@ -247,6 +317,8 @@ export const filamentAdapter: GenerateAdapter = {
       doc,
       contentManager,
       bundle: ir,
+      written: written.document,
+      emailChange,
       emitted,
       fkNames: rel.fkNames,
       fkColumns: storage === "strapi" ? undefined : rel.fkColumns,
@@ -425,7 +497,7 @@ export const filamentAdapter: GenerateAdapter = {
           ],
         ),
       });
-      files.push({
+      const migration: GeneratedFile = {
         path: migrationFilename(ct, migrationOrdinal.get(ct.name)!),
         content: emitMigration(
           columns,
@@ -446,7 +518,12 @@ export const filamentAdapter: GenerateAdapter = {
             milliseconds: apiStyle === "strapi",
           },
         ),
-      });
+      };
+      files.push(
+        ...(emailChange !== undefined && ct.name === EMAIL_CHANGE_TYPE
+          ? emailChangeMigrations(migration)
+          : [migration]),
+      );
       files.push(
         ...emitResourceFiles(
           columns,
@@ -576,9 +653,12 @@ export const filamentAdapter: GenerateAdapter = {
       files.push(...emitBlocksFiles(fileModel !== undefined));
     }
     if (storage !== "strapi" && hasJsonFields(doc)) files.push(...emitJsonEditorFiles());
-    files.push(...jsonCastFiles(doc));
+    files.push(...jsonCastFiles(doc), ...trimmedTextFiles(doc));
     if (storage !== "strapi") {
-      const admin = emitAdminAccessFiles(ir.roles);
+      const admin = emitAdminAccessFiles(
+        ir.roles,
+        emailChange === undefined ? undefined : authServiceProvider,
+      );
       files.push(...admin.files);
       gaps.push(...admin.gaps);
     }
@@ -586,7 +666,23 @@ export const filamentAdapter: GenerateAdapter = {
     // Pivot and child tables are Strapi's `_lnk` and component tables on the Strapi layout, so
     // there is nothing here to migrate.
     if (storage !== "strapi") {
-      [...rel.pivots]
+      gaps.push(
+        ...tableClashGaps(
+          linkTables,
+          new Map([
+            ...doc.contentTypes.map((ct) => [filamentNames(ct).table, `"${ct.name}"`] as const),
+            ...children.map(({ child }) => [child.table, "a component"] as const),
+            ...componentPivots.map((p) => [p.table, "a component's relation"] as const),
+          ]),
+        ),
+      );
+      const plainPivots = rel.pivots.filter((p) => p.own !== true);
+      files.push(
+        ...rel.pivots
+          .filter((p) => p.own === true)
+          .map((p) => ({ path: ownPivotMigrationFilename(p), content: emitPivotMigration(p) })),
+      );
+      plainPivots
         .sort((a, b) => a.table.localeCompare(b.table))
         .forEach((p, j) => {
           files.push({
@@ -599,13 +695,13 @@ export const filamentAdapter: GenerateAdapter = {
         .sort((a, b) => a.child.table.localeCompare(b.child.table))
         .forEach(({ child }, k) => {
           files.push({
-            path: childMigrationFilename(child, emitted.length + rel.pivots.length + 1 + k),
+            path: childMigrationFilename(child, emitted.length + plainPivots.length + 1 + k),
             content: emitChildMigration(child, apiStyle === "strapi"),
           });
         });
 
       // After the child tables, which a link from an item's component names.
-      const afterChildren = emitted.length + rel.pivots.length + children.length;
+      const afterChildren = emitted.length + plainPivots.length + children.length;
       [...componentPivots]
         .sort((a, b) => a.table.localeCompare(b.table))
         .forEach((p, k) => {
@@ -664,6 +760,10 @@ export const filamentAdapter: GenerateAdapter = {
       ...perm.files,
       ...aiGenFiles,
       publicHtaccessFile(),
+      failedQueriesFile(),
+      ...(apiStyle === "strapi"
+        ? [accountAddressesFile(), accountLimitsFile(), accountRowFile()]
+        : []),
       ...guardsDependentsFiles(doc),
       deployFile(storage, {
         graphql: options.graphql === true && apiStyle === "strapi" && storage !== "strapi",
@@ -674,11 +774,19 @@ export const filamentAdapter: GenerateAdapter = {
         mcp: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
         cors: apiStyle === "strapi",
         sessions: apiStyle === "strapi" && storage !== "strapi",
+        accountHooks: hasAccountHooks(doc, hooks.observedModels),
+        emailChange: emailChange === undefined ? undefined : emailChangeDeploy(emailChange.minutes),
         endpoints: endpoints.served,
         upserts:
           apiStyle === "strapi" &&
           doc.contentTypes.some((ct) => ct.options?.upsertBy !== undefined),
         apiTokens: apiStyle === "strapi" && storage !== "strapi" && ir.roles.length > 0,
+        selfRelations:
+          storage === "strapi"
+            ? []
+            : [...linkTables].flatMap(([name, link]) =>
+                link.own ? [[name, link.table] as const] : [],
+              ),
       }),
     ];
     if (embed !== undefined) {
@@ -709,7 +817,7 @@ export const filamentAdapter: GenerateAdapter = {
     return {
       files: allFiles,
       manifest: buildManifest(allFiles),
-      gaps: { target: "filament", gaps: [...gaps, ...perm.gaps, ...aiGaps] },
+      gaps: { target: "filament", gaps: [...gaps, ...hooks.gaps, ...perm.gaps, ...aiGaps] },
       ...(notices.length > 0 ? { notices } : {}),
     };
   },
