@@ -102,7 +102,7 @@ describe("onDelete on the Filament target", () => {
     expect(notices).toContain(
       "\"Event.property\" states onDelete: cascade, which a new database's foreign key states; a database an earlier build migrated keeps the constraint events.property_id had: add a migration of your own under protected/database/migrations that drops it and adds it again, $table->dropForeign(['property_id']); $table->foreign('property_id')->references('id')->on('properties')->cascadeOnDelete();",
     );
-    expect(notices.filter((n) => n.includes("states onDelete"))).toHaveLength(7);
+    expect(notices.filter((n) => n.includes("states onDelete"))).toHaveLength(8);
   });
 
   it("leaves a project that states none as it was", () => {
@@ -146,6 +146,7 @@ describe("onDelete on the Filament target", () => {
       ["error", "Task", "parent"],
       ["error", "Milestone", "task"],
       ["error", "Task", "milestone"],
+      ["error", "Book", "shelf"],
     ]);
   });
 });
