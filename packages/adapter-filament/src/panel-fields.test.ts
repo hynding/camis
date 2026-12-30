@@ -113,6 +113,7 @@ describe("form rules the site's settings need", () => {
     { type: "boolean", name: "bannerEnabled" } as never,
     { type: "text", name: "bannerText", requiredWhen: { on: "bannerEnabled" } } as never,
     { type: "integer", name: "maxFiles", min: 1, max: 10000, label: "Files per teacher" } as never,
+    { type: "string", name: "tagline", trim: true } as never,
   );
   const result = filamentAdapter.generate(bundle, embedOptions);
   const content = (p: string) => result.files.find((f) => f.path === p)?.content ?? "";
@@ -130,6 +131,14 @@ describe("form rules the site's settings need", () => {
 
   it("names a field by its label, in the form and in its errors", () => {
     expect(form).toContain("->maxValue(10000)->label('Files per teacher')");
+  });
+
+  it("stores a trimmed text left blank as no value, as the host's model has no cast of camis's", () => {
+    expect(form).toContain(
+      "TextInput::make('tagline')->trim()->dehydrateStateUsing(fn (mixed $state): mixed => TrimmedText::of($state))",
+    );
+    expect(form).toContain("use App\\Casts\\TrimmedText;");
+    expect(result.files.some((f) => f.path === "app/Casts/TrimmedText.php")).toBe(true);
   });
 
   it("opens a single type's one entry from its list, as a settings page", () => {
