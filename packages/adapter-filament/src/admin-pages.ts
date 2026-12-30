@@ -207,7 +207,7 @@ const pageActionCode = (a: PageAction, embed: boolean, imports: Set<string>): st
       : [
           `->schema([\n${schema.map((s) => `                    ${s},`).join("\n")}\n                ])`,
         ]),
-    `->action(fn (array $data) => PanelActions::runOnPage(${a.handler}::class, $data, static::canAccess()))`,
+    `->action(function (array $data): void {\n                    PanelActions::runOnPage(${a.handler}::class, $data, static::canAccess());\n                    $this->refreshData();\n                })`,
   ].join("\n                ");
 };
 

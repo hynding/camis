@@ -56,7 +56,10 @@ class SeededCourses extends Page
                     TextInput::make('course')->required(),
                     TextInput::make('teacher')->email()->required(),
                 ])
-                ->action(fn (array $data) => PanelActions::runOnPage(SeedCourse::class, $data, static::canAccess())),
+                ->action(function (array $data): void {
+                    PanelActions::runOnPage(SeedCourse::class, $data, static::canAccess());
+                    $this->refreshData();
+                }),
         ];
     }
 }

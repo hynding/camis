@@ -6055,6 +6055,7 @@ Found by the site's settings screen, built on the kit:
   `integer()` for an integer): Filament's forms checked neither before.
 - A trimmed text in an embedded panel is stored through `TrimmedText::of` when the form saves (the
   host's model has no camis cast), so a blank one is null there too.
+- A page gathers its data again once one of its actions has run, rather than at the next poll.
 - A delete action (`requires: delete`) on a detail view returns to the list once it succeeds,
   rather than redrawing the entry it removed.
 - A typed confirmation is trimmed before it is compared, and its error says it is not the entry's
