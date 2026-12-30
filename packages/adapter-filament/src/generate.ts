@@ -808,7 +808,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...panelFieldFiles(emitted, embed !== undefined),
       ...actionFiles(
         emitted,
-        (doc.pages ?? []).some((p) => (p.actions ?? []).length > 0),
+        (doc.pages ?? []).flatMap((p) => p.actions ?? []),
       ),
       ...emitted.flatMap((ct) =>
         detailFiles(ct, doc.contentTypes, ir.roles.length > 0, embed !== undefined),

@@ -8,6 +8,9 @@ use App\Enums\Role;
 use App\Filament\CamisPanel\Actions\ChangeRole;
 use App\Filament\CamisPanel\Actions\DeactivateUser;
 use App\Filament\CamisPanel\Actions\DeleteAccount;
+use App\Filament\CamisPanel\Actions\MoveSchool;
+use App\Filament\CamisPanel\Actions\ResendVerification;
+use App\Filament\CamisPanel\Choices\Schools;
 use App\Filament\CamisPanel\PanelActions;
 use App\Filament\CamisPanel\PanelEnum;
 use App\Filament\Resources\Users\UserResource;
@@ -62,6 +65,17 @@ class ViewUser extends ViewRecord
                 ])
                 ->authorize(fn (User $record): bool => Gate::allows('changeRoleAction', $record))
                 ->action(fn (User $record, array $data) => PanelActions::run(ChangeRole::class, $record, $data, 'changeRoleAction')),
+            Action::make('resendVerification')
+                ->label('Resend verification')
+                ->authorize(fn (User $record): bool => Gate::allows('resendVerificationAction', $record))
+                ->action(fn (User $record, array $data) => PanelActions::run(ResendVerification::class, $record, $data, 'resendVerificationAction', limit: [6, 1])),
+            Action::make('moveSchool')
+                ->label('Move school')
+                ->schema([
+                    Select::make('school')->label('School')->options(fn (): array => app(Schools::class)->options())->searchable()->required(),
+                ])
+                ->authorize(fn (User $record): bool => Gate::allows('moveSchoolAction', $record))
+                ->action(fn (User $record, array $data) => PanelActions::run(MoveSchool::class, $record, $data, 'moveSchoolAction')),
         ];
     }
 }

@@ -6265,6 +6265,23 @@ entry's widget on a page or the dashboard, a chart with no chart kind and a char
 The Filament target puts a detail view's widgets in its header, hands each its record, and writes a
 ChartWidget with its type, filters and hook; goldens for both.
 
+## Phase 142 — choices and limits on admin actions (`ir-schema`, `adapter-filament`)
+
+**Why.** An admin seeding a course or giving one a site address picked it from a list in the old
+admin, and typed a key or an id in the panel; the old admin also let an admin resend a verification
+mail at most six times a minute, and the panel let them resend without end.
+
+**What.** An action's (or a page action's) `choices` name, per input, a seeded `Choices` hook
+(`options(): array`, value => label): that input becomes a searchable select of those options, and
+Filament refuses a value that is not one of them. Choices hold text or a whole number. Its `limit`
+(`max` runs in `perMinutes` minutes) is counted per action and signed-in user by `PanelActions`, on
+the server, before the handler runs: once over, the run is refused with how long to wait.
+
+**Exit criteria.** The IR refuses choices for no input or for an input that is not text or a whole
+number, and a limit of no runs. The Filament target writes the select over its seeded hook, the
+`Choices` contract once, and passes the limit to `PanelActions`, whose `RateLimiter` check refuses
+the run past it; goldens for both.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

@@ -1,6 +1,6 @@
 import type { EmbedOptions, GeneratedFile } from "@camis/adapter-kernel";
 import type { AdminPage, AdminWidget, ContentType, PageAction } from "@camis/ir-schema";
-import { actionCode } from "./admin-actions";
+import { actionCode, actionInputs, limitArgument } from "./admin-actions";
 import { listCode, listColumnName } from "./admin-lists";
 import { emitField } from "./fields";
 import { PHP_MARKER } from "./hooks/names";
@@ -205,12 +205,9 @@ const pageActionCode = (a: PageAction, embed: boolean, imports: Set<string>): st
   imports.add("Filament\\Actions\\Action");
   imports.add(`App\\Filament\\CamisPanel\\Actions\\${a.handler}`);
   imports.add("App\\Filament\\CamisPanel\\PanelActions");
-  const schema = (a.input ?? []).map((f) => {
-    const emit = panelFieldEmit(f, emitField(f, f.name), embed);
-    imports.add(emit.formImport);
-    (emit.panelFormImports ?? []).forEach((i) => imports.add(i));
-    return emit.formComponent;
-  });
+  const inputs = actionInputs(a, embed);
+  inputs.imports.forEach((i) => imports.add(i));
+  const schema = inputs.schema;
   const label = a.label ?? studly(a.name);
   return [
     `Action::make('${a.name}')`,
@@ -224,7 +221,7 @@ const pageActionCode = (a: PageAction, embed: boolean, imports: Set<string>): st
       : [
           `->schema([\n${schema.map((s) => `                    ${s},`).join("\n")}\n                ])`,
         ]),
-    `->action(function (array $data): void {\n                    PanelActions::runOnPage(${a.handler}::class, $data, static::canAccess());\n                    $this->refreshData();\n                })`,
+    `->action(function (array $data): void {\n                    PanelActions::runOnPage(${a.handler}::class, $data, static::canAccess()${limitArgument(a)});\n                    $this->refreshData();\n                })`,
   ].join("\n                ");
 };
 

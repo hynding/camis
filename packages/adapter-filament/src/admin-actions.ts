@@ -1,5 +1,5 @@
 import type { GeneratedFile } from "@camis/adapter-kernel";
-import type { AdminAction, ContentType } from "@camis/ir-schema";
+import type { AdminAction, ContentType, Field, PageAction } from "@camis/ir-schema";
 import { emitField } from "./fields";
 import { PHP_MARKER } from "./hooks/names";
 import type { FilamentNames } from "./names";
@@ -22,18 +22,43 @@ export interface ActionCode {
   imports: string[];
 }
 
+const CHOICES_NAMESPACE = "App\\Filament\\CamisPanel\\Choices";
+
+/**
+ * An action's inputs as form components: each a field's own, or, where the action names choices
+ * for it, a searchable pick from its seeded hook (Filament checks the pick is one of them).
+ */
+export const actionInputs = (
+  a: { input?: Field[] | undefined; choices?: Record<string, string> | undefined },
+  embed: boolean,
+): { schema: string[]; imports: string[] } => {
+  const imports: string[] = [];
+  const schema = (a.input ?? []).map((f) => {
+    const hook = a.choices?.[f.name];
+    if (hook !== undefined) {
+      imports.push("Filament\\Forms\\Components\\Select", `${CHOICES_NAMESPACE}\\${hook}`);
+      const label =
+        "label" in f && f.label !== undefined ? `->label(${phpSingleQuoted(f.label)})` : "";
+      return `Select::make('${f.name}')${label}->options(fn (): array => app(${hook}::class)->options())->searchable()${f.required === true ? "->required()" : ""}`;
+    }
+    const emit = panelFieldEmit(f, emitField(f, f.name), embed);
+    imports.push(emit.formImport, ...(emit.panelFormImports ?? []));
+    return emit.formComponent;
+  });
+  return { schema, imports };
+};
+
+/** `, limit: [max, minutes]` for a limited action's run, or nothing. */
+export const limitArgument = (a: { limit?: { max: number; perMinutes: number } | undefined }) =>
+  a.limit === undefined ? "" : `, limit: [${a.limit.max}, ${a.limit.perMinutes}]`;
+
 /** The form an action asks the user to fill before it runs: its inputs, then a typed confirmation. */
 const actionSchema = (
   a: AdminAction,
   model: string,
   embed: boolean,
 ): { schema: string[]; imports: string[] } => {
-  const imports: string[] = [];
-  const schema = (a.input ?? []).map((f) => {
-    const emit = panelFieldEmit(f, emitField(f, f.name), embed);
-    imports.push(emit.formImport, ...(emit.panelFormImports ?? []));
-    return emit.formComponent;
-  });
+  const { schema, imports } = actionInputs(a, embed);
   if (a.confirmWith !== undefined) {
     const column = snakeColumn(a.confirmWith);
     imports.push("Filament\\Forms\\Components\\TextInput");
@@ -91,7 +116,7 @@ export const actionCode = (
       ].join(`\n${indent}`);
     const gate = secured ? phpSingleQuoted(ability) : "null";
     const run = (record: string): string =>
-      `PanelActions::run(${a.handler}::class, ${record}, $data, ${gate})`;
+      `PanelActions::run(${a.handler}::class, ${record}, $data, ${gate}${limitArgument(a)})`;
     recordActions.push(
       chain(`${indent}    `, `Action::make('${a.name}')`, [
         ...(secured
@@ -188,8 +213,10 @@ use App\\Filament\\CamisPanel\\Contracts\\AdminAction;
 use App\\Filament\\CamisPanel\\Contracts\\PageAction;
 use Filament\\Facades\\Filament;
 use Filament\\Notifications\\Notification;
+use Illuminate\\Contracts\\Auth\\Authenticatable;
 use Illuminate\\Database\\Eloquent\\Model;
 use Illuminate\\Support\\Facades\\Gate;
+use Illuminate\\Support\\Facades\\RateLimiter;
 
 /**
  * Runs an admin action's handler on an entry, once the user's policy allows the action on it: the
@@ -200,13 +227,17 @@ final class PanelActions
     /**
      * @param  class-string<AdminAction>  $handler
      * @param  array<string, mixed>  $input
+     * @param  array{int, int}|null  $limit  at most this many runs by one user, in this many minutes
      */
-    public static function run(string $handler, Model $record, array $input, ?string $ability): bool
+    public static function run(string $handler, Model $record, array $input, ?string $ability, ?array $limit = null): bool
     {
         $user = Filament::auth()->user();
         if ($user === null || ($ability !== null && Gate::forUser($user)->denies($ability, $record))) {
             Notification::make()->danger()->title('This action is unauthorized.')->send();
 
+            return false;
+        }
+        if (self::limited($handler, $user, $limit)) {
             return false;
         }
         unset($input['confirmation']);
@@ -228,13 +259,17 @@ final class PanelActions
      *
      * @param  class-string<PageAction>  $handler
      * @param  array<string, mixed>  $input
+     * @param  array{int, int}|null  $limit  at most this many runs by one user, in this many minutes
      */
-    public static function runOnPage(string $handler, array $input, bool $allowed): bool
+    public static function runOnPage(string $handler, array $input, bool $allowed, ?array $limit = null): bool
     {
         $user = Filament::auth()->user();
         if ($user === null || ! $allowed) {
             Notification::make()->danger()->title('This action is unauthorized.')->send();
 
+            return false;
+        }
+        if (self::limited($handler, $user, $limit)) {
             return false;
         }
         try {
@@ -247,6 +282,63 @@ final class PanelActions
         Notification::make()->success()->title($notice ?? 'Done.')->send();
 
         return true;
+    }
+
+    /**
+     * Counts this run of a limited action against its user, and refuses it once they are over:
+     * counted per action and user (the action's handler names it), refused before the handler runs.
+     *
+     * @param  array{int, int}|null  $limit
+     */
+    private static function limited(string $handler, Authenticatable $user, ?array $limit): bool
+    {
+        if ($limit === null) {
+            return false;
+        }
+        [$max, $minutes] = $limit;
+        $key = 'camis-action:'.$handler.':'.$user->getAuthIdentifierName().':'.$user->getAuthIdentifier();
+        if (RateLimiter::tooManyAttempts($key, $max)) {
+            Notification::make()->danger()->title('Too many attempts. Try again in '.RateLimiter::availableIn($key).' seconds.')->send();
+
+            return true;
+        }
+        RateLimiter::hit($key, $minutes * 60);
+
+        return false;
+    }
+}
+`;
+
+const choicesContract = `<?php
+${PHP_MARKER}
+
+declare(strict_types=1);
+
+namespace App\\Filament\\CamisPanel\\Contracts;
+
+/** The choices an action input offers: each value, by the label shown for it. */
+interface Choices
+{
+    /** @return array<string|int, string> */
+    public function options(): array;
+}
+`;
+
+const choicesStub = (hook: string): string => `<?php
+
+declare(strict_types=1);
+
+namespace ${CHOICES_NAMESPACE};
+
+use App\\Filament\\CamisPanel\\Contracts\\Choices;
+
+// Ring 2 choices — hand-written. camis seeds this once and never overwrites it.
+final class ${hook} implements Choices
+{
+    public function options(): array
+    {
+        // TODO: list what "${hook}" offers, value => label.
+        return [];
     }
 }
 `;
@@ -275,11 +367,26 @@ final class ${a.handler} implements AdminAction
 /** The runner, its contract, and a seeded handler per action. */
 export const actionFiles = (
   types: readonly ContentType[],
-  pageActions: boolean,
+  pageActions: readonly PageAction[],
 ): GeneratedFile[] => {
   const withActions = types.filter((ct) => (ct.actions ?? []).length > 0);
-  if (withActions.length === 0 && !pageActions) return [];
+  if (withActions.length === 0 && pageActions.length === 0) return [];
+  const hooks = [
+    ...new Set(
+      [...withActions.flatMap((ct) => ct.actions ?? []), ...pageActions].flatMap((a) =>
+        Object.values(a.choices ?? {}),
+      ),
+    ),
+  ].sort();
   return [
+    ...(hooks.length === 0
+      ? []
+      : [{ path: "app/Filament/CamisPanel/Contracts/Choices.php", content: choicesContract }]),
+    ...hooks.map((h) => ({
+      path: `app/Filament/CamisPanel/Choices/${h}.php`,
+      content: choicesStub(h),
+      mode: "seed" as const,
+    })),
     ...(withActions.length > 0
       ? [{ path: "app/Filament/CamisPanel/Contracts/AdminAction.php", content: contract }]
       : []),

@@ -23,6 +23,23 @@ export const ACTION_INPUT_TYPES = new Set([
 
 export const ACTION_COLORS = ["primary", "danger", "warning", "success", "gray"] as const;
 
+/** An input offered as a list of choices holds text or a whole number. */
+const CHOICE_INPUT_TYPES = new Set(["string", "text", "email", "integer"]);
+
+/**
+ * Inputs offered as a pick from a seeded hook's choices (`Choices::options()`, value => label),
+ * by input name: a course to seed, a teacher to move an entry to.
+ */
+export const actionChoices = z.record(fieldName, typeName);
+
+/** At most `max` runs of the action by one user in `perMinutes` minutes, counted on the server. */
+export const actionLimit = z
+  .object({
+    max: z.number().int().min(1).max(1000),
+    perMinutes: z.number().int().min(1).max(1440),
+  })
+  .strict();
+
 /**
  * A button the admin offers on an entry (and, with `bulk`, on the selected ones): Unpublish,
  * Approve, Deactivate. Its handler is hand-written Ring 2 code; the target refuses it on the server
@@ -42,6 +59,8 @@ export const adminAction = z
     confirmWith: fieldName.optional(),
     allowWhen: expression.optional(),
     input: z.array(field).min(1).optional(),
+    choices: actionChoices.optional(),
+    limit: actionLimit.optional(),
     color: z.enum(ACTION_COLORS).optional(),
   })
   .strict();
@@ -92,14 +111,44 @@ export const refineActions = (
             `action "${a.name}"'s condition reads "${v}"; it may read only record.* and user.*`,
             ["actions", i, "allowWhen"],
           );
-    (a.input ?? []).forEach((f, j) => {
-      if (!ACTION_INPUT_TYPES.has(f.type))
-        issue(
-          ctx,
-          "action_input_type",
-          `action "${a.name}" asks for a ${f.type}; an action's input is a plain value`,
-          ["actions", i, "input", j, "type"],
-        );
-    });
+    refineActionInputs(a, ["actions", i], ctx);
   });
+};
+
+/** An action's inputs (a type's or a page's): plain values, choices only for text or numbers. */
+export const refineActionInputs = (
+  a: {
+    name: string;
+    input?: { type: string; name: string }[] | undefined;
+    choices?: Record<string, string> | undefined;
+  },
+  path: (string | number)[],
+  ctx: z.RefinementCtx,
+): void => {
+  (a.input ?? []).forEach((f, j) => {
+    if (!ACTION_INPUT_TYPES.has(f.type))
+      issue(
+        ctx,
+        "action_input_type",
+        `action "${a.name}" asks for a ${f.type}; an action's input is a plain value`,
+        [...path, "input", j, "type"],
+      );
+  });
+  for (const name of Object.keys(a.choices ?? {})) {
+    const f = (a.input ?? []).find((i) => i.name === name);
+    if (f === undefined)
+      issue(
+        ctx,
+        "unknown_choice_input",
+        `action "${a.name}" offers choices for "${name}", which is none of its inputs`,
+        [...path, "choices", name],
+      );
+    else if (!CHOICE_INPUT_TYPES.has(f.type))
+      issue(
+        ctx,
+        "choice_input_type",
+        `action "${a.name}" offers choices for "${name}", a ${f.type}; choices hold text or a whole number`,
+        [...path, "choices", name],
+      );
+  }
 };

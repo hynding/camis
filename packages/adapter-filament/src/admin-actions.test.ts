@@ -66,7 +66,7 @@ describe("admin actions in an embedded panel", () => {
     expect(result.gaps.gaps).toEqual([]);
   });
   it("offers an input's choices from its seeded hook, searchable", () => {
-    const resource = content("app/Filament/Resources/Users/UserResource.php");
+    const resource = content("app/Filament/Resources/Users/Schemas/UsersTable.php");
     expect(resource).toContain(
       "Select::make('school')->label('School')->options(fn (): array => app(Schools::class)->options())->searchable()->required()",
     );
@@ -79,7 +79,7 @@ describe("admin actions in an embedded panel", () => {
   });
 
   it("limits how often a user runs a limited action, on the server", () => {
-    const resource = content("app/Filament/Resources/Users/UserResource.php");
+    const resource = content("app/Filament/Resources/Users/Schemas/UsersTable.php");
     expect(resource).toContain("limit: [6, 1]");
     const runner = content("app/Filament/CamisPanel/PanelActions.php");
     expect(runner).toContain("RateLimiter::tooManyAttempts(");

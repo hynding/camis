@@ -19,5 +19,7 @@ it('refuses an action to a role without its grant', function (string $role, stri
     ['teacher', User::class, 'deactivateAction'],
     ['teacher', User::class, 'deleteAccountAction'],
     ['teacher', User::class, 'changeRoleAction'],
+    ['teacher', User::class, 'resendVerificationAction'],
+    ['teacher', User::class, 'moveSchoolAction'],
     ['teacher', Test::class, 'unpublishAction'],
 ]);

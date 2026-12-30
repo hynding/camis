@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { field } from "./fields";
 import { fieldName, typeName } from "./identifiers";
-import { ACTION_COLORS } from "./admin-actions";
+import { ACTION_COLORS, actionChoices, actionLimit, refineActionInputs } from "./admin-actions";
 import { listColumn } from "./admin-lists";
 
 const detailField = z
@@ -43,6 +43,8 @@ export const pageAction = z
     handler: typeName,
     confirm: z.string().min(1).optional(),
     input: z.array(field).min(1).optional(),
+    choices: actionChoices.optional(),
+    limit: actionLimit.optional(),
     color: z.enum(ACTION_COLORS).optional(),
   })
   .strict();
@@ -202,6 +204,7 @@ export const refineAdminPages = (
           ["pages", i, "actions", j, "handler"],
         );
       handlers.add(a.handler);
+      refineActionInputs(a, ["pages", i, "actions", j], ctx);
     });
   });
 };

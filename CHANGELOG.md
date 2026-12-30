@@ -16,6 +16,10 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- Admin action inputs picked from a seeded hook's choices (`choices`, a searchable select), and a
+  limit on how often one user runs an action (`limit: {max, perMinutes}`, counted on the server)
+  (Filament target, Phase 142).
+
 - Admin widgets about one entry (`record: true`), shown on its detail view (`detail.widgets`) and
   given that entry, and chart widgets (`kind: "chart"`, `chart: line|bar`, optional `filters`) fed
   by a seeded hook (Filament target, Phase 141).
