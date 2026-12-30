@@ -7,6 +7,14 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel
+  into a Laravel app that already exists, over its own models and tables: resources, policies,
+  `Ring1`, a panel provider on the app's `web` group and middleware, and
+  `app/Filament/CamisPanel/{PanelRole,PanelAccess}.php`. Policies read the role from the user's own
+  attribute instead of Spatie. `camis build` refuses to write over a file the app holds that no
+  earlier build wrote, and prints the wiring left to do. Components, dynamic zones, json, blocks,
+  custom editors, `onDelete` and keyless-side relations are error gaps there (Phase 125).
+
 - IR `accounts.signUp`: a sign-up screen. Its hook sees each sign-up, by password or a provider's
   first sign-in, before any account is made, with fields the visitor sends that no account keeps,
   and refuses it (`CamisSignUpRefused`, a 400 with its message) or gives one of `roles`. On the

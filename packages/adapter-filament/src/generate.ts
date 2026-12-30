@@ -120,6 +120,7 @@ import { emitMorphTableMigration, morphColumns, morphPlan } from "./strapi-api/c
 import { linkOrdersConstant } from "./strapi-api/core/link-order";
 import { emitStrapiStorage } from "./strapi-api/storage/emit";
 import { emitAdminAccessFiles } from "./admin-access";
+import { embedFiles, embedGaps } from "./embed";
 import { zoneBuilder } from "./strapi-api/content-manager/zones-admin";
 import { prohibitedCloningFields } from "./strapi-api/content-manager/content-manager";
 
@@ -154,7 +155,15 @@ export const filamentAdapter: GenerateAdapter = {
     const doc = morphs.doc;
     const media = mediaPlan({ ...ir, document: doc }, apiStyle, storage);
     const fileModel = media.file === undefined ? undefined : filamentNames(media.file).model;
-    const { guests, gaps: guestGaps } = guestsPlan(ir.roles, apiStyle, storage);
+    const embed = options.embed;
+    const planned = guestsPlan(ir.roles, apiStyle, storage);
+    // An embedded panel serves no content API, so nobody reaches it without signing in.
+    const guests = embed === undefined && planned.guests;
+    const guestGaps = planned.gaps;
+    // Only an app of camis's own serves the Laravel API style's content API.
+    const laravelApi = apiStyle === "laravel" && embed === undefined;
+    // The tables a relation's keys and links are kept in are camis's to name only where it makes them.
+    const ownTables = storage === "laravel" && embed === undefined;
     const publicActions = publicActionsPlan(doc, apiStyle, storage);
     const endpoints = endpointsPlan(doc, apiStyle, storage);
     // The Strapi API style over Laravel storage lists an admin role's conditional reads through
@@ -218,9 +227,9 @@ export const filamentAdapter: GenerateAdapter = {
         ? fieldEditorGaps(doc, "the Filament admin")
         : fieldEditorGaps(doc, "the Filament admin", CUSTOM_FIELD_REGISTRATIONS_PATH)),
       // The Strapi API style keeps private fields out of its answers; the Laravel one cannot.
-      ...(apiStyle === "strapi" ? [] : privateFieldGaps(doc, "the Laravel API style")),
-      ...(apiStyle === "strapi" ? [] : laravelApiConditionGaps(doc, ir.roles)),
-      ...(apiStyle === "strapi"
+      ...(laravelApi ? privateFieldGaps(doc, "the Laravel API style") : []),
+      ...(laravelApi ? laravelApiConditionGaps(doc, ir.roles) : []),
+      ...(!laravelApi
         ? []
         : mediaMimeTypesGaps(
             doc,
@@ -229,7 +238,7 @@ export const filamentAdapter: GenerateAdapter = {
       ...(apiStyle === "strapi" && storage !== "strapi"
         ? createOnlyFieldGaps(doc, "the MCP server's update tool takes a new value for it")
         : []),
-      ...(storage === "laravel"
+      ...(ownTables
         ? relationKeyGaps(
             doc,
             {
@@ -248,7 +257,7 @@ export const filamentAdapter: GenerateAdapter = {
             },
           )
         : []),
-      ...(storage === "laravel" ? sharedLinkGaps(linkTables) : []),
+      ...(ownTables ? sharedLinkGaps(linkTables) : []),
       ...onDeleteGaps(doc, storage, (type) => versioned.has(type) || localized.has(type)),
       ...jsonMaxBytesGaps(
         doc,
@@ -671,16 +680,18 @@ export const filamentAdapter: GenerateAdapter = {
     // Pivot and child tables are Strapi's `_lnk` and component tables on the Strapi layout, so
     // there is nothing here to migrate.
     if (storage !== "strapi") {
-      gaps.push(
-        ...tableClashGaps(
-          linkTables,
-          new Map([
-            ...doc.contentTypes.map((ct) => [filamentNames(ct).table, `"${ct.name}"`] as const),
-            ...children.map(({ child }) => [child.table, "a component"] as const),
-            ...componentPivots.map((p) => [p.table, "a component's relation"] as const),
-          ]),
-        ),
-      );
+      if (ownTables) {
+        gaps.push(
+          ...tableClashGaps(
+            linkTables,
+            new Map([
+              ...doc.contentTypes.map((ct) => [filamentNames(ct).table, `"${ct.name}"`] as const),
+              ...children.map(({ child }) => [child.table, "a component"] as const),
+              ...componentPivots.map((p) => [p.table, "a component's relation"] as const),
+            ]),
+          ),
+        );
+      }
       const plainPivots = rel.pivots.filter((p) => p.own !== true);
       files.push(
         ...rel.pivots
@@ -755,6 +766,7 @@ export const filamentAdapter: GenerateAdapter = {
       guests,
       apiStyle === "strapi" && storage !== "strapi",
       apiStyle === "strapi" && storage !== "strapi",
+      embed !== undefined,
     );
     const allFiles = [
       ...files,
@@ -793,6 +805,30 @@ export const filamentAdapter: GenerateAdapter = {
               ),
       }),
     ];
+    if (embed !== undefined) {
+      const panel = embedFiles(allFiles, embed, ir.roles);
+      const embedded = [
+        ...gaps,
+        ...perm.gaps,
+        ...aiGaps,
+        ...embedGaps(doc, ir.roles, { apiStyle, storage }),
+      ];
+      if (rel.inverseHolders.size > 0) {
+        embedded.push({
+          feature: "embedInverseRelation",
+          location: {},
+          severity: "error",
+          message:
+            "a relation picked on the side that holds no key writes through support files an embedded panel does not write",
+        });
+      }
+      return {
+        files: panel.files,
+        manifest: buildManifest(panel.files),
+        gaps: { target: "filament", gaps: embedded },
+        notices: panel.notices,
+      };
+    }
     const notices = onDeleteNotices(doc, storage);
     return {
       files: allFiles,

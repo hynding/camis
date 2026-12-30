@@ -1,10 +1,19 @@
-import type { GenerationResult, ManifestEntry, MirrorReport } from "@camis/adapter-kernel";
+import type {
+  GenerationResult,
+  ManifestEntry,
+  MaterializeOptions,
+  MirrorReport,
+} from "@camis/adapter-kernel";
 
 export interface Io {
   readFile(path: string): Promise<string>;
   /** Write a file, creating its parent directories. */
   writeFile(path: string, content: string): Promise<void>;
-  materialize(result: GenerationResult, destDir: string): Promise<void>;
+  materialize(
+    result: GenerationResult,
+    destDir: string,
+    options?: MaterializeOptions,
+  ): Promise<void>;
   /**
    * Mirror the protected folder over an output the generator has written (`mirrorProtected`):
    * removes what an earlier mirror copied and is gone, names what replaces a generated file.
