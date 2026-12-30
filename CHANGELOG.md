@@ -7,6 +7,10 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- A sign-up screen's `CamisSignUpRefused` takes `field:`, so its 400 points at that sign-up field
+  the way a validation error does (`details.errors[0].path`), and `forbidden: true`, a 403
+  `ForbiddenError` for a refusal no field could fix, such as sign-ups being closed (Phase 139).
+
 - A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel
   into a Laravel app that already exists, over its own models and tables: resources, policies,
   `Ring1`, a panel provider on the app's `web` group and middleware, and

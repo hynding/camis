@@ -62,7 +62,7 @@ final class CamisSignUp
         try {
             $role = $hook->screen(new CamisSignUpRequest($provider, $email, $username, $fields));
         } catch (CamisSignUpRefused $refused) {
-            throw new CamisSignUpStop(StrapiError::validation($refused->getMessage()), true);
+            throw new CamisSignUpStop($refused->error(), true);
         }
         if ($role !== null && ! in_array($role, (array) config('camis.sign_up.roles', []), true)) {
             // The project's code gave a role accounts.signUp does not list: a bug, never the visitor's.
