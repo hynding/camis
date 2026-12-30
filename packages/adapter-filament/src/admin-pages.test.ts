@@ -103,6 +103,14 @@ describe("detail views, pages and widgets in an embedded panel", () => {
     await expect(view).toMatchFileSnapshot("./__golden__/embed/ViewUser.php");
   });
 
+  it("goes back to the list once a delete action on the detail view has removed its entry", () => {
+    const view = content("app/Filament/Resources/Users/Pages/ViewUser.php");
+    expect(view).toContain(
+      "if (PanelActions::run(DeleteAccount::class, $record, $data, 'deleteAccountAction')) {",
+    );
+    expect(view).toContain("$this->redirect(UserResource::getUrl('index'));");
+  });
+
   it("lists a relation's entries under it, with the related type's own actions", async () => {
     const manager = content(
       "app/Filament/Resources/Users/RelationManagers/FollowsRelationManager.php",
