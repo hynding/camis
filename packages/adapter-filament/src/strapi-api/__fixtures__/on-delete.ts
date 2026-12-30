@@ -9,7 +9,8 @@ import type { IrBundle } from "@camis/permissions";
  * the Strapi target (#155). The `owner` role may delete properties and nothing else: a cascade
  * deletes the property's events whatever the caller's grants on events, as the option states.
  * Cascades may form a cycle: a task goes with its parent task, and a task and its milestone each go
- * with the other, so a delete must reach each entry once. CI's on-delete job overlays it
+ * with the other, so a delete must reach each entry once. A shelf soft-deletes: deleting one keeps
+ * its row and its books, which go with it only once it is deleted for good. CI's on-delete job overlays it
  * (scripts/overlay.ts --bundle on-delete) and runs OnDeleteTest on SQLite, MySQL and PostgreSQL.
  */
 export const onDeleteBundle: IrBundle = {
@@ -117,6 +118,27 @@ export const onDeleteBundle: IrBundle = {
             name: "task",
             relationKind: "manyToOne",
             target: "Task",
+            onDelete: "cascade",
+          },
+        ],
+      },
+      {
+        name: "Shelf",
+        kind: "collection",
+        names: { plural: "Shelves" },
+        options: { softDelete: true },
+        fields: [{ type: "string", name: "label" }],
+      },
+      {
+        name: "Book",
+        kind: "collection",
+        fields: [
+          { type: "string", name: "title" },
+          {
+            type: "relation",
+            name: "shelf",
+            relationKind: "manyToOne",
+            target: "Shelf",
             onDelete: "cascade",
           },
         ],
