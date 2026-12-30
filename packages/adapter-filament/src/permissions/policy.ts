@@ -13,22 +13,38 @@ import { filamentNames, snakeColumn } from "../names";
 import { phpSingleQuoted } from "../php-literal";
 import type { PolicyMethodSpec, PolicySpec } from "./project";
 
+/**
+ * Where a policy reads which role the user holds: Spatie's tables (the Laravel layout), the
+ * up_roles row (the Strapi layout), or, in a panel embedded in a host app, the host user's own
+ * role column through the panel's PanelRole.
+ */
+export type RoleSource = "spatie" | "strapi" | "host";
+
+export const HOST_ROLE = "PanelRole::of($user)";
+
+const roleSourceOf = (layout: StorageLayout): RoleSource =>
+  layout === "strapi" ? "strapi" : "spatie";
+
 // On a Strapi database there is no Spatie permission table: a user's only authorization datum is
 // the `type` of the up_roles row it links to, so a grant check becomes role membership.
-const userRole = (layout: StorageLayout): string =>
-  layout === "strapi" ? "$user->roleType()" : "$user->getRoleNames()->first()";
+const userRole = (source: RoleSource): string =>
+  source === "strapi"
+    ? "$user->roleType()"
+    : source === "host"
+      ? HOST_ROLE
+      : "$user->getRoleNames()->first()";
 
-const userData = (layout: StorageLayout): string[] => [
+const userData = (source: RoleSource): string[] => [
   "            'user.id' => $user->id,",
   "            'user.email' => $user->email,",
-  `            'user.role' => ${userRole(layout)},`,
+  `            'user.role' => ${userRole(source)},`,
 ];
 
 // A guest has no user values a condition could compare, only its role: an absent `user.id` makes
 // a condition naming it fail closed, where a null one would equal every unowned row's.
-const guestData = (layout: StorageLayout): string[] => [
+const guestData = (source: RoleSource): string[] => [
   `            ...($user === null ? ['user.role' => '${PUBLIC_ROLE}'] : [`,
-  ...userData(layout).map((line) => `    ${line}`),
+  ...userData(source).map((line) => `    ${line}`),
   "            ]),",
 ];
 
@@ -115,20 +131,20 @@ const relationData = (
 const alwaysDenies = (m: PolicyMethodSpec): boolean => m.roles.length === 0;
 
 /** The boolean expression that decides whether $user holds the method's grant at all. */
-const grantCheck = (m: PolicyMethodSpec, layout: StorageLayout, guests: boolean): string => {
+const grantCheck = (m: PolicyMethodSpec, source: RoleSource, guests: boolean): string => {
   if (alwaysDenies(m)) return "false";
   if (guests) return `PublicRole::allows($user, ${phpSingleQuoted(m.key)})`;
-  if (layout !== "strapi") return `$user->can(${phpSingleQuoted(m.key)})`;
-  return `in_array($user->roleType(), [${m.roles.map(phpSingleQuoted).join(", ")}], true)`;
+  if (source === "spatie") return `$user->can(${phpSingleQuoted(m.key)})`;
+  return `in_array(${userRole(source)}, [${m.roles.map(phpSingleQuoted).join(", ")}], true)`;
 };
 
 /**
  * Whether $user holds one of `roles`. A guest holds only the public role, and a signed-in user
  * never does (PublicRole).
  */
-const holdsRole = (roles: string[], layout: StorageLayout, guests: boolean): string => {
+const holdsRole = (roles: string[], source: RoleSource, guests: boolean): string => {
   const list = (names: string[]): string => `[${names.map(phpSingleQuoted).join(", ")}]`;
-  if (layout === "strapi") return `in_array($user->roleType(), ${list(roles)}, true)`;
+  if (source !== "spatie") return `in_array(${userRole(source)}, ${list(roles)}, true)`;
   if (!guests) return `$user->hasAnyRole(${list(roles)})`;
   const others = roles.filter((r) => r !== PUBLIC_ROLE);
   if (others.length === roles.length) return `$user !== null && $user->hasAnyRole(${list(roles)})`;
@@ -142,9 +158,8 @@ const evaluatesCondition = (m: PolicyMethodSpec): boolean =>
   m.conditions !== undefined && !alwaysDenies(m);
 
 // The admin signs in as an AdminUser and an API caller is a User, and a policy decides for both;
-// the Strapi storage layout has no admin.
-const userType = (layout: StorageLayout): string =>
-  layout === "strapi" ? "User" : "User|AdminUser";
+// the Strapi storage layout has no admin, and a panel embedded in a host signs the host's users in.
+const userType = (source: RoleSource): string => (source === "spatie" ? "User|AdminUser" : "User");
 
 const RESULT_HOLDS = "$result['ok'] === true && $result['value'] === true";
 
@@ -152,14 +167,15 @@ const method = (
   m: PolicyMethodSpec,
   ct: ContentType,
   layout: StorageLayout,
+  source: RoleSource,
   guests: boolean,
   types: readonly ContentType[],
 ): string => {
-  const user = `${userType(layout)}${guests ? "|null" : ""} $user`;
+  const user = `${userType(source)}${guests ? "|null" : ""} $user`;
   const sig = m.record
     ? `    public function ${m.method}(${user}, ${filamentNames(ct).model} $record): bool`
     : `    public function ${m.method}(${user}): bool`;
-  const check = grantCheck(m, layout, guests);
+  const check = grantCheck(m, source, guests);
   if (m.conditions === undefined || alwaysDenies(m)) {
     return `${sig}\n    {\n        return ${check};\n    }`;
   }
@@ -169,7 +185,7 @@ const method = (
   const creator = groups.some((g) => freeVars(g.condition).includes(CREATED_BY));
   const sharesRole = groups.some((g) => freeVars(g.condition).includes(CREATOR_SHARES_ROLE));
   const data = [
-    ...(guests ? guestData(layout) : userData(layout)),
+    ...(guests ? guestData(source) : userData(source)),
     ...(m.record ? recordData(ct, layout, creator, sharesRole) : []),
     ...(m.record
       ? relationData(
@@ -185,7 +201,7 @@ const method = (
         if (! ${check}) {
             return false;
         }
-${outright.length > 0 ? `        if (${holdsRole(outright, layout, guests)}) {\n            return true;\n        }\n` : ""}        $data = [
+${outright.length > 0 ? `        if (${holdsRole(outright, source, guests)}) {\n            return true;\n        }\n` : ""}        $data = [
 ${data}
         ];`;
   // Every role holding the key is held to the one condition, so holding the key is enough.
@@ -197,7 +213,7 @@ ${data}
   }
   const tries = groups
     .map(
-      (g) => `        if (${holdsRole(g.roles, layout, guests)}) {
+      (g) => `        if (${holdsRole(g.roles, source, guests)}) {
             $result = ${emitPhp(g.condition)};
             if (${RESULT_HOLDS}) {
                 return true;
@@ -223,20 +239,22 @@ export const emitPolicy = (
   guests = false,
   /** The document's types, whose entries a condition's relation paths read. */
   types: readonly ContentType[] = [],
+  source: RoleSource = roleSourceOf(layout),
 ): string => {
   const hasCondition = spec.methods.some((m) => evaluatesCondition(m));
   const supportUses = [
+    ...(source === "host" ? ["use App\\Filament\\CamisPanel\\PanelRole;\n"] : []),
     ...(guests ? ["use App\\Support\\PublicRole;\n"] : []),
     ...(hasCondition ? ["use App\\Support\\Ring1;\n"] : []),
   ].join("");
-  const body = spec.methods.map((m) => method(m, ct, layout, guests, types)).join("\n\n");
+  const body = spec.methods.map((m) => method(m, ct, layout, source, guests, types)).join("\n\n");
   return `<?php
 
 declare(strict_types=1);
 
 namespace App\\Policies;
 
-${[...new Set([spec.model, ...(layout === "strapi" ? [] : ["AdminUser"]), "User"])]
+${[...new Set([spec.model, ...(source === "spatie" ? ["AdminUser"] : []), "User"])]
   .sort()
   .map((model) => `use App\\Models\\${model};`)
   .join("\n")}

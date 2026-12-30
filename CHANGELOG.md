@@ -7,6 +7,14 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- A Filament target's `embed` (`panel`, `middleware`, `roleAttribute`) writes only an admin panel
+  into a Laravel app that already exists, over its own models and tables: resources, policies,
+  `Ring1`, a panel provider on the app's `web` group and middleware, and
+  `app/Filament/CamisPanel/{PanelRole,PanelAccess}.php`. Policies read the role from the user's own
+  attribute instead of Spatie. `camis build` refuses to write over a file the app holds that no
+  earlier build wrote, and prints the wiring left to do. Components, dynamic zones, json, blocks,
+  custom editors, `onDelete` and keyless-side relations are error gaps there (Phase 125).
+
 - IR endpoint `throttle.per: "account"`: each signed-in account has its own budget, whatever address
   it shares; a caller without one counts by address, as before. The Strapi target counts it per
   address (a downgrade gap).
