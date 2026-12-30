@@ -155,3 +155,134 @@ describe("admin actions, detail views and filters in the Content Manager", () =>
     );
   });
 });
+
+/**
+ * The same app's people: the users-permissions Users list shows their role and when they were
+ * deactivated (columns the app's own migration adds, which the users do not hold), filters by
+ * them, offers Deactivate (never on yourself or an admin) and opens a person's detail view.
+ */
+const people = (): IrBundle =>
+  ({
+    document: {
+      version: 1,
+      contentTypes: [
+        {
+          name: "User",
+          kind: "collection",
+          builtin: "user",
+          fields: [
+            { type: "string", name: "username" },
+            { type: "email", name: "email" },
+            { type: "enumeration", name: "role", values: ["teacher", "admin"] },
+            { type: "dateTime", name: "deactivatedAt" },
+          ],
+          list: {
+            columns: [
+              { path: "username", searchable: true, sortable: true },
+              { path: "email", searchable: true },
+              { path: "role", format: "badge" },
+              { path: "deactivatedAt", label: "Deactivated", format: "since" },
+            ],
+            sort: { by: "username", direction: "asc" },
+            filters: [
+              { name: "role", field: "role" },
+              { name: "deactivated", label: "Deactivated", query: "DeactivatedUsers" },
+            ],
+          },
+          actions: [
+            {
+              name: "deactivate",
+              label: "Deactivate",
+              color: "danger",
+              confirm: "They can no longer sign in.",
+              allowWhen: {
+                kind: "and",
+                args: [
+                  { kind: "ne", left: v("record.id"), right: v("user.id") },
+                  { kind: "ne", left: v("record.role"), right: lit("admin") },
+                ],
+              },
+              handler: "DeactivateUser",
+            },
+          ],
+          detail: {
+            fields: [{ path: "username" }, { path: "role", format: "badge" }],
+            relations: [
+              {
+                relation: "articles",
+                target: "Article",
+                label: "Articles",
+                columns: [{ path: "title" }],
+              },
+            ],
+            widgets: ["UserNumbers"],
+          },
+        },
+        {
+          name: "Article",
+          kind: "collection",
+          fields: [
+            { type: "string", name: "title", required: true },
+            { type: "relation", name: "author", relationKind: "manyToOne", target: "User" },
+          ],
+        },
+      ],
+      components: [],
+      widgets: [{ name: "UserNumbers", kind: "stats", title: "Numbers", record: true }],
+    },
+    roles: [
+      {
+        name: "Editor",
+        admin: true,
+        grants: [
+          { contentType: "User", actions: ["read", "update"] },
+          { contentType: "Article", actions: ["read"] },
+        ],
+      },
+    ],
+  }) as unknown as IrBundle;
+
+describe("the admin shaping of the users-permissions Users list", () => {
+  const result = filamentAdapter.generate(people(), { projectName: "blog", apiStyle: "strapi" });
+  const content = (p: string) => result.files.find((f) => f.path === p)?.content ?? "";
+  const resource = content("app/Filament/Resources/Users/UserResource.php");
+
+  it("lists people as the IR's list says, columns the app keeps among them", async () => {
+    expect(resource).toContain("TextColumn::make('role')");
+    expect(resource).toContain("TextColumn::make('deactivated_at')->label('Deactivated')->since()");
+    expect(resource).toContain("->defaultSort('username', 'asc')");
+    expect(resource).toContain("Filter::make('deactivated')");
+    await expect(resource).toMatchFileSnapshot("./__golden__/content-manager/UserResource.php");
+  });
+
+  it("offers the type's actions behind the user policy, its condition on the app's own column", () => {
+    expect(resource).toContain("Action::make('deactivate')");
+    expect(resource).toContain(
+      "->authorize(fn (User $record): bool => Gate::allows('deactivateAction', $record))",
+    );
+    const policy = content("app/Policies/UserPolicy.php");
+    expect(policy).toContain("public function deactivateAction(");
+    expect(policy).toContain("'record.role' => $record->role");
+  });
+
+  it("opens a person's detail view with its widgets and related lists", () => {
+    expect(resource).toContain("'view' => ViewUser::route('/{record}')");
+    expect(resource).toContain("ArticlesRelationManager::class");
+    const view = content("app/Filament/Resources/Users/Pages/ViewUser.php");
+    expect(view).toContain("Action::make('deactivate')");
+    expect(view).toContain("UserNumbers::class");
+    expect(
+      content("app/Filament/Resources/Users/RelationManagers/ArticlesRelationManager.php"),
+    ).toContain("protected static string $relationship = 'articles';");
+  });
+
+  it("keeps the app's own columns out of the users' schema and API", () => {
+    expect(result.gaps.gaps).toContainEqual(
+      expect.objectContaining({
+        feature: "builtinUserField",
+        location: { contentType: "User", field: "role" },
+      }),
+    );
+    expect(content("app/Http/Serializers/UserSerializer.php")).not.toContain("deactivated");
+  });
+});
