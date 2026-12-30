@@ -130,6 +130,18 @@ interface Base {
 /** Filament's own trim, as Laravel's: before the input is validated as well as when it is saved. */
 const trimmedInput = (field: Field): string => (isTrimmed(field) ? "->trim()" : "");
 
+/**
+ * Filament's numeric bounds, which validate on the server as Laravel's `min` / `max` rules
+ * (issue #117). Only for `->numeric()` inputs: Laravel's `min` / `max` rules measure a string's
+ * length, so a decimal edited as text cannot use them.
+ */
+const numericBounds = (field: Field): string => {
+  const f = field as Field & Record<string, unknown>;
+  const min = typeof f.min === "number" ? `->minValue(${f.min})` : "";
+  const max = typeof f.max === "number" ? `->maxValue(${f.max})` : "";
+  return min + max;
+};
+
 const base = (field: Field, c: string): Base => {
   const f = field as Field & Record<string, unknown>;
   switch (field.type) {
@@ -169,7 +181,7 @@ const base = (field: Field, c: string): Base => {
     case "float":
       return {
         migration: `$table->${field.type === "bigInteger" ? "bigInteger" : field.type}('${c}')`,
-        formComponent: `TextInput::make('${c}')->numeric()`,
+        formComponent: `TextInput::make('${c}')->numeric()${numericBounds(field)}`,
         tableColumn: `TextColumn::make('${c}')`,
         formImport: TEXT_INPUT,
         tableImport: TEXT_COLUMN,
@@ -182,7 +194,7 @@ const base = (field: Field, c: string): Base => {
         // digits is taken as text, refused as its model's cast would refuse it.
         formComponent:
           digits === undefined
-            ? `TextInput::make('${c}')->numeric()`
+            ? `TextInput::make('${c}')->numeric()${numericBounds(field)}`
             : `TextInput::make('${c}')->inputMode('decimal')->rule(new \\App\\Rules\\DecimalDigitsRule(${digits.precision}, ${digits.scale}))`,
         tableColumn: `TextColumn::make('${c}')`,
         formImport: TEXT_INPUT,
