@@ -5908,7 +5908,7 @@ app moves over unchanged. Strapi has no captcha, so nothing is asked unless the 
 error page, no connection. `SignUpCaptchaLiveTest.php` asks Cloudflare itself with its published test
 keys, in the `strapi-api` job.
 
-## Phase 130 — a project's own traits on generated models (`adapter-kernel`, `adapter-filament`, `cli`)
+## Phase 131 — a project's own traits on generated models (`adapter-kernel`, `adapter-filament`, `cli`)
 
 24 Hour Classroom, rebuilt as a camis app, keeps the rules of its models (query scopes, helpers, its
 PHP enums as casts) in hand-written code that the generated models must use. A protected copy of a
