@@ -42,3 +42,28 @@ describe("admin features a target lacks", () => {
     expect(adminFeatureGaps(doc, "Filament", [])).toEqual([]);
   });
 });
+
+describe("a field required while a switch is on, on an admin that cannot", () => {
+  it("is a downgrade at the field: the admin leaves it optional", () => {
+    const settings = {
+      version: 1,
+      components: [],
+      contentTypes: [
+        {
+          name: "SiteSetting",
+          kind: "single",
+          fields: [
+            { type: "boolean", name: "bannerEnabled" },
+            { type: "text", name: "bannerText", requiredWhen: { on: "bannerEnabled" } },
+          ],
+        },
+      ],
+    } as unknown as IrDocument;
+    expect(
+      adminFeatureGaps(settings, "Strapi", ["requiredWhen"]).map((g) => [
+        g.feature,
+        g.location.field,
+      ]),
+    ).toEqual([["adminRequiredWhen", "bannerText"]]);
+  });
+});

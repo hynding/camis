@@ -105,3 +105,32 @@ describe("host enumerations and help text in an app of camis's own", () => {
     ]);
   });
 });
+
+describe("form rules the site's settings need", () => {
+  const bundle = withSettings();
+  const settings = bundle.document.contentTypes.find((ct) => ct.name === "SiteSetting")!;
+  settings.fields.push(
+    { type: "boolean", name: "bannerEnabled" } as never,
+    { type: "text", name: "bannerText", requiredWhen: { on: "bannerEnabled" } } as never,
+    { type: "integer", name: "maxFiles", min: 1, max: 10000 } as never,
+  );
+  const result = filamentAdapter.generate(bundle, embedOptions);
+  const content = (p: string) => result.files.find((f) => f.path === p)?.content ?? "";
+  const form = content("app/Filament/Resources/SiteSettings/Schemas/SiteSettingForm.php");
+
+  it("requires a field while the switch it names is on", () => {
+    expect(form).toContain("Textarea::make('banner_text')->requiredIfAccepted('banner_enabled')");
+  });
+
+  it("holds a number to its bounds", () => {
+    expect(form).toContain("TextInput::make('max_files')->numeric()->minValue(1)->maxValue(10000)");
+  });
+
+  it("opens a single type's one entry from its list, as a settings page", () => {
+    const list = content("app/Filament/Resources/SiteSettings/Pages/ListSiteSettings.php");
+    expect(list).toContain("$entry = SiteSettingResource::entry();");
+    expect(content("app/Filament/Resources/SiteSettings/SiteSettingResource.php")).toContain(
+      "public static function entry(): ?SiteSetting",
+    );
+  });
+});
