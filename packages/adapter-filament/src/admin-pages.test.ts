@@ -131,6 +131,10 @@ describe("detail views, pages and widgets in an embedded panel", () => {
     const page = content("app/Filament/Pages/SeededCourses.php");
     expect(page).toContain("protected string $view = 'filament.pages.seeded-courses';");
     expect(page).toContain("Action::make('seed')");
+    // What the page shows is gathered again once its action has run, not at the next poll.
+    expect(page).toContain(
+      "PanelActions::runOnPage(SeedCourse::class, $data, static::canAccess());\n                    $this->refreshData();",
+    );
     await expect(page).toMatchFileSnapshot("./__golden__/embed/SeededCourses.php");
     expect(seed("app/Filament/CamisPanel/Pages/SeededCoursesData.php")).toBeDefined();
     expect(seed("app/Filament/CamisPanel/Actions/SeedCourse.php")?.content).toContain("PageAction");
