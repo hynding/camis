@@ -120,6 +120,7 @@ export const generateCommand = async (
         ...(t.documentation !== undefined ? { documentation: t.documentation } : {}),
         ...(protectedPaths.length > 0 ? { protectedPaths } : {}),
         ...(t.keptRegistrations !== undefined ? { keptRegistrations: t.keptRegistrations } : {}),
+        ...(t.embed !== undefined ? { embed: t.embed } : {}),
         ...(t.modelTraits !== undefined ? { modelTraits: t.modelTraits } : {}),
       },
     );
@@ -136,7 +137,18 @@ export const generateCommand = async (
         await generatedBefore(io, t.out),
         result.files.map((file) => file.path),
       );
-      await io.materialize(result, t.out);
+      if (t.embed === undefined) {
+        await io.materialize(result, t.out);
+      } else {
+        // The app is the host's: a path it already holds is never written over.
+        try {
+          await io.materialize(result, t.out, { claimExisting: false });
+        } catch (e) {
+          io.out(`✗ ${t.target}: ${(e as Error).message}`);
+          exit = 1;
+          continue;
+        }
+      }
       if (left !== undefined) printNotices(io, t.target, [left]);
       if (protectedDir !== undefined) {
         const mirrored = await io.mirror(protectedDir, t.out, result.manifest.files);

@@ -2,6 +2,16 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import type { Io } from "./io";
 
+/** A Filament panel written into an existing Laravel app at `out`, over the app's own models. */
+export const embedConfig = z.object({
+  /** The panel's id and the path it is served at: one path segment. */
+  panel: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  /** The app's middleware aliases each panel page passes once signed in, in order. */
+  middleware: z.array(z.string().min(1)).default([]),
+  /** The app's user attribute naming the role the user holds. */
+  roleAttribute: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+});
+
 export const targetConfig = z.object({
   target: z.enum(["express", "strapi", "filament"]),
   out: z.string().min(1),
@@ -22,6 +32,7 @@ export const targetConfig = z.object({
    * they replace do, so camis neither registers it elsewhere nor refuses to build.
    */
   keptRegistrations: z.array(z.string().min(1)).optional(),
+  embed: embedConfig.optional(),
   /** Filament only: the project's own traits each generated model uses, by content type. */
   modelTraits: z.record(z.string(), z.array(z.string().min(1))).optional(),
 });
@@ -57,6 +68,9 @@ export const loadConfig = async (io: Io, configPath: string): Promise<LoadResult
     };
   }
   for (const [i, t] of parsed.data.targets.entries()) {
+    if (t.embed !== undefined && t.target !== "filament") {
+      return { ok: false, error: `targets.${i}: embed is a Filament target's only` };
+    }
     if (t.storageLayout === "strapi" && t.apiStyle !== "strapi") {
       return {
         ok: false,
