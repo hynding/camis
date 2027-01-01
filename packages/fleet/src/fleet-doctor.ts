@@ -39,8 +39,12 @@ const byValue = <T>(
 const secretProblems = (examined: Examined[]): FleetProblem[] => {
   const problems: FleetProblem[] = [];
   const names = [...new Set(examined.flatMap(({ detail }) => Object.keys(detail.secrets)))];
+  // A secret no instance sets is a feature the project does not use; one only some set is a gap.
+  const set = names.filter((name) =>
+    examined.some(({ detail }) => typeof detail.secrets[name] === "string"),
+  );
   for (const { id, detail } of examined) {
-    for (const name of names) {
+    for (const name of set) {
       if (detail.secrets[name] === null) {
         problems.push({
           severity: "error",

@@ -2092,6 +2092,11 @@ jobs:
           cd app
           cp ../packages/adapter-filament/scripts/php/DatabaseFailureTest.php tests/Feature/
           php artisan test tests/Feature/DatabaseFailureTest.php
+      - name: The fleet health report is not found outside a fleet, short for anyone, detailed for the fleet token, degraded when the database is out of reach (${{ matrix.db }})
+        run: |
+          cd app
+          cp ../packages/adapter-filament/scripts/php/FleetHealthTest.php tests/Feature/
+          php artisan test tests/Feature/FleetHealthTest.php
       - name: Debug is off outside development and every answer gets the security headers once, set up before any provider registers (${{ matrix.db }})
         run: |
           cd app

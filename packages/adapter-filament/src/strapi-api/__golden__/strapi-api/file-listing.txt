@@ -252,6 +252,7 @@ overwrite app/Http/Controllers/Api/RoleController.php
 overwrite app/Http/Controllers/Api/SessionController.php
 overwrite app/Http/Controllers/Api/UploadController.php
 overwrite app/Http/Controllers/Api/UserController.php
+overwrite app/Http/Controllers/FleetHealth.php
 overwrite app/Http/Controllers/StrapiMcpController.php
 overwrite app/Http/Middleware/AdminLocale.php
 overwrite app/Http/Middleware/CamisForceHttps.php
@@ -445,6 +446,7 @@ overwrite app/Support/StrapiWebhooks.php
 overwrite app/Support/StrapiZones.php
 overwrite config/auth.php
 overwrite config/camis-admin.php
+overwrite config/camis-fleet.php
 overwrite config/camis-http.php
 overwrite config/camis.php
 overwrite config/content-type-builder.php

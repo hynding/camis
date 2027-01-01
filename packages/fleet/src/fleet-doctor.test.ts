@@ -86,6 +86,20 @@ describe("fleetDoctor", () => {
     ).toEqual([{ severity: "error", message: 'instance "home": secret apiTokenSalt is not set' }]);
   });
 
+  it("lets a secret no instance sets be: the project does not use what it guards", async () => {
+    const unused = (instance: string, group: string, runtime: string) =>
+      detailed(instance, group, runtime, {
+        secrets: { jwtSecret: "11", apiTokenSalt: "22", adminJwtSecret: null },
+      });
+    expect(
+      await doctor({
+        dh: unused("dreamhost", "a", "camis"),
+        home: unused("home", "a", "camis"),
+        vpc: unused("vpc", "b", "strapi"),
+      }),
+    ).toEqual([]);
+  });
+
   it("compares the content model between instances of one runtime only", async () => {
     expect(
       await doctor({ ...healthy, home: detailed("home", "a", "camis", { schemaHash: "zzz" }) }),
