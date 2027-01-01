@@ -153,7 +153,7 @@ describe("routeRequest", () => {
     expect(response.headers.get("x-camis-served-by")).toBe("home");
   });
 
-  it("answers 503 to a write when the write group is the part that is out of the manifest's reach", async () => {
+  it("gives a write group instance.s own 503 back to a write", async () => {
     const { route } = fleet({ "dh.example.com": 503 });
     const { response } = await route(post());
     expect(response.status).toBe(503);
