@@ -22,6 +22,13 @@ strapi-plugin-camis has [its own changelog](integrations/strapi-plugin-camis/CHA
 
 ### Added
 
+- Fleets: `fleet.json` lists a project's deployed instances in priority order, each in a database
+  group; every runtime answers a health report at `/api/_fleet/health` once `FLEET_INSTANCE` and
+  `FLEET_GROUP` are set; `camis fleet status` and `camis fleet doctor` read it; `camis fleet router`
+  writes a Cloudflare Worker that sends each request to the first healthy instance, moves reads on
+  when one is slow or out, and sends a write once to the write group
+  ([docs/FLEET.md](docs/FLEET.md), Phases 146 and 147).
+
 - The users-permissions Users list takes the builtin user's admin `list`, `actions` and `detail`,
   whose paths may name the app's own columns on `users` (fields the users do not hold, still kept
   out of their schema and API) (Filament target, Strapi API style, Phase 144).

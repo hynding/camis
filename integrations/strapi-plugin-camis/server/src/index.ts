@@ -1,6 +1,7 @@
 import type { Core } from '@strapi/strapi';
 import config from './config';
 import controllers from './controllers';
+import { registerFleetHealth } from './fleet-route';
 import routes from './routes';
 import services from './services';
 
@@ -12,7 +13,9 @@ const ACTIONS = [
 ];
 
 export default {
-  register() {},
+  register({ strapi }: { strapi: Core.Strapi }) {
+    registerFleetHealth(strapi);
+  },
   async bootstrap({ strapi }: { strapi: Core.Strapi }) {
     await strapi
       .service('admin::permission')
