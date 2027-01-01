@@ -161,7 +161,6 @@ describe("fleetCommand", () => {
     expect(await fleetCommand("status", "fleet.json", broken.io, { probe: probeOf(up) })).toBe(1);
     expect(broken.lines).toEqual([
       '✗ group "a": database must be sqlite, mysql or pgsql',
-      '✗ instance "dreamhost": group "a" is not declared in groups',
       '✗ instance "vpc": group "b" is not declared in groups',
     ]);
 

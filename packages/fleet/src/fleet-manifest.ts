@@ -275,7 +275,12 @@ export const parseFleetManifest = (input: unknown): ParsedFleetManifest => {
     if (count > 1) problems.push(`instance "${id}": the id is used by ${count} instances`);
   }
   for (const { id, group } of read) {
-    if (id !== undefined && group !== undefined && isObject(input.groups) && !(group in groups)) {
+    if (
+      id !== undefined &&
+      group !== undefined &&
+      isObject(input.groups) &&
+      !(group in input.groups)
+    ) {
       problems.push(`instance "${id}": group "${group}" is not declared in groups`);
     }
   }
