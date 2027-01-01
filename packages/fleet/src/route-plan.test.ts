@@ -42,11 +42,11 @@ describe("candidates", () => {
   });
 
   it("forgets earlier failures once the instance answers", () => {
-    const recovered = recordSuccess(manifest, failed({}, "dreamhost", 2), "dreamhost", 100, 0);
+    const recovered = recordSuccess(manifest, failed({}, "dreamhost", 2), "dreamhost", 100);
     expect(ids(failed(recovered, "dreamhost", 2), "GET")).toEqual(["dreamhost", "home", "vpc"]);
   });
 
-  it("lets one request try a failed instance again after thirty seconds", () => {
+  it("tries a failed instance again after thirty seconds", () => {
     const out = failed({}, "dreamhost", 3, 1_000);
     expect(ids(out, "GET", 30_999)).toEqual(["home", "vpc"]);
     expect(ids(out, "GET", 31_000)).toEqual(["dreamhost", "home", "vpc"]);
@@ -54,7 +54,7 @@ describe("candidates", () => {
       "home",
       "vpc",
     ]);
-    expect(ids(recordSuccess(manifest, out, "dreamhost", 100, 31_000), "GET", 31_001)).toEqual([
+    expect(ids(recordSuccess(manifest, out, "dreamhost", 100), "GET", 31_001)).toEqual([
       "dreamhost",
       "home",
       "vpc",
@@ -72,18 +72,18 @@ describe("candidates", () => {
 
   it("puts an instance that has grown slow behind the fast ones, and back once it is well under", () => {
     const slow = [2000, 2000, 2000, 2000].reduce<FleetHealth>(
-      (health, ms) => recordSuccess(manifest, health, "dreamhost", ms, 0),
+      (health, ms) => recordSuccess(manifest, health, "dreamhost", ms),
       {},
     );
     expect(ids(slow, "GET")).toEqual(["home", "vpc", "dreamhost"]);
     // Just under the threshold is not yet recovered: the two thresholds differ so it does not flap.
     const nearly = [1200, 1200, 1200, 1200, 1200, 1200].reduce<FleetHealth>(
-      (health, ms) => recordSuccess(manifest, health, "dreamhost", ms, 0),
+      (health, ms) => recordSuccess(manifest, health, "dreamhost", ms),
       slow,
     );
     expect(ids(nearly, "GET")).toEqual(["home", "vpc", "dreamhost"]);
     const recovered = [300, 300, 300, 300, 300, 300].reduce<FleetHealth>(
-      (health, ms) => recordSuccess(manifest, health, "dreamhost", ms, 0),
+      (health, ms) => recordSuccess(manifest, health, "dreamhost", ms),
       nearly,
     );
     expect(ids(recovered, "GET")).toEqual(["dreamhost", "home", "vpc"]);
@@ -92,10 +92,9 @@ describe("candidates", () => {
   it("is not moved by one slow answer", () => {
     const once = recordSuccess(
       manifest,
-      recordSuccess(manifest, {}, "dreamhost", 200, 0),
+      recordSuccess(manifest, {}, "dreamhost", 200),
       "dreamhost",
       3000,
-      0,
     );
     expect(ids(once, "GET")).toEqual(["dreamhost", "home", "vpc"]);
   });
