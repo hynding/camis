@@ -1,0 +1,32 @@
+{
+  "name": "sit-lab-fleet-router",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "routes": [
+    {
+      "pattern": "cms.example.com",
+      "custom_domain": true
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "FLEET_STATE",
+        "class_name": "FleetState"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "FleetState"
+      ]
+    }
+  ]
+}

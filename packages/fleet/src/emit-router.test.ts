@@ -57,7 +57,7 @@ describe("the emitted Worker", () => {
     miniflare = new Miniflare({
       modules: true,
       script: await fileOf("worker.js"),
-      compatibilityDate: "2026-12-01",
+      compatibilityDate: "2026-06-01",
       durableObjects: { FLEET_STATE: { className: "FleetState", useSQLite: true } },
       bindings: { FLEET_TOKEN: "s3cret" },
       outboundService: (request: { url: string }) => {
@@ -102,7 +102,9 @@ describe("the emitted Worker", () => {
 
   it("probes every instance on its schedule, and skips one the probes found out", async () => {
     const { miniflare: worker, asked } = await run(["dreamhost"]);
-    const scheduled = await worker.getWorker();
+    const scheduled = (await worker.getWorker()) as unknown as {
+      scheduled(options: { cron: string }): Promise<unknown>;
+    };
     for (let probe = 0; probe < 3; probe += 1) await scheduled.scheduled({ cron: "*/5 * * * *" });
     expect(asked.filter((one) => one.endsWith("/api/_fleet/health"))).toHaveLength(9);
     asked.length = 0;
@@ -114,8 +116,9 @@ describe("the emitted Worker", () => {
   it("shows what it knows of the fleet to the fleet token only", async () => {
     const { miniflare: worker } = await run([]);
     await worker.dispatchFetch("https://cms.example.com/api/articles");
-    const refused = await worker.dispatchFetch("https://cms.example.com/_fleet/router");
-    expect(refused.status).toBe(404);
+    // Without the token the path is like any other: it goes to an instance, which knows no such page.
+    const passedOn = await worker.dispatchFetch("https://cms.example.com/_fleet/router");
+    expect(await passedOn.text()).toBe("from dreamhost");
     const shown = await worker.dispatchFetch("https://cms.example.com/_fleet/router", {
       headers: { authorization: "Bearer s3cret" },
     });
