@@ -129,3 +129,21 @@ export const recordFailure = (
     },
   };
 };
+
+/** What one try of an instance came to. */
+export type Outcome = { id: string; ok: true; firstByteMs: number } | { id: string; ok: false };
+
+/** The health after these tries, in order: how a router that shares its state replays them. */
+export const applyOutcomes = (
+  manifest: FleetManifest,
+  health: FleetHealth,
+  outcomes: readonly Outcome[],
+  now: number,
+): FleetHealth =>
+  outcomes.reduce(
+    (current, outcome) =>
+      outcome.ok
+        ? recordSuccess(manifest, current, outcome.id, outcome.firstByteMs)
+        : recordFailure(manifest, current, outcome.id, now),
+    health,
+  );

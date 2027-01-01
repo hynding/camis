@@ -1,7 +1,7 @@
 // Routes one request across a fleet: tries the planned instances in order and says what it learned
 // of their health. The network sits behind `upstream`, so this runs the same in a Worker and a test.
 import type { FleetInstance, FleetManifest } from "./fleet-manifest";
-import { candidates, isRead, recordFailure, recordSuccess, type FleetHealth } from "./route-plan";
+import { applyOutcomes, candidates, isRead, type FleetHealth, type Outcome } from "./route-plan";
 
 /** Sends a request to an instance; rejects when no response headers arrive within `timeoutMs`. */
 export type Upstream = (request: Request, timeoutMs: number) => Promise<Response>;
@@ -15,6 +15,8 @@ export interface RouterDependencies {
 export interface Routed {
   response: Response;
   health: FleetHealth;
+  /** Each try, in order: what a router that shares its state passes on. */
+  outcomes: Outcome[];
   /** Whether an instance went out, came back, or changed between fast and slow. */
   changed: boolean;
 }
@@ -69,13 +71,17 @@ export const routeRequest = async (
   { upstream, now }: RouterDependencies,
 ): Promise<Routed> => {
   const before = routing(manifest, health, now());
-  const finish = (response: Response, learned: FleetHealth): Routed => ({
-    response,
-    health: learned,
-    changed: routing(manifest, learned, now()) !== before,
-  });
+  const outcomes: Outcome[] = [];
+  const finish = (response: Response): Routed => {
+    const learned = applyOutcomes(manifest, health, outcomes, now());
+    return {
+      response,
+      health: learned,
+      outcomes,
+      changed: routing(manifest, learned, now()) !== before,
+    };
+  };
   const planned = candidates(manifest, health, request.method, now());
-  let learned = health;
 
   if (!isRead(request.method)) {
     // A body can be sent once, and a write that failed on the way may have been applied: one try.
@@ -86,12 +92,14 @@ export const routeRequest = async (
         forwarded(request, instance, request.body),
         instance.timeoutMs,
       );
-      learned = OUTAGE_STATUSES.includes(response.status)
-        ? recordFailure(manifest, learned, instance.id, now())
-        : recordSuccess(manifest, learned, instance.id, now() - started);
-      return finish(servedBy(response, instance), learned);
+      outcomes.push(
+        OUTAGE_STATUSES.includes(response.status)
+          ? { id: instance.id, ok: false }
+          : { id: instance.id, ok: true, firstByteMs: now() - started },
+      );
+      return finish(servedBy(response, instance));
     } catch {
-      learned = recordFailure(manifest, learned, instance.id, now());
+      outcomes.push({ id: instance.id, ok: false });
       return finish(
         errorResponse(
           502,
@@ -99,7 +107,6 @@ export const routeRequest = async (
           "The instance did not answer; the write may or may not have been applied, so it was not sent again",
           { instance: instance.id },
         ),
-        learned,
       );
     }
   }
@@ -109,14 +116,14 @@ export const routeRequest = async (
     try {
       const response = await upstream(forwarded(request, instance, null), instance.timeoutMs);
       if (!OUTAGE_STATUSES.includes(response.status)) {
-        learned = recordSuccess(manifest, learned, instance.id, now() - started);
-        return finish(servedBy(response, instance), learned);
+        outcomes.push({ id: instance.id, ok: true, firstByteMs: now() - started });
+        return finish(servedBy(response, instance));
       }
       await response.body?.cancel();
     } catch {
       // Down or too slow to answer: the next instance.
     }
-    learned = recordFailure(manifest, learned, instance.id, now());
+    outcomes.push({ id: instance.id, ok: false });
   }
   return finish(
     errorResponse(
@@ -126,7 +133,6 @@ export const routeRequest = async (
       { tried: planned.map(({ id }) => id) },
       { "retry-after": String(manifest.health.openSeconds) },
     ),
-    learned,
   );
 };
 

@@ -73,7 +73,11 @@ describe("routeRequest", () => {
   it("moves a read to the next instance when one is down, hangs or answers 502, 503 or 504", async () => {
     for (const how of ["down", "hang", 502, 503, 504] as const) {
       const { route, sent } = fleet({ "dh.example.com": how });
-      const { response, health } = await route(get());
+      const { response, health, outcomes } = await route(get());
+      expect(outcomes).toEqual([
+        { id: "dreamhost", ok: false },
+        { id: "home", ok: true, firstByteMs: 40 },
+      ]);
       expect(await response.text()).toBe("from home.example.com");
       expect(response.headers.get("x-camis-served-by")).toBe("home");
       expect(sent.map(({ host }) => host)).toEqual(["dh.example.com", "home.example.com"]);
