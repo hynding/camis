@@ -193,6 +193,9 @@ importers:
       '@camis/adapter-strapi':
         specifier: workspace:*
         version: link:../adapter-strapi
+      '@camis/fleet':
+        specifier: workspace:*
+        version: link:../fleet
       '@camis/ir-core':
         specifier: workspace:*
         version: link:../ir-core
@@ -236,9 +239,6 @@ importers:
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
-      zod:
-        specifier: ^3.25.76
-        version: 3.25.76
     devDependencies:
       miniflare:
         specifier: ^4.20260730.0
