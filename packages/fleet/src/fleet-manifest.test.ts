@@ -19,6 +19,8 @@ const example = {
   ],
 };
 
+const oneGroup = { ...example, groups: { a: { database: "mysql" } } };
+
 const problems = (input: unknown): string[] => {
   const parsed = parseFleetManifest(input);
   return parsed.ok ? [] : parsed.problems;
@@ -78,7 +80,7 @@ describe("parseFleetManifest", () => {
   it("names the instance and the field of a value it cannot take", () => {
     expect(
       problems({
-        ...example,
+        ...oneGroup,
         instances: [{ ...example.instances[0], runtime: "wordpress", timeoutMs: 0 }],
       }),
     ).toEqual([
@@ -91,9 +93,9 @@ describe("parseFleetManifest", () => {
     expect(problems({ ...example, writes: { mode: "follow" } })).toEqual([
       'fleet manifest: unknown key "writes"',
     ]);
-    expect(problems({ ...example, instances: [{ ...example.instances[0], timeout: 5 }] })).toEqual([
-      'instance "dreamhost": unknown key "timeout"',
-    ]);
+    expect(problems({ ...oneGroup, instances: [{ ...example.instances[0], timeout: 5 }] })).toEqual(
+      ['instance "dreamhost": unknown key "timeout"'],
+    );
   });
 
   it("refuses two instances with one id", () => {
