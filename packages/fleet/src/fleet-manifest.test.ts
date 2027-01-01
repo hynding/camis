@@ -36,7 +36,7 @@ describe("parseFleetManifest", () => {
         router: { kind: "cloudflare-worker", host: "cms.example.com" },
         health: {
           path: "/api/_fleet/health",
-          probeSeconds: 60,
+          probeMinutes: 1,
           failureThreshold: 3,
           openSeconds: 30,
         },

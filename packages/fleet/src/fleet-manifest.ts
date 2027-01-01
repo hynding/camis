@@ -30,7 +30,7 @@ export interface FleetInstance {
 export interface FleetHealthSettings {
   /** The path of the health report, the same on every runtime. */
   path: string;
-  probeSeconds: number;
+  probeMinutes: number;
   /** This many failures in a row take an instance out. */
   failureThreshold: number;
   /** How long a failed instance stays out before one request tries it again. */
@@ -52,7 +52,7 @@ export type ParsedFleetManifest =
 
 export const DEFAULT_HEALTH: FleetHealthSettings = {
   path: "/api/_fleet/health",
-  probeSeconds: 60,
+  probeMinutes: 1,
   failureThreshold: 3,
   openSeconds: 30,
 };
@@ -225,21 +225,21 @@ const readHealth = (value: unknown, problems: string[]): FleetHealthSettings | u
     return undefined;
   }
   const reader = new Reader("health", value, problems);
-  reader.unknownKeys(["path", "probeSeconds", "failureThreshold", "openSeconds"]);
+  reader.unknownKeys(["path", "probeMinutes", "failureThreshold", "openSeconds"]);
   const path = value.path === undefined ? DEFAULT_HEALTH.path : reader.text("path");
   if (path !== undefined && !path.startsWith("/")) reader.problem("path must start with /");
-  const probeSeconds = reader.wholeNumber("probeSeconds", DEFAULT_HEALTH.probeSeconds);
+  const probeMinutes = reader.wholeNumber("probeMinutes", DEFAULT_HEALTH.probeMinutes);
   const failureThreshold = reader.wholeNumber("failureThreshold", DEFAULT_HEALTH.failureThreshold);
   const openSeconds = reader.wholeNumber("openSeconds", DEFAULT_HEALTH.openSeconds);
   if (
     path === undefined ||
-    probeSeconds === undefined ||
+    probeMinutes === undefined ||
     failureThreshold === undefined ||
     openSeconds === undefined
   ) {
     return undefined;
   }
-  return { path, probeSeconds, failureThreshold, openSeconds };
+  return { path, probeMinutes, failureThreshold, openSeconds };
 };
 
 /** Reads a `fleet.json`, or says what is wrong with it: which instance, which field. */
