@@ -1,3 +1,4 @@
+import { fleetHealthFiles } from "../core/fleet-health";
 import type { GeneratedFile } from "@camis/adapter-kernel";
 import type { CapabilityGap } from "@camis/ir-schema";
 import { filamentNames } from "../../names";
@@ -192,6 +193,7 @@ export const emitStrapiStorage = (input: StrapiApiInput): StrapiApiEmission => {
   files.push(
     { path: "config/cors.php", content: emitCorsConfig() },
     ...httpSecurityFiles(),
+    ...fleetHealthFiles(),
     ...signUpCaptchaFiles(),
   );
   files.push({ path: "config/camis.php", content: emitApiConfig("strapi") });

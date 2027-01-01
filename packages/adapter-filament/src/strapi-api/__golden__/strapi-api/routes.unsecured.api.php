@@ -33,6 +33,10 @@ use Illuminate\Support\Facades\Route;
 // every route in the group; the resolved list is deduplicated, so it still runs exactly once.
 Route::prependMiddlewareToGroup('api', StrapiErrors::class);
 
+// The fleet's health report (camis fleet), not found until FLEET_INSTANCE and FLEET_GROUP are set.
+// It sits ahead of every credential check: its bearer is the fleet token, not an API token.
+Route::get('/_fleet/health', \App\Http\Controllers\FleetHealth::class);
+
 // Every route that checks a password or a refresh token is throttled so it is not a guessing
 // oracle (StrapiRateLimits): a bucket per group of routes, per account for a password change, per
 // client address and the name given for a sign-in or recovery mail, per address otherwise. The

@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 import type { Io } from "./io";
+import { httpProbe } from "@camis/fleet";
 import { developCommand } from "./commands/develop";
+import { fleetCommand } from "./commands/fleet";
 import { generateCommand } from "./commands/generate";
 import { importCommand } from "./commands/import";
 import { newCommand } from "./commands/new";
@@ -38,7 +40,14 @@ Usage:
                                                   scaffold patches, packages, rebuild, version
                                                   record in .camis/version.json; --dry shows the
                                                   file diff; --from names the version an app with
-                                                  no record was built by)`;
+                                                  no record was built by)
+  camis fleet status|doctor|router [--fleet fleet.json] [--out fleet-router]
+                                                 (the deployed instances of one project: status
+                                                  asks each for its health report; doctor compares
+                                                  secrets, content model, database and clocks, with
+                                                  FLEET_TOKEN set; router writes the Cloudflare
+                                                  Worker that sends each request to the first
+                                                  healthy instance)`;
 
 const flag = (args: string[], name: string, fallback: string): string => {
   const i = args.indexOf(name);
@@ -179,6 +188,19 @@ export const run = async (argv: string[], io: Io): Promise<number> => {
         dry: rest.includes("--dry"),
         migrate: rest.includes("--migrate"),
         ...(from === undefined ? {} : { from }),
+      });
+    }
+    case "fleet": {
+      if (!rest[0] || rest[0].startsWith("--")) {
+        io.out("✗ fleet needs status, doctor or router");
+        return 1;
+      }
+      const token = process.env.FLEET_TOKEN;
+      const out = optionalFlag(rest, "--out");
+      return fleetCommand(rest[0], flag(rest, "--fleet", "fleet.json"), io, {
+        probe: httpProbe(),
+        ...(token === undefined ? {} : { token }),
+        ...(out === undefined ? {} : { out }),
       });
     }
     default:

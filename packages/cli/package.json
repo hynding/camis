@@ -20,6 +20,7 @@
     "@camis/adapter-filament": "workspace:*",
     "@camis/adapter-kernel": "workspace:*",
     "@camis/adapter-strapi": "workspace:*",
+    "@camis/fleet": "workspace:*",
     "@camis/ir-core": "workspace:*",
     "@camis/ir-schema": "workspace:*",
     "@camis/permissions": "workspace:*",

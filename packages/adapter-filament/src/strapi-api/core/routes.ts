@@ -1,3 +1,4 @@
+import { FLEET_HEALTH_ROUTE } from "./fleet-health";
 import type { StorageLayout } from "@camis/adapter-kernel";
 import {
   isPublicApiAction,
@@ -422,6 +423,8 @@ ${uses}
 // Laravel's default error body. Prepending it to the 'api' group makes it the first pipe for
 // every route in the group; the resolved list is deduplicated, so it still runs exactly once.
 Route::prependMiddlewareToGroup('api', StrapiErrors::class);
+
+${FLEET_HEALTH_ROUTE}
 
 ${
   usersPermissions

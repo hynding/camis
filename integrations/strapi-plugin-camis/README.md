@@ -96,3 +96,22 @@ npm run verify
 
 The package lives in the camis repository under `integrations/` and is not a pnpm workspace member:
 it depends on Strapi itself, which the CAMIS build does not need.
+
+## In a fleet
+
+A project deployed more than once (this Strapi on one host, a CAMIS app on another) can be run as
+a fleet: `camis fleet` reads a `fleet.json` that lists the instances in priority order, and its
+router sends each request to the first healthy one ([docs/FLEET.md](../../docs/FLEET.md)). This
+plugin makes a Strapi instance answer the fleet's health report at `/api/_fleet/health`, once its
+environment names its place:
+
+```sh
+FLEET_INSTANCE=home     # this deployment's id in fleet.json
+FLEET_GROUP=a           # its database group there
+FLEET_TOKEN=...         # one value across the fleet; unlocks the detailed report
+```
+
+Anyone gets the short report, 503 when the database is out of reach. The fleet token, as a bearer,
+adds Strapi's version, the database, a hash of the content model and a fingerprint of each secret
+that must match across the fleet (never a value). A project that sets none of the variables
+serves no report.

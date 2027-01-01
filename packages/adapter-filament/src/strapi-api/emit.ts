@@ -1,3 +1,4 @@
+import { fleetHealthFiles } from "./core/fleet-health";
 import {
   endpointOnlyMiddlewares,
   withKeptUserFields,
@@ -491,6 +492,7 @@ export const emitStrapiApi = (input: StrapiApiInput): StrapiApiEmission => {
   files.push(
     { path: "config/cors.php", content: emitCorsConfig() },
     ...httpSecurityFiles(),
+    ...fleetHealthFiles(),
     ...signUpCaptchaFiles(),
     ...signUpFiles(bundle.document.accounts?.signUp),
   );

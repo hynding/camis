@@ -38,6 +38,10 @@ use Illuminate\Support\Facades\Route;
 // every route in the group; the resolved list is deduplicated, so it still runs exactly once.
 Route::prependMiddlewareToGroup('api', StrapiErrors::class);
 
+// The fleet's health report (camis fleet), not found until FLEET_INSTANCE and FLEET_GROUP are set.
+// It sits ahead of every credential check: its bearer is the fleet token, not an API token.
+Route::get('/_fleet/health', \App\Http\Controllers\FleetHealth::class);
+
 // The credential routes are throttled so they are not a guessing oracle, each in a bucket of
 // its own per client address. The rate is deployment-specific — see config/camis.php.
 $authThrottle = 'throttle:'.(int) config('camis.auth_throttle_per_minute', 10).',1';

@@ -6330,6 +6330,47 @@ as its name, as the TS evaluator reads the same row as JSON. No vector changes.
 
 **Exit criteria.** `runtime.php.test.ts`; the PHP conformance run; the Ring1 golden.
 
+## Phase 146 — a fleet: the manifest, the health report, status and doctor (`fleet`, `cli`, `adapter-filament`, `strapi-plugin-camis`)
+
+**Why.** A project may be deployed more than once (a shared host on PHP, a home server, a VPC),
+some instances sharing a database and some not, and nothing said which instances exist, which one
+should serve, or whether they agree. This is the first of the fleet phases
+([docs/FLEET.md](./FLEET.md)): routing follows in Phase 147; database sync between groups, the
+write lease and the in-code router are later phases.
+
+**What.** A new package, `@camis/fleet`, reads `fleet.json` (instances in priority order, each in
+a database group) with located problems, and fixes the health report's wire format (version 1,
+`packages/fleet/fixtures/health`). Every runtime answers it at `/api/_fleet/health` once
+`FLEET_INSTANCE` and `FLEET_GROUP` are set: a camis app through static PHP on both storage layouts
+(`FleetHealth`, `config/camis-fleet.php`), Strapi through strapi-plugin-camis. Anyone gets the
+short report (503 and `degraded` when the database is out of reach); the fleet token adds the
+version, the database, a hash of the content model and a keyed fingerprint of each secret.
+`camis fleet status` asks every instance; `camis fleet doctor` compares secrets, content model,
+database, versions and clocks.
+
+**Exit criteria.** `packages/fleet` (manifest, health report, status, doctor); `fleet.test.ts` in
+the CLI; `fleet-health.test.ts` and the three route goldens in the Filament adapter;
+`FleetHealthTest.php` in the boot job on sqlite, mysql and pgsql; `fleet-health.test.ts` in the
+plugin, which reads the same fixtures.
+
+## Phase 147 — the fleet's router: a Cloudflare Worker generated from the manifest (`fleet`, `cli`)
+
+**Why.** Steve's choice of router (2026-12-17): Cloudflare first. Something outside every instance
+has to send each request to the first healthy one, and shared hosting can run no proxy.
+
+**What.** The routing rule is pure (`route-plan.ts`, `route-request.ts`): a read tries the
+instances in priority order, fast before slow and a standby last; three failures in a row take an
+instance out for thirty seconds; an instance whose usual time to first byte passes its `slowMs`
+goes behind the others until it is well under; a timeout or a 502, 503 or 504 moves a read on, and
+any other answer is the instance's own. A write goes to the write group only (the first
+instance's) and is sent once. `camis fleet router` bundles the rule with the manifest into a
+Worker (`worker.js`, `wrangler.jsonc`): what it knows of the fleet lives in one Durable Object, a
+cron trigger probes every instance's health report, and `/_fleet/router` shows the state to the
+fleet token. Until the write lease exists, writes stop while the whole write group is out.
+
+**Exit criteria.** `route-plan.test.ts`, `route-request.test.ts`; `emit-router.test.ts` runs the
+emitted Worker in Miniflare (failover, probes, the status page) and holds `wrangler.jsonc` golden.
+
 ## Sequencing rationale (quick reference)
 
 1. **Strapi first** — mature schema validates the IR fastest, with the thinnest adapter.

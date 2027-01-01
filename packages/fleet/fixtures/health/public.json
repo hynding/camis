@@ -1,0 +1,8 @@
+{
+  "fleet": 1,
+  "instance": "dreamhost",
+  "group": "a",
+  "runtime": "camis",
+  "status": "ok",
+  "time": "2027-01-01T10:00:00.000Z"
+}
