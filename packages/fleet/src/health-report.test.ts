@@ -56,7 +56,10 @@ describe("parseHealthReport", () => {
     });
     expect(parseHealthReport("<html>")).toEqual({ ok: false, problem: "not a JSON object" });
     expect(
-      parseHealthReport({ ...(fixture("detailed") as object), database: { client: "oracle" } }),
+      parseHealthReport({
+        ...(fixture("detailed") as object),
+        database: { client: "oracle", reachable: true, latencyMs: 1 },
+      }),
     ).toEqual({ ok: false, problem: "database.client must be sqlite, mysql or pgsql" });
   });
 });
